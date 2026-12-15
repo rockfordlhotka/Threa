@@ -220,7 +220,7 @@
         List<CharacterItem> equippedItems;
         try
         {
-            equippedItems = (await InventoryPortal.FetchAsync(Character.Id)).Equipped.ToList();
+            equippedItems = (await InventoryPortal.FetchAsync(Character.Id)).InUse.ToList();
         }
         catch
         {

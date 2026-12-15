@@ -87,9 +87,41 @@ public class ItemTemplate
     public bool IsContainer { get; set; }
 
     /// <summary>
-    /// Maximum number of skill chips this implant can hold (null = not a chip container).
+    /// The item's sockets (design/POWERS.md "Sockets", stage 4): groups of sockets, each taking certain kinds of item
+    /// (a Skillwire's chips, a sword's gems). While the item is equipped, what is socketed in it works as if equipped.
     /// </summary>
-    public int? MaxChipSlots { get; set; }
+    public List<ItemSocketDefinition> Sockets { get; set; } = [];
+
+    /// <summary>
+    /// The kind of socket this item goes in (<see cref="SocketKinds"/>: a gem, a rune), or null: none. A skill chip is
+    /// a <see cref="SocketKinds.Chip"/> without saying so.
+    /// </summary>
+    public string? SocketKind { get; set; }
+
+    /// <summary>
+    /// How many skill chips the item takes: its chip sockets (null: none). Stored as a
+    /// <see cref="SocketKinds.Chip"/> socket group (stage 4; migration 30 moved the Skillwires' there); setting it
+    /// replaces the chip-only group, null or 0 removes it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? MaxChipSlots
+    {
+        get
+        {
+            int count = 0;
+            foreach (var socket in Sockets ?? [])
+                if (socket.Kinds.Contains(SocketKinds.Chip))
+                    count += socket.Count;
+            return count > 0 ? count : null;
+        }
+        set
+        {
+            Sockets ??= [];
+            Sockets.RemoveAll(s => s.Kinds.Count == 1 && s.Kinds[0] == SocketKinds.Chip);
+            if (value is > 0)
+                Sockets.Insert(0, new ItemSocketDefinition { Count = value.Value, Kinds = [SocketKinds.Chip] });
+        }
+    }
 
     /// <summary>
     /// Maximum weight the container can hold (if IsContainer).

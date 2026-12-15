@@ -1,4 +1,4 @@
-@* What can be done with the item selected in the Play inventory: drop, reload/unload, equip, use, put in a bag *@
+@* What can be done with the item selected in the Play inventory: drop, reload/unload, equip, use, put in a bag, set in a socket *@
 @using Threa.Dal.Dto
 @using GameMechanics.Items
 @using GameMechanics.Combat
@@ -82,6 +82,28 @@
             </select>
         }
     }
+    @if (Selected != null && View.IsSocketable(Selected) && !View.IsSetForGood(Selected))
+    {
+        var hosts = View.SocketHostsFor(Selected);
+        @if (hosts.Count > 0)
+        {
+            <select @key="setInAttempt" class="form-select form-select-sm d-inline-block ms-2" style="width: auto;"
+                    title="Set the selected item in a socket (a chip in a Skillwire, a gem in a sword): an action in combat"
+                    @onchange="SetIn">
+                <option value="">Set in...</option>
+                @foreach (var host in hosts)
+                {
+                    <option value="@host.Id">@View.Name(host)</option>
+                }
+            </select>
+        }
+    }
+    @if (Selected != null && View.HasSockets(Selected))
+    {
+        <button class="btn btn-outline-info ms-2" @onclick="() => OnOpenSockets.InvokeAsync(Selected)">
+            <i class="bi bi-gem"></i> Sockets
+        </button>
+    }
     @if (Selected != null)
     {
         <span class="ms-3 text-muted">
@@ -119,6 +141,21 @@
 
     /// <summary>Put the selected item in this container.</summary>
     [Parameter] public EventCallback<Guid> OnPutIn { get; set; }
+
+    /// <summary>Set the selected item in this item's socket.</summary>
+    [Parameter] public EventCallback<Guid> OnSetIn { get; set; }
+
+    /// <summary>Open the selected item's sockets.</summary>
+    [Parameter] public EventCallback<CharacterItem> OnOpenSockets { get; set; }
+
+    private int setInAttempt;
+
+    private async Task SetIn(ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var hostId))
+            await OnSetIn.InvokeAsync(hostId);
+        setInAttempt++;
+    }
 
     // Changed after each "Put in..." attempt so the dropdown is rebuilt showing "Put in..." again
     private int putInAttempt;

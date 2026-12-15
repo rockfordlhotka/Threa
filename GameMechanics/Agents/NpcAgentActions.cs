@@ -1342,7 +1342,7 @@ public class NpcAgentActions
             {
                 var template = i.Template;
                 bool equippable = template != null && EquipmentRules.IsEquippable(template);
-                bool chip = template?.ItemType == Threa.Dal.Dto.ItemType.SkillChip;
+                bool chip = ItemSockets.KindOf(template) != null;
                 var slots = i.IsEquipped ? EquipmentService.SlotsOf(i) : equippable ? EquipmentRules.TemplateSlots(template!) : [];
                 return new AgentInventoryItem(
                     i.Id,
@@ -1353,7 +1353,8 @@ public class NpcAgentActions
                     equippable ? EquipmentRules.TemplateSlots(template!).Select(s => s.ToString()).ToList() : [],
                     template?.OccupiesAllSlots == true,
                     i.ContainerItemId is { } c ? names.GetValueOrDefault(c) : null,
-                    (equippable || chip) ? EquipmentRules.InCombat(template!, slots).ToString() : null,
+                    equippable ? EquipmentRules.InCombat(template!, slots).ToString()
+                        : chip ? CombatEquipChange.Action.ToString() : null,
                     npc.Effects.Any(e => e.SourceItemId == i.Id && e.IsBlockingUnequip),
                     template != null && ItemActivationService.IsUsable(template),
                     template == null ? [] : ItemActivationService.ToggleableEffects(template)
@@ -1381,11 +1382,16 @@ public class NpcAgentActions
         await RequireActiveTableAsync(tableId);
         var (npc, _) = await FetchNpcAsync(tableId, npcId);
         var chosen = await FindItemAsync(npc, item, preferEquipped: false);
-        var request = chosen.Template?.ItemType == Threa.Dal.Dto.ItemType.SkillChip
-            ? new EquipmentRequest(EquipmentChangeKind.LoadChip, chosen.Id)
+        // Something that goes in a socket and not in a slot (a chip, a gem) is socketed instead
+        bool socket = ItemSockets.KindOf(chosen.Template) != null
+            && (chosen.Template!.ItemType == Threa.Dal.Dto.ItemType.SkillChip || !EquipmentRules.IsEquippable(chosen.Template));
+        var request = socket
+            ? new EquipmentRequest(EquipmentChangeKind.Socket, chosen.Id)
             : new EquipmentRequest(EquipmentChangeKind.Equip, chosen.Id, slot);
-        string summary = request.Kind == EquipmentChangeKind.LoadChip
-            ? $"{npc.Name} slots {ItemName(chosen)} into its Skillwire"
+        string summary = socket
+            ? ItemSockets.KindOf(chosen.Template) == Threa.Dal.Dto.SocketKinds.Chip
+                ? $"{npc.Name} slots {ItemName(chosen)} into its Skillwire"
+                : $"{npc.Name} sets {ItemName(chosen)} in a socket"
             : $"{npc.Name} equips {ItemName(chosen)}" + (slot is { } s ? $" ({s})" : "");
         return await ProposeEquipmentChangeAsync(tableId, npc, request, ProposalKind.Equip, summary, costType, cancellationToken);
     }
@@ -1403,11 +1409,15 @@ public class NpcAgentActions
         await RequireActiveTableAsync(tableId);
         var (npc, _) = await FetchNpcAsync(tableId, npcId);
         var chosen = await FindItemAsync(npc, item, preferEquipped: true);
-        var request = chosen.Template?.ItemType == Threa.Dal.Dto.ItemType.SkillChip && chosen.ContainerItemId.HasValue
-            ? new EquipmentRequest(EquipmentChangeKind.UnloadChip, chosen.Id)
+        // Something socketed (a chip, a gem) comes out of its socket
+        bool socketed = !chosen.IsEquipped && ItemSockets.KindOf(chosen.Template) != null && chosen.ContainerItemId.HasValue;
+        var request = socketed
+            ? new EquipmentRequest(EquipmentChangeKind.Unsocket, chosen.Id)
             : new EquipmentRequest(EquipmentChangeKind.Unequip, chosen.Id);
-        string summary = request.Kind == EquipmentChangeKind.UnloadChip
-            ? $"{npc.Name} pulls {ItemName(chosen)} from its Skillwire"
+        string summary = socketed
+            ? ItemSockets.KindOf(chosen.Template) == Threa.Dal.Dto.SocketKinds.Chip
+                ? $"{npc.Name} pulls {ItemName(chosen)} from its Skillwire"
+                : $"{npc.Name} takes {ItemName(chosen)} out of its socket"
             : $"{npc.Name} unequips {ItemName(chosen)}";
         return await ProposeEquipmentChangeAsync(tableId, npc, request, ProposalKind.Unequip, summary, costType, cancellationToken);
     }

@@ -143,9 +143,43 @@ public sealed class InventoryView
     public CharacterItem? EquippedIn(EquipmentSlot slot) =>
         Items.FirstOrDefault(i => i.IsEquipped && (i.EquippedSlots.Contains(slot) || i.EquippedSlot == slot));
 
-    /// <summary>A Skillwire (an item with chip slots).</summary>
-    public bool IsSkillwire(CharacterItem? item) =>
-        item != null && TemplateOf(item)?.MaxChipSlots.HasValue == true;
+    /// <summary>An item with sockets (a Skillwire, a socketed sword; design/POWERS.md "Sockets").</summary>
+    public bool HasSockets(CharacterItem? item) =>
+        item != null && ItemSockets.HasSockets(TemplateOf(item));
+
+    /// <summary>An item whose sockets take only skill chips (a Skillwire).</summary>
+    public bool IsChipHost(CharacterItem? item) =>
+        HasSockets(item) && ItemSockets.KindsTaken(TemplateOf(item!)) is [SocketKinds.Chip];
+
+    /// <summary>The item goes in a socket (a skill chip, a gem, a rune).</summary>
+    public bool IsSocketable(CharacterItem? item) =>
+        item != null && ItemSockets.KindOf(TemplateOf(item)) != null;
+
+    /// <summary>Whether <paramref name="host"/>'s sockets take <paramref name="item"/>'s kind (room is checked on socketing).</summary>
+    public bool Takes(CharacterItem? host, CharacterItem? item) =>
+        host != null && item != null && ItemSockets.KindOf(TemplateOf(item)) is { } kind
+        && ItemSockets.KindsTaken(TemplateOf(host)).Contains(kind, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The character's items whose sockets have room for <paramref name="item"/>, by name.</summary>
+    public IReadOnlyList<CharacterItem> SocketHostsFor(CharacterItem item) =>
+        TemplateOf(item) is not { } template ? []
+        : Items.Where(h => h.Id != item.Id && h.Id != item.ContainerItemId && TemplateOf(h) is { } hostTemplate
+                && ItemSockets.Refusal(h, hostTemplate, item, template, WithTemplates(Contents(h.Id))) == null)
+            .OrderBy(Name)
+            .ToList();
+
+    /// <summary>Whether <paramref name="item"/> is set in its socket for good (a carved rune, a hard-wired chip).</summary>
+    public bool IsSetForGood(CharacterItem item) =>
+        ParentOf(item) is { } host && ItemSockets.IsPermanent(TemplateOf(host), ItemSockets.KindOf(TemplateOf(item)));
+
+    private IEnumerable<CharacterItem> WithTemplates(IEnumerable<CharacterItem> items)
+    {
+        foreach (var i in items)
+        {
+            i.Template ??= TemplateOf(i);
+            yield return i;
+        }
+    }
 
     /// <summary>
     /// The slot is somewhere the selected item can go: an equipped Skillwire for a skill chip, else a
@@ -155,8 +189,9 @@ public sealed class InventoryView
     {
         if (selected == null || TemplateOf(selected) is not { } template)
             return false;
-        if (template.ItemType == ItemType.SkillChip)
-            return IsSkillwire(EquippedIn(slot));
+        // Something that goes in a socket and not in a slot (a chip, a gem): a slot holding something whose sockets take it
+        if (ItemSockets.KindOf(template) != null && (template.ItemType == ItemType.SkillChip || !EquipmentRules.IsEquippable(template)))
+            return Takes(EquippedIn(slot), selected);
         return EquipmentRules.IsEquippable(template)
             && EquipmentRules.TargetSlots(template, slot, out _) != null;
     }

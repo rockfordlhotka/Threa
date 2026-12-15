@@ -96,26 +96,20 @@ namespace GameMechanics
     }
 
     /// <summary>
-    /// Sets chip-granted skills from skill chips loaded in equipped Skillwire implants, from ALL
-    /// the character's items (equipped + unequipped). A fetched character comes with them.
+    /// Sets chip-granted skills from what's socketed in the character's items in use (design/POWERS.md "Sockets": skill
+    /// chips in an equipped Skillwire, or a gem granting a skill in an equipped sword), from ALL the character's items
+    /// (equipped + unequipped). A fetched character comes with them.
     /// </summary>
     public void SetChipItems(IEnumerable<CharacterItem> allItems)
     {
       var itemList = allItems.Where(i => i.Template != null).ToList();
 
-      // Find equipped implant containers with chip slots
-      var equippedSkillwires = itemList
-        .Where(i => i.IsEquipped && i.Template!.MaxChipSlots.HasValue)
-        .ToList();
-
       _chipGrantedSkills = [];
 
-      foreach (var skillwire in equippedSkillwires)
       {
-        // Find chips loaded in this skillwire
-        var chips = itemList
-          .Where(i => i.ContainerItemId == skillwire.Id
-                   && i.Template!.ItemType == ItemType.SkillChip)
+        // Socketed items in use: in a host that is equipped (or socketed in one)
+        var chips = Items.ItemSockets.InUse(itemList)
+          .Where(i => Items.ItemSockets.HostOf(i, itemList) != null)
           .ToList();
 
         foreach (var chip in chips)
@@ -150,7 +144,7 @@ namespace GameMechanics
     /// <summary>Clears chip grants cache. Call when items change.</summary>
     public void ClearChipItems() => _chipGrantedSkills = null;
 
-    /// <summary>Returns all chip-granted skills from loaded chips in equipped Skillwires.</summary>
+    /// <summary>Returns all chip-granted skills: what's socketed in items in use (chips in equipped Skillwires).</summary>
     public IEnumerable<Items.GrantedSkillInfo> GetChipGrantedSkills()
       => _chipGrantedSkills ?? Enumerable.Empty<Items.GrantedSkillInfo>();
 
@@ -1663,7 +1657,7 @@ namespace GameMechanics
         try
         {
           var items = await itemDal.GetCharacterItemsAsync(id);
-          SetEquippedItems(items.Where(i => i.IsEquipped));
+          SetEquippedItems(Items.ItemSockets.InUse(items));
           SetChipItems(items);
         }
         catch (OperationFailedException ex)

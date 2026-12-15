@@ -8,6 +8,8 @@ using GameMechanics.Effects.Behaviors;
 using Threa.Dal;
 using Threa.Dal.Dto;
 
+using GameMechanics.Items;
+
 namespace GameMechanics.Combat.Effects;
 
 /// <summary>
@@ -122,11 +124,16 @@ public class AttackEffectService
                 carried.Add(new CarriedOnHitGrant(AttackEffectGrant.CreateBonusDamage(damage, damageType, state.BuffName), null, 0));
         }
 
-        foreach (var item in equippedItems)
+        var inUse = equippedItems.ToList();
+        foreach (var item in inUse)
         {
             if (item.Template == null)
                 continue;
             var itemName = item.CustomName ?? item.Template.Name;
+            // Socketed (design/POWERS.md "Sockets"): a gem's on-hit effect goes with the item it's set in (a sword's
+            // only with attacks made with that sword)
+            var wielded = ItemSockets.Wielded(item, inUse);
+            bool socketed = wielded.Id != item.Id;
             foreach (var definition in item.Template.Effects.Where(e => e.IsActive
                          && e.Trigger is ItemEffectTrigger.OnAttackWith or ItemEffectTrigger.OnCritical))
             {
@@ -134,8 +141,8 @@ public class AttackEffectService
                 if (grant == null)
                     continue;
                 grant.CriticalOnly = definition.Trigger == ItemEffectTrigger.OnCritical;
-                carried.Add(new CarriedOnHitGrant(grant, item.Id, item.ItemTemplateId,
-                    FromWeaponItem: item.Template.ItemType == ItemType.Weapon));
+                carried.Add(new CarriedOnHitGrant(grant, wielded.Id, wielded.ItemTemplateId,
+                    FromWeaponItem: wielded.Template?.ItemType == ItemType.Weapon, FromSocket: socketed));
             }
         }
 

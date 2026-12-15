@@ -48,7 +48,7 @@ public partial class Play
         {
             var inventory = await MapInventoryPortal.FetchAsync(character.Id);
             var catalog = await MapCatalogPortal.FetchAsync();
-            var options = AttackOptions.ForCharacter(character, inventory.Equipped.ToList(), catalog.Templates);
+            var options = AttackOptions.ForCharacter(character, inventory.InUse.ToList(), catalog.Templates);
             var actionType = options.RangedWeapons.Count > 0 ? TargetingActionType.RangedAttack : TargetingActionType.MeleeAttack;
             var blind = await MapTargetQueries.PlanBlindAttackAsync(table.Id, character.Id, spot);
             // Stage 17: a strike with the melee weapon that reaches the spot
@@ -131,7 +131,7 @@ public partial class Play
             return null;
         var inventory = await MapInventoryPortal.FetchAsync(character.Id);
         var catalog = await MapCatalogPortal.FetchAsync();
-        var options = AttackOptions.ForCharacter(character, inventory.Equipped.ToList(), catalog.Templates);
+        var options = AttackOptions.ForCharacter(character, inventory.InUse.ToList(), catalog.Templates);
         var facts = await MapTargetQueries.GetFactsAsync(table.Id, character.Id, targetId);
 
         // Stage 17: the melee weapon that reaches the target (the default one if it does)

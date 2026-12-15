@@ -21,7 +21,7 @@
                 {
                     var equipped = View.EquippedIn(slot);
                     var equippedTpl = equipped != null ? View.TemplateOf(equipped) : null;
-                    var isSkillwireSlot = equippedTpl?.MaxChipSlots.HasValue == true;
+                    var isSkillwireSlot = GameMechanics.Items.ItemSockets.HasSockets(equippedTpl);
                     var isActiveSkillwire = equipped != null && OpenSkillwireId == equipped.Id;
                     <div class="equipment-slot clickable @(View.IsValidTarget(SelectedItem, slot) ? "valid-target" : "") @(isActiveSkillwire ? "active-skillwire" : "")"
                          @onclick="() => OnSlotClick.InvokeAsync(slot)">
@@ -32,7 +32,7 @@
                             @if (isSkillwireSlot)
                             {
                                 <span class="badge ms-1" style="background: var(--bs-info);">
-                                    @View.Contents(equipped.Id).Count/@equippedTpl!.MaxChipSlots
+                                    @View.Contents(equipped.Id).Count/@GameMechanics.Items.ItemSockets.Count(equippedTpl)
                                 </span>
                             }
                         }

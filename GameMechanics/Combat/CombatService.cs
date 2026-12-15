@@ -1396,8 +1396,8 @@ public class CombatService
             if (grant.IsDamageOnly || grant.AppliesToAttacker || (grant.CriticalOnly && !context.IsCriticalHit)
                 // Another weapon's (the other hand's, or its round) doesn't go with this attack
                 || !carried.GoesWith(attackerData.WeaponInHandItemId, attackerData.WeaponTemplateId)
-                // The weapon in hand's own come from its template above (its loaded round's don't)
-                || (carried.IsFromWeapon(attackerData.WeaponInHandItemId, attackerData.WeaponTemplateId) && !carried.FromLoadedAmmo)
+                // The weapon in hand's own come from its template above (its loaded round's and socketed gems' don't)
+                || (carried.IsFromWeapon(attackerData.WeaponInHandItemId, attackerData.WeaponTemplateId) && carried.OnWeaponTemplate)
                 || !AttackEffectService.ShouldTargetEffectApply(grant, context))
                 continue;
             collected.AddTargetEffect(grant, grant.Source ?? "Attacker");

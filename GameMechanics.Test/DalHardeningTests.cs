@@ -154,6 +154,29 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM CharacterItems WHERE json_type(Json, '$.BurnSeconds') IS NOT NULL"));
     }
 
+    // Migration 30 (powers stage 4): a Skillwire's chip slots become a group of chip sockets
+    [TestMethod]
+    public async Task EnsureSchema_ChipSlotsFromBeforeMigration30_BecomeChipSockets()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 30;
+            INSERT INTO ItemTemplates (Id, Json) VALUES (910, '{""Id"":910,""Name"":""Skillwire"",""MaxChipSlots"":4}'), (911, '{""Id"":911,""Name"":""Rock"",""MaxChipSlots"":null}');");
+
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM ItemTemplates WHERE Id = 910 AND json_extract(Json, '$.Sockets[0].Count') = 4 AND json_extract(Json, '$.Sockets[0].Kinds[0]') = 'chip'"));
+        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM ItemTemplates WHERE json_type(Json, '$.MaxChipSlots') IS NOT NULL"));
+        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM ItemTemplates WHERE Id = 911 AND json_type(Json, '$.Sockets') IS NOT NULL"));
+        var template = await Services!.GetRequiredService<IItemTemplateDal>().GetTemplateAsync(910);
+        Assert.AreEqual(4, template.MaxChipSlots);
+    }
+
     // Migration 13 (battle map stage 10): exploration rows stage 5 made for NPCs (the GM's fog brush)
     // become NPC rows, so they never feed the party's Shared vision
     [TestMethod]

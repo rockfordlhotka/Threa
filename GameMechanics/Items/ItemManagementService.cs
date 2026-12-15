@@ -426,18 +426,19 @@ public class ItemManagementService
       // Whatever holds those slots comes off (not a cursed item) and the item goes on, all or
       // nothing: the slots are read inside the unit, so an equip landing meanwhile is taken off too
       List<CharacterItem> displaced = [];
+      List<CharacterItem> allItems = [];
       string? swapRefusal = null;
       await _unitOfWork.RunAsync(async () =>
       {
         displaced = (await _itemDal.GetEquippedItemsAsync(character.Id))
           .Where(i => i.Id != itemId && (targetSlots.Contains(i.EquippedSlot) || i.EquippedSlots.Any(targetSlots.Contains)))
           .ToList();
+        allItems = await _itemDal.GetCharacterItemsAsync(character.Id);
         foreach (var other in displaced)
         {
-          var curse = _effectService.CanUnequipItem(character, other.Id);
-          if (!curse.IsAllowed)
+          if (SocketedUnequipBlock(character, other.Id, allItems) is { } blocked)
           {
-            swapRefusal = $"Can't swap out {other.CustomName ?? other.Template?.Name ?? "the item there"}: {curse.BlockReason}";
+            swapRefusal = $"Can't swap out {other.CustomName ?? other.Template?.Name ?? "the item there"}: {blocked}";
             return;
           }
         }
@@ -447,14 +448,22 @@ public class ItemManagementService
       });
       if (swapRefusal != null)
         return ItemOperationResult.Failed(swapRefusal);
-      // Their equip effects end
+      // Their equip effects end, and those of what's socketed in them
       foreach (var other in displaced)
-        _effectService.OnItemUnequipped(character, other.Id);
-
-      // Apply equip effects (WhileEquipped); an item moving to another slot already has them
-      if (template.Effects.Count > 0 && !item.IsEquipped)
       {
-        await _effectService.OnItemEquippedAsync(character, item, template);
+        _effectService.OnItemUnequipped(character, other.Id);
+        if (allItems.FirstOrDefault(i => i.Id == other.Id) is { } stored)
+          await SocketedComeIntoUseAsync(character, stored, allItems, nowInUse: false);
+      }
+
+      // Apply equip effects (WhileEquipped), and those of what's socketed in it; an item moving to another slot
+      // already has them
+      if (!item.IsEquipped)
+      {
+        if (template.Effects.Count > 0)
+          await _effectService.OnItemEquippedAsync(character, item, template);
+        item.Template ??= template;
+        await SocketedComeIntoUseAsync(character, item, allItems, nowInUse: true);
       }
 
       item.IsEquipped = true;
@@ -490,10 +499,10 @@ public class ItemManagementService
       if (!item.IsEquipped)
         return ItemOperationResult.Failed("Item is not equipped.");
 
-      // Check for curse blocking
-      var curseCheck = _effectService.CanUnequipItem(character, itemId);
-      if (!curseCheck.IsAllowed)
-        return ItemOperationResult.Failed(curseCheck.BlockReason!);
+      // Check for curse blocking (its own, or that of something socketed in it)
+      var allItems = await _itemDal.GetCharacterItemsAsync(character.Id);
+      if (SocketedUnequipBlock(character, itemId, allItems) is { } blocked)
+        return ItemOperationResult.Failed(blocked);
 
       // Check for implant removal requirements
       if (item.EquippedSlot.IsImplant() || item.EquippedSlots.Any(s => s.IsImplant()))
@@ -502,8 +511,10 @@ public class ItemManagementService
         // For now, just allow implant removal
       }
 
-      // Remove equip effects (but keep possession effects)
+      // Remove equip effects (but keep possession effects), and those of what's socketed in it
       _effectService.OnItemUnequipped(character, itemId);
+      if (allItems.FirstOrDefault(i => i.Id == itemId) is { } stored)
+        await SocketedComeIntoUseAsync(character, stored, allItems, nowInUse: false);
 
       // Unequip in DAL
       await _itemDal.UnequipItemAsync(itemId);
@@ -538,6 +549,11 @@ public class ItemManagementService
 
       if (await RefusalAsync(character.Id, item) is { } refusal)
         return ItemOperationResult.Failed(refusal);
+
+      // Something set in a socket for good goes only with its host
+      if (item.ContainerItemId.HasValue
+          && ItemSockets.RemovalRefusal(item, await _itemDal.GetCharacterItemsAsync(character.Id)) is { } fixedIn)
+        return ItemOperationResult.Failed(fixedIn);
 
       // Check for curse blocking (both equip and possession curses)
       var curseCheck = _effectService.CanDropItem(character, itemId);
@@ -588,6 +604,11 @@ public class ItemManagementService
         return ItemOperationResult.Failed(refusal);
       if (await RefusalAsync(toCharacter.Id) is { } toRefusal)
         return ItemOperationResult.Failed(toRefusal);
+
+      // Something set in a socket for good goes only with its host
+      if (item.ContainerItemId.HasValue
+          && ItemSockets.RemovalRefusal(item, await _itemDal.GetCharacterItemsAsync(fromCharacter.Id)) is { } fixedIn)
+        return ItemOperationResult.Failed(fixedIn);
 
       // Check curse blocking on source character
       var curseCheck = _effectService.CanDropItem(fromCharacter, itemId);
@@ -659,7 +680,8 @@ public class ItemManagementService
           return ItemOperationResult.Failed("That container doesn't belong to this character.");
 
         var containerTemplate = await _templateDal.GetTemplateAsync(containerItem.ItemTemplateId);
-        if (!ContainerRules.IsContainer(containerTemplate))
+        bool socket = ItemSockets.HasSockets(containerTemplate);
+        if (!socket && !ContainerRules.IsContainer(containerTemplate))
           return ItemOperationResult.Failed($"{containerItem.CustomName ?? containerTemplate.Name} isn't a container.");
         if (await IsInsideAsync(containerItem, itemId))
           return ItemOperationResult.Failed("An item can't go inside itself or something it holds.");
@@ -673,26 +695,35 @@ public class ItemManagementService
             "Select the magazine/quiver and click Reload.");
         }
 
-        // Validate skill chip slot rules for implant containers
-        if (containerTemplate.MaxChipSlots.HasValue)
+        // An item with sockets (a Skillwire, a socketed sword) takes only what fits its sockets (design/POWERS.md "Sockets")
+        if (socket)
         {
-          // Only SkillChip items allowed in Skillwire implants
-          var itemToMove = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
-          if (itemToMove.ItemType != ItemType.SkillChip)
-            return ItemOperationResult.Failed(
-              "Only skill chips can be loaded into a Skillwire implant.");
-
-          // Count current chips and check against slot limit
-          var existingChips = await _itemDal.GetContainerContentsAsync(containerItemId.Value);
-          if (existingChips.Count >= containerTemplate.MaxChipSlots.Value)
-            return ItemOperationResult.Failed(
-              $"This Skillwire is full ({containerTemplate.MaxChipSlots.Value} chip slots used).");
+          var itemTemplate = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
+          var socketed = await _itemDal.GetContainerContentsAsync(containerItemId.Value);
+          foreach (var held in socketed.Where(h => h.Template == null))
+            held.Template = await _templateDal.GetTemplateAsync(held.ItemTemplateId);
+          if (ItemSockets.Refusal(containerItem, containerTemplate, item, itemTemplate, socketed) is { } socketRefusal)
+            return ItemOperationResult.Failed(socketRefusal);
         }
       }
 
       // An equipped item comes off first (curses and its equip effects), then moves: all or nothing
       return await _unitOfWork.RunAsync(async () =>
       {
+        // In use before and after (design/POWERS.md "Sockets"): out of a socket in use, its equip effects end; into one,
+        // they start. A cursed thing in use doesn't come out
+        var before = await _itemDal.GetCharacterItemsAsync(character.Id);
+        var stored = before.FirstOrDefault(i => i.Id == itemId) ?? item;
+        if (containerItemId != stored.ContainerItemId && ItemSockets.RemovalRefusal(stored, before) is { } fixedIn)
+          return ItemOperationResult.Failed(fixedIn);
+        bool wasSocketedInUse = !stored.IsEquipped && ItemSockets.HostOf(stored, before) != null && ItemSockets.IsInUse(stored, before);
+        if (wasSocketedInUse && containerItemId != stored.ContainerItemId)
+        {
+          var curse = _effectService.CanUnequipItem(character, itemId);
+          if (!curse.IsAllowed)
+            return ItemOperationResult.Failed(curse.BlockReason!);
+        }
+
         if (item.IsEquipped && containerItemId.HasValue)
         {
           var unequipResult = await UnequipItemAsync(character, itemId);
@@ -708,12 +739,75 @@ public class ItemManagementService
           item.EquippedSlot = EquipmentSlot.None;
           item.EquippedSlots = [];
         }
+
+        var after = await _itemDal.GetCharacterItemsAsync(character.Id);
+        var moved = after.FirstOrDefault(i => i.Id == itemId) ?? item;
+        bool nowSocketedInUse = ItemSockets.HostOf(moved, after) != null && ItemSockets.IsInUse(moved, after);
+        await SocketChangedAsync(character, moved, after, wasSocketedInUse, nowSocketedInUse);
         return ItemOperationResult.Succeeded(item);
       });
     }
     catch (Exception ex)
     {
       return ItemOperationResult.Failed("Failed to move item.");
+    }
+  }
+
+  /// <summary>
+  /// What an item's coming into or out of use through a socket does (design/POWERS.md "Sockets"): its while-equipped
+  /// effects start or end, and so do those of what's socketed in it (a host with gems, moved with them).
+  /// </summary>
+  private async Task SocketChangedAsync(CharacterEdit character, CharacterItem item, IReadOnlyList<CharacterItem> items,
+    bool wasInUse, bool nowInUse)
+  {
+    if (wasInUse == nowInUse)
+      return;
+    if (nowInUse)
+    {
+      if (item.Template is { Effects.Count: > 0 } template)
+        await _effectService.OnItemEquippedAsync(character, item, template);
+    }
+    else
+      _effectService.OnItemUnequipped(character, item.Id);
+    await SocketedComeIntoUseAsync(character, item, items, nowInUse);
+  }
+
+  /// <summary>
+  /// Why the item <paramref name="itemId"/> can't come off: a curse on it, or on something socketed in it (a cursed gem in
+  /// a sword keeps the sword in hand); null when it can.
+  /// </summary>
+  private string? SocketedUnequipBlock(CharacterEdit character, Guid itemId, IReadOnlyList<CharacterItem> items, int depth = 0)
+  {
+    var curse = _effectService.CanUnequipItem(character, itemId);
+    if (!curse.IsAllowed)
+      return curse.BlockReason;
+    if (depth > 8 || items.FirstOrDefault(i => i.Id == itemId) is not { } item || !ItemSockets.HasSockets(item.Template))
+      return null;
+    foreach (var socketed in items.Where(i => i.ContainerItemId == itemId && !i.IsEquipped))
+      if (SocketedUnequipBlock(character, socketed.Id, items, depth + 1) is { } blocked)
+        return blocked;
+    return null;
+  }
+
+  /// <summary>
+  /// The host <paramref name="host"/> came into use (equipped) or went out of it: what's socketed in it (to any depth)
+  /// starts or ends its while-equipped effects with it.
+  /// </summary>
+  private async Task SocketedComeIntoUseAsync(CharacterEdit character, CharacterItem host, IReadOnlyList<CharacterItem> items,
+    bool nowInUse, int depth = 0)
+  {
+    if (depth > 8 || !ItemSockets.HasSockets(host.Template))
+      return;
+    foreach (var socketed in items.Where(i => i.ContainerItemId == host.Id && !i.IsEquipped))
+    {
+      if (nowInUse)
+      {
+        if (socketed.Template is { Effects.Count: > 0 } template)
+          await _effectService.OnItemEquippedAsync(character, socketed, template);
+      }
+      else
+        _effectService.OnItemUnequipped(character, socketed.Id);
+      await SocketedComeIntoUseAsync(character, socketed, items, nowInUse, depth + 1);
     }
   }
 

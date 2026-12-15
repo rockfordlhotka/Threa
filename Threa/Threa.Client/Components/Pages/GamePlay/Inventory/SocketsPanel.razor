@@ -1,0 +1,116 @@
+@* The Play inventory's open item with sockets (a Skillwire's chips, a sword's gems; design/POWERS.md "Sockets") *@
+@using Threa.Dal.Dto
+@using GameMechanics.Items
+
+@{
+    var template = View.TemplateOf(Host);
+    var count = ItemSockets.Count(template);
+    var kinds = ItemSockets.KindsTaken(template);
+    bool chipsOnly = kinds.Count == 1 && kinds[0] == SocketKinds.Chip;
+    bool selectedFixed = Selected != null && View.IsSetForGood(Selected);
+}
+<div class="card mb-3">
+    <div class="card-header text-white" style="background: var(--bs-info, #0dcaf0);">
+        <div class="d-flex justify-content-between align-items-center">
+            <strong><i class="bi @(chipsOnly ? "bi-cpu" : "bi-gem") me-1"></i>@View.Name(Host)</strong>
+            <button type="button" class="btn-close btn-close-white" @onclick="OnClose"></button>
+        </div>
+        <div class="small mt-1">
+            @Socketed.Count / @count @(chipsOnly ? "chip slots" : "sockets") used
+            @if (!chipsOnly)
+            {
+                <span class="ms-1">(@string.Join(", ", (template?.Sockets ?? []).Select(Describe)))</span>
+            }
+            @if (Socketed.Count >= count)
+            {
+                <span class="badge bg-danger ms-2">Full</span>
+            }
+        </div>
+    </div>
+    <div class="card-body">
+        @if (!Socketed.Any())
+        {
+            <p class="text-muted text-center py-2">@(chipsOnly ? "No chips loaded." : "Nothing set in it.")</p>
+        }
+        else
+        {
+            <div class="container-grid">
+                @foreach (var item in Socketed)
+                {
+                    var itemTemplate = View.TemplateOf(item);
+                    var grantBonus = itemTemplate?.SkillBonuses
+                        .FirstOrDefault(b => b.BonusType == BonusType.GrantSkill);
+                    bool inert = ItemSockets.IsInert(item, itemTemplate, Character);
+                    var tip = View.Tooltip(item) + (View.IsSetForGood(item) ? " (set for good)" : "") + (inert ? " (inert: its charges are spent)" : "");
+                    <div class="container-item @(Selected?.Id == item.Id ? "selected" : "")"
+                         title="@tip"
+                         @onclick="() => OnSelect.InvokeAsync(item)">
+                        <span class="item-icon">@(ItemSockets.KindOf(itemTemplate) == SocketKinds.Chip ? "SC" : "◆")</span>
+                        <span class="item-name">@InventoryView.DisplayName(item)</span>
+                        @if (grantBonus != null)
+                        {
+                            <span class="item-qty" style="color: var(--bs-info);">Lv @((int)grantBonus.BonusValue)</span>
+                        }
+                        @if (inert)
+                        {
+                            <span class="badge bg-secondary ms-1">Inert</span>
+                        }
+                        @if (View.IsSetForGood(item))
+                        {
+                            <i class="bi bi-lock-fill ms-1" title="Set for good: it can't be taken out"></i>
+                        }
+                    </div>
+                }
+            </div>
+        }
+        @if (Socketed.Count < count)
+        {
+            <p class="text-muted small mt-2 mb-0">
+                <i class="bi bi-info-circle me-1"></i>
+                @(chipsOnly
+                    ? "Select a skill chip in inventory, then click the Skillwire slot to load it."
+                    : "Select something that fits in inventory, then use \"Set in...\" to set it in a socket.")
+            </p>
+        }
+    </div>
+    <div class="card-footer">
+        <button class="btn btn-outline-warning btn-sm"
+                disabled="@(Selected == null || selectedFixed)"
+                title="@(selectedFixed ? "Set for good: it can't be taken out" : "")"
+                @onclick="OnTakeOut">
+            <i class="bi bi-box-arrow-up"></i> @(chipsOnly ? "Unload Chip" : "Take Out")
+        </button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public InventoryView View { get; set; } = InventoryView.Empty;
+
+    /// <summary>The item with sockets.</summary>
+    [Parameter, EditorRequired]
+    public CharacterItem Host { get; set; } = null!;
+
+    /// <summary>What's set in it.</summary>
+    [Parameter]
+    public IReadOnlyList<CharacterItem> Socketed { get; set; } = [];
+
+    [Parameter]
+    public CharacterItem? Selected { get; set; }
+
+    /// <summary>The character, to read a socketed item's charges as of its time.</summary>
+    [Parameter]
+    public GameMechanics.CharacterEdit? Character { get; set; }
+
+    [Parameter]
+    public EventCallback<CharacterItem> OnSelect { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    [Parameter]
+    public EventCallback OnTakeOut { get; set; }
+
+    private static string Describe(ItemSocketDefinition socket) =>
+        $"{socket.Count} {string.Join("/", socket.Kinds.Select(SocketKinds.Describe))}{(socket.Permanent ? ", for good" : "")}";
+}

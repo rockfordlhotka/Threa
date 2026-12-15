@@ -7,8 +7,8 @@ mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on it
 2c)](#built-stage-2c-pools-on-items)), stage 2d, outside sources ([Built (stage 2d)](#built-stage-2d-outside-sources)),
 stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)),
 stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)), stage 3c, a cast's
-action options ([Built (stage 3c)](#built-stage-3c-action-options)), and stage 3d, items' powers
-([Built (stage 3d)](#built-stage-3d-items-powers)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+action options ([Built (stage 3c)](#built-stage-3c-action-options)), stage 3d, items' powers
+([Built (stage 3d)](#built-stage-3d-items-powers)), and stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -314,11 +314,18 @@ sufficient. yes proceed")
     its costs can name the item's own battery or charges as well as mana or a source, spent per activation; a switched-on
     effect can drain its battery over time and goes off when it runs dry; a switchable effect can switch itself on when
     its wearer is hurt, at low health (FAT or VIT falling to a number, 3 by default) or when combat starts, free but paying
-    its pool costs; an item power has no roll (one that casts with the wielder's skill can come with sockets, stage 4).
+    its pool costs; an item power has no roll (one that casts with the wielder's skill comes with power attacks, stage 5).
 78. **Psionic powers are mostly unseen** (Rocky 2026-12-15): many psionic powers aren't visible to normal people. When
     psionics is built, a power setting ("not visible to normal senses") makes every cast of it hidden the way a subtle
     cast is (stage 3c: GM-only lines, players told only what they can see), and a sense effect (as see invisible) lets a
     character with it notice. A power with no gestures or vocals isn't hidden by default; the GM marks it so.
+79. **Sockets** (Rocky 2026-12-15, on the stage 4 proposal): an item's sockets are groups, each taking certain kinds
+    (chip, gem, rune, mod); a socketed item works through its host while the host is equipped (bonuses, granted skills,
+    effects, switchable powers, a weapon's on-hit effects and bonus damage). A chip goes in an implant that takes chips
+    (the Skillwire is one), so chips play as before. Socketing is free out of combat and an action in combat until stage 8
+    makes setting an enchanted gem an extended action. Some sockets are **permanent**: a rune carved into a blade, a fixed
+    gem setting, a hard-wired chip can never be taken out; it goes wherever its host goes. A spent enchantment stays in its
+    socket as an inert gem that can be recharged.
 
 ## Details to settle in their stage
 
@@ -425,7 +432,7 @@ is equipped, the socketed item's granted skills, bonuses, item effects (while eq
 toggles) and powers work as if it were equipped. A chip is slotted as now (`ItemManagementService` and
 `EquipmentService`: free out of combat, an action in combat); setting an enchanted gem or rune in, or moving one to
 another item, is an extended action that risks the enchantment. The Skillwire becomes the first host on this, with
-no change in how chips play.
+no change in how chips play. A permanent socket's item never comes out (decision 79).
 
 ### One activation path
 
@@ -657,8 +664,8 @@ Decisions 17, 22 and 70-72. The rules are `ItemPools` (`GameMechanics/Items/Item
   character's clock): the GM inventory's item menu lists each pool ("Battery (3 / 5)"). The Play page's Activate
   screen shows an item's battery or charges next to its fuel.
 - **Since stage 3d:** an item power spends its battery or charges ([Built (stage 3d)](#built-stage-3d-items-powers)).
-- **Not yet:** an empty enchantment as an inert gem comes
-  with sockets (stage 4); the NPC agent's `get_npc` doesn't list item pools.
+- **Since stage 4:** a spent enchantment stays in its socket as an inert gem ([Built (stage 4)](#built-stage-4-sockets)).
+- **Not yet:** the NPC agent's `get_npc` doesn't list item pools.
 
 ## Built (stage 2d): outside sources
 
@@ -846,8 +853,43 @@ paid the one way, `PowerPoolPayment` (`GameMechanics/Powers/PowerPoolPayment.cs`
   at the table (GM-only for an NPC players can't see; one that can't fire is logged once per batch). It stays on until
   switched off or out of power. The warning before a time skip (`TimeSkipPreview`) doesn't play triggers out, and in solo
   play a trigger's pool is spent when it fires, before the character is saved.
-- **Not yet:** an item power with a roll (one that casts with the wielder's skill, with sockets, stage 4); suppression by tag
+- **Not yet:** an item power with a roll (one that casts with the wielder's skill, stage 5); suppression by tag
   (stage 11); the NPC agent sees no item pools (stage 12).
+
+## Built (stage 4): sockets
+
+Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemSockets.cs`).
+
+- **The settings:** an item template's `Sockets` (`ItemSocketDefinition`: a count, the kinds it takes, `Permanent`) and the
+  kind a socketable item goes in, `SocketKind` (`SocketKinds`: chip, gem, rune, mod; a name, not a closed list; a skill chip
+  is a chip without saying so, `ItemSockets.KindOf`). The item editor's Basic tab edits both (`ItemTemplateEdit.GetSockets`/
+  `SetSockets`, `SocketKind`; `ItemSockets.SettingsRefusal`: a kind goes in permanent or removable sockets, not both). The
+  Skillwire's chip slots are its chip sockets: migration 30 moved `MaxChipSlots` there, and `ItemTemplate.MaxChipSlots` now
+  reads and writes the chip-only group.
+- **What fits:** `ItemSockets.Refusal` (the kind taken, one item not a stack, and `AllFit`: everything socketed plus the new
+  one, each in a group taking its kind, the most specific group first). A socketed item is stored inside its host
+  (`CharacterItem.ContainerItemId`); an item with sockets isn't a bag (`ContainerRules.HoldsItems`).
+- **Socketing and taking out:** `EquipmentService` (`EquipmentChangeKind.Socket`/`Unsocket`, `SocketAsync`/`UnsocketAsync`; it
+  replaced LoadChip/UnloadChip): free out of combat, an action in combat (`ActionRefusal`); a host may be equipped or not
+  (a chip still needs its implant installed). `ItemManagementService.MoveToContainerAsync` checks the fit. The NPC agent's
+  `equip` sockets a chip or a gem, `unequip` takes it out. The Play inventory: a Skillwire's slot as before, "Set in..." for
+  anything socketable, "Sockets" on a host (the `SocketsPanel`, with "Take Out").
+- **Permanent:** `ItemSockets.IsPermanent`/`RemovalRefusal`: what's in a permanent socket can't be taken out, moved, dropped
+  or given away on its own (EquipmentService, MoveToContainerAsync, RemoveItemFromInventoryAsync, TransferItemAsync).
+- **Through the host:** an item is **in use** when it's equipped or socketed in a host in use, to any depth
+  (`ItemSockets.InUse`, `IsInUse`). A fetched `CharacterEdit`'s equipped items are the ones in use, so bonuses, granted
+  skills (`SetChipItems`: anything socketed with a granted skill), item powers' triggers and switchable effects work
+  through the host (`ItemActivationService` accepts a socketed item in use). Its while-equipped effects start and end with
+  its host (equip, unequip, a swap, socketing into or out of a host in use: `ItemManagementService`), and a cursed socketed
+  item keeps its host on. Attacks are built from `CharacterInventory.InUse` (and `AttackOptions.ForCharacterAsync` reads the
+  same): a socketed item's on-hit effects and bonus damage go with its host (`AttackEffectService.CarriedGrants` with
+  `ItemSockets.Wielded`; `CarriedOnHitGrant.FromSocket`, so the defender's side doesn't look for them on the weapon's
+  template), a gem in a sword only with attacks made with that sword.
+- **Inert:** a socketed item whose charges are spent is inert (`ItemSockets.IsInert`, shown in the sockets panel): it stays,
+  its charge-costing powers are refused until the GM (or an over-time recharge) fills it.
+- **Not yet:** setting or moving an enchanted gem as an extended action that risks it (stage 8); an item power that rolls with
+  the wielder's skill (stage 5); the GM's own inventory screen has no socket panel (the GM socketing for a character goes
+  through the Play page or the agent).
 
 ## Stages (one PR each)
 
@@ -866,7 +908,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    requirement; a subtle cast logged GM-only); casting spells; item toggle and use moved onto it with no change in
    how items play; item triggers (hurt, low health, combat starting). Logged at the table. Four PRs (decision 73):
    **3a casting (built)**, **3b powering and Drive (built)**, **3c action options (built)**, **3d items (built)**.
-4. **Sockets.** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
+4. **Sockets (built).** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
 5. **Power attacks.** Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
