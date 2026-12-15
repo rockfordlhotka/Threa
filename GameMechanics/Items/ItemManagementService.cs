@@ -550,29 +550,25 @@ public class ItemManagementService
       if (await RefusalAsync(character.Id, item) is { } refusal)
         return ItemOperationResult.Failed(refusal);
 
-      // Something set in a socket for good goes only with its host
-      if (item.ContainerItemId.HasValue
-          && ItemSockets.RemovalRefusal(item, await _itemDal.GetCharacterItemsAsync(character.Id)) is { } fixedIn)
+      // Something set in a socket for good goes only with its host; what's socketed in it goes with it, and a curse on
+      // any of them (keeping it on, or kept) holds
+      var items = await _itemDal.GetCharacterItemsAsync(character.Id);
+      if (item.ContainerItemId.HasValue && ItemSockets.RemovalRefusal(item, items) is { } fixedIn)
         return ItemOperationResult.Failed(fixedIn);
+      if (LetGoBlock(character, items.FirstOrDefault(i => i.Id == itemId) ?? item, items) is { } blocked)
+        return ItemOperationResult.Failed(blocked);
 
-      // Check for curse blocking (both equip and possession curses)
-      var curseCheck = _effectService.CanDropItem(character, itemId);
-      if (!curseCheck.IsAllowed)
-        return ItemOperationResult.Failed(curseCheck.BlockReason!);
-
-      // If equipped, also check unequip curse
-      if (item.IsEquipped)
+      await _unitOfWork.RunAsync(async () =>
       {
-        var unequipCheck = _effectService.CanUnequipItem(character, itemId);
-        if (!unequipCheck.IsAllowed)
-          return ItemOperationResult.Failed(unequipCheck.BlockReason!);
-      }
-
-      // Remove all effects from this item
-      _effectService.OnItemDropped(character, itemId);
-
-      // Delete from DAL
-      await _itemDal.DeleteItemAsync(itemId);
+        // What's socketed first (deepest first), then the item: their effects end and they go
+        foreach (var socketed in Enumerable.Reverse(SocketedIn(itemId, items)))
+        {
+          _effectService.OnItemDropped(character, socketed.Id);
+          await _itemDal.DeleteItemAsync(socketed.Id);
+        }
+        _effectService.OnItemDropped(character, itemId);
+        await _itemDal.DeleteItemAsync(itemId);
+      });
 
       return ItemOperationResult.Succeeded(item);
     }
@@ -605,25 +601,19 @@ public class ItemManagementService
       if (await RefusalAsync(toCharacter.Id) is { } toRefusal)
         return ItemOperationResult.Failed(toRefusal);
 
-      // Something set in a socket for good goes only with its host
-      if (item.ContainerItemId.HasValue
-          && ItemSockets.RemovalRefusal(item, await _itemDal.GetCharacterItemsAsync(fromCharacter.Id)) is { } fixedIn)
+      // Something set in a socket for good goes only with its host; what's socketed in it goes with it, and a curse on
+      // any of them holds
+      var items = await _itemDal.GetCharacterItemsAsync(fromCharacter.Id);
+      if (item.ContainerItemId.HasValue && ItemSockets.RemovalRefusal(item, items) is { } fixedIn)
         return ItemOperationResult.Failed(fixedIn);
-
-      // Check curse blocking on source character
-      var curseCheck = _effectService.CanDropItem(fromCharacter, itemId);
-      if (!curseCheck.IsAllowed)
-        return ItemOperationResult.Failed(curseCheck.BlockReason!);
-
-      if (item.IsEquipped)
-      {
-        var unequipCheck = _effectService.CanUnequipItem(fromCharacter, itemId);
-        if (!unequipCheck.IsAllowed)
-          return ItemOperationResult.Failed(unequipCheck.BlockReason!);
-      }
+      if (LetGoBlock(fromCharacter, items.FirstOrDefault(i => i.Id == itemId) ?? item, items) is { } blocked)
+        return ItemOperationResult.Failed(blocked);
+      var socketedItems = SocketedIn(itemId, items);
 
       // Remove effects from source
       _effectService.OnItemDropped(fromCharacter, itemId);
+      foreach (var socketed in socketedItems)
+        _effectService.OnItemDropped(fromCharacter, socketed.Id);
 
       // Get template for applying effects to recipient
       var template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
@@ -640,6 +630,15 @@ public class ItemManagementService
       if (template.Effects.Count > 0)
       {
         await _effectService.OnItemPickedUpAsync(toCharacter, item, template);
+      }
+
+      // What's socketed in it goes with it, still in its sockets (not in use: the item arrives unequipped)
+      foreach (var socketed in socketedItems)
+      {
+        socketed.OwnerCharacterId = toCharacter.Id;
+        await _itemDal.UpdateItemAsync(socketed);
+        if (socketed.Template is { Effects.Count: > 0 } socketedTemplate)
+          await _effectService.OnItemPickedUpAsync(toCharacter, socketed, socketedTemplate);
       }
 
       return ItemOperationResult.Succeeded(item);
@@ -717,12 +716,9 @@ public class ItemManagementService
         if (containerItemId != stored.ContainerItemId && ItemSockets.RemovalRefusal(stored, before) is { } fixedIn)
           return ItemOperationResult.Failed(fixedIn);
         bool wasSocketedInUse = !stored.IsEquipped && ItemSockets.HostOf(stored, before) != null && ItemSockets.IsInUse(stored, before);
-        if (wasSocketedInUse && containerItemId != stored.ContainerItemId)
-        {
-          var curse = _effectService.CanUnequipItem(character, itemId);
-          if (!curse.IsAllowed)
-            return ItemOperationResult.Failed(curse.BlockReason!);
-        }
+        if (wasSocketedInUse && containerItemId != stored.ContainerItemId
+            && SocketedUnequipBlock(character, itemId, before) is { } blocked)
+          return ItemOperationResult.Failed(blocked);
 
         if (item.IsEquipped && containerItemId.HasValue)
         {
@@ -773,6 +769,51 @@ public class ItemManagementService
   }
 
   /// <summary>
+  /// What's socketed in <paramref name="hostId"/>, to any depth, outermost first (a gem in a mount in a sword: the mount,
+  /// then the gem). Bags aren't sockets: what's in a bag isn't here.
+  /// </summary>
+  private static List<CharacterItem> SocketedIn(Guid hostId, IReadOnlyList<CharacterItem> items)
+  {
+    var found = new List<CharacterItem>();
+    var frontier = items.Where(i => i.Id == hostId && ItemSockets.HasSockets(i.Template)).ToList();
+    for (int depth = 0; depth < GameRules.MaxSocketDepth && frontier.Count > 0; depth++)
+    {
+      var next = new List<CharacterItem>();
+      foreach (var host in frontier)
+        foreach (var socketed in items.Where(i => i.ContainerItemId == host.Id && !i.IsEquipped && found.All(f => f.Id != i.Id)))
+        {
+          found.Add(socketed);
+          if (ItemSockets.HasSockets(socketed.Template))
+            next.Add(socketed);
+        }
+      frontier = next;
+    }
+    return found;
+  }
+
+  /// <summary>
+  /// Why <paramref name="item"/> can't leave the character (dropped, given away), or null: a curse on it or on what's
+  /// socketed in it that keeps it (a possession curse), or that keeps it on while it's in use (equipped, or socketed in
+  /// something equipped).
+  /// </summary>
+  private string? LetGoBlock(CharacterEdit character, CharacterItem item, IReadOnlyList<CharacterItem> items)
+  {
+    foreach (var each in SocketedIn(item.Id, items).Prepend(item))
+    {
+      var drop = _effectService.CanDropItem(character, each.Id);
+      if (!drop.IsAllowed)
+        return drop.BlockReason;
+      if (ItemSockets.IsInUse(each, items))
+      {
+        var unequip = _effectService.CanUnequipItem(character, each.Id);
+        if (!unequip.IsAllowed)
+          return unequip.BlockReason;
+      }
+    }
+    return null;
+  }
+
+  /// <summary>
   /// Why the item <paramref name="itemId"/> can't come off: a curse on it, or on something socketed in it (a cursed gem in
   /// a sword keeps the sword in hand); null when it can.
   /// </summary>
@@ -781,7 +822,7 @@ public class ItemManagementService
     var curse = _effectService.CanUnequipItem(character, itemId);
     if (!curse.IsAllowed)
       return curse.BlockReason;
-    if (depth > 8 || items.FirstOrDefault(i => i.Id == itemId) is not { } item || !ItemSockets.HasSockets(item.Template))
+    if (depth > GameRules.MaxSocketDepth || items.FirstOrDefault(i => i.Id == itemId) is not { } item || !ItemSockets.HasSockets(item.Template))
       return null;
     foreach (var socketed in items.Where(i => i.ContainerItemId == itemId && !i.IsEquipped))
       if (SocketedUnequipBlock(character, socketed.Id, items, depth + 1) is { } blocked)
@@ -796,7 +837,7 @@ public class ItemManagementService
   private async Task SocketedComeIntoUseAsync(CharacterEdit character, CharacterItem host, IReadOnlyList<CharacterItem> items,
     bool nowInUse, int depth = 0)
   {
-    if (depth > 8 || !ItemSockets.HasSockets(host.Template))
+    if (depth > GameRules.MaxSocketDepth || !ItemSockets.HasSockets(host.Template))
       return;
     foreach (var socketed in items.Where(i => i.ContainerItemId == host.Id && !i.IsEquipped))
     {
@@ -863,6 +904,13 @@ public class ItemManagementService
     var check = _effectService.CanUnequipItem(character, itemId);
     return check.IsAllowed ? null : check.BlockReason;
   }
+
+  /// <summary>
+  /// Why an item can't come off or out of use, if any: a curse on it or on anything socketed in it, to any depth (a cursed
+  /// gem in a mount keeps the mount in its sword).
+  /// </summary>
+  public string? GetUnequipBlockReason(CharacterEdit character, Guid itemId, IReadOnlyList<CharacterItem> items) =>
+    SocketedUnequipBlock(character, itemId, items);
 
   /// <summary>
   /// Gets the reason an item cannot be dropped, if any.

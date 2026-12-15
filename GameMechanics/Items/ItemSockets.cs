@@ -16,8 +16,7 @@ namespace GameMechanics.Items;
 /// </summary>
 public static class ItemSockets
 {
-    /// <summary>How deep sockets nest (a gem in a socketed mount in a sword): a chain longer than this is a loop.</summary>
-    private const int MaxDepth = 8;
+    private const int MaxDepth = GameRules.MaxSocketDepth;
 
     /// <summary>Whether items can be socketed in <paramref name="template"/>.</summary>
     public static bool HasSockets(ItemTemplate? template) =>
@@ -201,8 +200,8 @@ public static class ItemSockets
             return "Each group of sockets needs at least one socket.";
         if (list.Any(s => s.Kinds.Count == 0 || s.Kinds.Any(string.IsNullOrWhiteSpace)))
             return "Each group of sockets needs the kinds it takes.";
-        if (list.Sum(s => s.Count) > 20)
-            return "An item can have at most 20 sockets.";
+        if (list.Sum(s => s.Count) > GameRules.MaxSocketsPerItem)
+            return $"An item can have at most {GameRules.MaxSocketsPerItem} sockets.";
         return null;
     }
 }

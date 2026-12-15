@@ -99,7 +99,7 @@ public class ItemTemplate
     public string? SocketKind { get; set; }
 
     /// <summary>
-    /// How many skill chips the item takes: its chip sockets (null: none). Stored as a
+    /// How many skill chips the item takes: its chip-only sockets (null: none). Stored as a
     /// <see cref="SocketKinds.Chip"/> socket group (stage 4; migration 30 moved the Skillwires' there); setting it
     /// replaces the chip-only group, null or 0 removes it.
     /// </summary>
@@ -108,9 +108,10 @@ public class ItemTemplate
     {
         get
         {
+            // The chip-only group (what the setter writes); a group that also takes gems isn't counted
             int count = 0;
             foreach (var socket in Sockets ?? [])
-                if (socket.Kinds.Contains(SocketKinds.Chip))
+                if (socket.Kinds.Count == 1 && socket.Kinds[0] == SocketKinds.Chip)
                     count += socket.Count;
             return count > 0 ? count : null;
         }

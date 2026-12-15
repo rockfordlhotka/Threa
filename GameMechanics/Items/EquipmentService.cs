@@ -298,7 +298,7 @@ public class EquipmentService
         if (ItemSockets.RemovalRefusal(item, items) is { } fixedIn)
             throw new InvalidOperationException(fixedIn);
         if ((item.IsEquipped || ItemSockets.HostOf(item, items) != null && ItemSockets.IsInUse(item, items))
-            && _items.GetUnequipBlockReason(character, item.Id) is { } cursed)
+            && _items.GetUnequipBlockReason(character, item.Id, items) is { } cursed)
             throw new InvalidOperationException(cursed);
         string what = chip ? $"slot {name}" : $"set {name} in {hostName}";
         if (ActionRefusal(character, inCombat, cost, what) is { } refusal)
@@ -326,7 +326,7 @@ public class EquipmentService
             throw new InvalidOperationException(chip ? $"{name} isn't in a Skillwire." : $"{name} isn't in a socket.");
         if (ItemSockets.RemovalRefusal(item, items) is { } fixedIn)
             throw new InvalidOperationException(fixedIn);
-        if (ItemSockets.IsInUse(item, items) && _items.GetUnequipBlockReason(character, item.Id) is { } cursed)
+        if (ItemSockets.IsInUse(item, items) && _items.GetUnequipBlockReason(character, item.Id, items) is { } cursed)
             throw new InvalidOperationException(cursed);
         string hostName = NameOf(host, host.Template!);
         string what = chip ? $"pull {name}" : $"take {name} out of {hostName}";

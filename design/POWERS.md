@@ -876,6 +876,10 @@ Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemS
   anything socketable, "Sockets" on a host (the `SocketsPanel`, with "Take Out").
 - **Permanent:** `ItemSockets.IsPermanent`/`RemovalRefusal`: what's in a permanent socket can't be taken out, moved, dropped
   or given away on its own (EquipmentService, MoveToContainerAsync, RemoveItemFromInventoryAsync, TransferItemAsync).
+- **With the host:** dropping a host drops what's socketed in it, and giving it away gives that too, still socketed
+  (`ItemManagementService.SocketedIn`); a curse on anything socketed (kept, or kept on while in use) holds the host too
+  (`LetGoBlock`, `SocketedUnequipBlock`). A character copied from another (a spawned NPC) gets its socketed items' effects
+  as the original has them (`CharacterItemCopier`).
 - **Through the host:** an item is **in use** when it's equipped or socketed in a host in use, to any depth
   (`ItemSockets.InUse`, `IsInUse`). A fetched `CharacterEdit`'s equipped items are the ones in use, so bonuses, granted
   skills (`SetChipItems`: anything socketed with a granted skill), item powers' triggers and switchable effects work

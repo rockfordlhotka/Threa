@@ -274,6 +274,69 @@ public class SocketTests : TestBase
         Assert.AreEqual(sword.Id, (await g.Items.GetItemAsync(rune.Id)).ContainerItemId);
     }
 
+    [TestMethod]
+    public async Task DropHost_WhatsSocketedGoesWithIt_EffectsEnd()
+    {
+        var g = await SetupAsync();
+        var sword = await GiveAsync(g, g.Sword, EquipmentSlot.MainHand);
+        var ruby = await GiveAsync(g, g.Ruby);
+        var rune = await GiveAsync(g, g.Rune);
+        await g.Service.SocketAsync(g.CharacterId, ruby.Id, sword.Id, inCombat: false);
+        await g.Service.SocketAsync(g.CharacterId, rune.Id, sword.Id, inCombat: false);
+        var items = Services!.GetRequiredService<ItemManagementService>();
+        var character = await FetchAsync(g);
+
+        Assert.IsTrue((await items.RemoveItemFromInventoryAsync(character, sword.Id)).Success);
+        character = await character.SaveAsync();
+
+        var left = await g.Items.GetCharacterItemsAsync(g.CharacterId);
+        Assert.AreEqual(0, left.Count, "The gem and the rune went with the sword");
+        Assert.IsFalse((await FetchAsync(g)).Effects.Any(e => e.SourceItemId == ruby.Id));
+    }
+
+    [TestMethod]
+    public async Task TransferHost_WhatsSocketedGoesWithIt()
+    {
+        var g = await SetupAsync();
+        var sword = await GiveAsync(g, g.Sword, EquipmentSlot.MainHand);
+        var rune = await GiveAsync(g, g.Rune);
+        await g.Service.SocketAsync(g.CharacterId, rune.Id, sword.Id, inCombat: false);
+        var portal = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var other = portal.Create(42);
+        other.Name = "Bren";
+        other = await other.SaveAsync();
+        var items = Services!.GetRequiredService<ItemManagementService>();
+
+        Assert.IsTrue((await items.TransferItemAsync(await FetchAsync(g), other, sword.Id)).Success);
+
+        var moved = await g.Items.GetItemAsync(rune.Id);
+        Assert.AreEqual(other.Id, moved.OwnerCharacterId);
+        Assert.AreEqual(sword.Id, moved.ContainerItemId, "Still set in the sword");
+    }
+
+    [TestMethod]
+    public async Task CursedGemInEquippedSword_HoldsTheSwordAndItself()
+    {
+        var g = await SetupAsync();
+        var templates = Services!.GetRequiredService<IItemTemplateDal>();
+        var cursed = await templates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Bloodstone", ItemType = ItemType.Miscellaneous, SocketKind = SocketKinds.Gem, IsActive = true,
+            Effects = [new ItemEffectDefinition { Name = "Bloodthirst", EffectType = EffectType.Debuff, Trigger = ItemEffectTrigger.WhileEquipped, IsCursed = true, IsActive = true }]
+        });
+        var sword = await GiveAsync(g, g.Sword, EquipmentSlot.MainHand);
+        var stone = await GiveAsync(g, cursed);
+        await g.Service.SocketAsync(g.CharacterId, stone.Id, sword.Id, inCombat: false);
+        var items = Services!.GetRequiredService<ItemManagementService>();
+        var character = await FetchAsync(g);
+
+        Assert.IsFalse((await items.UnequipItemAsync(character, sword.Id)).Success, "The sword can't be put away");
+        Assert.IsFalse((await items.RemoveItemFromInventoryAsync(character, sword.Id)).Success, "Nor dropped");
+        Assert.IsFalse((await items.RemoveItemFromInventoryAsync(character, stone.Id)).Success, "Nor the stone itself");
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => g.Service.UnsocketAsync(g.CharacterId, stone.Id, inCombat: false));
+    }
+
     #endregion
 
     #region Through the host
