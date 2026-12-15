@@ -20,13 +20,13 @@ public class PowerPoolPayment
 {
     private readonly ITableDal _tableDal;
     private readonly IPowerSourceDal _sourceDal;
-    private readonly ICharacterItemDal _itemDal;
+    private readonly ItemManagementService _items;
 
-    public PowerPoolPayment(ITableDal tableDal, IPowerSourceDal sourceDal, ICharacterItemDal itemDal)
+    public PowerPoolPayment(ITableDal tableDal, IPowerSourceDal sourceDal, ItemManagementService items)
     {
         _tableDal = tableDal;
         _sourceDal = sourceDal;
-        _itemDal = itemDal;
+        _items = items;
     }
 
     /// <summary>
@@ -49,8 +49,13 @@ public class PowerPoolPayment
     internal Task SetSourceStateAsync(Guid tableId, string sourceId, PowerSourceState? state) =>
         _tableDal.SetPowerSourceStateAsync(tableId, sourceId, state);
 
-    internal Task SetItemPoolAsync(Guid itemId, string kind, ItemPoolLevel level) =>
-        _itemDal.SetPoolLevelAsync(itemId, kind, level);
+    internal async Task<ItemPoolLevel> SetItemPoolAsync(CharacterEdit character, CharacterItem item, string kind, int amount)
+    {
+        var result = await _items.SpendPoolAsync(character, item.Id, kind, amount);
+        if (!result.Success)
+            throw new InvalidOperationException(result.ErrorMessage ?? "The item's pool couldn't be spent.");
+        return ItemPools.Level(amount, character.CurrentGameTimeSeconds);
+    }
 }
 
 /// <summary>A planned payment of a power's named pools (<see cref="PowerPoolPayment.PlanAsync"/>).</summary>
@@ -127,13 +132,15 @@ public sealed class PoolPayment
             {
                 if (ItemPowers.ItemPoolRefusal(_character, _item, _template, kind, amount, _what) is { } refusal)
                     throw new InvalidOperationException(refusal);
-                var now = _character.CurrentGameTimeSeconds;
-                var left = ItemPowers.ItemPoolNow(_character, _item!, _template!, kind) - amount;
-                var level = ItemPools.Level((int)Math.Max(0, left), now);
-                await _owner.SetItemPoolAsync(_item!.Id, kind, level);
-                // The item in memory follows, so a later read in this unit of work sees it
-                _item.Pools ??= [];
-                _item.Pools[kind] = level;
+                var left = Math.Max(0, ItemPowers.ItemPoolNow(_character, _item!, _template!, kind) - amount);
+                // While an effect drains the pool, the payment comes off the drain (it runs dry sooner); else off the stored level
+                if (!ItemPowers.Rebase(_character, _item!.Id, kind, left))
+                {
+                    var level = await _owner.SetItemPoolAsync(_character, _item, kind, (int)left);
+                    // The item in memory follows, so a later read in this unit of work sees it
+                    _item.Pools ??= [];
+                    _item.Pools[kind] = level;
+                }
             }
             else
                 _character.SpendFromPool(pool, amount);

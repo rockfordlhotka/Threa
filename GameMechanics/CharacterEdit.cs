@@ -1238,12 +1238,15 @@ namespace GameMechanics
 
       // For its items' triggers (stage 3d): health before the pools apply, and whether damage is landing
       int fatigueBefore = Fatigue.Value, vitalityBefore = Vitality.Value;
-      bool hurt = Fatigue.PendingDamage > 0 || Vitality.PendingDamage > 0;
+      // (damage someone or something else did: not a power paid in FAT, a Drive or gathering, Fatigue.PendingSelfDamage)
+      bool hurt = Fatigue.HurtPending || Vitality.HurtPending;
 
       // Then process fatigue/vitality - natural recovery is added and all pools are applied
       // This ensures natural FAT recovery offsets damage from effects in the same round
       Fatigue.EndOfRound();
       Vitality.EndOfRound(effectPortal, dice);
+      Fatigue.SettleSelfDamage();
+      Vitality.SettleSelfDamage();
       LastRoundHealth = new ItemPowers.RoundHealth(fatigueBefore, Fatigue.Value, vitalityBefore, Vitality.Value, hurt);
 
       // With the pools applied: pass out at low FAT/VIT, or come to
@@ -1577,6 +1580,8 @@ namespace GameMechanics
         nameof(Threa.Dal.Dto.Character.FatValue),
         nameof(Threa.Dal.Dto.Character.FatBaseValue),
         nameof(Threa.Dal.Dto.Character.FatPendingDamage),
+        nameof(Threa.Dal.Dto.Character.FatPendingSelfDamage),
+        nameof(Threa.Dal.Dto.Character.VitPendingSelfDamage),
         nameof(Threa.Dal.Dto.Character.FatPendingHealing),
         nameof(Threa.Dal.Dto.Character.VitValue),
         nameof(Threa.Dal.Dto.Character.VitBaseValue),

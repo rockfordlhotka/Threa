@@ -174,7 +174,7 @@ public static class ManaGathering
                 payload.StoppedBecause = "the pool is full";
             else
             {
-                character.Fatigue.PendingDamage += 1;
+                character.Fatigue.AddSelfDamage(1);
                 payload.Gathered += 1;
             }
         }

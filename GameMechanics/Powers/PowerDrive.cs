@@ -70,11 +70,12 @@ public static class PowerDrive
         var sv = abilityScore + roll - tv;
         var fatigue = Math.Max(0, vitality + sv);
 
-        character.Vitality.PendingDamage += vitality;
+        character.Vitality.AddSelfDamage(vitality);
         // At once: up to full FAT, and past it off the FAT damage pending (FAT left goes up by all of it, as far as it can)
         var toFull = Math.Max(0, character.Fatigue.BaseValue - character.Fatigue.Value);
         character.Fatigue.Value += Math.Min(fatigue, toFull);
         character.Fatigue.PendingDamage = Math.Max(0, character.Fatigue.PendingDamage - Math.Max(0, fatigue - toFull));
+        character.Fatigue.SettleSelfDamage();
         var wounds = DamageTables.WoundsForVitality(vitality);
         for (var i = 0; i < wounds; i++)
             WoundBehavior.TakeWound(character, WoundLocation, effectPortal);
@@ -127,7 +128,7 @@ public static class PowerPaying
             drives++;
         }
         var fromFatigue = Math.Min(amount, PowerDrive.FatigueLeft(caster));
-        caster.Fatigue.PendingDamage += fromFatigue;
+        caster.Fatigue.AddSelfDamage(fromFatigue);
         return new PowerPaid(fromFatigue, drives, parts);
     }
 

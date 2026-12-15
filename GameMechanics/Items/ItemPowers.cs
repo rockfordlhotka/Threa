@@ -90,6 +90,10 @@ public static class ItemPowers
         var now = character.CurrentGameTimeSeconds;
         if (Draining(character.Effects, item.Id, kind) is { } drain)
             return DrainLevel(drain, now);
+        // A drain that ended since the character was loaded (run dry, switched off) and isn't written back yet: what it left,
+        // less anything paid from the pool since (the stored level, lower then)
+        if (Ended(character.Effects.Removed, now).LastOrDefault(e => e.ItemId == item.Id && e.Kind == kind) is { } ended)
+            return template.Pools.Find(kind) is { } pool ? Math.Min(ended.Level, ItemPools.Current(item, pool, now)) : ended.Level;
         if (template.Pools.Find(kind) is not { } definition)
             return 0;
         return ItemPools.Current(item, definition, now,
@@ -120,9 +124,32 @@ public static class ItemPowers
 
     /// <summary>
     /// A switched-on item power draining its item's pool <paramref name="Kind"/>: <paramref name="Amount"/> every
-    /// <paramref name="Seconds"/> from <paramref name="Level"/> at game time <paramref name="At"/> (when it came on, after its cost).
+    /// <paramref name="Seconds"/> from <paramref name="Level"/> at game time <paramref name="At"/> (when it came on, or when its
+    /// level last changed: a payment from the pool, the GM). <paramref name="OwnExpiry"/>: when the effect would end without the
+    /// drain (its duration, a light's fuel), or null.
     /// </summary>
-    public sealed record Drain(string Kind, int Amount, int Seconds, long Level, long At);
+    public sealed record Drain(string Kind, int Amount, int Seconds, long Level, long At, long? OwnExpiry = null);
+
+    /// <summary>When an effect draining <paramref name="drain"/> ends: when the pool can't pay, or its own end if sooner.</summary>
+    public static long ExpiresAt(Drain drain) =>
+        Math.Min(drain.At + Lasts(drain), drain.OwnExpiry ?? long.MaxValue);
+
+    /// <summary>
+    /// The pool <paramref name="kind"/> of <paramref name="itemId"/> changed to <paramref name="level"/> while an effect drains it (a
+    /// payment from it, the GM setting it): the drain goes on from there, now, and ends when that runs dry. False when nothing
+    /// drains it.
+    /// </summary>
+    public static bool Rebase(CharacterEdit character, Guid itemId, string kind, long level)
+    {
+        var effect = character.Effects.FirstOrDefault(e => e.SourceItemId == itemId && e.IsActive
+            && DrainOf(e.BehaviorState) is { } d && d.Kind == kind);
+        if (effect == null || DrainOf(effect.BehaviorState) is not { } drain)
+            return false;
+        var rebased = drain with { Level = Math.Max(0, level), At = character.CurrentGameTimeSeconds };
+        effect.BehaviorState = MarkDrain(effect.BehaviorState, rebased);
+        effect.ExpiresAtEpochSeconds = ExpiresAt(rebased);
+        return true;
+    }
 
     /// <summary>How long a drain lasts: until the pool can't pay the next amount.</summary>
     public static long Lasts(Drain drain) =>

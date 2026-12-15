@@ -405,6 +405,9 @@ public class TimeAdvancementService
         foreach (var trigger in due)
         {
             var line = await _activation.TriggerAsync(character, trigger);
+            // A trigger that can't fire round after round (an empty battery under a poison) is logged once per batch
+            if (result.Messages.Contains(line))
+                continue;
             result.Completions.Add(new ConcentrationLogLine(line, ActivityCategory.Effect, GmOnly: ActivityLogVisibility.GmOnly(character)));
             result.Messages.Add(line);
         }
@@ -501,7 +504,7 @@ public class TimeAdvancementService
             if (!effect.IsActive || !ItemFuel.IsFuelLight(effect))
                 continue;
             var itemId = effect.SourceItemId!.Value;
-            var expires = effect.ExpiresAtEpochSeconds!.Value;
+            var expires = ItemFuel.FuelRunsOut(effect)!.Value;
             if (equipped.FirstOrDefault(e => e.Item.Id == itemId) is not { } held || !ItemFuel.Burns(held.Template))
                 continue;
             var name = held.Item.CustomName ?? held.Template.Name;

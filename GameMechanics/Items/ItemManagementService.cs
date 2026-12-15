@@ -208,6 +208,8 @@ public class ItemManagementService
         if (amount < 0 || amount > pool.Max)
           return ItemOperationResult.Failed($"{name}'s {ItemPoolKinds.Describe(kind).ToLowerInvariant()} holds 0 to {pool.Max}.");
         await _itemDal.SetPoolLevelAsync(item.Id, kind, ItemPools.Level(amount, character.CurrentGameTimeSeconds));
+        // A power draining it (stage 3d) goes on from the new amount (the caller saves the character)
+        ItemPowers.Rebase(character, item.Id, kind, amount);
         return ItemOperationResult.Succeeded(item);
       });
     }
@@ -259,6 +261,27 @@ public class ItemManagementService
   }
 
   /// <summary>
+  /// Leaves <paramref name="amount"/> in item <paramref name="itemId"/>'s pool <paramref name="kind"/> after a power spent from it
+  /// (design/POWERS.md "Built (stage 3d)", <see cref="Powers.PowerPoolPayment"/>), as of <paramref name="character"/>'s clock: the
+  /// item must be the character's (<see cref="RefusalAsync"/>), as for any change to its items.
+  /// </summary>
+  public async Task<ItemOperationResult> SpendPoolAsync(CharacterEdit character, Guid itemId, string kind, int amount)
+  {
+    try
+    {
+      var item = await _itemDal.GetItemAsync(itemId);
+      if (await RefusalAsync(character.Id, item) is { } refusal)
+        return ItemOperationResult.Failed(refusal);
+      await _itemDal.SetPoolLevelAsync(item.Id, kind, ItemPools.Level(Math.Max(0, amount), character.CurrentGameTimeSeconds));
+      return ItemOperationResult.Succeeded(item);
+    }
+    catch (NotFoundException)
+    {
+      return ItemOperationResult.Failed("That item no longer exists.");
+    }
+  }
+
+  /// <summary>
   /// Writes back the pools item powers drained while on and that are off now (<paramref name="ended"/>,
   /// <see cref="ItemPowers.Ended"/>): what each left, as of <paramref name="character"/>'s clock (design/POWERS.md "Built (stage
   /// 3d)"). An item that is gone is left alone. Called by the character's own save, inside its unit of work, as
@@ -270,8 +293,13 @@ public class ItemManagementService
     {
       try
       {
+        // Anything paid from the pool after the drain ended (stored lower since) stays paid
+        var item = await _itemDal.GetItemAsync(drain.ItemId);
+        var level = drain.Level;
+        if (item.Template?.Pools.Find(drain.Kind) is { } pool && item.Pools?.ContainsKey(drain.Kind) == true)
+          level = Math.Min(level, ItemPools.Current(item, pool, character.CurrentGameTimeSeconds));
         await _itemDal.SetPoolLevelAsync(drain.ItemId, drain.Kind,
-          ItemPools.Level((int)Math.Clamp(drain.Level, 0, ItemPools.MaxAmount), character.CurrentGameTimeSeconds));
+          ItemPools.Level((int)Math.Clamp(level, 0, ItemPools.MaxAmount), character.CurrentGameTimeSeconds));
       }
       catch (NotFoundException)
       {

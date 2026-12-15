@@ -194,6 +194,9 @@ public class ItemActivationService
     {
         if (effect.Power?.Lasting is not { DrainPool: { } pool } lasting || PowerPools.ItemPoolOf(pool) is not { } kind)
             return;
+        if (ItemPowers.Draining(character.Effects, item.Id, kind) != null)
+            throw new InvalidOperationException(
+                $"Something else of {name}'s is already draining its {ItemPoolKinds.Describe(kind).ToLowerInvariant()}: switch it off first.");
         var left = ItemPowers.ItemPoolNow(character, item, template, kind) - spends.GetValueOrDefault(pool);
         if (left < lasting.DrainAmount)
             throw new InvalidOperationException(
@@ -304,16 +307,19 @@ public class ItemActivationService
         var result = await _itemEffects.ToggleImplantEffectOnAsync(character, item.Id, effect, paid);
         if (!result.Success)
             throw new InvalidOperationException(result.ErrorMessage ?? $"{effect.Name} couldn't be turned on.");
-        string draining = StartDrain(character, item, template, effect, result.AppliedEffects.FirstOrDefault());
-        if (!Burns(template, effect) || result.AppliedEffects.FirstOrDefault() is not { CreatedAtEpochSeconds: { } lit } applied)
-            return draining;
-        // It goes out when the fuel runs out: the time system ends it then (the character's
-        // save writes back what's left if it goes out sooner, ItemFuel)
-        var fuel = ItemFuel.Stored(item, template);
-        applied.ExpiresAtEpochSeconds = lit + fuel;
-        // This is the fuel light: only it burns the item's fuel (ItemFuel.IsFuelLight)
-        applied.BehaviorState = ItemFuel.MarkFuelLight(applied.BehaviorState);
-        return $", {ItemFuel.Describe(fuel)} of burn time{draining}";
+        var burning = "";
+        if (Burns(template, effect) && result.AppliedEffects.FirstOrDefault() is { CreatedAtEpochSeconds: { } lit } applied)
+        {
+            // It goes out when the fuel runs out: the time system ends it then (the character's
+            // save writes back what's left if it goes out sooner, ItemFuel)
+            var fuel = ItemFuel.Stored(item, template);
+            applied.ExpiresAtEpochSeconds = lit + fuel;
+            // This is the fuel light: only it burns the item's fuel (ItemFuel.IsFuelLight)
+            applied.BehaviorState = ItemFuel.MarkFuelLight(applied.BehaviorState);
+            burning = $", {ItemFuel.Describe(fuel)} of burn time";
+        }
+        // After the fuel: a drain ends it sooner if its pool runs dry first, keeping the fuel's end as its own
+        return burning + StartDrain(character, item, template, effect, result.AppliedEffects.FirstOrDefault());
     }
 
     // An item power that drains its item's pool while on (stage 3d): the effect records the drain and goes off when the pool
@@ -327,10 +333,8 @@ public class ItemActivationService
             return "";
         var now = character.CurrentGameTimeSeconds;
         var drain = new ItemPowers.Drain(kind, lasting.DrainAmount, lasting.DrainSeconds,
-            ItemPowers.ItemPoolNow(character, item, template, kind), now);
-        var until = now + ItemPowers.Lasts(drain);
-        if (applied.ExpiresAtEpochSeconds is not { } expires || expires > until)
-            applied.ExpiresAtEpochSeconds = until;
+            ItemPowers.ItemPoolNow(character, item, template, kind), now, applied.ExpiresAtEpochSeconds);
+        applied.ExpiresAtEpochSeconds = ItemPowers.ExpiresAt(drain);
         applied.BehaviorState = ItemPowers.MarkDrain(applied.BehaviorState, drain);
         return $", draining {lasting.DrainAmount} {ItemPoolKinds.Describe(kind).ToLowerInvariant()} every {ItemFuel.Describe(lasting.DrainSeconds)}";
     }
@@ -426,9 +430,22 @@ public class ItemActivationService
             var spends = ItemPowers.Spends(due.Effect);
             var payment = await PlanPaymentAsync(character, due.Item, due.Template, spends, $"{name}'s {due.Effect.Name}");
             CheckDrain(character, due.Item, due.Template, due.Effect, name, spends);
-            if (payment != null)
-                await payment.PayAsync();
+            // On first, then paid (off a drain it just started, if it drains the same pool): a power that can't come on spends nothing
             string burning = await TurnOnAsync(character, due.Item, due.Template, due.Effect, name, paid: true);
+            if (payment != null)
+            {
+                try
+                {
+                    await payment.PayAsync();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Not paid: it doesn't stay on
+                    foreach (var on in character.Effects.Where(e => e.SourceItemId == due.Item.Id && e.Name == due.Effect.Name).ToList())
+                        character.Effects.RemoveEffect(on.Id);
+                    throw;
+                }
+            }
             string costNote = spends.Count > 0 ? $" ({ItemPowers.DescribeSpends(spends)})" : "";
             return $"{character.Name}'s {due.Effect.Name} switches itself on ({name}{burning}; {why}){costNote}.";
         }

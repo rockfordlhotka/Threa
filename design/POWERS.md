@@ -831,15 +831,21 @@ paid the one way, `PowerPoolPayment` (`GameMechanics/Powers/PowerPoolPayment.cs`
   so the time system and time skips need nothing, as a light's fuel). An amount goes each whole period (`DrainLevel`); while
   on, the pool reads as the drain has left (`ItemPoolNow`, `ItemPools.Of`). Switched off, run dry, unequipped or removed, the
   character's save writes back what's left (`ItemPowers.Ended`, `ItemManagementService.WriteBackDrainsAsync`). A switch-on
-  with too little to drain once is refused. Over-time recharge doesn't run while it drains.
+  with too little to drain once is refused, and so is a second drain on a pool already draining. A payment from a draining
+  pool, or the GM setting it, comes off the drain (`ItemPowers.Rebase`: it goes on from the new level, now), and a drain
+  that ended in memory but isn't saved yet is what the pool reads, so nothing refills it in between. A drained light keeps
+  its fuel's own end (`Drain.OwnExpiry`, `ItemFuel.FuelRunsOut`). Over-time recharge doesn't run while it drains.
 - **Triggers:** `CharacterEdit.EndOfRound` records the round's health (`LastRoundHealth`, not saved: FAT and VIT before and
-  after the pools applied, and whether damage landed); `ItemPowers.Due` gives the equipped items' switchable powers it sets off
+  after the pools applied, and whether damage landed: damage someone or something else did, not what the character did to
+  themselves, power paid in FAT, a Drive's VIT or gathering, kept apart as `PendingSelfDamage`); `ItemPowers.Due` gives the equipped items' switchable powers it sets off
   (hurt: damage landed; low health: FAT or VIT fell to `LowHealthAt` or below from above it; combat starting), not ones
   already on, not for the dead. `ItemActivationService.TriggerAsync` switches one on: free (no AP, not an action, even passed
   out), paying its pool costs; one that can't pay logs why and stays off. The time system fires them after each round
   (`TimeAdvancementService`), a time skip stops after a round that sets one off (`TimeAdvance.StoppedForTrigger`), and combat
   starting fires its own (`ClearRoundStateAsync(combatStarting)`); solo play does the same (`Play.LocalTime`). Each is logged
-  at the table (GM-only for an NPC players can't see). It stays on until switched off or out of power.
+  at the table (GM-only for an NPC players can't see; one that can't fire is logged once per batch). It stays on until
+  switched off or out of power. The warning before a time skip (`TimeSkipPreview`) doesn't play triggers out, and in solo
+  play a trigger's pool is spent when it fires, before the character is saved.
 - **Not yet:** an item power with a roll (one that casts with the wielder's skill, with sockets, stage 4); suppression by tag
   (stage 11); the NPC agent sees no item pools (stage 12).
 
