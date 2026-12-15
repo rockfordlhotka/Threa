@@ -803,4 +803,216 @@ public class PowerCastingTests : TestBase
         StringAssert.Contains(done, "pumped 3 (FAT)");
         Assert.AreEqual(3, alia.Vitality.PendingDamage);
     }
+    // ----- action options (stage 3c) -----
+
+    private static void FullCasting(PowerSettings p, int componentTemplateId = 0, int quantity = 1)
+    {
+        p.Requirements = new PowerRequirements
+        {
+            Gestures = true,
+            Vocals = true,
+            Components = componentTemplateId > 0 ? [new PowerComponent { ItemTemplateId = componentTemplateId, Quantity = quantity }] : []
+        };
+    }
+
+    private async Task<int> ComponentTemplateAsync() =>
+        (await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Bat guano", ItemType = ItemType.Miscellaneous, IsActive = true
+        })).Id;
+
+    private async Task GiveAsync(int characterId, int templateId, int count) =>
+        await Services!.GetRequiredService<ICharacterItemDal>().AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = templateId, OwnerCharacterId = characterId, StackSize = count
+        });
+
+    private async Task<CharacterEdit> BlockAsync(CharacterEdit character, params string[] blocks)
+    {
+        var effect = EffectPortal.CreateChild(EffectType.Condition, "Gagged", null, (int?)null,
+            new EffectState { BlocksRequirements = [.. blocks] }.Serialize());
+        Assert.IsTrue(character.Effects.AddEffect(effect));
+        return await character.SaveAsync();
+    }
+
+    [TestMethod]
+    public void Options_ExtraTVOnlyForWhatThePowerHas()
+    {
+        var power = new PowerSettings { Requirements = new PowerRequirements { Gestures = true } };
+        var request = new CastRequest { SkipGestures = true, SkipVocals = true, SkipComponents = true, FasterSteps = 2 };
+        Assert.AreEqual(1 + 2, PowerOptions.ExtraTV(power, request), "no vocals or components to skip");
+        Assert.IsTrue(PowerOptions.IsSubtle(power, request));
+        Assert.IsFalse(PowerOptions.IsSubtle(power, new CastRequest()));
+        Assert.IsFalse(PowerOptions.IsSubtle(new PowerSettings(), new CastRequest()), "nothing to skip: the GM's call");
+    }
+
+    [TestMethod]
+    public async Task Cast_SkippingGesturesAndVocals_HigherTVAndSubtle()
+    {
+        var alia = await CasterAsync(p => FullCasting(p));
+        var bo = await CharacterAsync("Bo", 42);
+        RollFor(alia, sv: 1, tv: 10);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id) with { SkipGestures = true, SkipVocals = true });
+
+        Assert.IsTrue(outcome.Succeeded);
+        Assert.AreEqual(1, outcome.SuccessValue, "against TV 8 + 2");
+        StringAssert.Contains(outcome.Message, "no gestures, no vocals (+2 TV)");
+        Assert.IsTrue(outcome.Subtle);
+        StringAssert.Contains(outcome.PlayersMessage, "Something takes hold of Bo: Warded on Bo");
+        Assert.IsFalse(outcome.PlayersMessage!.Contains("Alia"));
+    }
+
+    [TestMethod]
+    public async Task Cast_FullCasting_NotSubtle()
+    {
+        var alia = await CasterAsync(p => FullCasting(p));
+        RollFor(alia, sv: 0);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward() with { SkipGestures = true });
+
+        Assert.IsFalse(outcome.Subtle, "the vocals are heard");
+        Assert.IsNull(outcome.PlayersMessage);
+    }
+
+    [TestMethod]
+    public async Task Cast_BlockedVocals_RefusedUnlessSkipped()
+    {
+        var alia = await CasterAsync(p => FullCasting(p));
+        alia = await BlockAsync(alia, PowerRequirementNames.Vocals);
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
+        StringAssert.Contains(ex.Message, "can't speak the words (Gagged): skip the vocals");
+
+        RollFor(alia, sv: 0, tv: 9);
+        var outcome = await Casting.CastAsync(alia.Id, Ward() with { SkipVocals = true });
+        Assert.IsTrue(outcome.Succeeded);
+    }
+
+    [TestMethod]
+    public async Task Cast_Components_UsedUpWhateverTheRoll()
+    {
+        int guano = 0;
+        var alia = await CasterAsync();
+        guano = await ComponentTemplateAsync();
+        var skill = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("ward");
+        FullCasting(skill!.Power!, guano, 2);
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(skill);
+        alia = await Characters.FetchAsync(alia.Id);
+        await GiveAsync(alia.Id, guano, 3);
+        RollFor(alia, sv: -3);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+
+        Assert.IsFalse(outcome.Succeeded);
+        var left = (await Services!.GetRequiredService<ICharacterItemDal>().GetCharacterItemsAsync(alia.Id))
+            .Where(i => i.ItemTemplateId == guano).Sum(i => i.StackSize);
+        Assert.AreEqual(1, left);
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
+        StringAssert.Contains(ex.Message, "doesn't have 2 Bat guano to hand: skip the components");
+
+        RollFor(await Characters.FetchAsync(alia.Id), sv: 0, tv: 9);
+        outcome = await Casting.CastAsync(alia.Id, Ward() with { SkipComponents = true });
+        StringAssert.Contains(outcome.Message, "no components (+1 TV)");
+        left = (await Services!.GetRequiredService<ICharacterItemDal>().GetCharacterItemsAsync(alia.Id))
+            .Where(i => i.ItemTemplateId == guano).Sum(i => i.StackSize);
+        Assert.AreEqual(1, left, "skipped: none used");
+    }
+
+    [TestMethod]
+    public async Task Cast_FasterDownTheLadder_OneActionAtHigherTV()
+    {
+        var alia = await CasterAsync(takes: ActionTakes.FullRound);
+        RollFor(alia, sv: 0, tv: 9);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward() with { FasterSteps = 1 });
+
+        Assert.IsFalse(outcome.Started, "one action now");
+        Assert.IsTrue(outcome.Succeeded);
+        StringAssert.Contains(outcome.Message, "a step faster (+1 TV)");
+    }
+
+    [TestMethod]
+    public async Task Cast_FasterButStillRounds_StartsForFewerRoundsAndRollsHigherWhenItCompletes()
+    {
+        var alia = await CasterAsync(takes: ActionTakes.Rounds, takesRounds: 3);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward() with { FasterSteps = 1, SkipVocals = false });
+
+        StringAssert.Contains(outcome.Message, "(2 rounds");
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.AreEqual(1, action.Payload.Cast!.ExtraTV);
+        RollFor(alia, sv: 0, tv: 9);
+        var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(alia, action.Payload, null);
+        StringAssert.Contains(done, "vs TV 9");
+    }
+
+    [TestMethod]
+    public async Task Cast_OptionsOutOfRangeOrWithoutARoll_Refused()
+    {
+        var alia = await CasterAsync();
+        StringAssert.Contains((await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() =>
+            Casting.CastAsync(alia.Id, Ward() with { FasterSteps = 1 }))).Message, "already takes one action");
+
+        var plain = await CasterAsync(p => { FullCasting(p); p.Check.Kind = PowerCheckKind.None; }, takes: ActionTakes.FullRound);
+        StringAssert.Contains((await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() =>
+            Casting.CastAsync(plain.Id, Ward() with { FasterSteps = 1 }))).Message, "can't be cast faster");
+    }
+
+    [TestMethod]
+    public async Task Cast_NoRollWithVocalsBlocked_SkipsThem()
+    {
+        var alia = await CasterAsync(p => { FullCasting(p); p.Check.Kind = PowerCheckKind.None; });
+        alia = await BlockAsync(alia, PowerRequirementNames.Vocals);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward() with { SkipVocals = true });
+
+        Assert.IsTrue(outcome.Succeeded);
+    }
+
+    [TestMethod]
+    public async Task Cast_Subtle_EffectDoesNotNameItsSource()
+    {
+        var alia = await CasterAsync(p => FullCasting(p));
+        var bo = await CharacterAsync("Bo", 42);
+        RollFor(alia, sv: 0, tv: 10);
+
+        await Casting.CastAsync(alia.Id, Ward(bo.Id) with { SkipGestures = true, SkipVocals = true });
+
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.AreEqual(PowerCastResolver.UnknownSource, bo.Effects.Single(e => e.Name == "Warded").Source);
+    }
+
+    [TestMethod]
+    public async Task Complete_SubtleCast_ConcentratingOnTheTimelineAndASeenLine()
+    {
+        var alia = await CasterAsync(p => FullCasting(p), takes: ActionTakes.FullRound);
+        var bo = await CharacterAsync("Bo", 42);
+
+        await Casting.CastAsync(alia.Id, Ward(bo.Id) with { SkipGestures = true, SkipVocals = true });
+
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.AreEqual("Concentrating", action.Payload.Name, "the timeline doesn't say what it is");
+        bo = await Characters.FetchAsync(bo.Id);
+        RollFor(alia, sv: 0, tv: 10);
+        await Services!.GetRequiredService<FullRoundActionCompleter>()
+            .CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+        StringAssert.Contains(action.Payload.Cast!.SeenLine, "Something takes hold of Bo");
+    }
+
+    [TestMethod]
+    public async Task EffectForm_BlocksRequirements_RoundTrip()
+    {
+        await CasterAsync();
+        var form = new EffectForm { Name = "Bound" };
+        form.BlocksRequirements.Add(PowerRequirementNames.Gestures);
+        var state = EffectState.Deserialize(form.BehaviorState());
+        CollectionAssert.AreEqual(new[] { PowerRequirementNames.Gestures }, state.BlocksRequirements);
+
+        var loaded = EffectForm.FromRecord(EffectPortal.CreateChild(EffectType.Condition, "Bound", null, (int?)null, form.BehaviorState()));
+        Assert.IsTrue(loaded.BlocksRequirements.Contains(PowerRequirementNames.Gestures));
+    }
 }

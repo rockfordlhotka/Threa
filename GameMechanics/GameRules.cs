@@ -30,6 +30,12 @@ public static class GameRules
     /// </summary>
     public const int StandardTV = 8;
 
+    /// <summary>
+    /// The TV each of a cast's action options adds: skipping gestures, vocals or components, or a step down the time
+    /// ladder (design/POWERS.md decisions 36 and 37).
+    /// </summary>
+    public const int PowerOptionTV = 1;
+
     /// <summary>The highest TV a power's fixed-TV check may set (design/POWERS.md).</summary>
     public const int MaxPowerTV = 30;
 

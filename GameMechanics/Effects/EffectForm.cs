@@ -59,6 +59,9 @@ public sealed class EffectForm
     /// <summary>What the effect does to sight (stage 15: darkness, invisibility, senses; meters), or null.</summary>
     public EffectVisionDto? Vision { get; set; }
 
+    /// <summary>The casting requirements it blocks (<see cref="Powers.PowerRequirementNames"/>: gagged blocks vocals).</summary>
+    public HashSet<string> BlocksRequirements { get; } = new(StringComparer.Ordinal);
+
     /// <summary>What starts when the effect runs its course (null: nothing; a permanent effect never does).</summary>
     public NextEffect? NextEffect { get; set; }
 
@@ -116,7 +119,8 @@ public sealed class EffectForm
         FatHealingPerTick = FatHealingPerTick > 0 ? FatHealingPerTick : null,
         VitHealingPerTick = VitHealingPerTick > 0 ? VitHealingPerTick : null,
         Light = Light is { GivesLight: true } light ? EffectLights.Normalize(light) : null,
-        Vision = Vision != null && EffectVision.Normalize(Vision) is { Any: true } vision ? vision : null
+        Vision = Vision != null && EffectVision.Normalize(Vision) is { Any: true } vision ? vision : null,
+        BlocksRequirements = Powers.PowerRequirementNames.Clean(BlocksRequirements)
     };
 
     /// <summary>The behavior state to store: <see cref="BaseState"/> with the form's settings in it.</summary>
@@ -230,6 +234,9 @@ public sealed class EffectForm
         VitHealingPerTick = state.VitHealingPerTick ?? 0;
         Light = state.Light is { GivesLight: true } light ? EffectLights.Normalize(light) : null;
         Vision = state.Vision != null && EffectVision.Normalize(state.Vision) is { Any: true } vision ? vision : null;
+        BlocksRequirements.Clear();
+        foreach (var blocked in Powers.PowerRequirementNames.Clean(state.BlocksRequirements) ?? [])
+            BlocksRequirements.Add(blocked);
     }
 
     private void SetDurationSeconds(long seconds)
