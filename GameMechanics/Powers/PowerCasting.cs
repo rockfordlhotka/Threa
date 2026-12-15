@@ -353,11 +353,63 @@ public static class PowerCasting
             return $"{power.Name} works only on its caster.";
         if (AttackRefusal(power, request, targetIsCaster) is { } attack)
             return attack;
-        if (power.Power.GenericCost > 0 && request.GenericPayment == GenericPayment.Mana
-            && PowerPools.SchoolOf(request.GenericPool ?? "") == null)
-            return $"Pick the mana pool {power.Name}'s generic points come from.";
+        if (GenericPoolRefusal(power, request) is { } genericPool)
+            return genericPool;
         if (PoweringRefusal(power, request) is { } powering)
             return powering;
+        return PaymentRefusal(caster, power, request, sourceRefusal);
+    }
+
+    /// <summary>
+    /// Why <paramref name="caster"/> can't cast <paramref name="power"/> as a reaction now (design/POWERS.md "Built (stage
+    /// 5e)": as its defense, or to counter someone else's power), or null: an instant with a roll, cast as one action with
+    /// no X, pump or Drive (nothing for them to buy), and paid as any cast.
+    /// </summary>
+    /// <param name="sourceRefusal">As for <see cref="Refusal"/>.</param>
+    public static string? ReactionRefusal(CharacterEdit caster, CastablePower power, CastRequest request,
+        Func<string, int, string?>? sourceRefusal = null)
+    {
+        if (!PowerReactions.IsReaction(power.Power))
+            return power.Power.Speed != PowerSpeed.Instant
+                ? $"{power.Name} isn't an instant: only an instant can be cast as a reaction."
+                : $"{power.Name} has no roll: a reaction is its roll.";
+        if (caster.CannotActReason is { } cannotAct)
+            return $"{cannotAct}: {caster.Name} can't cast {power.Name}.";
+        if (request.X != 0 || request.Pump != 0 || request.DriveVitality != 0 || request.FasterSteps != 0)
+            return $"{power.Name} cast as a reaction takes no X, pump, Drive or faster casting.";
+        if (power.TakesRounds > 0)
+            return $"{power.Name} takes a full round or longer: a reaction is one action.";
+        return PaymentRefusal(caster, power, request, sourceRefusal);
+    }
+
+    private static string? GenericPoolRefusal(CastablePower power, CastRequest request) =>
+        power.Power.GenericCost > 0 && request.GenericPayment == GenericPayment.Mana
+        && PowerPools.SchoolOf(request.GenericPool ?? "") == null
+            ? $"Pick the mana pool {power.Name}'s generic points come from."
+            : null;
+
+    /// <summary>
+    /// Whether <paramref name="request"/>'s boost is what its action's cost pays for: the action (1 AP + 1 FAT or 2 AP)
+    /// plus 1 AP or 1 FAT for each point of boost, never a boost not paid for.
+    /// </summary>
+    public static bool BoostMatchesCost(CastRequest request)
+    {
+        if (request.Boost < 0)
+            return false;
+        var (ap, fat) = (request.Cost.AP, request.Cost.FAT);
+        return ap >= 1 && fat >= 1 && ap - 1 + fat - 1 == request.Boost
+            || ap >= 2 && ap - 2 + fat == request.Boost;
+    }
+
+    // Why the cast can't be paid as asked (its generic points' pool, its action options, its pools and sources, its AP
+    // and FAT), or null: Refusal's and ReactionRefusal's common part
+    private static string? PaymentRefusal(CharacterEdit caster, CastablePower power, CastRequest request,
+        Func<string, int, string?>? sourceRefusal)
+    {
+        if (GenericPoolRefusal(power, request) is { } genericPool)
+            return genericPool;
+        if (!BoostMatchesCost(request))
+            return "The cast's boost doesn't match what its action pays (1 AP + 1 FAT or 2 AP, then 1 AP or 1 FAT a point).";
         if (PowerOptions.Refusal(caster, power, request) is { } options)
             return options;
 

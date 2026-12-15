@@ -249,6 +249,9 @@ public class CombatService
     /// </summary>
     public static ActionCost? GetDefenseCost(TargetingDefenderData data)
     {
+        // An instant cast as the defense (stage 5e) is paid as its cast, at lock-in, never refunded
+        if (data.DefenseType == DefenseType.Power)
+            return null;
         if (IsActiveDefense(data))
             return GetCost(data.DefenseCostType, data.APBoost, data.FATBoost);
         if (IsFreeParryWithBoost(data))

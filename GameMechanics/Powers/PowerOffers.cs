@@ -398,6 +398,19 @@ public class PowerOfferService
         }
     }
 
+    /// <summary>
+    /// Withdraws offer <paramref name="offerId"/> unanswered: a counter stopped it (design/POWERS.md "Built (stage 5e)").
+    /// Nothing lands, and a sustained concentration it was linked to ends (as the caster only). The caller checks who may
+    /// and logs it. Returns whether it was still waiting (false: it was answered or dropped first), and what became of
+    /// the concentration (null without one).
+    /// </summary>
+    public async Task<(bool Withdrawn, string? SustainNote)> WithdrawAsync(Guid offerId)
+    {
+        if (_tracker.Take(offerId) is not { } taken)
+            return (false, null);
+        return (true, taken.SustainId != null ? await DropSustainAsync(taken) : null);
+    }
+
     /// <summary>The power the target <paramref name="offer"/> waits for resists, as a power attack's side (stage 5b):
     /// AV the cast's total, resisted with the power's own resistance (default <see cref="DefaultResistWith"/>), a hit
     /// putting its effect on (sustained, when it is) and giving its healing.</summary>

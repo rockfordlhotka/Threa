@@ -263,6 +263,12 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                 _logger.LogDebug("Ignored defender update for finished interaction {InteractionId}", interactionId);
                 return;
             }
+            // An instant cast as the defense (stage 5e): once confirmed it stays as it is
+            if (interaction.DefenderConfirmed && interaction.DefenderData?.DefenseType == Combat.DefenseType.Power)
+            {
+                _logger.LogDebug("Ignored defender update for a cast defense {InteractionId}", interactionId);
+                return;
+            }
 
             unconfirmed = interaction.DefenderConfirmed && !isConfirmed;
             interaction.DefenderData = data;

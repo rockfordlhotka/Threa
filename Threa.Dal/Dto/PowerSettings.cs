@@ -138,6 +138,12 @@ public class PowerCheck
 
     /// <summary>The attribute (e.g. <c>WIL</c>) or skill a target resists with.</summary>
     public string? ResistWith { get; set; }
+
+    /// <summary>
+    /// An item's power only (design/POWERS.md stage 5e): the wielder's skill (a name or id) its fixed-TV check is rolled
+    /// with, or null: an item power without one has no roll. A cast always rolls its own skill.
+    /// </summary>
+    public string? Skill { get; set; }
 }
 
 /// <summary>Whom or where a power reaches.</summary>

@@ -17,7 +17,7 @@
         <div class="alert alert-warning small mb-1">@loadError</div>
     }
     <div class="small text-muted mb-2">
-        @(Toggleable ? "What switching it on takes" : "What using the item takes"), besides its AP: an item power has no roll, it just works.
+        @(Toggleable ? "What switching it on takes" : "What using the item takes"), besides its AP: an item power has no roll unless it names a skill below.
     </div>
 
     @foreach (var (cost, index) in power.PoolCosts.Select((c, i) => (c, i)).ToList())
@@ -37,6 +37,19 @@
         </div>
     }
     <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="AddCost" data-testid="item-power-add-cost">Add a cost</button>
+
+    <div class="d-flex gap-2 align-items-center mb-1 mt-3">
+        <label class="small mb-0" for="itemPowerSkill">Rolled with</label>
+        <input id="itemPowerSkill" type="text" class="form-control form-control-sm" style="max-width: 10rem"
+               placeholder="no roll (a skill's name)" value="@power.Check.Skill"
+               @onchange="e => SetSkill(e.Value as string)" data-testid="item-power-skill" />
+        @if (!string.IsNullOrEmpty(power.Check.Skill))
+        {
+            <span class="small">against TV</span>
+            <input type="number" min="1" class="form-control form-control-sm" style="max-width: 5rem" value="@power.Check.TV"
+                   @onchange="e => Change(p => p.Check.TV = Int(e.Value))" aria-label="TV" />
+        }
+    </div>
 
     @if (Toggleable)
     {
@@ -139,10 +152,19 @@
     private Task Change(Action<PowerSettings> change)
     {
         change(power);
-        var empty = power.PoolCosts.Count == 0 && string.IsNullOrEmpty(power.Lasting.DrainPool) && power.Triggers == PowerTriggers.None;
+        var empty = power.PoolCosts.Count == 0 && string.IsNullOrEmpty(power.Lasting.DrainPool)
+            && power.Triggers == PowerTriggers.None && string.IsNullOrWhiteSpace(power.Check.Skill);
         Effect.Power = empty ? null : power;
         return OnChanged.InvokeAsync();
     }
+
+    private Task SetSkill(string? skill) => Change(p =>
+    {
+        p.Check.Skill = string.IsNullOrWhiteSpace(skill) ? null : skill.Trim();
+        // A rolled power (stage 5e) is rolled against a fixed TV
+        if (p.Check.Skill != null)
+            p.Check.Kind = PowerCheckKind.FixedTV;
+    });
 
     private Task AddCost() => Change(p => p.PoolCosts.Add(new PowerPoolCost { Pool = ItemPoolChoices.FirstOrDefault().Value ?? "", Amount = 1 }));
 

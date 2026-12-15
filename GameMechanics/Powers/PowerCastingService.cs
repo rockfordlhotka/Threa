@@ -493,43 +493,9 @@ public class PowerCastingService
                 throw new PowerCastRefusedException(harmful);
         }
 
-        // The pools it draws on (a school's mana, an outside source's table state), paid the one way (PowerPoolPayment)
-        PoolPayment payment;
-        try
-        {
-            payment = await _pools.PlanAsync(caster, table, tableNow, PowerCasting.PoolSpends(power.Power, request), power.Name);
-        }
-        catch (InvalidOperationException ex)
-        {
-            throw new PowerCastRefusedException(ex.Message);
-        }
-
-        if (PowerCasting.Refusal(caster, power, request, self, payment.SourceRefusal) is { } refusal)
-            throw new PowerCastRefusedException(refusal);
-
-        // The components it uses up (unless skipped): the caster's items not in use, by template
-        var components = PowerOptions.HasComponents(power.Power) && !request.SkipComponents
-            ? PowerOptions.Components(power.Power) : new Dictionary<int, int>();
-        List<CharacterItem> componentItems = [];
-        if (components.Count > 0)
-        {
-            componentItems = [];
-            var owned = await _itemDal.GetCharacterItemsAsync(casterId);
-            // In use: equipped, or socketed in something (a gem in a sword is never a component); stage 4
-            var inUse = Items.ItemSockets.InUse(owned).Select(i => i.Id).ToHashSet();
-            foreach (var item in owned
-                         .Where(i => !inUse.Contains(i.Id) && Items.ItemSockets.HostOf(i, owned) == null
-                                     && components.ContainsKey(i.ItemTemplateId) && i.StackSize > 0))
-                // A component that holds other items isn't used up (its contents would be left nowhere)
-                if ((await _itemDal.GetContainerContentsAsync(item.Id)).Count == 0)
-                    componentItems.Add(item);
-            var onHand = componentItems.GroupBy(i => i.ItemTemplateId).ToDictionary(g => g.Key, g => g.Sum(i => i.StackSize));
-            var names = new Dictionary<int, string>();
-            foreach (var id in components.Keys)
-                names[id] = (await _itemTemplateDal.GetTemplateAsync(id))?.Name ?? $"item #{id}";
-            if (PowerOptions.Refusal(caster, power, request, onHand, id => names[id]) is { } missing)
-                throw new PowerCastRefusedException(missing);
-        }
+        // The pools and sources it draws on and the components it uses up, checked with the cast
+        var castPoints = await PlanPointsAsync(caster, power, request, table, tableNow,
+            sourceRefusal => PowerCasting.Refusal(caster, power, request, self, sourceRefusal));
 
         // Someone else is changed later, as stored: by the exchange its attack starts (stage 5a), or once its target has
         // answered the offer (stage 5c, decision 76)
@@ -544,34 +510,9 @@ public class PowerCastingService
             || ActivityLogVisibility.HiddenFromPlayers(caster);
 
         // Paying: the pools and sources, then the action (counted) and the generic points (a cost that isn't an action)
-        var spent = new List<string>();
-        async Task PayPointsAsync()
-        {
-            spent.AddRange(await payment.PayAsync());
-            // Its components are used up, whatever the roll
-            foreach (var (templateId, needed) in components)
-            {
-                var left = needed;
-                foreach (var item in componentItems.Where(i => i.ItemTemplateId == templateId))
-                {
-                    if (left <= 0)
-                        break;
-                    var take = Math.Min(left, item.StackSize);
-                    item.StackSize -= take;
-                    left -= take;
-                    var used = await _items.UpdateItemAsync(casterId, item);
-                    if (!used.Success)
-                        throw new PowerCastRefusedException(used.ErrorMessage ?? $"{power.Name}'s components couldn't be used up.");
-                }
-            }
-        }
-        var generic = PowerCasting.GenericCost(request.GenericPayment, power.Power.GenericCost);
-        void PayAction()
-        {
-            CombatService.Charge(caster, request.Cost);
-            if (generic.AP > 0 || generic.FAT > 0)
-                caster.ActionPoints.Pay(generic);
-        }
+        var spent = castPoints.Spent;
+        Task PayPointsAsync() => castPoints.PayAsync();
+        void PayAction() => PayActionOf(caster, power, request);
 
         var penalty = ActionAbilityScore.MultipleActionPenalty(caster);
         var failRounds = PowerCasting.FailPenaltyRounds(power.Power);
@@ -715,6 +656,134 @@ public class PowerCastingService
         {
             PlayersMessage = subtle ? PowerCastResolver.SeenOf(targetName, landing) : null
         });
+    }
+
+    /// <summary>
+    /// Casts <paramref name="request"/>'s power as a reaction (design/POWERS.md "Built (stage 5e)": a defense, a counter) on
+    /// <paramref name="caster"/>, loaded and saved by the caller in its unit of work: checked
+    /// (<see cref="PowerCasting.ReactionRefusal"/>), paid as any cast (the action, ending concentration and parry mode;
+    /// pools, sources, generic points and components) and rolled, whatever the roll; a failure against its own TV gets
+    /// the fail penalty. Nothing of its outcome lands: the reaction is its roll. The caster's clock is brought up to its
+    /// table's first.
+    /// </summary>
+    /// <exception cref="PowerCastRefusedException">It can't be cast (the message says why); nothing is paid.</exception>
+    public async Task<ReactionRoll> ReactAsync(CharacterEdit caster, CastRequest request)
+    {
+        var power = PowerCasting.Find(caster, request.SkillId)
+            ?? throw new PowerCastRefusedException($"{caster.Name} has no such power to cast.");
+        var table = await _tableDal.GetTableForCharacterAsync(caster.Id);
+        var tableNow = table != null ? CharacterChronicle.TableTime(table) : caster.CurrentGameTimeSeconds;
+        if (caster.CurrentGameTimeSeconds < tableNow)
+            caster.CurrentGameTimeSeconds = tableNow;
+        if (power.Power.Outcome.EffectTemplateId is int templateId
+            && await _templateDal.GetTemplateAsync(templateId) is not { IsActive: true })
+            throw new PowerCastRefusedException($"{power.Name}'s effect has been deleted: the GM sets it again in the skill editor.");
+
+        var points = await PlanPointsAsync(caster, power, request, table, tableNow,
+            sourceRefusal => PowerCasting.ReactionRefusal(caster, power, request, sourceRefusal));
+
+        // Read before the action is paid, as for any action
+        var penalty = ActionAbilityScore.MultipleActionPenalty(caster);
+        var broke = CombatService.EndConcentrationForAction(caster, $"Cast {power.Name}");
+        try
+        {
+            await points.PayAsync();
+        }
+        catch (PowerCastRefusedException ex)
+        {
+            // Not a refusal once paying has begun: it fails the caller's unit of work, so nothing paid stays
+            throw new InvalidOperationException(ex.Message, ex);
+        }
+        PayActionOf(caster, power, request);
+
+        var roll = _resolver.Roll(power, request.Boost, penalty, PowerOptions.ExtraTV(power.Power, request));
+        // A failure's penalty; a success starts nothing on the caster (no treatment, nothing sustained): nothing lands
+        List<string> parts = roll.Succeeded
+            ? []
+            : _resolver.OnCaster(caster, power, roll, caster.Id, caster.Name, PowerCasting.FailPenaltyRounds(power.Power)).Parts;
+        if (PowerOptions.Describe(power.Power, request) is { } optionsNote)
+            parts.Insert(0, optionsNote);
+        return new ReactionRoll(power.Skill.Id, power.Name, roll.Total, roll.Text, roll.Succeeded, parts, broke);
+    }
+
+    // The cast's points, planned and checked: the pools and sources it draws on (paid the one way, PowerPoolPayment) and
+    // the components it uses up (unless skipped: the caster's items not in use, by template). `refusal` is the cast's
+    // check, given the sources' refusal; it runs before the components are looked for, as it always has.
+    private async Task<CastPoints> PlanPointsAsync(CharacterEdit caster, CastablePower power, CastRequest request,
+        GameTable? table, long tableNow, Func<Func<string, int, string?>, string?> refusal)
+    {
+        PoolPayment payment;
+        try
+        {
+            payment = await _pools.PlanAsync(caster, table, tableNow, PowerCasting.PoolSpends(power.Power, request), power.Name);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new PowerCastRefusedException(ex.Message);
+        }
+
+        if (refusal(payment.SourceRefusal) is { } refused)
+            throw new PowerCastRefusedException(refused);
+
+        var components = PowerOptions.HasComponents(power.Power) && !request.SkipComponents
+            ? PowerOptions.Components(power.Power) : new Dictionary<int, int>();
+        List<CharacterItem> componentItems = [];
+        if (components.Count > 0)
+        {
+            var owned = await _itemDal.GetCharacterItemsAsync(caster.Id);
+            // In use: equipped, or socketed in something (a gem in a sword is never a component); stage 4
+            var inUse = Items.ItemSockets.InUse(owned).Select(i => i.Id).ToHashSet();
+            foreach (var item in owned
+                         .Where(i => !inUse.Contains(i.Id) && Items.ItemSockets.HostOf(i, owned) == null
+                                     && components.ContainsKey(i.ItemTemplateId) && i.StackSize > 0))
+                // A component that holds other items isn't used up (its contents would be left nowhere)
+                if ((await _itemDal.GetContainerContentsAsync(item.Id)).Count == 0)
+                    componentItems.Add(item);
+            var onHand = componentItems.GroupBy(i => i.ItemTemplateId).ToDictionary(g => g.Key, g => g.Sum(i => i.StackSize));
+            var names = new Dictionary<int, string>();
+            foreach (var id in components.Keys)
+                names[id] = (await _itemTemplateDal.GetTemplateAsync(id))?.Name ?? $"item #{id}";
+            if (PowerOptions.Refusal(caster, power, request, onHand, id => names[id]) is { } missing)
+                throw new PowerCastRefusedException(missing);
+        }
+        return new CastPoints(this, caster.Id, power.Name, payment, components, componentItems);
+    }
+
+    // A cast's planned points: PayAsync pays the pools and sources (what it drew from outside sources goes in Spent) and
+    // uses up the components, whatever the roll
+    private sealed class CastPoints(PowerCastingService service, int casterId, string powerName, PoolPayment payment,
+        IReadOnlyDictionary<int, int> components, List<CharacterItem> componentItems)
+    {
+        public List<string> Spent { get; } = [];
+
+        public async Task PayAsync()
+        {
+            Spent.AddRange(await payment.PayAsync());
+            foreach (var (templateId, needed) in components)
+            {
+                var left = needed;
+                foreach (var item in componentItems.Where(i => i.ItemTemplateId == templateId))
+                {
+                    if (left <= 0)
+                        break;
+                    var take = Math.Min(left, item.StackSize);
+                    item.StackSize -= take;
+                    left -= take;
+                    var used = await service._items.UpdateItemAsync(casterId, item);
+                    if (!used.Success)
+                        throw new PowerCastRefusedException(used.ErrorMessage ?? $"{powerName}'s components couldn't be used up.");
+                }
+            }
+        }
+    }
+
+    // The cast's action (counted; with its boost) and its generic points (a cost that isn't an action)
+    private static void PayActionOf(CharacterEdit caster, CastablePower power, CastRequest request)
+    {
+        CombatService.Charge(caster, request.Cost);
+        var generic = PowerCasting.GenericCost(request.GenericPayment, power.Power.GenericCost);
+        if (generic.AP > 0 || generic.FAT > 0)
+            caster.ActionPoints.Pay(generic);
     }
 
     /// <summary>

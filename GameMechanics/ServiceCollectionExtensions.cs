@@ -72,6 +72,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Powers.PowerCastingService>();
         services.AddSingleton<Powers.PowerOfferTracker>();
         services.AddScoped<Powers.PowerOfferService>();
+        services.AddScoped<Powers.PowerCounterService>();
         services.AddScoped<ItemActivationService>();
         services.AddScoped<Combat.WeaponReloadService>();
         // What a full-round action does when it completes (the time system and solo play)

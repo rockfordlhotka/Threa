@@ -814,7 +814,7 @@ Decisions 36, 37 and 39 and "Action options" / "Suppression" above. The rules ar
 - **No roll:** a power with no roll may skip what's blocked at no cost (there's no TV to raise), but can't be cast faster.
 - **Where:** the Magic tab's cast screen shows the options a power has, any blocked one marked with its effect, the TV
   with them, and whether the cast is subtle.
-- **Not yet:** instants as reactions (decision 38, with stage 5), suppression by tag (stage 11), the NPC agent (stage 12).
+- **Not yet:** suppression by tag (stage 11), the NPC agent (stage 12). (Instants as reactions: built in stage 5e.)
 
 ## Built (stage 3d): items' powers
 
@@ -853,8 +853,8 @@ paid the one way, `PowerPoolPayment` (`GameMechanics/Powers/PowerPoolPayment.cs`
   at the table (GM-only for an NPC players can't see; one that can't fire is logged once per batch). It stays on until
   switched off or out of power. The warning before a time skip (`TimeSkipPreview`) doesn't play triggers out, and in solo
   play a trigger's pool is spent when it fires, before the character is saved.
-- **Not yet:** an item power with a roll (one that casts with the wielder's skill, stage 5); suppression by tag
-  (stage 11); the NPC agent sees no item pools (stage 12).
+- **Not yet:** suppression by tag (stage 11); the NPC agent sees no item pools (stage 12). (An item power rolled with the
+  wielder's skill: built in stage 5e.)
 
 ## Built (stage 4): sockets
 
@@ -891,15 +891,14 @@ Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemS
   template), a gem in a sword only with attacks made with that sword.
 - **Inert:** a socketed item whose charges are spent is inert (`ItemSockets.IsInert`, shown in the sockets panel): it stays,
   its charge-costing powers are refused until the GM (or an over-time recharge) fills it.
-- **Not yet:** setting or moving an enchanted gem as an extended action that risks it (stage 8); an item power that rolls with
-  the wielder's skill (stage 5); the GM's own inventory screen has no socket panel (the GM socketing for a character goes
+- **Not yet:** setting or moving an enchanted gem as an extended action that risks it (stage 8); the GM's own inventory screen has no socket panel (the GM socketing for a character goes
   through the Play page or the agent).
 
 ## Built (stage 5a): power attacks
 
 Decisions 5, 7, 54, 55 and 61. Stage 5 is five PRs: **5a attacks (built)**, **5b resistance (built)**, **5c the targets'
-answer (built, decision 76)**, **5d the RV scales (built)**, 5e reactions (an instant as a defense, a counter) and item powers that roll
-with the wielder's skill.
+answer (built, decision 76)**, **5d the RV scales (built)**, **5e reactions (an instant as a defense, a counter) and item powers
+that roll with the wielder's skill (built)**.
 
 - **What is an attack:** `PowerCasting.IsAttack`: an Attack delivery, or a power cast on someone else whose check is
   against the target's defense. Its check's TV is the **casting TV** (decision 55; the skill editor shows "Casting TV" for a
@@ -930,8 +929,7 @@ with the wielder's skill.
 - **The map:** the cast is refused by the map as any cast (`PowerCasting.MapRefusal`); the attack carries the facts, and at
   resolution the exchange is called off when the target is out of the power's reach now (`MapResolution`), out of sight or
   behind a wall, as any attack.
-- **Not yet:** reactions and item powers rolled with the wielder's skill
-  (5e); cover against a power at range, map effects for a cast (a later polish); a sustained or full-round attack; the NPC
+- **Not yet:** cover against a power at range, map effects for a cast (a later polish); a sustained or full-round attack; the NPC
   agent casting (stage 12).
 
 ## Built (stage 5b): resistance
@@ -1033,6 +1031,56 @@ an attack, the hit's SV).
 - **Not yet:** sizes and areas from a scale (stage 6 with areas); RVa and the chart's RVE variant read only as reported
   values.
 
+## Built (stage 5e): reactions, and item powers rolled with the wielder's skill
+
+Decisions 33 and 38, and the rule Rocky accepted 2026-12-15: an instant cast as a defense is used like a dodge (its
+cast's total is the TV) and its costs stay spent. Where the decisions left a rule open, the simplest reading was taken;
+those are marked **(default)** for Rocky to confirm.
+
+- **A reaction** (`PowerReactions`): an instant (`PowerSettings.Speed` Instant) with a roll (a check that isn't None),
+  cast at once, out of turn. It is rolled as any cast (its skill's AS + boost + the multiple-action penalty + 4dF+,
+  against its TV plus its action options) and paid as one (the action, 1 AP + 1 FAT or 2 AP with its boost, counted,
+  ending concentration and parry mode; its pools, sources, generic points and components), whatever the roll. It takes
+  no X, pump, Drive or faster steps (nothing for them to buy). A failure against its own TV gets the fail penalty and
+  any backlash, as any failed cast. **(default)** Nothing of its outcome lands (no effect, healing or damage): the
+  reaction is its roll. `PowerCastingService.ReactAsync` casts one on a loaded character inside the caller's unit of
+  work; `PowerCasting.ReactionRefusal` says why one can't be cast.
+- **As a defense** (decision 38): in a targeted exchange the defender picks `DefenseType.Power` with the instant
+  (`DefenseChoices.Reaction`, a `CastRequest`; `DefenseOptions.Reactions` lists the instants). `ExchangePayments.
+  LockInDefenseAsync` casts it on the stored defender and records the roll (`TargetingDefenderData.ReactionCast`);
+  `TargetingResolver` uses its total as the TV, as an active dodge's roll (the light's modifier added; against a
+  dodgeable ranged attack the higher of the ranged TV and it). Not against a medical action or an attacker the defender
+  doesn't see (passive only), not against a ranged attack that can't be dodged (it wouldn't count), and not against a
+  resisted power (resisting isn't a defense: it is locked in as the resistance roll, and nothing is cast). **(default)**
+  It is cast only once the attack is locked in, so the exchange resolves on it at once: its total never reaches an
+  attacker who could still change or call off the attack. Once locked in it can't be unlocked or refunded (it was
+  cast); a called-off exchange leaves it spent. It is an active defense for concentration. The boost is the cast's
+  (`CastRequest.Boost`, which must be what its cost pays for, `PowerCasting.BoostMatchesCost`: every cast is checked
+  so), not the defense's AP/FAT boost; it is paid from the AP the defender has free, never from a full-round action's
+  hold.
+- **A counter** (decision 33): an instant cast against someone else's power while that power waits: an offer not yet
+  answered (stage 5c), or a power attack whose exchange hasn't resolved (5a, 5b). Anyone at the table but its caster may
+  counter it, its target included (`PowerCounterService`: `CounterableAsync` lists them, `CounterAsync` casts the
+  counter). The counter is cast (paid, rolled), then its total is compared with the countered cast's: at least as high,
+  the countered power is stopped (the offer is withdrawn: nothing lands and a sustained concentration ends,
+  `PowerOfferService.WithdrawAsync`; the exchange is called off, `ExchangePayments.CancelAsync`: nothing lands); lower,
+  the power goes on. Both casts' costs stay spent. **(default)** A subtle cast can't be countered (it goes unnoticed,
+  decision 39); with a battle map up the counterer must see the caster (range isn't checked); a cast that lands at once
+  (on its caster) or a casting still in progress (a full round or longer) can't be countered; a counter that comes too
+  late (the offer was answered, the exchange resolved) stays spent and stops nothing. Logged at the table (the totals
+  included).
+- **Item powers rolled with the wielder's skill** (stage 3d's "Not yet"): an item effect's power settings can name a
+  skill (`PowerCheck.Skill`, by name or id) with a fixed-TV check. Switching it on (by hand, completing a full round, or
+  a trigger) or using the item rolls the wielder's AS with that skill (`SkillLookup.Resolve`: level 0 when unlearned)
+  + 4dF+ against the check's TV, a use with the multiple-action penalty (it is an action). Pools are paid whatever the
+  roll; a failure doesn't switch it on, or doesn't apply that On Use effect (a consumable is still used up). Without a
+  skill the item power has no roll, as before. **(default)** No boost and no fail penalty for an item's roll.
+- **Where:** the defender's targeting panel offers "Cast an instant" with the instant to cast; the Play page's Magic
+  tab lists the casts the character can counter; the item effect dialog's Power box has "Rolled with" (a skill) and
+  its TV.
+- **Not yet:** the NPC agent casting reactions (stage 12); the local Defend screen (no exchange) defending with an
+  instant; a reaction paid from AP a full-round action holds.
+
 
 ## Stages (one PR each)
 
@@ -1054,7 +1102,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
 4. **Sockets (built).** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
-5. **Power attacks** (5a attacks, 5b resistance, 5c the targets' answer and 5d the RV scales built; 5e reactions to come). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
+5. **Power attacks (built)** (5a attacks, 5b resistance, 5c the targets' answer, 5d the RV scales and 5e reactions). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
    exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
    dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).

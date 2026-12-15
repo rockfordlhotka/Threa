@@ -94,6 +94,20 @@ public sealed class DefenseOptions
     /// <summary>Why only passive defense is offered because of the attacker (null when it isn't).</summary>
     public const string UnseenAttackerReason = "You can't see the attacker: passive defense only.";
 
+    /// <summary>
+    /// The instants the defender can cast as the defense (design/POWERS.md "Built (stage 5e)": an instant with a roll,
+    /// <see cref="Powers.PowerReactions.Instants"/>), by skill id and name; whether one can be paid for now (its pools and
+    /// components besides the action) is checked when it is locked in.
+    /// </summary>
+    public IReadOnlyList<(string SkillId, string Name)> Reactions { get; private init; } = [];
+
+    /// <summary>Whether the defender can cast an instant as the defense: one to cast, and the action's cost.</summary>
+    public bool CanCastDefense => Reactions.Count > 0 && CanAct && ((FreeAP >= 1 && AvailableFAT >= 1) || FreeAP >= 2);
+
+    /// <summary>AP the defender has for a cast: <see cref="AvailableAP"/> without what a full-round action holds (a cast
+    /// is paid as any action, never from the hold).</summary>
+    public int FreeAP { get; private init; }
+
     /// <summary>Whether a parry weapon is equipped.</summary>
     public bool HasParryWeapon => ParryWeaponName != null;
 
@@ -166,10 +180,12 @@ public sealed class DefenseOptions
             // which a full-round action ended
             AvailableAP = character.ActionPoints.Available
                 + (FullRoundActions.Current(character) is { IsFirstRound: true } ? character.ActionPoints.Locked : 0),
+            FreeAP = character.ActionPoints.Available,
             AvailableFAT = character.Fatigue.Value,
             MultipleActionPenalty = ActionAbilityScore.MultipleActionPenalty(character),
             IsPassedOut = character.IsPassedOut,
-            CanAct = character.CanAct
+            CanAct = character.CanAct,
+            Reactions = Powers.PowerReactions.Instants(character).Select(p => (p.Skill.Id, p.Name)).ToList()
         };
     }
 
@@ -220,6 +236,8 @@ public sealed class DefenseOptions
             result.Add(DefenseType.Parry);
         if (CanShieldBlock)
             result.Add(DefenseType.ShieldBlock);
+        if (CanCastDefense)
+            result.Add(DefenseType.Power);
         return result;
     }
 
@@ -238,6 +256,7 @@ public sealed class DefenseOptions
                 DefenseType.Parry when attackType != TargetingActionType.MeleeAttack => "Parry only works against melee attacks.",
                 DefenseType.Parry when !HasParryWeapon => "Parry needs a melee weapon equipped.",
                 DefenseType.ShieldBlock when !HasShield => "Shield block needs a shield equipped.",
+                DefenseType.Power when Reactions.Count == 0 => "No instant to cast as the defense.",
                 _ when !CanAct => $"{choices.DefenseType} defense is not available: the defender can't act (passed out, FAT 0 or VIT 1); passive defense only.",
                 _ => $"{choices.DefenseType} defense is not available: not enough AP/FAT."
             };
@@ -247,6 +266,20 @@ public sealed class DefenseOptions
             return "Boosts can't be negative.";
         if (choices.LightTV is < 0 or > MaxLightTV)
             return $"The light's TV modifier must be 0 to {MaxLightTV}.";
+
+        // Stage 5e: an instant cast as the defense is paid as its cast (its boost is the cast's), checked when locked in
+        if (choices.DefenseType == DefenseType.Power)
+        {
+            if (choices.Reaction is not { } reaction || !Reactions.Any(r => r.SkillId == reaction.SkillId))
+                return "Pick the instant to cast as the defense.";
+            if (choices.APBoost > 0 || choices.FATBoost > 0)
+                return "An instant cast as the defense is boosted as a cast, not as a defense.";
+            if (!Powers.PowerCasting.BoostMatchesCost(reaction))
+                return "The cast's boost doesn't match what its action pays.";
+            if (reaction.Cost.AP > FreeAP || reaction.Cost.FAT > AvailableFAT)
+                return $"The cast costs {reaction.Cost.AP} AP + {reaction.Cost.FAT} FAT; the defender has {FreeAP} AP and {AvailableFAT} FAT.";
+            return null;
+        }
 
         var cost = CombatService.GetDefenseCost(Build(choices));
         if (cost is null)
@@ -282,7 +315,8 @@ public sealed class DefenseOptions
             ParryAS = ParryAS,
             ShieldAS = ShieldAS,
             IsInParryMode = IsInParryMode,
-            DamageClass = DamageClass
+            DamageClass = DamageClass,
+            Reaction = choices.DefenseType == DefenseType.Power ? choices.Reaction : null
         };
         // Only a defense that is an action (costs AP) takes the multiple-action penalty
         data.MultipleActionPenalty = CombatService.IsActiveDefense(data) ? MultipleActionPenalty : 0;
@@ -350,4 +384,11 @@ public sealed class DefenseChoices
     /// resolution, prone/crouching still matching it follow the token and any other stays as set by hand.
     /// </summary>
     public TokenPosture? MapPostureBuiltFrom { get; init; }
+
+    /// <summary>
+    /// With <see cref="DefenseType.Power"/> (design/POWERS.md "Built (stage 5e)"): the instant to cast as the defense, its
+    /// action's cost and boost (the cast's, not <see cref="APBoost"/>/<see cref="FATBoost"/>), how its generic points are
+    /// paid and its action options. No X, pump or Drive.
+    /// </summary>
+    public Powers.CastRequest? Reaction { get; init; }
 }
