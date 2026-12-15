@@ -203,12 +203,12 @@
         </div>
         <span class="text-danger small">@Error(PowerSettingsEdit.BaseDamageProperty)</span>
         <div class="d-flex gap-2 align-items-center mb-1">
-            <label class="small mb-0" style="width: 7rem" for="powerTable">Result table</label>
-            <select id="powerTable" class="form-control form-control-sm" style="max-width: 16rem" @bind="ResultTableText" @bind:after="Changed">
-                <option value="">(none)</option>
-                @foreach (var table in Enum.GetNames<ResultTableType>())
+            <label class="small mb-0" style="width: 7rem" for="powerScale">Reads</label>
+            <select id="powerScale" class="form-control form-control-sm" style="max-width: 16rem" @bind="Power.Scale" @bind:after="Changed"
+                    title="The RV scale the outcome reads from the SV" data-testid="power-scale">
+                @foreach (var scale in Enum.GetValues<PowerScale>())
                 {
-                    <option value="@table">@table</option>
+                    <option value="@scale">@PowerScales.Label(scale)</option>
                 }
             </select>
         </div>
@@ -320,12 +320,6 @@
     {
         get => Power.EffectTemplateId?.ToString() ?? "";
         set => Power.EffectTemplateId = int.TryParse(value, out var id) ? id : null;
-    }
-
-    private string ResultTableText
-    {
-        get => Power.ResultTable?.ToString() ?? "";
-        set => Power.ResultTable = Enum.TryParse<ResultTableType>(value, out var table) ? table : null;
     }
 
     private Task Changed() => OnChanged.InvokeAsync();

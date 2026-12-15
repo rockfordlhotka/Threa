@@ -63,7 +63,7 @@ public class PowerSettingsTests : TestBase
         power.EffectTemplateId = 9;
         power.DamageType = "Energy";
         power.BaseDamage = 4;
-        power.ResultTable = ResultTableType.SpellEffect;
+        power.Scale = PowerScale.RVe;
         power.Healing = PowerHealing.AtOnceBySV;
         power.PumpFatigue = true;
         power.PumpBuys = PowerPumpBuys.Damage | PowerPumpBuys.Range;
@@ -92,7 +92,7 @@ public class PowerSettingsTests : TestBase
         Assert.AreEqual(9, p.EffectTemplateId);
         Assert.AreEqual("Energy", p.DamageType);
         Assert.AreEqual(4, p.BaseDamage);
-        Assert.AreEqual(ResultTableType.SpellEffect, p.ResultTable);
+        Assert.AreEqual(PowerScale.RVe, p.Scale);
         Assert.AreEqual(PowerHealing.AtOnceBySV, p.Healing);
         Assert.IsTrue(p.PumpFatigue);
         Assert.AreEqual(PowerPumpBuys.Damage | PowerPumpBuys.Range, p.PumpBuys);

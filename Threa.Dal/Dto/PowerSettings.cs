@@ -195,10 +195,44 @@ public class PowerOutcome
     /// </summary>
     public int BaseDamage { get; set; }
 
-    /// <summary>The result table its result is read from, if not SV damage.</summary>
+    /// <summary>
+    /// Not used: the skill check tables were never read for a power. Its outcome reads an RV scale instead
+    /// (<see cref="Scale"/>, stage 5d); a stored value is ignored.
+    /// </summary>
     public ResultTableType? ResultTable { get; set; }
 
+    /// <summary>
+    /// The RV scale its outcome reads from the SV (design/POWERS.md stage 5d, decisions 42 and 45): RVs damage, an RVe or
+    /// RVx duration or RVe healing, or a value reported for the GM to apply.
+    /// </summary>
+    public PowerScale Scale { get; set; } = PowerScale.None;
+
     public PowerHealing Healing { get; set; } = PowerHealing.None;
+}
+
+/// <summary>
+/// The RV scales of Rocky's "RV values" chart a power's outcome reads (design/POWERS.md stage 5d; the numbers are
+/// <c>GameMechanics.Reference.ResultValues</c>).
+/// </summary>
+public enum PowerScale
+{
+    /// <summary>None: damage is the hit's SV (like a weapon), healing the healing table, durations the template's.</summary>
+    None = 0,
+
+    /// <summary>The rating in words (Fair, Good, Great, Superb...), reported.</summary>
+    RVr = 1,
+
+    /// <summary>An SV adjustment: an attack's damage SV is RVs + its base damage.</summary>
+    RVs = 2,
+
+    /// <summary>An armor or shield value (an AV bonus), reported.</summary>
+    RVa = 3,
+
+    /// <summary>An amount or a count: a timed effect lasts its template's duration times RVe; healing at once heals RVe.</summary>
+    RVe = 4,
+
+    /// <summary>Exponential (1, 2, 4, 8...): sizes and quantities; a timed effect lasts its template's duration times RVx.</summary>
+    RVx = 5
 }
 
 /// <summary>What power (X before the roll, pumped FAT after a success) buys, a point at a time.</summary>

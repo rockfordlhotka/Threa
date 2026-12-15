@@ -96,6 +96,21 @@ public sealed record PowerAttackData
     /// <summary>The FAT and VIT healing a hit gives (stage 5c: a healing power its target chose to resist), or 0.</summary>
     public int Healing { get; init; }
 
+    /// <summary>
+    /// The RV scale the hit's outcome reads from its SV (stage 5d): RVs damage (<see cref="Powers.PowerScales.DamageSV"/>),
+    /// RVe or RVx times the effect's duration, anything else reported.
+    /// </summary>
+    public Threa.Dal.Dto.PowerScale Scale { get; init; }
+
+    /// <summary>Whether the hit's reading is reported for the GM rather than applied (<see cref="Powers.PowerScales.Reported"/>).</summary>
+    public bool ScaleReported { get; init; }
+
+    /// <summary>
+    /// The SV its scale reads, when not the hit's (stage 5d): a resisted offer's cast SV (stage 5c), so resisting and
+    /// failing lands what accepting would have (its healing is already by the cast's SV). Null: the hit's SV.
+    /// </summary>
+    public int? ScaleSV { get; init; }
+
     /// <summary>Whether the target resists this power instead of defending (<see cref="ResistWith"/>).</summary>
     public bool IsResisted => !string.IsNullOrWhiteSpace(ResistWith);
 }

@@ -136,6 +136,9 @@ public sealed class HitOutcome
     /// <summary>Shield/armor durability changes, one line per item.</summary>
     public IReadOnlyList<string> DurabilityChanges { get; init; } = [];
     public IReadOnlyList<string> EffectsApplied { get; init; } = [];
+
+    /// <summary>A power's RV reading the app doesn't apply itself ("Sense: RVr Good", stage 5d), for the GM; null for none.</summary>
+    public string? ScaleReading { get; init; }
     public string? Warning { get; init; }
 }
 
@@ -1252,8 +1255,11 @@ public class CombatService
                 if (defender.CurrentGameTimeSeconds < cast.CastAt)
                     defender.CurrentGameTimeSeconds = cast.CastAt;
                 // (a sustained power resisted and not resisted, stage 5c, lasts while the caster sustains it)
+                // Stage 5d: a power reading RVe or RVx lasts its template's duration that many times, by the hit's SV
+                // (a resisted offer's by its cast's, as accepting would have given)
+                var times = Powers.PowerScales.DurationTimes(cast.Scale, cast.ScaleSV ?? resolution.SuccessValue);
                 if (defender.Effects.AddEffect(Powers.PowerEffects.Create(_effectPortal, template, interaction.AttackerName,
-                        cast.SustainId, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _)))
+                        cast.SustainId, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _, times)))
                 {
                     effects.Add(template.Name);
                     powerEffectLanded = true;
@@ -1271,6 +1277,11 @@ public class CombatService
         if (interaction.AttackerData.PowerAttack is { Healing: > 0 } healing && !defender.IsDead
             && HealingTable.ApplyAmount(defender, healing.Healing) is var healed and > 0)
             effects.Add($"heals {healed} FAT and VIT");
+        // A reading the app doesn't apply itself (stage 5d): told, for the GM to apply (not an effect put on)
+        string? scaleReading = interaction.AttackerData.PowerAttack is { ScaleReported: true } reported
+            && Powers.PowerScales.Read(reported.Scale, reported.ScaleSV ?? resolution.SuccessValue) is { } reading
+            ? $"{reported.PowerName} on {defender.Name}: {reading.Text}"
+            : null;
 
         concentration = BreakConcentrationIfIncapacitated(defender) ?? concentration;
 
@@ -1283,6 +1294,7 @@ public class CombatService
             Wounds = resolution.WoundCount,
             DurabilityChanges = durability,
             EffectsApplied = effects,
+            ScaleReading = scaleReading,
             Warning = warning
         };
     }

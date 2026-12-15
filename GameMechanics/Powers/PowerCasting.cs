@@ -236,14 +236,13 @@ public static class PowerCasting
                 return $"{power.Name} is an attack: it needs a casting roll (its total is what the target defends against).";
             if (IsResisted(settings) && string.IsNullOrWhiteSpace(settings.Check.ResistWith))
                 return $"{power.Name} is resisted, but doesn't say with what.";
-            if (settings.Outcome.ResultTable != null && string.IsNullOrWhiteSpace(settings.Outcome.DamageType))
-                return $"{power.Name} reads its result from a table: that comes in a later stage.";
-            if (settings.Outcome.Healing != PowerHealing.None)
+                        if (settings.Outcome.Healing != PowerHealing.None)
                 return $"{power.Name} is an attack: an attack doesn't heal.";
             if (settings.Lasting.Kind == PowerLastingKind.Sustained)
                 return $"{power.Name} is a sustained attack: that comes in a later stage.";
-            if (string.IsNullOrWhiteSpace(settings.Outcome.DamageType) && settings.Outcome.EffectTemplateId == null)
-                return $"{power.Name} is an attack with neither damage nor an effect: it would do nothing on a hit.";
+            if (string.IsNullOrWhiteSpace(settings.Outcome.DamageType) && settings.Outcome.EffectTemplateId == null
+                && settings.Outcome.Scale == PowerScale.None)
+                return $"{power.Name} is an attack with neither damage, an effect nor a reading: it would do nothing on a hit.";
         }
         else
         {
@@ -433,6 +432,18 @@ public static class PowerCasting
                 return pumpPool;
         }
         return null;
+    }
+
+    /// <summary>
+    /// The FAT and VIT a power that heals at once gives at <paramref name="sv"/>: RVe when it reads RVe (stage 5d), else the
+    /// healing table; plus <paramref name="extra"/> (power poured in that buys healing). 0 for none.
+    /// </summary>
+    public static int HealingAtOnce(PowerSettings power, int sv, int extra = 0)
+    {
+        var amount = PowerScales.HealsByScale(power.Outcome.Scale)
+            ? Math.Max(0, Reference.ResultValues.GetResult(sv).RVe)
+            : HealingTable.Amount(sv);
+        return amount + Math.Max(0, extra);
     }
 
     /// <summary>The power's reach with <paramref name="x"/> points of X (range buys +1 a point, decision 40).</summary>

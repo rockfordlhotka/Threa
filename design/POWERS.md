@@ -898,13 +898,13 @@ Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemS
 ## Built (stage 5a): power attacks
 
 Decisions 5, 7, 54, 55 and 61. Stage 5 is five PRs: **5a attacks (built)**, **5b resistance (built)**, **5c the targets'
-answer (built, decision 76)**, 5d result-table outcomes, 5e reactions (an instant as a defense, a counter) and item powers that roll
+answer (built, decision 76)**, **5d the RV scales (built)**, 5e reactions (an instant as a defense, a counter) and item powers that roll
 with the wielder's skill.
 
 - **What is an attack:** `PowerCasting.IsAttack`: an Attack delivery, or a power cast on someone else whose check is
   against the target's defense. Its check's TV is the **casting TV** (decision 55; the skill editor shows "Casting TV" for a
-  check against a target, and the rule checks it for every rolled check). `NotYet` refuses an attack with no roll, a
-  result table without SV damage (5d), healing, sustaining, or neither damage nor an effect (a resistance check came with
+  check against a target, and the rule checks it for every rolled check). `NotYet` refuses an attack with no roll,
+  healing, sustaining, or neither damage, an effect nor a reading (5d) (a resistance check came with
   5b); damage is refused on anything that isn't an attack (its target would have no defense). `AttackRefusal`: an attack
   needs a target that isn't its caster, can't be subtle (its target sees it coming) and takes one action (a full round or
   longer comes later).
@@ -930,7 +930,7 @@ with the wielder's skill.
 - **The map:** the cast is refused by the map as any cast (`PowerCasting.MapRefusal`); the attack carries the facts, and at
   resolution the exchange is called off when the target is out of the power's reach now (`MapResolution`), out of sight or
   behind a wall, as any attack.
-- **Not yet:** result tables (5d); reactions and item powers rolled with the wielder's skill
+- **Not yet:** reactions and item powers rolled with the wielder's skill
   (5e); cover against a power at range, map effects for a cast (a later polish); a sustained or full-round attack; the NPC
   agent casting (stage 12).
 
@@ -994,6 +994,46 @@ decline**: not wanting it is resisting it, which works as if the power were an a
 - **Logged:** every answer at the table (a subtle cast's player line names no caster; a hidden NPC's GM-only).
 - **Not yet:** answering before a full round's cast completes.
 
+## Built (stage 5d): the RV scales
+
+Decisions 7, 42, 45 and 61; Rocky's "RV values" chart (Charts.xlsx, checked 2026-12-15: `Reference/ResultValues.cs`
+matches it row for row). A power names the RV scale its outcome reads, and the app reads it from the cast's SV (or, for
+an attack, the hit's SV).
+
+- **The setting:** `PowerOutcome.Scale` (`PowerScale`: None, RVr, RVs, RVa, RVe, RVx), set in the skill editor's power
+  section in place of the unused `ResultTable` (the skill check tables, `ResultTableType`; never read on the casting path,
+  so it goes from the editor and `PowerSettingsEdit`; stored values are ignored). `PowerScales.Read(scale, sv)` gives the
+  value and its RVr word ("RVe 3, Good") from `ResultValues`.
+- **Damage (RVs):** an attack whose scale is RVs deals damage SV = RVs + its base damage + power poured in (decision 61,
+  his "damage RVs + 3"), through armor as now; with no scale it stays the hit's SV + base (5a, like a weapon).
+- **Duration (RVe, RVx):** a timed effect lasts its template's duration times the scale value ("1 min per RVe": a template
+  of 1 minute, times RVe; at least 1), then power poured in for duration adds as now. A sustained effect isn't timed.
+- **Healing at once (RVe):** heals RVe (plus power poured in) instead of the healing table; with no scale, the healing
+  table as now.
+- **Anything else** (RVr, RVa, or a size the app can't apply, such as "2^RVe cubic cm of fire"): the cast's line, and the
+  target's answer and the hit's line, give the value ("Sense magic: RVr Good"), for the GM to apply.
+- **A bad failure** (decision 42): a failed cast also gets the chart's AV penalty for some rounds from the power's scale
+  (`PowerScales.FailurePenalty`; RVs when it names none, none for RVr, which has no failure column; a row of the chart
+  covers the blank row after it, as `ResultValues` reads it): RVs/RVa -1 AV
+  for a round at RV -3 and -4, -2 AV for a round at -5 and -6, -2 AV for 2 rounds at -7 and -8, -3 AV for 3 rounds at -9
+  and worse (the Physicality check's own table, `CombatResultTables.GetPhysicalityBonus`); RVe/RVx -1 AV for a round at
+  -4 and -5, -2 AV for a round at -6 and -7, -2 AV for 2 rounds at -8 and -9, -3 AV for 3 rounds at -10. It goes on the
+  caster as a "<power> backlash" debuff (`DebuffBehavior.ApplyAttackPenalty`, which the Physicality check's penalty now
+  uses too, timed from the character's clock: before 5d that penalty was timed from game time 0, so it expired at once),
+  beside the power's own fail penalty (decision 50).
+- **Attacks with a scale and no damage** cast (the 5a refusal goes): a hit puts the effect on and reports the value.
+- **Which SV:** a cast reads its own SV; an attack the hit's; a resisted offer (5c) the cast's, as accepting would have
+  given (`PowerAttackData.ScaleSV`; its healing was already by the cast's SV). A sustained effect isn't timed, so its RVe
+  or RVx is reported. A reported reading is kept off a subtle cast's players' line (`CastLanding.Reading`), and a hit's is
+  its own GM line ("... (GM: apply it)", `HitOutcome.ScaleReading`), not an applied effect.
+- **Where:** `PowerScales` (`Read`, `DamageSV`, `DurationTimes`, `HealsByScale`, `Reported`, `FailurePenalty`);
+  `PowerCasting.HealingAtOnce` (a cast, an offer's healing); `PowerEffects.Create`'s duration times; the attack carries
+  `PowerAttackData.Scale`/`ScaleReported`, `TargetingResolver.ResolvePowerAttack` reads RVs damage and writes the reading
+  in the breakdown, and `CombatService.ApplyHitAsync` times the effect and logs a reported reading.
+- **Not yet:** sizes and areas from a scale (stage 6 with areas); RVa and the chart's RVE variant read only as reported
+  values.
+
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
@@ -1014,7 +1054,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
 4. **Sockets (built).** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
-5. **Power attacks** (5a attacks, 5b resistance and 5c the targets' answer built; 5d result tables, 5e reactions to come). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
+5. **Power attacks** (5a attacks, 5b resistance, 5c the targets' answer and 5d the RV scales built; 5e reactions to come). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
    exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
    dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).
