@@ -1104,8 +1104,10 @@ taken and marked **(default)** for Rocky to confirm.
   template lists them, where a line from the area's middle (a cone's or line's: the caster) reaches the token without
   a wall in between. **(default)** Not the caster (their own power never catches them), not the dead. A circle's
   middle needs a line of sight from the caster, not light (it is a place, not a target). **(default)** A player's caster
-  catches only characters the players are shown (or that their side found, stage 22); an NPC the GM hid that the area
-  covers is named to the GM in a GM-only line, to apply by hand, so nothing about it reaches the players. The table's GM
+  catches only characters the players are shown (or that their side found, stage 22) and that the caster's side sees
+  now; an NPC the GM hid, or one in the dark or the fog, that the area covers is named to the GM in a GM-only line, to
+  apply by hand, so nothing about it reaches the players. A subtle cast, or a caster the players can't see, plays no
+  map effect. The table's GM
   and the NPC agent catch everyone.
 - **A chain** (`PowerDeliveryKind.Chain`, with `ChainJumps`, how many more targets after the first, and
   `ChainMeters`, how far one jump reaches): the caster picks its targets in order; the first as any power cast on someone

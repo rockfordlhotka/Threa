@@ -615,7 +615,10 @@ public sealed class MapQueries
                 t => (t.X, t.Y, MapTokenSize.Meters(t)), mps)
             .Where(t => MapGeometry.HasLineOfSight(origin, scene.Footprint(t), scene.Walls))
             .ToList();
-        var shown = caught.Where(t => seesAll || SceneView.ShownTo(t, doc, found)).ToList();
+        // A caller who doesn't see everything is told only of tokens shown to players that the caster's side sees now
+        // (its own sight, or the party's with Shared vision): the rest are the GM's line, so no name in the fog leaks
+        var seen = seesAll ? null : await SideSeesAsync(scene, casterId);
+        var shown = caught.Where(t => seesAll || SceneView.ShownTo(t, doc, found) && seen!.Contains(t.Id)).ToList();
         return new MapAreaPlan
         {
             Known = true,

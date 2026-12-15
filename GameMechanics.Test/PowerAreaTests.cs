@@ -207,7 +207,7 @@ public class PowerAreaTests : TestBase
     }
 
     [TestMethod]
-    public async Task Cast_AreaPlaysAnExplosionOverItself()
+    public async Task Cast_AreaSucceeds_PlaysAnExplosionOverItself()
     {
         var (alia, bo, _, _) = await FieldAsync();
         CastTotal(alia, 12);
@@ -220,7 +220,7 @@ public class PowerAreaTests : TestBase
     }
 
     [TestMethod]
-    public async Task Cast_AreaNeverCatchesItsCaster()
+    public async Task Cast_AreaAroundTheCaster_CasterNotCaught()
     {
         var (alia, _, _, _) = await FieldAsync(p => p.Delivery.AreaMeters = 30);
         CastTotal(alia, 12);
@@ -492,6 +492,42 @@ public class PowerAreaTests : TestBase
         var outcome = await Casting.CastAsync(alia.Id, Blast(null, cy.Id, bo.Id));
 
         CollectionAssert.AreEqual(new[] { cy.Id, bo.Id }, Exchanges(outcome).Select(e => e.DefenderId).ToList());
+    }
+
+    [TestMethod]
+    public async Task Cast_SubtleChainForAllies_PlaysNoBeams()
+    {
+        var (alia, bo, cy, _) = await FieldAsync(p =>
+        {
+            Chain(p, 2, 10);
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Outcome = new PowerOutcome { EffectTemplateId = BlessedId };
+            p.Requirements = new PowerRequirements { Gestures = true };
+        });
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(null, bo.Id, cy.Id) with { SkipGestures = true });
+
+        Assert.IsTrue(outcome.Subtle);
+        Assert.AreEqual(2, outcome.OfferIds.Count);
+        Assert.IsFalse(_effects.Published.Any(), "a subtle cast's beams would point at its caster");
+    }
+
+    [TestMethod]
+    public async Task Cast_AreaWithNothingToOffer_SaysWhomItReachesNotWaiting()
+    {
+        var (alia, bo, _, _) = await FieldAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Outcome = new PowerOutcome { Scale = PowerScale.RVr };
+        });
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id)));
+
+        Assert.AreEqual(0, outcome.OfferIds.Count);
+        Assert.IsFalse(outcome.Message.Contains("waiting for"), outcome.Message);
+        StringAssert.Contains(outcome.Message, "on Bo and Cy");
     }
 
     // ----- the rules -----
