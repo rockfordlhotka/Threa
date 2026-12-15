@@ -139,7 +139,7 @@ public static class MapTargeting
         : now ?? (attack.Map is { Known: true } facts ? facts.TargetPosture : null);
 
     /// <summary>
-    /// The light modifier the map suggests against <paramref name="attack"/> (stage 16, <see cref="LightRules.Attack"/>):
+    /// The light modifier the map suggests against <paramref name="attack"/> (stage 16, <see cref="LightRules.Attack(TargetingAttackerData, MapSeenLight, bool)"/>):
     /// from the light on the target as the attacker saw it when the attack was built (dim ranged +1 TV, unseen melee
     /// +2 TV) and firing blind at a spot (ranged +4 TV, melee +2); none without a map, in bright light or for a
     /// medical action. Shown with its reason, as cover is: the defender (or the GM) can change it.
@@ -147,9 +147,9 @@ public static class MapTargeting
     public static LightModifier SuggestedLight(TargetingAttackerData attack)
     {
         if (attack.FiredBlind)
-            return LightRules.Attack(attack.ActionType, MapSeenLight.Unseen, firedBlind: true);
+            return LightRules.Attack(attack, MapSeenLight.Unseen, firedBlind: true);
         return attack.Map is { Known: true } facts
-            ? LightRules.Attack(attack.ActionType, facts.TargetLight)
+            ? LightRules.Attack(attack, facts.TargetLight)
             : LightModifier.None;
     }
 

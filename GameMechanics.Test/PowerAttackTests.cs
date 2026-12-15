@@ -406,4 +406,34 @@ public class PowerAttackTests : TestBase
         if (calledOff)
             StringAssert.Contains(result!.CallOff, "out of Bolt's reach");
     }
+
+    [TestMethod]
+    [DataRow(3, MapSeenLight.Dim, 1)]     // at range, as a ranged shot: dim +1
+    [DataRow(3, MapSeenLight.Unseen, 4)]  // at range, unseen: +4
+    [DataRow(0, MapSeenLight.Unseen, 2)]  // by touch, as a melee strike: unseen +2
+    [DataRow(0, MapSeenLight.Dim, 0)]
+    public void SuggestedLight_PowerAttack_AsMeleeByTouchAndRangedAtRange(int range, MapSeenLight light, int tv)
+    {
+        var data = PowerAttack(12);
+        var attack = new TargetingAttackerData
+        {
+            ActionType = data.ActionType,
+            PowerAttack = data.PowerAttack! with { Range = range }
+        }.WithMap(new MapTargetFacts { Known = true, Meters = 1, RangeValue = 1, TargetLight = light }, null, null,
+            fillRange: false, fillMoving: false, targetName: "Bo");
+
+        Assert.AreEqual(tv, MapTargeting.SuggestedLight(attack).Value);
+    }
+
+    [TestMethod]
+    public async Task Cast_AttackCarriesTheCastsGameTime()
+    {
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+
+        Assert.AreEqual(Start, Targeting.GetInteraction(outcome.InteractionId!.Value)!.AttackerData.PowerAttack!.CastAt);
+    }
 }

@@ -1240,10 +1240,20 @@ public class CombatService
         {
             var template = await _effectTemplates.GetTemplateAsync(templateId) is { IsActive: true } active ? active : null;
             if (template == null)
-                warning = $"{cast.PowerName}'s effect was deleted (GM: put it on by hand).";
-            else if (defender.Effects.AddEffect(Powers.PowerEffects.Create(_effectPortal, template, interaction.AttackerName,
-                         null, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _)))
-                effects.Add(template.Name);
+            {
+                var deleted = $"{cast.PowerName}'s effect was deleted (GM: put it on by hand).";
+                warning = warning == null ? deleted : $"{warning} {deleted}";
+            }
+            else
+            {
+                // Timed from the cast (the table's clock), as a cast on a willing target is; a target's clock lagging the
+                // table's is brought up to it first
+                if (defender.CurrentGameTimeSeconds < cast.CastAt)
+                    defender.CurrentGameTimeSeconds = cast.CastAt;
+                if (defender.Effects.AddEffect(Powers.PowerEffects.Create(_effectPortal, template, interaction.AttackerName,
+                        null, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _)))
+                    effects.Add(template.Name);
+            }
         }
 
         concentration = BreakConcentrationIfIncapacitated(defender) ?? concentration;

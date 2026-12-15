@@ -71,8 +71,11 @@ public sealed record PowerAttackData
     /// <summary>The power poured in that lengthens the effect (+1 of its duration unit a point), or 0.</summary>
     public int DurationPoints { get; init; }
 
-    /// <summary>The power's reach as a range value (0: touch), with what X bought; the map reads it again at resolution.</summary>
+    /// <summary>The power's reach as a range value (0: touch), with what X paid bought; the map reads it again at resolution.</summary>
     public int Range { get; init; }
+
+    /// <summary>The game time it was cast (the table's clock): its effect is timed from it, or the target's clock if later.</summary>
+    public long CastAt { get; init; }
 }
 
 /// <summary>

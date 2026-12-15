@@ -138,8 +138,8 @@ public static class MapResolution
                 });
             }
         }
-        var lightNow = LightRules.Attack(type, now.TargetLight);
-        if (defense.LightTV == LightRules.Attack(type, defenseFrom.TargetLight).Value && lightNow.Value != defense.LightTV)
+        var lightNow = LightRules.Attack(attack, now.TargetLight);
+        if (defense.LightTV == LightRules.Attack(attack, defenseFrom.TargetLight).Value && lightNow.Value != defense.LightTV)
         {
             lightTV = lightNow.Value;
             defenseChanges.Add(lightNow.Value == 0 ? "no light modifier now" : $"light now {lightNow.Describe("TV")}");

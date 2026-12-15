@@ -662,7 +662,7 @@ public class PowerCastingService
                 Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle);
             return new CasterCast(attackOutcome, null, roll.Succeeded
                 ? new PendingAttack(table!.Id, caster.Name, targetId, targetName,
-                    AttackData(power, roll, points, request.X, casterId, facts, targetName))
+                    AttackData(power, roll, points, xPaid.Amount, casterId, facts, targetName, now))
                 : null);
         }
 
@@ -703,7 +703,7 @@ public class PowerCastingService
     /// map's facts when it was cast, so the map is read again when it resolves.
     /// </summary>
     internal static TargetingAttackerData AttackData(CastablePower power, CastRoll roll, int points, int x, int casterId,
-        MapTargetFacts? facts, string targetName)
+        MapTargetFacts? facts, string targetName, long castAt)
     {
         var settings = power.Power;
         var range = PowerCasting.RangeWith(settings, x);
@@ -731,7 +731,8 @@ public class PowerCastingService
                 DamageBonus = bonus,
                 EffectTemplateId = settings.Outcome.EffectTemplateId,
                 DurationPoints = PowerCasting.BuysNow(settings).HasFlag(PowerPumpBuys.Duration) ? points : 0,
-                Range = range
+                Range = range,
+                CastAt = castAt
             }
         };
         return facts is { Known: true }

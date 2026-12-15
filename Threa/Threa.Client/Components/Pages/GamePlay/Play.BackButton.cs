@@ -43,11 +43,16 @@ public partial class Play
             // defender's modal is only hidden: the incoming-attack badge opens it again
             // (CancelTargeting closes it once the refund is stored; if it can't be, the attack
             // stays on screen with the error)
+            // A power attack (stage 5a) was cast and paid: it isn't called off, only hidden (it resolves when its target
+            // defends, or at the round's end)
             if (showTargetingModal && isTargetingAttacker &&
-                currentTargetingInteraction is { State: not (TargetingState.Resolved or TargetingState.Cancelled) })
+                currentTargetingInteraction is { State: not (TargetingState.Resolved or TargetingState.Cancelled) } open
+                && open.AttackerData.ActionType != TargetingActionType.PowerAttack)
                 _ = InvokeAsync(CancelTargetingOnLeaveAsync);
-            else if (showTargetingModal && isTargetingAttacker)
+            else if (showTargetingModal && isTargetingAttacker && currentTargetingInteraction?.State is TargetingState.Resolved or TargetingState.Cancelled)
                 CloseTargetingModal();
+            else if (showTargetingModal && isTargetingAttacker)
+                showTargetingModal = false;
             else
                 showTargetingModal = false;
             // Reset any active combat mode (attack, defend, etc.)

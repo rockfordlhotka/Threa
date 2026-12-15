@@ -289,6 +289,14 @@ public sealed class ExchangePayments : IDisposable
                 books.AttackActor = caller;
             await _targeting.UpdateAttackerDataAsync(interaction.InteractionId, attack, isConfirmed: true);
         }
+        catch
+        {
+            // Not confirmed: nothing could ever confirm it (a power attack isn't locked in), so it is called off and the
+            // caller tells the GM; whatever confirmed it anyway stands (the manager ignores a cancel once resolved)
+            if (_targeting.GetInteraction(interaction.InteractionId) is { AttackerConfirmed: false })
+                await _targeting.CancelAsync(interaction.InteractionId, "The cast couldn't reach its target.");
+            throw;
+        }
         finally
         {
             books.Gate.Release();
