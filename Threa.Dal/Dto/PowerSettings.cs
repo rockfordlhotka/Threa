@@ -161,7 +161,10 @@ public enum PowerDeliveryKind
     Area = 3,
 
     /// <summary>A place (a scene region).</summary>
-    Place = 4
+    Place = 4,
+
+    /// <summary>Several targets in turn: the caster picks them in order, each next one within ChainMeters of the one before (design/POWERS.md stage 6).</summary>
+    Chain = 5
 }
 
 public class PowerDelivery
@@ -171,8 +174,30 @@ public class PowerDelivery
     /// <summary>A range value as a weapon's (0: touch).</summary>
     public int Range { get; set; }
 
-    /// <summary>The area's or place's size in meters (its radius).</summary>
+    /// <summary>The area's or place's size in meters: a circle's radius, a cone's or line's length.</summary>
     public double? AreaMeters { get; set; }
+
+    /// <summary>An area's shape (design/POWERS.md stage 6).</summary>
+    public PowerAreaShape AreaShape { get; set; } = PowerAreaShape.Circle;
+
+    /// <summary>A chain: how many more targets after the first.</summary>
+    public int ChainJumps { get; set; }
+
+    /// <summary>A chain: the longest jump, meters, from one target to the next.</summary>
+    public double? ChainMeters { get; set; }
+}
+
+/// <summary>The shape an area takes (design/POWERS.md stage 6).</summary>
+public enum PowerAreaShape
+{
+    /// <summary>A circle of the area's radius, its middle placed within the power's range.</summary>
+    Circle = 0,
+
+    /// <summary>A 60° cone from the caster, the area's size its length.</summary>
+    Cone = 1,
+
+    /// <summary>A line 1 m wide from the caster, the area's size its length.</summary>
+    Line = 2
 }
 
 /// <summary>How a healing power heals.</summary>

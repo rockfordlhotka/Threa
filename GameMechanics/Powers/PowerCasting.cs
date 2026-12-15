@@ -73,7 +73,25 @@ public sealed record CastRequest
 
     /// <summary>Steps down the time ladder (decision 37: n rounds → ... → a full round → one action), +1 TV each.</summary>
     public int FasterSteps { get; init; }
+
+    /// <summary>
+    /// An area (stage 6): where a circle's middle is placed, or where a cone or line from the caster points, on the battle
+    /// map; null without a map (the area then catches <see cref="TargetIds"/>).
+    /// </summary>
+    public CastArea? Area { get; init; }
+
+    /// <summary>
+    /// A chain's targets in the order it reaches them (stage 6), or, without a battle map, whom an area catches. Unused
+    /// for one target (<see cref="TargetId"/>).
+    /// </summary>
+    public IReadOnlyList<int> TargetIds { get; init; } = [];
 }
+
+/// <summary>
+/// Where an area is aimed on the battle map (stage 6): <paramref name="AtCharacterId"/>'s token, or else the spot
+/// (<paramref name="X"/>, <paramref name="Y"/>) in squares.
+/// </summary>
+public sealed record CastArea(double X = 0, double Y = 0, int? AtCharacterId = null);
 
 /// <summary>A power the character can cast: its skill (level 1 or more), the skill's definition and its power settings.</summary>
 public sealed record CastablePower(SkillEdit Skill, Skill Definition, PowerSettings Power)
@@ -184,6 +202,18 @@ public sealed record PowerCastOutcome(string Message, bool Started, bool? Succee
     /// null otherwise.
     /// </summary>
     public Guid? OfferId { get; init; }
+
+    /// <summary>An area's or a chain's success (stage 6): the exchanges it started, one per target it attacks.</summary>
+    public IReadOnlyList<Guid> InteractionIds { get; init; } = [];
+
+    /// <summary>An area's or a chain's success (stage 6): the offers waiting for its targets' answers, one per target.</summary>
+    public IReadOnlyList<Guid> OfferIds { get; init; } = [];
+
+    /// <summary>
+    /// A line for the GM's eyes only (stage 6): an area's or a chain's targets the players aren't shown, which
+    /// <see cref="Message"/> leaves out; null when there are none.
+    /// </summary>
+    public string? GmMessage { get; init; }
 }
 
 /// <summary>
@@ -214,8 +244,35 @@ public static class PowerCasting
     /// </summary>
     public static bool IsAttack(PowerSettings power) =>
         power.Delivery.Kind == PowerDeliveryKind.Attack
-        || power.Delivery.Kind == PowerDeliveryKind.Other
+        || power.Delivery.Kind is PowerDeliveryKind.Other or PowerDeliveryKind.Area or PowerDeliveryKind.Chain
             && power.Check.Kind is PowerCheckKind.TargetDefense or PowerCheckKind.TargetResistance;
+
+    /// <summary>
+    /// Whether <paramref name="power"/> reaches many targets with one cast (design/POWERS.md "Built (stage 6)"): an area, or
+    /// a chain. Each target gets what one target of the same power gets (an exchange, or an offer).
+    /// </summary>
+    public static bool IsMultiTarget(PowerSettings power) =>
+        power.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Chain;
+
+    /// <summary>The battle map's area template shape for an area's <paramref name="shape"/>.</summary>
+    public static MapTemplateKind TemplateKind(PowerAreaShape shape) => shape switch
+    {
+        PowerAreaShape.Cone => MapTemplateKind.Cone,
+        PowerAreaShape.Line => MapTemplateKind.Line,
+        _ => MapTemplateKind.Circle
+    };
+
+    /// <summary>Names in a sentence: "Bo", "Bo and Cy", "Bo, Cy and Dee".</summary>
+    public static string JoinNames(IEnumerable<string> names)
+    {
+        var list = names.ToList();
+        return list.Count switch
+        {
+            0 => "no one",
+            1 => list[0],
+            _ => $"{string.Join(", ", list.Take(list.Count - 1))} and {list[^1]}"
+        };
+    }
 
     /// <summary>
     /// Whether <paramref name="power"/>'s target resists it instead of defending (stage 5b): an attack whose check is
@@ -228,8 +285,21 @@ public static class PowerCasting
     public static string? NotYet(CastablePower power)
     {
         var settings = power.Power;
-        if (settings.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
-            return $"{power.Name} reaches an area or a place: casting those comes in a later stage.";
+        if (settings.Delivery.Kind == PowerDeliveryKind.Place)
+            return $"{power.Name} reaches a place: casting those comes in a later stage.";
+        if (IsMultiTarget(settings))
+        {
+            // One cast on many targets (stage 6): what one caster's concentration can't do for many comes later
+            if (settings.Lasting.Kind == PowerLastingKind.Sustained)
+                return $"{power.Name} reaches many targets: sustaining an area or a chain comes in a later stage.";
+            if (settings.Outcome.Healing == PowerHealing.LikeMedical)
+                return $"{power.Name} reaches many targets: healing them like treatment (the caster's one concentration) can't be.";
+            if (settings.Delivery.Kind == PowerDeliveryKind.Area && !(settings.Delivery.AreaMeters > 0))
+                return $"{power.Name} is an area with no size: the GM sets it in the skill editor.";
+            if (settings.Delivery.Kind == PowerDeliveryKind.Chain
+                && (settings.Delivery.ChainJumps < 1 || !(settings.Delivery.ChainMeters > 0)))
+                return $"{power.Name} is a chain with no jumps: the GM sets how many and how far in the skill editor.";
+        }
         if (IsAttack(settings))
         {
             if (settings.Check.Kind == PowerCheckKind.None)
@@ -266,6 +336,15 @@ public static class PowerCasting
     /// </summary>
     public static string? AttackRefusal(CastablePower power, CastRequest request, bool targetIsCaster)
     {
+        if (IsMultiTarget(power.Power))
+        {
+            // An area or a chain (stage 6): one action, its targets picked as it is cast
+            if (PowerOptions.RoundsWith(power, request.FasterSteps) > 0)
+                return $"{power.Name} takes a full round or longer: casting an area or a chain that way comes in a later stage.";
+            if (IsAttack(power.Power) && PowerOptions.IsSubtle(power.Power, request))
+                return $"{power.Name} is an attack, which its targets see coming: it can't be cast subtly.";
+            return null;
+        }
         if (!IsAttack(power.Power))
             return null;
         if (targetIsCaster)
@@ -279,10 +358,14 @@ public static class PowerCasting
 
     /// <summary>The damage a power attack's hit adds to its SV: the power's base (decision 61) and the power poured in
     /// that buys damage (decision 54, +1 a point); 0 for a power without SV damage.</summary>
-    public static int DamageBonus(PowerSettings power, int points) =>
-        string.IsNullOrWhiteSpace(power.Outcome.DamageType)
-            ? 0
-            : Math.Max(0, power.Outcome.BaseDamage) + (BuysNow(power).HasFlag(PowerPumpBuys.Damage) ? Math.Max(0, points) : 0);
+    public static int DamageBonus(PowerSettings power, int points)
+    {
+        if (string.IsNullOrWhiteSpace(power.Outcome.DamageType))
+            return 0;
+        var poured = BuysNow(power).HasFlag(PowerPumpBuys.Damage) ? Math.Max(0, points) : 0;
+        // ½ a point for an area, and a chain, whose power is spread (stage 6), rounded down
+        return Math.Max(0, power.Outcome.BaseDamage) + (IsMultiTarget(power) ? poured / 2 : poured);
+    }
 
     /// <summary>
     /// Whether an effect of this type harms whoever it is put on (a wound, a condition, a poison, a disease, a debuff):
@@ -451,7 +534,9 @@ public static class PowerCasting
             now |= PowerPumpBuys.Healing;
         if (power.Outcome.EffectTemplateId != null && power.Lasting.Kind != PowerLastingKind.Sustained)
             now |= PowerPumpBuys.Duration;
-        if (power.Delivery.Kind is PowerDeliveryKind.Other or PowerDeliveryKind.Attack)
+        // Range: one target's, a circle's middle, a chain's first target (stage 6); not a cone's or line's length
+        if (power.Delivery.Kind is PowerDeliveryKind.Other or PowerDeliveryKind.Attack or PowerDeliveryKind.Chain
+            || power.Delivery.Kind == PowerDeliveryKind.Area && power.Delivery.AreaShape == PowerAreaShape.Circle)
             now |= PowerPumpBuys.Range;
         return power.Pump.Buys & now;
     }
@@ -564,7 +649,7 @@ public static class PowerCasting
     public static string DescribeCheck(PowerSettings power) =>
         power.Check.Kind == PowerCheckKind.None ? "no roll" : $"TV {power.Check.TV}";
 
-    /// <summary>Whom it reaches, in words: "self", "touch", "Range 3".</summary>
+    /// <summary>Whom it reaches, in words: "self", "touch", "Range 3", an area's shape, a chain's jumps.</summary>
     public static string DescribeReach(PowerSettings power)
     {
         var reach = power.Delivery.Kind switch
@@ -574,9 +659,36 @@ public static class PowerCasting
             PowerDeliveryKind.Other => $"Range {power.Delivery.Range}",
             PowerDeliveryKind.Attack when power.Delivery.Range <= 0 => "an attack by touch",
             PowerDeliveryKind.Attack => $"an attack at Range {power.Delivery.Range}",
+            PowerDeliveryKind.Area => DescribeArea(power),
+            PowerDeliveryKind.Chain => DescribeChain(power),
             _ => power.Delivery.Kind.ToString()
         };
         return power.VariableCost && BuysNow(power).HasFlag(PowerPumpBuys.Range) ? $"{reach}, +1 range per X" : reach;
+    }
+
+    /// <summary>An area in words: "an area 8 m across at Range 3", "a cone 12 m long", "a line 12 m long".</summary>
+    private static string DescribeArea(PowerSettings power)
+    {
+        var size = power.Delivery.AreaMeters ?? 0;
+        var length = size.ToString("0.#", CultureInfo.InvariantCulture);
+        return power.Delivery.AreaShape switch
+        {
+            PowerAreaShape.Cone => $"a cone {length} m long",
+            PowerAreaShape.Line => $"a line {length} m long",
+            _ => power.Delivery.Range <= 0
+                ? $"an area {(size * 2).ToString("0.#", CultureInfo.InvariantCulture)} m across within reach"
+                : $"an area {(size * 2).ToString("0.#", CultureInfo.InvariantCulture)} m across at Range {power.Delivery.Range}"
+        };
+    }
+
+    /// <summary>A chain in words: "a chain of up to 4 targets, 10 m a jump, the first at Range 3".</summary>
+    private static string DescribeChain(PowerSettings power)
+    {
+        var targets = 1 + power.Delivery.ChainJumps;
+        var meters = (power.Delivery.ChainMeters ?? 0).ToString("0.#", CultureInfo.InvariantCulture);
+        return power.Delivery.Range <= 0
+            ? $"a chain of up to {targets} targets, {meters} m a jump, the first by touch"
+            : $"a chain of up to {targets} targets, {meters} m a jump, the first at Range {power.Delivery.Range}";
     }
 
     internal static string Signed(int value) => value >= 0 ? $"+{value}" : value.ToString(CultureInfo.InvariantCulture);
