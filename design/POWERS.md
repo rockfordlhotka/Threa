@@ -1081,6 +1081,60 @@ those are marked **(default)** for Rocky to confirm.
 - **Not yet:** the NPC agent casting reactions (stage 12); the local Defend screen (no exchange) defending with an
   instant; a reaction paid from AP a full-round action holds.
 
+## Plan (stage 6): areas and chains
+
+Decisions 10, 54, 56 and 76, and Rocky's ask of 2026-12-15 (a chain-lightning sort of power). One PR: an area and a chain
+are the same thing once their targets are picked (one cast, many targets), so they share one path; only how the targets
+are picked differs (6a areas, 6b chains, built together). Where the decisions leave a rule open, the simplest reading is
+taken and marked **(default)** for Rocky to confirm.
+
+- **One cast, many targets:** paid once and rolled once, as any cast (the action, its boost, the pools, X, the pump and
+  Drive); a failure lands nothing on anyone. On a success each target gets what one target of the same power gets
+  (decision 10): a power rolled against the target's defense or resistance starts its own exchange with that target, the
+  cast's total its AV (stages 5a, 5b; each target defends, resists, or casts an instant as it would against one); any
+  other power waits for each target's answer, accept or resist (stage 5c, decision 76). So each target is told what lands
+  on them, as one target is.
+- **Damage:** the power's base damage hits every target in full; each point of power poured in adds ½ (rounded down) to
+  each target's damage (decision 54). **(default)** A chain counts as an area for this (its power is spread too).
+- **An area's shape** (a new setting, `PowerDelivery.AreaShape`): **(default)** a circle of the area's radius whose
+  middle the caster places within the power's range (range 0: within reach), or a cone (60°) or a line (1 m wide) from
+  the caster, the area's size its length; the battle map's area templates (`MapTemplate`) make the shape. Decision 56
+  (an area is a diameter) stays the pricing's reading of the radius.
+- **Who an area catches** (`MapQueries`): every character whose token's footprint overlaps the shape, the way the area
+  template lists them, where a line from the area's middle (a cone's or line's: the caster) reaches the token without
+  a wall in between. **(default)** Not the caster (their own power never catches them), not the dead. A circle's
+  middle needs a line of sight from the caster, not light (it is a place, not a target). **(default)** A player's caster
+  catches only characters the players are shown (or that their side found, stage 22); an NPC the GM hid that the area
+  covers is named to the GM in a GM-only line, to apply by hand, so nothing about it reaches the players. The table's GM
+  and the NPC agent catch everyone.
+- **A chain** (`PowerDeliveryKind.Chain`, with `ChainJumps`, how many more targets after the first, and
+  `ChainMeters`, how far one jump reaches): the caster picks its targets in order; the first as any power cast on someone
+  else (seen, a line of sight, within range), each next one within `ChainMeters` of the one before it with a line
+  between them, none twice, never the caster, at most 1 + `ChainJumps`. **(default)** Every target faces the same total:
+  a target who defends doesn't stop the chain, and there is no fall-off per jump.
+- **Without a battle map:** **(default)** the caster names the targets (an area: any number; a chain: at most its
+  count), the GM's call, as a ranged attack without a map is.
+- **X buys range** for a circle's middle and a chain's first target, not a cone's or line's length. **(default)**
+- **Not for an area or a chain yet:** **(default)** sustaining (one concentration for many targets' effects: with places,
+  stage 7), healing like treatment (the caster's one concentration), and casting time (one action only; a full round or
+  longer later, as for one target's attack). A subtle cast is refused for one that is rolled against its targets' defense
+  (they see it coming), as for one target.
+- **Each target's exchange** is built without the map's facts between the caster and that target (the area or the chain
+  reached them, not the caster's line): **(default)** no light or cover filled in and nothing read again at resolution;
+  the defender's side may set cover by hand. A counter (stage 5e) stops the part aimed at one target: one exchange or one
+  offer.
+- **Map effects:** on a success an area plays an explosion over itself (a circle at its middle with its radius, a cone
+  or line halfway along it with half its length, as the GM's Play effect does) and a chain a beam from the caster to each
+  target in turn; each exchange's hit then plays its impact as now. **(default)**
+- **Where:** `PowerSettings` (`PowerDelivery.AreaShape`, `ChainJumps`, `ChainMeters`) and the skill editor's power
+  section; `CastRequest.Area` (where a circle is placed or a cone or line points: a spot, or a character's token) and
+  `CastRequest.TargetIds` (a chain's targets in order, or an area's without a map); `PowerCasting` (the refusals, what
+  power buys); `MapQueries.PlanAreaAsync` (who an area catches); `PowerCastingService` (the one cast, then an exchange or
+  an offer per target, `PowerCastOutcome.InteractionIds`/`OfferIds`); `MapEffectPublisher` (the blast and the chain's
+  beams); the Play page's Magic tab (aim an area at a character or a spot; pick a chain's targets in order).
+- **Not in this stage:** casting from the battle map's own area tool (the Magic tab aims), the NPC agent casting (stage
+  12), powers on a place (stage 7).
+
 
 ## Stages (one PR each)
 
@@ -1106,9 +1160,10 @@ Each stage leaves the app working, and each shared piece is built once and used 
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
    exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
    dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).
-6. **Area powers.** Map area templates pick targets; one roll, each target defends or resists; map effects play.
-   Chain-target powers too (Rocky asked 2026-12-15): a delivery that jumps from one target to the next, each target
-   defending or resisting and told what lands on them as one target is (stages 5b, 5c).
+6. **Area powers** (6a areas, 6b chains, one PR: "Plan (stage 6)"). Map area templates pick targets; one roll, each
+   target defends or resists; map effects play. Chain-target powers too (Rocky asked 2026-12-15): a delivery that jumps
+   from one target to the next, each target defending or resisting and told what lands on them as one target is (stages
+   5b, 5c).
 7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
 8. **Extended actions.** Steps (with their action options), the running AV, opposition, the risk track for the GM, participants, per-step
    costs and components, ruined by any broken concentration, over game time; the GM's call for a step; rituals as
