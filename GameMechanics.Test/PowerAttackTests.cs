@@ -436,4 +436,228 @@ public class PowerAttackTests : TestBase
 
         Assert.AreEqual(Start, Targeting.GetInteraction(outcome.InteractionId!.Value)!.AttackerData.PowerAttack!.CastAt);
     }
+
+    // ----- resistance (stage 5b) -----
+
+    // Bolt cast on someone else and resisted with WIL instead of defended
+    private static void Resisted(PowerSettings p)
+    {
+        p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Other, Range = 3 };
+        p.Check = new PowerCheck { Kind = PowerCheckKind.TargetResistance, TV = 8, ResistWith = "WIL" };
+    }
+
+    private async Task<int> ResistASAsync(int characterId) =>
+        PowerResistance.AbilityScore(await Characters.FetchAsync(characterId), "WIL").AbilityScore;
+
+    [TestMethod]
+    public void IsResisted_OnlyAnAttackAgainstTheTargetsResistance()
+    {
+        var settings = new PowerSettings();
+        Resisted(settings);
+        Assert.IsTrue(PowerCasting.IsAttack(settings));
+        Assert.IsTrue(PowerCasting.IsResisted(settings));
+
+        settings.Check.Kind = PowerCheckKind.TargetDefense;
+        Assert.IsFalse(PowerCasting.IsResisted(settings));
+
+        settings.Check.Kind = PowerCheckKind.TargetResistance;
+        settings.Delivery.Kind = PowerDeliveryKind.Self;
+        Assert.IsFalse(PowerCasting.IsAttack(settings));
+        Assert.IsFalse(PowerCasting.IsResisted(settings));
+    }
+
+    [TestMethod]
+    public async Task Cast_ResistedOnSelf_OrWithoutWhatItIsResistedWith_Refused()
+    {
+        var alia = await CasterAsync(p =>
+        {
+            Resisted(p);
+            p.Delivery.Kind = PowerDeliveryKind.Self;
+        });
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Bolt(null)));
+        StringAssert.Contains(ex.Message, "only a power cast on someone else");
+
+        alia = await CasterAsync(p =>
+        {
+            Resisted(p);
+            p.Check.ResistWith = " ";
+        });
+        var bo = await CharacterAsync("Bo", 43);
+        ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Bolt(bo.Id)));
+        StringAssert.Contains(ex.Message, "doesn't say with what");
+    }
+
+    [TestMethod]
+    public async Task Cast_Resisted_StartsAnExchangeTheTargetResists()
+    {
+        var alia = await CasterAsync(Resisted);
+        var bo = await CharacterAsync("Bo", 43);
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+
+        StringAssert.Contains(outcome.Message, "Bo resists with WIL against AV 12");
+        var cast = Targeting.GetInteraction(outcome.InteractionId!.Value)!.AttackerData.PowerAttack!;
+        Assert.IsTrue(cast.IsResisted);
+        Assert.AreEqual("WIL", cast.ResistWith);
+        Assert.AreEqual("Scorched", cast.EffectName, "the target is told what it puts on them");
+    }
+
+    [TestMethod]
+    public async Task Exchange_Resisted_LockedInAsAFreeResistanceRoll()
+    {
+        var alia = await CasterAsync(Resisted);
+        var bo = await CharacterAsync("Bo", 43);
+        CastTotal(alia, 30); // nothing resists it: the exchange resolves as a hit
+        var id = (await Casting.CastAsync(alia.Id, Bolt(bo.Id))).InteractionId!.Value;
+        var apBefore = (await Characters.FetchAsync(bo.Id)).ActionPoints.Available;
+
+        // Whatever is chosen (an active dodge with a boost), it's a resistance roll: free, not an action
+        var locked = await Payments.LockInDefenseAsync(Caller, id,
+            new TargetingDefenderData { DefenseType = DefenseType.Dodge, DodgeAS = 5, APBoost = 1, DefenseCostType = ActionCostType.TwoAP });
+
+        Assert.IsTrue(locked.Confirmed);
+        var defense = Targeting.GetInteraction(id)!.DefenderData!;
+        Assert.AreEqual(DefenseType.Passive, defense.DefenseType);
+        Assert.AreEqual(0, defense.APBoost);
+        Assert.AreEqual(await ResistASAsync(bo.Id), defense.ResistAS);
+        Assert.AreEqual("WIL", defense.ResistName);
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.AreEqual(apBefore, bo.ActionPoints.Available, "resisting costs nothing");
+        Assert.AreEqual(0, bo.ActionPoints.ActionsTakenThisRound);
+    }
+
+    [TestMethod]
+    [DataRow(-2, true)] // resistance TV 10 against AV 12: SV 2
+    [DataRow(1, false)] // TV 13
+    public async Task Exchange_Resisted_TheResistanceRollIsTheTV(int overAV, bool takesHold)
+    {
+        var alia = await CasterAsync(Resisted);
+        var bo = await CharacterAsync("Bo", 43);
+        CastTotal(alia, 12);
+        var id = (await Casting.CastAsync(alia.Id, Bolt(bo.Id))).InteractionId!.Value;
+        var resistAS = await ResistASAsync(bo.Id);
+        _dice.Queue4dFPlusResults(12 + overAV - resistAS);
+
+        await Payments.LockInDefenseAsync(Caller, id, Passive(dodgeAS: 30)); // its dodge doesn't count
+        var hit = await Payments.ApplyHitAsync(Caller, id);
+
+        var resolution = Targeting.GetInteraction(id)!.Resolution!;
+        Assert.AreEqual(12 + overAV, resolution.DefenderTV);
+        Assert.AreEqual(takesHold, resolution.IsHit);
+        StringAssert.Contains(resolution.DefenseBreakdown, "Resists with WIL");
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.AreEqual(takesHold, bo.Effects.Any(e => e.Name == "Scorched"));
+        Assert.AreEqual(takesHold, hit.Outcome!.Applied);
+    }
+
+    [TestMethod]
+    public async Task Exchange_ResistedUnanswered_RoundEndRollsTheResistance()
+    {
+        var alia = await CasterAsync(Resisted);
+        var bo = await CharacterAsync("Bo", 43);
+        CastTotal(alia, 12);
+        var id = (await Casting.CastAsync(alia.Id, Bolt(bo.Id))).InteractionId!.Value;
+
+        await Payments.EndOfRoundAsync(Caller, _tableId);
+
+        var interaction = Targeting.GetInteraction(id)!;
+        Assert.AreEqual(TargetingState.Resolved, interaction.State);
+        Assert.AreEqual(await ResistASAsync(bo.Id), interaction.DefenderData!.ResistAS);
+        StringAssert.Contains(interaction.Resolution!.DefenseBreakdown, "Resists with WIL");
+    }
+
+    [TestMethod]
+    public void ResolvePowerAttack_Resisted_NoShieldNoLight()
+    {
+        var dice = new DeterministicDiceRoller().SetDefaults();
+        dice.Queue4dFPlusResults(2);
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.PowerAttack,
+            SkillName = "Bolt",
+            WeaponName = "Bolt",
+            PowerAttack = new PowerAttackData { PowerName = "Bolt", AV = 8, RollText = "Bolt", ResistWith = "WIL" }
+        };
+        var result = TargetingResolver.ResolvePowerAttack(attack, new TargetingDefenderData
+        {
+            DefenseType = DefenseType.ShieldBlock, DodgeAS = 20, ShieldAS = 20, LightTV = 4, ResistAS = 5, ResistName = "WIL", DamageClass = 1
+        }, dice);
+
+        Assert.AreEqual(7, result.DefenderTV); // 5 + 2: no dodge, no light
+        Assert.AreEqual(1, result.SuccessValue);
+        Assert.IsNull(result.ShieldBlockRV);
+        StringAssert.Contains(result.DefenseBreakdown, "Resists with WIL: 5 + 2 (roll) = TV 7");
+    }
+
+    [TestMethod]
+    public void ResolvePowerAttack_ResistedMissed_SaysResisted()
+    {
+        var dice = new DeterministicDiceRoller().SetDefaults();
+        dice.Queue4dFPlusResults(4);
+        var attack = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.PowerAttack,
+            PowerAttack = new PowerAttackData { PowerName = "Bolt", AV = 8, RollText = "Bolt", ResistWith = "WIL" }
+        };
+        var result = TargetingResolver.ResolvePowerAttack(attack, new TargetingDefenderData { ResistAS = 5, DamageClass = 1 }, dice);
+
+        Assert.IsFalse(result.IsHit);
+        Assert.AreEqual("Bolt is resisted.", result.AttackerNarrative);
+    }
+
+    [TestMethod]
+    public async Task Cast_ResistedWithSomethingUnknown_Refused()
+    {
+        var alia = await CasterAsync(p =>
+        {
+            Resisted(p);
+            p.Check.ResistWith = "Mental Fortitud";
+        });
+        var bo = await CharacterAsync("Bo", 43);
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Bolt(bo.Id)));
+
+        StringAssert.Contains(ex.Message, "no attribute or skill");
+        Assert.IsFalse(PowerResistance.IsKnown("Mental Fortitud", []));
+        Assert.IsTrue(PowerResistance.IsKnown(" wil ", []));
+        Assert.IsTrue(PowerResistance.IsKnown("bolt", [new Skill { Id = "bolt", Name = "Bolt" }]));
+    }
+
+    [TestMethod]
+    [DataRow(false, true)] // dim light now: +1 TV against a dodge
+    [DataRow(true, false)] // a resistance roll isn't dodged: the light doesn't count
+    public void MapResolution_LightNow_CountsOnlyWhenNotResisted(bool resisted, bool changes)
+    {
+        var then = new MapTargetFacts { Known = true, CanSee = true, Meters = 10, RangeValue = 2, TargetLight = MapSeenLight.Bright };
+        var data = PowerAttack(12);
+        var attack = new TargetingAttackerData
+        {
+            ActionType = data.ActionType, WeaponName = "Bolt",
+            PowerAttack = data.PowerAttack! with { Range = 3, ResistWith = resisted ? "WIL" : null }
+        }.WithMap(then, null, null, fillRange: false, fillMoving: false, targetName: "Bo");
+
+        var check = MapResolution.Apply(attack, new TargetingDefenderData { ResistAS = 5, DodgeAS = 8 },
+            then with { TargetLight = MapSeenLight.Dim }, false, false, "Alia", "Bo");
+
+        Assert.AreEqual(changes, check?.Changes.Count > 0);
+    }
+
+    [TestMethod]
+    public async Task PowerResistance_AttributeOrSkill()
+    {
+        await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43, ("Fire Mana", 4));
+        bo = await Characters.FetchAsync(bo.Id);
+
+        var (wil, wilName) = PowerResistance.AbilityScore(bo, "wil");
+        Assert.AreEqual(ActionAbilityScore.ForAttribute(bo, "WIL"), wil);
+        Assert.AreEqual("WIL", wilName);
+
+        var (mana, manaName) = PowerResistance.AbilityScore(bo, "Fire Mana");
+        Assert.AreEqual(SkillLookup.Resolve(bo, "Fire Mana")!.AbilityScore, mana);
+        Assert.AreEqual("Fire Mana", manaName);
+
+        Assert.AreEqual((0, "Nothing Known"), PowerResistance.AbilityScore(bo, "Nothing Known"));
+    }
 }

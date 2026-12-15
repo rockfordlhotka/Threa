@@ -105,7 +105,9 @@
                     {
                         var attack = PowerCasting.IsAttack(selected.Power);
                         <div class="mb-2">
-                            <label class="form-label small mb-0">@(attack ? "At (the target defends against the cast's total)" : "On")</label>
+                            <label class="form-label small mb-0">@(!attack ? "On"
+                                : PowerCasting.IsResisted(selected.Power) ? $"At (the target resists with {selected.Power.Check.ResistWith} against the cast's total)"
+                                : "At (the target defends against the cast's total)")</label>
                             <select class="form-select form-select-sm" @bind="targetId" data-testid="power-target">
                                 @if (attack)
                                 {

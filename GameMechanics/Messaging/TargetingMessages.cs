@@ -76,6 +76,19 @@ public sealed record PowerAttackData
 
     /// <summary>The game time it was cast (the table's clock): its effect is timed from it, or the target's clock if later.</summary>
     public long CastAt { get; init; }
+
+    /// <summary>
+    /// What the target resists with (stage 5b, a check against the target's resistance: an attribute such as <c>WIL</c>,
+    /// or a skill), or null: the target defends. A resisted power is rolled against the target's resistance roll
+    /// (<see cref="TargetingDefenderData.ResistAS"/> + 4dF+), never dodged or blocked.
+    /// </summary>
+    public string? ResistWith { get; init; }
+
+    /// <summary>The name of the effect a hit puts on the target (its template's), so the target is told what it is (decision 76).</summary>
+    public string? EffectName { get; init; }
+
+    /// <summary>Whether the target resists this power instead of defending (<see cref="ResistWith"/>).</summary>
+    public bool IsResisted => !string.IsNullOrWhiteSpace(ResistWith);
 }
 
 /// <summary>
@@ -794,6 +807,16 @@ public class TargetingDefenderData
     internal global::GameMechanics.Map.MapTargetFacts? MapFactsAtLockIn { get; init; }
     internal Threa.Dal.Dto.TokenPosture? MapPosture { get; init; }
 
+    /// <summary>
+    /// Against a resisted power (stage 5b, <see cref="PowerAttackData.IsResisted"/>): the defender's AS with what it
+    /// resists with, as stored when the defense was locked in (<see cref="Powers.PowerResistance"/>); its resistance roll is
+    /// this + 4dF+. Set by the server at lock-in, whatever the caller sent.
+    /// </summary>
+    public int ResistAS { get; set; }
+
+    /// <summary>What the defender resisted with, as it reads ("WIL", "Mental Fortitude"), set with <see cref="ResistAS"/>.</summary>
+    public string? ResistName { get; set; }
+
     /// <summary>A copy with what its map defaults were filled in from (stage 19), everything else kept.</summary>
     internal TargetingDefenderData AtLockIn(global::GameMechanics.Map.MapTargetFacts? facts, Threa.Dal.Dto.TokenPosture? posture) =>
         Copy(Cover, IsMoving, LightTV, IsProne, IsCrouching, facts, posture);
@@ -833,7 +856,9 @@ public class TargetingDefenderData
         IsInParryMode = IsInParryMode,
         ParryModeSkillName = ParryModeSkillName,
         PaidFromHeldAP = PaidFromHeldAP,
-        DamageClass = DamageClass
+        DamageClass = DamageClass,
+        ResistAS = ResistAS,
+        ResistName = ResistName
     };
 }
 

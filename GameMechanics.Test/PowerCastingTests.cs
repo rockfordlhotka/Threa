@@ -329,9 +329,10 @@ public class PowerCastingTests : TestBase
         var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
         StringAssert.Contains(ex.Message, "later stage");
 
+        // Stage 5b: a resisted power is an attack, which needs what it is resisted with (and a target)
         alia = await CasterAsync(p => p.Check.Kind = PowerCheckKind.TargetResistance);
         ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
-        StringAssert.Contains(ex.Message, "unwilling target");
+        StringAssert.Contains(ex.Message, "resist");
     }
 
     [TestMethod]

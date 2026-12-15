@@ -120,7 +120,8 @@ public sealed record AgentPowerPool(string Kind, string Name, int Current, int M
 
 /// <summary>An attack on one of the table's NPCs that is waiting for, or going through, its defense. <c>SuggestedCover</c>:
 /// the cover the battle map suggests for the NPC against it (a ranged attack's; <c>defend</c>'s default), with
-/// <c>CoverNote</c> saying who is in the line of fire when that is the reason (stage 18).</summary>
+/// <c>CoverNote</c> saying who is in the line of fire when that is the reason (stage 18). <c>ResistWith</c>: a resisted power
+/// (powers stage 5b) the NPC resists with that attribute or skill instead of defending (<c>defend</c> rolls it, free).</summary>
 public sealed record AgentPendingAttack(
     Guid InteractionId,
     int AttackerId,
@@ -134,7 +135,8 @@ public sealed record AgentPendingAttack(
     bool DefenderConfirmed,
     DateTime CreatedAt,
     string SuggestedCover = "None",
-    string? CoverNote = null);
+    string? CoverNote = null,
+    string? ResistWith = null);
 
 /// <summary>
 /// Thrown when an agent asks about a character that isn't one of its table's NPCs.
@@ -270,7 +272,9 @@ public class NpcAgentView
                 i.CreatedAt,
                 // Stage 18: the cover the map suggests against it (`defend`'s default), and why when it is people in the way
                 Map.MapTargeting.DefenderCover(i.AttackerData).ToString(),
-                Map.MapTargeting.DefenderCoverNote(i.AttackerData) is { Length: > 0 } note ? note : null))
+                Map.MapTargeting.DefenderCoverNote(i.AttackerData) is { Length: > 0 } note ? note : null,
+                // Powers stage 5b: a resisted power is rolled against what the NPC resists with, not defended
+                i.AttackerData.PowerAttack?.ResistWith))
             .ToList();
     }
 

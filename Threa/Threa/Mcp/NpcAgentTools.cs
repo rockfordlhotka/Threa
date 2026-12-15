@@ -74,7 +74,8 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
                  "These are the map's facts as the attack was set up: they are taken again when it resolves, so if either token " +
                  "moves first, what the map filled in (moving, range, cover, light) follows where they are then (a value you " +
                  "named yourself stays yours), and a target out of reach, beyond Extreme range or out of sight calls it off " +
-                 "(refunded); the result's MapChanges says what changed.")]
+                 "(refunded); the result's MapChanges says what changed. ResistWith set: a power the NPC resists with that " +
+                 "attribute or skill instead of defending (defend rolls it, free).")]
     public async Task<PendingAttacks> GetPendingAttacksAsync() => new(await view.GetPendingAttacksAsync(TableId));
 
     /// <summary>Structured output must be an object, so the list is wrapped.</summary>

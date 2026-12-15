@@ -214,7 +214,10 @@ public static class TargetingResolver
     /// attack (passive, dodge or a shield block; a power can't be parried), with the light's modifier. A hit with SV
     /// damage goes through shield and armor as a weapon's does, the power's base damage and the power poured in added
     /// to the SV (<see cref="PowerAttackData.DamageBonus"/>, as a weapon's SV modifier); the power's effect is put on
-    /// the target when the hit is applied (<see cref="Combat.CombatService.ApplyHitAsync"/>).
+    /// the target when the hit is applied (<see cref="Combat.CombatService.ApplyHitAsync"/>). A resisted power (stage 5b,
+    /// <see cref="PowerAttackData.IsResisted"/>) is rolled against the target's resistance instead
+    /// (<see cref="TargetingDefenderData.ResistAS"/> + 4dF+): no shield block and no light; its damage still goes through
+    /// armor by type (armor always absorbs, and only what absorbs that type does).
     /// </summary>
     public static TargetingResolutionData ResolvePowerAttack(
         TargetingAttackerData attackerData,
@@ -225,18 +228,33 @@ public static class TargetingResolver
             ?? throw new ArgumentException("A power attack carries its cast.", nameof(attackerData));
         int av = cast.AV;
 
-        var (tv, defenseBreakdown, shieldBlock) = DefenseTV(defenderData, diceRoller, parryAllowed: false);
-        if (defenderData.LightTV != 0)
+        int tv;
+        string defenseBreakdown;
+        ShieldBlockRoll? shieldBlock = null;
+        if (cast.IsResisted)
         {
-            tv += defenderData.LightTV;
-            defenseBreakdown += $"; {LightText(defenderData.LightTV)} = TV {tv}";
+            // Stage 5b: the target resists (decision 55's saving throw): its AS with what it resists with + 4dF+, nothing
+            // else (no shield, no light: it isn't dodged), SV = AV - that roll as against a defense
+            int resistRoll = diceRoller.Roll4dFPlus();
+            tv = defenderData.ResistAS + resistRoll;
+            defenseBreakdown = $"Resists with {defenderData.ResistName ?? cast.ResistWith}: {defenderData.ResistAS} + {resistRoll} (roll) = TV {tv}";
+        }
+        else
+        {
+            (tv, defenseBreakdown, shieldBlock) = DefenseTV(defenderData, diceRoller, parryAllowed: false);
+            if (defenderData.LightTV != 0)
+            {
+                tv += defenderData.LightTV;
+                defenseBreakdown += $"; {LightText(defenderData.LightTV)} = TV {tv}";
+            }
         }
         if (defenderData.IsDefenseless)
         {
             shieldBlock = null;
-            defenseBreakdown += "; dead: no defense, the attack hits";
+            defenseBreakdown += cast.IsResisted ? "; dead: no resistance, it takes hold" : "; dead: no defense, the attack hits";
         }
-        defenseBreakdown += AtResolutionText(attackerData.MapChangesToDefense);
+        if (!cast.IsResisted)
+            defenseBreakdown += AtResolutionText(attackerData.MapChangesToDefense);
 
         int rawSV = av - tv;
         int sv = defenderData.IsDefenseless ? Math.Max(0, rawSV) : rawSV;
@@ -257,7 +275,7 @@ public static class TargetingResolver
             defenderDetails += $"\nHit Location: {hitLocation}\n{damage.Summary}";
 
         string narrative = !isHit
-            ? $"{cast.PowerName} misses."
+            ? cast.IsResisted ? $"{cast.PowerName} is resisted." : $"{cast.PowerName} misses."
             : cast.DealsDamage
                 ? GenerateHitNarrative(sv, hitLocation, cast.PowerName)
                 : $"{cast.PowerName} takes hold (SV {sv}).";
