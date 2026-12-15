@@ -1206,6 +1206,15 @@ namespace GameMechanics
     }
 
     /// <summary>
+    /// What the last <see cref="EndOfRound"/> did to FAT and VIT (not saved): the time system asks its items' triggers
+    /// (<see cref="ItemPowers.Due"/>) after each round, then clears it (<see cref="ClearLastRoundHealth"/>).
+    /// </summary>
+    public ItemPowers.RoundHealth? LastRoundHealth { get; private set; }
+
+    /// <summary>Forgets <see cref="LastRoundHealth"/> once its triggers are handled.</summary>
+    public void ClearLastRoundHealth() => LastRoundHealth = null;
+
+    /// <summary>
     /// Processes end-of-round effects. Advances game time by 3 seconds (1 round). Returns what
     /// the end-of-round consciousness check did (<see cref="Consciousness"/>).
     /// </summary>
@@ -1227,10 +1236,18 @@ namespace GameMechanics
       // Recovery due at a time mark this round crossed (VIT hourly, FAT at low VIT)
       AddTimeMarkRecovery(roundStart, CurrentGameTimeSeconds);
 
+      // For its items' triggers (stage 3d): health before the pools apply, and whether damage is landing
+      int fatigueBefore = Fatigue.Value, vitalityBefore = Vitality.Value;
+      // (damage someone or something else did: not a power paid in FAT, a Drive or gathering, Fatigue.PendingSelfDamage)
+      bool hurt = Fatigue.HurtPending || Vitality.HurtPending;
+
       // Then process fatigue/vitality - natural recovery is added and all pools are applied
       // This ensures natural FAT recovery offsets damage from effects in the same round
       Fatigue.EndOfRound();
       Vitality.EndOfRound(effectPortal, dice);
+      Fatigue.SettleSelfDamage();
+      Vitality.SettleSelfDamage();
+      LastRoundHealth = new ItemPowers.RoundHealth(fatigueBefore, Fatigue.Value, vitalityBefore, Vitality.Value, hurt);
 
       // With the pools applied: pass out at low FAT/VIT, or come to
       // VIT at 0 once the round's damage is applied: the character dies
@@ -1322,6 +1339,12 @@ namespace GameMechanics
         if (stopForConcentration && LastConcentrationResult != null)
         {
           result.StoppedForConcentration = true;
+          return result;
+        }
+        // An item power set off this round (stage 3d): the caller switches it on, then calls again
+        if (stopForConcentration && ItemPowers.Due(this, LastRoundHealth).Count > 0)
+        {
+          result.StoppedForTrigger = true;
           return result;
         }
       }
@@ -1540,6 +1563,7 @@ namespace GameMechanics
         nameof(Threa.Dal.Dto.Character.SourceOutages),
         nameof(IsBeingSaved),
         nameof(LastConcentrationResult),
+        nameof(LastRoundHealth),
         nameof(OriginalSkillLevels),
         nameof(TableIds),
         nameof(SpeciesSize),
@@ -1556,6 +1580,8 @@ namespace GameMechanics
         nameof(Threa.Dal.Dto.Character.FatValue),
         nameof(Threa.Dal.Dto.Character.FatBaseValue),
         nameof(Threa.Dal.Dto.Character.FatPendingDamage),
+        nameof(Threa.Dal.Dto.Character.FatPendingSelfDamage),
+        nameof(Threa.Dal.Dto.Character.VitPendingSelfDamage),
         nameof(Threa.Dal.Dto.Character.FatPendingHealing),
         nameof(Threa.Dal.Dto.Character.VitValue),
         nameof(Threa.Dal.Dto.Character.VitBaseValue),
@@ -1775,6 +1801,11 @@ namespace GameMechanics
         if (ended.Count > 0)
           await (items ?? throw new InvalidOperationException(
             "Writing back a light item's fuel needs ItemManagementService (AddGameMechanics).")).WriteBackFuelAsync(this, ended);
+        // Stage 3d (design/POWERS.md): item powers that drained a pool while on and are off now write back what's left
+        var drained = ItemPowers.Ended(Effects.Removed, CurrentGameTimeSeconds);
+        if (drained.Count > 0)
+          await (items ?? throw new InvalidOperationException(
+            "Writing back an item's drained pool needs ItemManagementService (AddGameMechanics).")).WriteBackDrainsAsync(this, drained);
         // The save checks the version this object was loaded from, not the fresh copy's: if the
         // stored character changed since (a GM's XP award, a command, another page's save), the
         // DAL refuses it with a ConcurrencyException instead of overwriting that change

@@ -30,6 +30,9 @@ public partial class Play
             AddLogEntry(stopped, ActivityCategory.Effect);
             await SaveCharacterAsync();
         }
+        // Item powers that switch themselves on when combat starts (design/POWERS.md "Built (stage 3d)")
+        if (character != null && await FireLocalItemTriggersAsync(combatStarting: true))
+            await SaveCharacterAsync();
         StateHasChanged();
     }
 
@@ -63,6 +66,7 @@ public partial class Play
             var outcome = character.EndOfRound(effectPortal, Dice);
             foreach (var change in outcome.Describe(character.Name))
                 AddLogEntry(change, ActivityCategory.Health);
+            await FireLocalItemTriggersAsync();
             await CompleteLocalConcentrationAsync();
         }
 
@@ -111,6 +115,7 @@ public partial class Play
             foreach (var happened in advance.Events)
                 foreach (var change in happened.Outcome.Describe(character.Name))
                     AddLogEntry(change, ActivityCategory.Health);
+            await FireLocalItemTriggersAsync();
             await CompleteLocalConcentrationAsync();
             if (character.IsDead || character.CurrentGameTimeSeconds >= target)
                 break;
@@ -124,6 +129,23 @@ public partial class Play
     }
 
     [Inject] private GameMechanics.Combat.CombatService Combat { get; set; } = default!;
+
+    [Inject] private GameMechanics.Items.ItemActivationService ItemActivation { get; set; } = default!;
+
+    /// <summary>
+    /// Switches on the character's item powers the last round (or combat starting) set off, as the time system does at a
+    /// table (<see cref="GameMechanics.Items.ItemPowers.Due"/>); the caller saves. Whether any was.
+    /// </summary>
+    private async Task<bool> FireLocalItemTriggersAsync(bool combatStarting = false)
+    {
+        if (character == null)
+            return false;
+        var due = GameMechanics.Items.ItemPowers.Due(character, character.LastRoundHealth, combatStarting);
+        character.ClearLastRoundHealth();
+        foreach (var trigger in due)
+            AddLogEntry(await ItemActivation.TriggerAsync(character, trigger), ActivityCategory.Effect);
+        return due.Count > 0;
+    }
 
     // What a full-round action does when it completes (a check rolled, an item used or switched on), as at a table
     [Inject] private GameMechanics.Combat.FullRoundActionCompleter FullRoundCompleter { get; set; } = default!;

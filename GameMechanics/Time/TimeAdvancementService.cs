@@ -103,6 +103,7 @@ public class TimeAdvancementService
     private readonly IDiceRoller _dice;
     private readonly CombatService _combat;
     private readonly FullRoundActionCompleter _fullRound;
+    private readonly ItemActivationService _activation;
 
     public TimeAdvancementService(
         ITableDal tableDal,
@@ -114,9 +115,11 @@ public class TimeAdvancementService
         IUnitOfWork unitOfWork,
         IDiceRoller dice,
         CombatService combat,
-        FullRoundActionCompleter fullRound)
+        FullRoundActionCompleter fullRound,
+        ItemActivationService activation)
     {
         _fullRound = fullRound;
+        _activation = activation;
         _unitOfWork = unitOfWork;
         _dice = dice;
         _combat = combat;
@@ -183,6 +186,7 @@ public class TimeAdvancementService
                     {
                         var outcome = character.EndOfRound(_effectPortal, _dice);
                         result.HealthChanges.AddRange(outcome.Describe(character.Name));
+                        await FireItemTriggersAsync(character, result);
 
                         // Process any concentration result (deferred actions like ammo reload, a pre-use skill's roll)
                         // Pass loadedCharacters so linked effects can be removed from other characters
@@ -274,6 +278,7 @@ public class TimeAdvancementService
                         var advance = character.AdvanceTime(target, _effectPortal, _dice);
                         foreach (var happened in advance.Events)
                             result.HealthChanges.AddRange(happened.Outcome.Describe(character.Name));
+                        await FireItemTriggersAsync(character, result);
 
                         // Pass loadedCharacters so linked effects can be removed from other characters
                         if (!character.IsDead && character.LastConcentrationResult != null) // the dead finish nothing
@@ -366,7 +371,8 @@ public class TimeAdvancementService
                     var character = await _characterPortal.FetchAsync(tc.CharacterId);
                     var ap = character.ActionPoints;
                     if (ap.ActionsTakenThisRound > 0 || ap.Spent > 0 || ap.Locked > 0
-                        || (combatStarting && Powers.ManaGathering.IsGathering(character)))
+                        || (combatStarting && Powers.ManaGathering.IsGathering(character))
+                        || (combatStarting && ItemPowers.Due(character, null, combatStarting: true).Count > 0))
                         loadedCharacters[tc.CharacterId] = character;
                 }
                 await ProcessThenSaveAsync(loadedCharacters, result, character =>
@@ -375,7 +381,7 @@ public class TimeAdvancementService
                     if (combatStarting && Powers.ManaGathering.StopForCombat(character) is { } stopped)
                         result.Completions.Add(new ConcentrationLogLine(stopped, ActivityCategory.Effect,
                             GmOnly: ActivityLogVisibility.GmOnly(character)));
-                    return Task.CompletedTask;
+                    return combatStarting ? FireItemTriggersAsync(character, result, combatStarting: true) : Task.CompletedTask;
                 });
             });
             if (result.UpdatedCharacterIds.Count > 0)
@@ -386,6 +392,25 @@ public class TimeAdvancementService
             result.Errors.Add($"Failed to reset the round's AP: {ex.Message}");
         }
         return result;
+    }
+
+    /// <summary>
+    /// Switches on the character's item powers that the last round (or combat starting) set off (design/POWERS.md "Built
+    /// (stage 3d)", <see cref="ItemPowers.Due"/>), each logged at the table (GM-only for an NPC players can't see).
+    /// </summary>
+    private async Task FireItemTriggersAsync(CharacterEdit character, TimeAdvancementResult result, bool combatStarting = false)
+    {
+        var due = ItemPowers.Due(character, character.LastRoundHealth, combatStarting);
+        character.ClearLastRoundHealth();
+        foreach (var trigger in due)
+        {
+            var line = await _activation.TriggerAsync(character, trigger);
+            // A trigger that can't fire round after round (an empty battery under a poison) is logged once per batch
+            if (result.Messages.Contains(line))
+                continue;
+            result.Completions.Add(new ConcentrationLogLine(line, ActivityCategory.Effect, GmOnly: ActivityLogVisibility.GmOnly(character)));
+            result.Messages.Add(line);
+        }
     }
 
     /// <summary>
@@ -479,7 +504,7 @@ public class TimeAdvancementService
             if (!effect.IsActive || !ItemFuel.IsFuelLight(effect))
                 continue;
             var itemId = effect.SourceItemId!.Value;
-            var expires = effect.ExpiresAtEpochSeconds!.Value;
+            var expires = ItemFuel.FuelRunsOut(effect)!.Value;
             if (equipped.FirstOrDefault(e => e.Item.Id == itemId) is not { } held || !ItemFuel.Burns(held.Template))
                 continue;
             var name = held.Item.CustomName ?? held.Template.Name;

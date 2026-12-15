@@ -6,8 +6,9 @@ a character's mana pools ([Built (stage 2a)](#built-stage-2a-a-characters-mana-p
 mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on items ([Built (stage
 2c)](#built-stage-2c-pools-on-items)), stage 2d, outside sources ([Built (stage 2d)](#built-stage-2d-outside-sources)),
 stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)),
-stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)), and stage 3c, a cast's
-action options ([Built (stage 3c)](#built-stage-3c-action-options)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)), stage 3c, a cast's
+action options ([Built (stage 3c)](#built-stage-3c-action-options)), and stage 3d, items' powers
+([Built (stage 3d)](#built-stage-3d-items-powers)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -309,6 +310,15 @@ sufficient. yes proceed")
     Not yet built: until then (stage 3a) a cast on another player's character lands at once through a server-made
     permission for that one character, and harmful effects go only on the caster. It comes with or before stage 5
     (unwilling targets) and 6 (areas), and is how a willing target says so.
+77. **Items' powers** (Rocky 2026-12-15, "looks good" on the 3d proposal): an item effect can carry the power settings;
+    its costs can name the item's own battery or charges as well as mana or a source, spent per activation; a switched-on
+    effect can drain its battery over time and goes off when it runs dry; a switchable effect can switch itself on when
+    its wearer is hurt, at low health (FAT or VIT falling to a number, 3 by default) or when combat starts, free but paying
+    its pool costs; an item power has no roll (one that casts with the wielder's skill can come with sockets, stage 4).
+78. **Psionic powers are mostly unseen** (Rocky 2026-12-15): many psionic powers aren't visible to normal people. When
+    psionics is built, a power setting ("not visible to normal senses") makes every cast of it hidden the way a subtle
+    cast is (stage 3c: GM-only lines, players told only what they can see), and a sense effect (as see invisible) lets a
+    character with it notice. A power with no gestures or vocals isn't hidden by default; the GM marks it so.
 
 ## Details to settle in their stage
 
@@ -646,7 +656,8 @@ Decisions 17, 22 and 70-72. The rules are `ItemPools` (`GameMechanics/Items/Item
   through `ItemManagementService.SetPoolAsync` (fuel: `SetBurnTimeAsync` as before; others 0 to full, as of the
   character's clock): the GM inventory's item menu lists each pool ("Battery (3 / 5)"). The Play page's Activate
   screen shows an item's battery or charges next to its fuel.
-- **Not yet:** nothing spends a battery or charges (activation, stage 3); an empty enchantment as an inert gem comes
+- **Since stage 3d:** an item power spends its battery or charges ([Built (stage 3d)](#built-stage-3d-items-powers)).
+- **Not yet:** an empty enchantment as an inert gem comes
   with sockets (stage 4); the NPC agent's `get_npc` doesn't list item pools.
 
 ## Built (stage 2d): outside sources
@@ -798,6 +809,46 @@ Decisions 36, 37 and 39 and "Action options" / "Suppression" above. The rules ar
   with them, and whether the cast is subtle.
 - **Not yet:** instants as reactions (decision 38, with stage 5), suppression by tag (stage 11), the NPC agent (stage 12).
 
+## Built (stage 3d): items' powers
+
+Decisions 17, 18, 22 and 77. The rules are `ItemPowers` (`GameMechanics/Items/ItemPowers.cs`); every power's named pools are
+paid the one way, `PowerPoolPayment` (`GameMechanics/Powers/PowerPoolPayment.cs`, which the cast uses too).
+
+- **The settings:** an item effect's `ItemEffectDefinition.Power` (the one `PowerSettings`; null: the effect plays as it always
+  has). An item power uses its pool costs, `Lasting.DrainPool`/`DrainAmount`/`DrainSeconds` and `Triggers`/`LowHealthAt`
+  (new, on `PowerSettings`); it has no roll, X, pump or generic points (`ItemPowers.SettingsRefusal`, `ItemEffectEdit`'s rule).
+  The item effect dialog's **Power** box (`ItemPowerFields`) edits them for a switchable effect or an On Use one.
+- **Pools:** a cost names the item's own pool as `item:battery` / `item:charges` (`PowerPools.Item`, `ItemPoolOf`; only an
+  item's power can: a skill's power naming one is refused), a school's mana (the wearer's) or an outside source.
+  `PowerPoolPayment.PlanAsync` loads the sources, the plan's `Refusal` says why it can't be paid, `PayAsync` pays: the
+  character's pool in memory, a limited source's table state and the item's pool in place (`SetPoolLevelAsync`).
+- **When it's paid:** switching on (`ItemActivationService`'s Activate) pays the costs with its AP; a switch-on that takes a
+  round or more pays when it starts, as a cast does. Using an item pays each On Use effect's costs with the action (a wand's
+  charge). Switching off costs nothing. Too little in a pool refuses it (an empty item stays as it is: the GM, or an over-time
+  recharge, fills it).
+- **Drain while on:** a switched-on effect with a drain records it in its state (`ItemPowers.Drain`, key `ItemDrain`: the
+  pool's level when it came on, after its cost) and expires when the pool can't pay the next amount (`Lasts`; its own expiry,
+  so the time system and time skips need nothing, as a light's fuel). An amount goes each whole period (`DrainLevel`); while
+  on, the pool reads as the drain has left (`ItemPoolNow`, `ItemPools.Of`). Switched off, run dry, unequipped or removed, the
+  character's save writes back what's left (`ItemPowers.Ended`, `ItemManagementService.WriteBackDrainsAsync`). A switch-on
+  with too little to drain once is refused, and so is a second drain on a pool already draining. A payment from a draining
+  pool, or the GM setting it, comes off the drain (`ItemPowers.Rebase`: it goes on from the new level, now), and a drain
+  that ended in memory but isn't saved yet is what the pool reads, so nothing refills it in between. A drained light keeps
+  its fuel's own end (`Drain.OwnExpiry`, `ItemFuel.FuelRunsOut`). Over-time recharge doesn't run while it drains.
+- **Triggers:** `CharacterEdit.EndOfRound` records the round's health (`LastRoundHealth`, not saved: FAT and VIT before and
+  after the pools applied, and whether damage landed: damage someone or something else did, not what the character did to
+  themselves, power paid in FAT, a Drive's VIT or gathering, kept apart as `PendingSelfDamage`); `ItemPowers.Due` gives the equipped items' switchable powers it sets off
+  (hurt: damage landed; low health: FAT or VIT fell to `LowHealthAt` or below from above it; combat starting), not ones
+  already on, not for the dead. `ItemActivationService.TriggerAsync` switches one on: free (no AP, not an action, even passed
+  out), paying its pool costs; one that can't pay logs why and stays off. The time system fires them after each round
+  (`TimeAdvancementService`), a time skip stops after a round that sets one off (`TimeAdvance.StoppedForTrigger`), and combat
+  starting fires its own (`ClearRoundStateAsync(combatStarting)`); solo play does the same (`Play.LocalTime`). Each is logged
+  at the table (GM-only for an NPC players can't see; one that can't fire is logged once per batch). It stays on until
+  switched off or out of power. The warning before a time skip (`TimeSkipPreview`) doesn't play triggers out, and in solo
+  play a trigger's pool is spent when it fires, before the character is saved.
+- **Not yet:** an item power with a roll (one that casts with the wielder's skill, with sockets, stage 4); suppression by tag
+  (stage 11); the NPC agent sees no item pools (stage 12).
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
@@ -814,7 +865,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    (skipping requirements and shortening casting time down the ladder, +1 TV each; conditions that block a
    requirement; a subtle cast logged GM-only); casting spells; item toggle and use moved onto it with no change in
    how items play; item triggers (hurt, low health, combat starting). Logged at the table. Four PRs (decision 73):
-   **3a casting (built)**, **3b powering and Drive (built)**, **3c action options (built)**, 3d items.
+   **3a casting (built)**, **3b powering and Drive (built)**, **3c action options (built)**, **3d items (built)**.
 4. **Sockets.** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.

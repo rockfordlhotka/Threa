@@ -47,6 +47,31 @@ public class PowerSettings
 
     /// <summary>What kind of power it is (<c>magical</c>, <c>psionic</c>, <c>divine</c>, <c>powered</c>): what can suppress it.</summary>
     public List<string> Tags { get; set; } = [];
+
+    /// <summary>
+    /// An item's switchable power only (decision 18): what switches it on by itself besides its wearer's hand (hurt, low
+    /// health, combat starting). Free when it does, but its pool costs are paid.
+    /// </summary>
+    public PowerTriggers Triggers { get; set; } = PowerTriggers.None;
+
+    /// <summary>For <see cref="PowerTriggers.LowHealth"/>: FAT or VIT falling to this or below switches it on (default 3).</summary>
+    public int LowHealthAt { get; set; } = 3;
+}
+
+/// <summary>What switches an item's power on by itself (decision 18).</summary>
+[System.Flags]
+public enum PowerTriggers
+{
+    None = 0,
+
+    /// <summary>Its wearer took FAT or VIT damage this round (checked at the end of the round, once it lands).</summary>
+    Hurt = 1,
+
+    /// <summary>Its wearer's FAT or VIT fell to <see cref="PowerSettings.LowHealthAt"/> or below this round.</summary>
+    LowHealth = 2,
+
+    /// <summary>Combat started at its wearer's table.</summary>
+    CombatStarts = 4
 }
 
 /// <summary>Points taken from one pool kind.</summary>
@@ -237,4 +262,14 @@ public class PowerLasting
     public PowerLastingKind Kind { get; set; } = PowerLastingKind.Instant;
 
     public PowerSustainTier SustainTier { get; set; } = PowerSustainTier.Minor;
+
+    /// <summary>
+    /// An item's switchable power: the pool it drains while on (<c>"item:battery"</c>), or null for none. It drains
+    /// <see cref="DrainAmount"/> every <see cref="DrainSeconds"/> of game time and switches off when the pool can't pay.
+    /// </summary>
+    public string? DrainPool { get; set; }
+
+    public int DrainAmount { get; set; }
+
+    public int DrainSeconds { get; set; }
 }

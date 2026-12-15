@@ -322,7 +322,7 @@ public class PowerCastingService
     private readonly IDataPortal<CharacterEdit> _characterPortal;
     private readonly ICharacterDal _characterDal;
     private readonly ITableDal _tableDal;
-    private readonly IPowerSourceDal _sourceDal;
+    private readonly PowerPoolPayment _pools;
     private readonly IEffectTemplateDal _templateDal;
     private readonly IUnitOfWork _unitOfWork;
     private readonly CombatService _combat;
@@ -336,7 +336,7 @@ public class PowerCastingService
     private readonly ItemManagementService _items;
 
     public PowerCastingService(IDataPortal<CharacterEdit> characterPortal, ICharacterDal characterDal, ITableDal tableDal,
-        IPowerSourceDal sourceDal, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork, CombatService combat,
+        PowerPoolPayment pools, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork, CombatService combat,
         PowerCastResolver resolver, MapQueries mapQueries, IServiceScopeFactory scopes, ApplicationContext applicationContext,
         ILogger<PowerCastingService> logger, ICharacterItemDal itemDal, IItemTemplateDal itemTemplateDal,
         ItemManagementService items)
@@ -347,7 +347,7 @@ public class PowerCastingService
         _characterPortal = characterPortal;
         _characterDal = characterDal;
         _tableDal = tableDal;
-        _sourceDal = sourceDal;
+        _pools = pools;
         _templateDal = templateDal;
         _unitOfWork = unitOfWork;
         _combat = combat;
@@ -452,18 +452,18 @@ public class PowerCastingService
                 throw new PowerCastRefusedException(harmful);
         }
 
-        // The outside sources it draws on, by id: their names and the table's state of each
-        var sources = new Dictionary<string, PowerSource>(StringComparer.Ordinal);
-        foreach (var pool in PowerCasting.PoolSpends(power.Power, request).Keys)
-            if (PowerPools.SourceOf(pool) is { } sourceId)
-                sources[sourceId] = await _sourceDal.GetSourceAsync(sourceId)
-                    ?? throw new PowerCastRefusedException($"{power.Name} draws on a source that no longer exists ({sourceId}).");
-        PowerSourceState? StateOf(string sourceId) =>
-            table?.Sources != null && table.Sources.TryGetValue(sourceId, out var state) ? state : null;
-        string? SourceRefusal(string sourceId, int amount) =>
-            PowerSources.SpendRefusal(sources[sourceId].Name, StateOf(sourceId), caster.SourceCutOffs(sourceId), amount, tableNow);
+        // The pools it draws on (a school's mana, an outside source's table state), paid the one way (PowerPoolPayment)
+        PoolPayment payment;
+        try
+        {
+            payment = await _pools.PlanAsync(caster, table, tableNow, PowerCasting.PoolSpends(power.Power, request), power.Name);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new PowerCastRefusedException(ex.Message);
+        }
 
-        if (PowerCasting.Refusal(caster, power, request, self, SourceRefusal) is { } refusal)
+        if (PowerCasting.Refusal(caster, power, request, self, payment.SourceRefusal) is { } refusal)
             throw new PowerCastRefusedException(refusal);
 
         // The components it uses up (unless skipped): the caster's items not in use, by template
@@ -507,21 +507,7 @@ public class PowerCastingService
         var spent = new List<string>();
         async Task PayPointsAsync()
         {
-            foreach (var (pool, amount) in PowerCasting.PoolSpends(power.Power, request))
-            {
-                if (PowerPools.SourceOf(pool) is { } sourceId)
-                {
-                    var before = StateOf(sourceId);
-                    var after = PowerSources.Spend(sources[sourceId].Name, before, caster.SourceCutOffs(sourceId), amount, tableNow);
-                    if (table != null && before != null && PowerSources.Current(before, tableNow) != null)
-                    {
-                        await _tableDal.SetPowerSourceStateAsync(table.Id, sourceId, after);
-                        spent.Add(sourceId);
-                    }
-                }
-                else
-                    caster.SpendFromPool(pool, amount);
-            }
+            spent.AddRange(await payment.PayAsync());
             // Its components are used up, whatever the roll
             foreach (var (templateId, needed) in components)
             {

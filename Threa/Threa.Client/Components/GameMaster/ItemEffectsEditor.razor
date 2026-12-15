@@ -121,10 +121,10 @@
         var before = (effect.Name, effect.Description, effect.Trigger, effect.EffectType, effect.DurationRounds,
             effect.BehaviorState, effect.IconName, effect.IsActive, effect.IsCursed, effect.IsToggleable,
             effect.ToggleApCost, effect.ToggleTakes, effect.ToggleTakesRounds, effect.ArmorRule, effect.EffectDamageClass,
-            effect.NextEffectJson);
+            effect.NextEffectJson, effect.Power);
         var result = await DialogService.OpenAsync<ItemEffectEditDialog>(
             effect.IsNew ? "Add Effect" : "Edit Effect",
-            new Dictionary<string, object?> { { "Effect", effect }, { "ItemType", Item.ItemType } },
+            new Dictionary<string, object?> { { "Effect", effect }, { "ItemType", Item.ItemType }, { "Pools", Item.GetPools() } },
             new DialogOptions
             {
                 Width = "700px",
@@ -144,7 +144,7 @@
                 (effect.Name, effect.Description, effect.Trigger, effect.EffectType, effect.DurationRounds,
                     effect.BehaviorState, effect.IconName, effect.IsActive, effect.IsCursed, effect.IsToggleable,
                     effect.ToggleApCost, effect.ToggleTakes, effect.ToggleTakesRounds, effect.ArmorRule, effect.EffectDamageClass,
-                    var nextEffectJson) = before;
+                    var nextEffectJson, effect.Power) = before;
                 effect.NextEffect = NextEffect.FromJson(nextEffectJson);
             }
         }

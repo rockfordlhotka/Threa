@@ -54,7 +54,7 @@ public static class ItemPools
     }
 
     /// <summary>
-    /// The item's pools as they stand at its character's time (a light's lit fuel by what its effect has left), in the
+    /// The item's pools as they stand at its character's time (a light's lit fuel by what its effect has left, a drained pool by what its drain has left), in the
     /// template's order. <paramref name="character"/> null reads them at game time 0 (no recharge worked out).
     /// </summary>
     public static IReadOnlyList<ItemPoolState> Of(CharacterItem item, ItemTemplate? template, CharacterEdit? character)
@@ -66,7 +66,9 @@ public static class ItemPools
             .Where(p => p.Max > 0 && !string.IsNullOrEmpty(p.Kind))
             .Select(p => new ItemPoolState(p.Kind, ItemPoolKinds.Describe(p.Kind),
                 p.Kind == ItemPoolKinds.Fuel ? ItemFuel.Remaining(item, template, character) ?? 0
-                    : Current(item, p, now, string.IsNullOrEmpty(p.RechargeSource) ? null : character?.SourceOutagesFor(p.RechargeSource)),
+                    // Drained while a power is on (stage 3d): what that drain has left
+                    : character != null ? ItemPowers.ItemPoolNow(character, item, template, p.Kind)
+                    : Current(item, p, now),
                 p.Max, p))
             .ToList();
     }

@@ -67,6 +67,7 @@ public static class ServiceCollectionExtensions
         // Gathering mana (design/POWERS.md "Built (stage 2b)")
         services.AddScoped<Powers.ManaGatheringService>();
         // Casting a power (design/POWERS.md "Stage 3a")
+        services.AddScoped<Powers.PowerPoolPayment>();
         services.AddScoped<Powers.PowerCastResolver>();
         services.AddScoped<Powers.PowerCastingService>();
         services.AddScoped<ItemActivationService>();

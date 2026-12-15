@@ -179,6 +179,28 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
         set => NextEffectJson = Threa.Dal.Dto.NextEffect.ToJson(value);
     }
 
+    public static readonly PropertyInfo<string?> PowerJsonProperty = RegisterProperty<string?>(nameof(PowerJson));
+    /// <summary><see cref="Power"/> as stored (JSON), so it survives the clone and the dialog's undo.</summary>
+    public string? PowerJson
+    {
+        get => GetProperty(PowerJsonProperty);
+        private set => SetProperty(PowerJsonProperty, value);
+    }
+
+    /// <summary>
+    /// The effect as a power (design/POWERS.md "Built (stage 3d)"): its pool costs, its drain while on and what switches it
+    /// on by itself; null: none (it plays as an item effect always has). A copy: set it back to change it.
+    /// </summary>
+    public PowerSettings? Power
+    {
+        get => string.IsNullOrEmpty(PowerJson) ? null : System.Text.Json.JsonSerializer.Deserialize<PowerSettings>(PowerJson);
+        set => PowerJson = value == null ? null : System.Text.Json.JsonSerializer.Serialize(value);
+    }
+
+    /// <summary>The pools of the item template this effect is on (for its power's rule), or null when it isn't in one.</summary>
+    private System.Collections.Generic.List<ItemPoolDefinition>? TemplatePools =>
+        Parent is ItemEffectEditList { Parent: ItemTemplateEdit template } ? template.GetPools() : null;
+
     /// <summary>
     /// Gets the display name for the trigger type.
     /// </summary>
@@ -204,6 +226,14 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
         }));
         BusinessRules.AddRule(new Dependency(ToggleTakesRoundsProperty, ToggleTakesProperty));
         BusinessRules.AddRule(new Dependency(IsToggleableProperty, ToggleTakesProperty));
+        // An item power's settings (stage 3d): pools it may draw on, a drain and triggers only when switchable
+        BusinessRules.AddRule(new Lambda(PowerJsonProperty, context =>
+        {
+            if (context.Target is ItemEffectEdit effect && effect.Power is { } power
+                && ItemPowers.SettingsRefusal(power, effect.TemplatePools, effect.ReadProperty(IsToggleableProperty)) is { } refusal)
+                context.AddErrorResult(refusal);
+        }));
+        BusinessRules.AddRule(new Dependency(IsToggleableProperty, PowerJsonProperty));
     }
 
     private string BuildEffectSummary()
@@ -325,6 +355,7 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
             ArmorRule = dto.ArmorRule;
             EffectDamageClass = dto.EffectDamageClass;
             NextEffectJson = Threa.Dal.Dto.NextEffect.ToJson(dto.NextEffect);
+            Power = dto.Power;
         }
         BusinessRules.CheckRules();
     }
@@ -356,7 +387,8 @@ public class ItemEffectEdit : BusinessBase<ItemEffectEdit>
             ToggleTakesRounds = ToggleTakes == ActionTakes.Rounds ? ToggleTakesRounds : 0,
             ArmorRule = ArmorRule,
             EffectDamageClass = EffectDamageClass,
-            NextEffect = NextEffect
+            NextEffect = NextEffect,
+            Power = Power
         };
     }
 

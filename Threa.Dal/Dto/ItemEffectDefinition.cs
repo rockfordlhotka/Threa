@@ -117,4 +117,11 @@ public class ItemEffectDefinition
     /// (e.g. a drug's crash). Null: nothing follows.
     /// </summary>
     public NextEffect? NextEffect { get; set; }
+
+    /// <summary>
+    /// The effect as a power (design/POWERS.md "Built (stage 3d)"): what switching it on or using the item takes from
+    /// pools (the item's battery or charges, mana, an outside source), what drains while it's on, and what switches it on
+    /// by itself. Null: it plays as an item effect always has, with no pool.
+    /// </summary>
+    public PowerSettings? Power { get; set; }
 }

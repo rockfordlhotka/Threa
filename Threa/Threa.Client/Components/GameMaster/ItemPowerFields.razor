@@ -1,0 +1,166 @@
+@* An item effect as a power (design/POWERS.md "Built (stage 3d)"): what switching it on or using the item takes from pools
+   (the item's battery or charges, a school's mana, an outside source), what it drains while on, and what switches it on by
+   itself. The rules are GameMechanics.Items.ItemPowers' (ItemEffectEdit's rule shows them); this only shows and edits. *@
+
+@using GameMechanics.Items
+@using GameMechanics.Magic
+@using GameMechanics.Powers
+@using Threa.Dal.Dto
+
+@inject IDataPortal<MagicSchoolInfoList> SchoolListPortal
+@inject IDataPortal<PowerSourceList> SourceListPortal
+@inject ILogger<ItemPowerFields> Logger
+
+<RadzenFieldset Text="Power" class="mb-3" data-testid="item-power">
+    @if (loadError != null)
+    {
+        <div class="alert alert-warning small mb-1">@loadError</div>
+    }
+    <div class="small text-muted mb-2">
+        @(Toggleable ? "What switching it on takes" : "What using the item takes"), besides its AP: an item power has no roll, it just works.
+    </div>
+
+    @foreach (var (cost, index) in power.PoolCosts.Select((c, i) => (c, i)).ToList())
+    {
+        <div class="d-flex gap-2 align-items-center mb-1" data-testid="item-power-cost">
+            <select class="form-control form-control-sm" style="max-width: 14rem" value="@cost.Pool"
+                    @onchange="e => SetCostPool(index, e.Value as string)">
+                <option value="">(pool)</option>
+                @foreach (var (value, text) in PoolChoices)
+                {
+                    <option value="@value">@text</option>
+                }
+            </select>
+            <input type="number" min="1" class="form-control form-control-sm" style="max-width: 5rem" value="@cost.Amount"
+                   @onchange="e => SetCostAmount(index, e.Value as string)" />
+            <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => RemoveCost(index)">Remove</button>
+        </div>
+    }
+    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="AddCost" data-testid="item-power-add-cost">Add a cost</button>
+
+    @if (Toggleable)
+    {
+        <div class="d-flex gap-2 align-items-center flex-wrap mt-3">
+            <label class="small mb-0" for="itemDrainPool">While on, it drains</label>
+            <select id="itemDrainPool" class="form-control form-control-sm" style="max-width: 9rem" value="@(power.Lasting.DrainPool ?? "")"
+                    @onchange="e => SetDrainPool(e.Value as string)" data-testid="item-power-drain">
+                <option value="">nothing</option>
+                @foreach (var (value, text) in ItemPoolChoices)
+                {
+                    <option value="@value">@text</option>
+                }
+            </select>
+            @if (!string.IsNullOrEmpty(power.Lasting.DrainPool))
+            {
+                <input type="number" min="1" class="form-control form-control-sm" style="max-width: 5rem" value="@power.Lasting.DrainAmount"
+                       @onchange="e => Change(p => p.Lasting.DrainAmount = Int(e.Value))" aria-label="Drain amount" />
+                <span class="small">every</span>
+                <input type="number" min="1" class="form-control form-control-sm" style="max-width: 6rem" value="@power.Lasting.DrainSeconds"
+                       @onchange="e => Change(p => p.Lasting.DrainSeconds = Int(e.Value))" aria-label="Drain seconds" />
+                <span class="small">seconds of game time (60 a minute); off when it can't pay</span>
+            }
+        </div>
+
+        <div class="mt-3">
+            <div class="small mb-1">It switches itself on when its wearer...</div>
+            <label class="me-3 small"><input type="checkbox" checked="@Has(PowerTriggers.Hurt)"
+                   @onchange="e => SetTrigger(PowerTriggers.Hurt, e.Value is true)" data-testid="item-power-hurt" /> is hurt</label>
+            <label class="me-2 small"><input type="checkbox" checked="@Has(PowerTriggers.LowHealth)"
+                   @onchange="e => SetTrigger(PowerTriggers.LowHealth, e.Value is true)" /> falls to FAT or VIT</label>
+            @if (Has(PowerTriggers.LowHealth))
+            {
+                <input type="number" min="1" class="form-control form-control-sm d-inline-block me-3" style="width: 4.5rem" value="@power.LowHealthAt"
+                       @onchange="e => Change(p => p.LowHealthAt = Int(e.Value))" aria-label="Low health at" />
+            }
+            <label class="small"><input type="checkbox" checked="@Has(PowerTriggers.CombatStarts)"
+                   @onchange="e => SetTrigger(PowerTriggers.CombatStarts, e.Value is true)" /> goes into combat</label>
+            <div class="small text-muted">Checked at the end of the round, once damage lands. Free when it does, but its costs are paid.</div>
+        </div>
+    }
+
+    @if (Error is { } error)
+    {
+        <div class="small text-danger mt-2">@error</div>
+    }
+</RadzenFieldset>
+
+@code {
+    [Parameter, EditorRequired]
+    public ItemEffectEdit Effect { get; set; } = default!;
+
+    /// <summary>The item template's pools (its battery, charges): what its own pools offer.</summary>
+    [Parameter]
+    public IReadOnlyList<ItemPoolDefinition> Pools { get; set; } = [];
+
+    /// <summary>The effect is switched on and off (else it's an On Use effect).</summary>
+    [Parameter]
+    public bool Toggleable { get; set; }
+
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private PowerSettings power = new();
+    private List<MagicSchoolInfo> schools = [];
+    private List<PowerSourceInfo> sources = [];
+    private string? loadError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            schools = (await SchoolListPortal.FetchAsync()).OrderBy(s => s.DisplayOrder).ThenBy(s => s.Name).ToList();
+            sources = (await SourceListPortal.FetchAsync()).OrderBy(s => s.Name).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading the item power's pools failed");
+            loadError = $"Couldn't load the schools or sources: {Threa.Services.UserErrors.Describe(ex)}";
+        }
+    }
+
+    protected override void OnParametersSet() => power = Effect.Power ?? new PowerSettings();
+
+    private string? Error => Effect.BrokenRulesCollection.FirstOrDefault(r => r.Property == nameof(ItemEffectEdit.PowerJson))?.Description;
+
+    private IEnumerable<(string Value, string Text)> ItemPoolChoices =>
+        Pools.Where(p => p.Kind != ItemPoolKinds.Fuel && p.Max > 0)
+            .Select(p => (PowerPools.Item(p.Kind), $"its {ItemPoolKinds.Describe(p.Kind).ToLowerInvariant()}"));
+
+    private IEnumerable<(string Value, string Text)> PoolChoices =>
+        ItemPoolChoices
+            .Concat(schools.Select(s => (PowerPools.Mana(s.Id), $"{s.Name} mana")))
+            .Concat(sources.Select(s => (PowerPools.Source(s.Id), s.Name)));
+
+    private bool Has(PowerTriggers trigger) => power.Triggers.HasFlag(trigger);
+
+    private static int Int(object? value) => int.TryParse(value as string, out var n) ? n : 0;
+
+    // Every change goes back to the effect (a copy), or none when there's nothing left to keep
+    private Task Change(Action<PowerSettings> change)
+    {
+        change(power);
+        var empty = power.PoolCosts.Count == 0 && string.IsNullOrEmpty(power.Lasting.DrainPool) && power.Triggers == PowerTriggers.None;
+        Effect.Power = empty ? null : power;
+        return OnChanged.InvokeAsync();
+    }
+
+    private Task AddCost() => Change(p => p.PoolCosts.Add(new PowerPoolCost { Pool = ItemPoolChoices.FirstOrDefault().Value ?? "", Amount = 1 }));
+
+    private Task RemoveCost(int index) => Change(p => p.PoolCosts.RemoveAt(index));
+
+    private Task SetCostPool(int index, string? pool) => Change(p => p.PoolCosts[index].Pool = pool ?? "");
+
+    private Task SetCostAmount(int index, string? amount) => Change(p => p.PoolCosts[index].Amount = int.TryParse(amount, out var n) ? n : 0);
+
+    private Task SetDrainPool(string? pool) => Change(p =>
+    {
+        p.Lasting.DrainPool = string.IsNullOrEmpty(pool) ? null : pool;
+        if (p.Lasting.DrainPool == null)
+            (p.Lasting.DrainAmount, p.Lasting.DrainSeconds) = (0, 0);
+        else if (p.Lasting.DrainAmount < 1 || p.Lasting.DrainSeconds < 1)
+            (p.Lasting.DrainAmount, p.Lasting.DrainSeconds) = (1, 60);
+    });
+
+    private Task SetTrigger(PowerTriggers trigger, bool on) =>
+        Change(p => p.Triggers = on ? p.Triggers | trigger : p.Triggers & ~trigger);
+}

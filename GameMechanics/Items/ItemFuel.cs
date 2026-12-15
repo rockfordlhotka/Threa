@@ -85,6 +85,13 @@ public static class ItemFuel
         }
     }
 
+    /// <summary>
+    /// When a lit fuel light's fuel runs out: its expiry, or when a power drains a battery too (stage 3d) and may end it sooner,
+    /// the fuel's own end (<see cref="ItemPowers.Drain.OwnExpiry"/>).
+    /// </summary>
+    public static long? FuelRunsOut(EffectRecord effect) =>
+        ItemPowers.DrainOf(effect.BehaviorState)?.OwnExpiry ?? effect.ExpiresAtEpochSeconds;
+
     /// <summary>The item's lit fuel light on <paramref name="effects"/> (<see cref="IsFuelLight"/>), or null.</summary>
     public static EffectRecord? LitEffect(IEnumerable<EffectRecord> effects, Guid itemId) =>
         effects.FirstOrDefault(e => e.SourceItemId == itemId && e.IsActive && IsFuelLight(e));
@@ -97,7 +104,7 @@ public static class ItemFuel
     {
         if (template == null || !Burns(template))
             return null;
-        if (character != null && LitEffect(character.Effects, item.Id) is { ExpiresAtEpochSeconds: { } expires })
+        if (character != null && LitEffect(character.Effects, item.Id) is { } lit && FuelRunsOut(lit) is { } expires)
             return Math.Max(0, expires - character.CurrentGameTimeSeconds);
         return Stored(item, template);
     }
@@ -129,6 +136,6 @@ public static class ItemFuel
     public static IReadOnlyList<EndedLight> Ended(IEnumerable<EffectRecord> removed) =>
         removed
             .Where(IsFuelLight)
-            .Select(e => new EndedLight(e.SourceItemId!.Value, e.ExpiresAtEpochSeconds!.Value))
+            .Select(e => new EndedLight(e.SourceItemId!.Value, FuelRunsOut(e)!.Value))
             .ToList();
 }

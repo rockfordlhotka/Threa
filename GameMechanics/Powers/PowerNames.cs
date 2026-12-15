@@ -32,9 +32,26 @@ public static class PowerPools
             ? pool[SourcePrefix.Length..]
             : null;
 
-    /// <summary>A pool kind in words, for messages ("fire mana"), when no skill names it.</summary>
+    public const string ItemPrefix = "item:";
+
+    /// <summary>
+    /// The pool kind of the item's own pool (<see cref="ItemPoolKinds"/>: battery, charges), which only an item's power
+    /// names (design/POWERS.md "Built (stage 3d)").
+    /// </summary>
+    public static string Item(string itemPoolKind) => ItemPrefix + itemPoolKind;
+
+    /// <summary>The item pool kind a pool names (<c>"battery"</c>), or null for a pool that isn't the item's own.</summary>
+    public static string? ItemPoolOf(string pool) =>
+        pool.StartsWith(ItemPrefix, StringComparison.Ordinal) && pool.Length > ItemPrefix.Length
+            ? pool[ItemPrefix.Length..]
+            : null;
+
+    /// <summary>A pool kind in words, for messages ("fire mana", "battery"), when no skill names it.</summary>
     public static string Describe(string pool) =>
-        SchoolOf(pool) is { } school ? $"{school} mana" : SourceOf(pool) is { } source ? source : pool;
+        SchoolOf(pool) is { } school ? $"{school} mana"
+        : SourceOf(pool) is { } source ? source
+        : ItemPoolOf(pool) is { } item ? ItemPoolKinds.Describe(item).ToLowerInvariant()
+        : pool;
 }
 
 /// <summary>

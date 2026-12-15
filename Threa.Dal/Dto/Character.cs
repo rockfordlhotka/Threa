@@ -62,10 +62,14 @@ public class Character
     public int VitBaseValue { get; set; }
     public int VitPendingHealing { get; set; }
     public int VitPendingDamage { get; set; }
+    /// <summary>Of <see cref="VitPendingDamage"/>, what the character did to themselves (a Drive): not "hurt" for item triggers.</summary>
+    public int VitPendingSelfDamage { get; set; }
     public int FatValue { get; set; }
     public int FatBaseValue { get; set; }
     public int FatPendingHealing { get; set; }
     public int FatPendingDamage { get; set; }
+    /// <summary>Of <see cref="FatPendingDamage"/>, what the character did to themselves (power paid in FAT, gathering): not "hurt".</summary>
+    public int FatPendingSelfDamage { get; set; }
     public string ImageUrl { get; set; } = string.Empty;
     public List<CharacterAttribute> AttributeList { get; set; } = [];
     public List<CharacterSkill> Skills { get; set; } = [];

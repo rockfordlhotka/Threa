@@ -22,6 +22,12 @@ public sealed class TimeAdvance
     /// deferred action (<see cref="CharacterEdit.LastConcentrationResult"/>) and calls again.
     /// </summary>
     public bool StoppedForConcentration { get; set; }
+
+    /// <summary>
+    /// It stopped after a round that set off an item power's trigger (<see cref="Items.ItemPowers.Due"/>, stage 3d): the caller
+    /// switches it on and calls again.
+    /// </summary>
+    public bool StoppedForTrigger { get; set; }
 }
 
 /// <summary>A death, pass-out or come-to at game time <paramref name="GameTimeSeconds"/>.</summary>

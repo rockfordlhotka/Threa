@@ -29,6 +29,32 @@ namespace GameMechanics
       set => SetProperty(PendingDamageProperty, value);
     }
 
+    public static readonly PropertyInfo<int> PendingSelfDamageProperty = RegisterProperty<int>(nameof(PendingSelfDamage));
+    /// <summary>
+    /// How much of <see cref="PendingDamage"/> the character did to themselves (a power paid in FAT, a Drive's VIT, mana
+    /// gathering): not "hurt" for an item's trigger (design/POWERS.md "Built (stage 3d)"). Saved; never more than the pending damage.
+    /// </summary>
+    public int PendingSelfDamage
+    {
+      get => GetProperty(PendingSelfDamageProperty);
+      private set => SetProperty(PendingSelfDamageProperty, value);
+    }
+
+    /// <summary>Damage the character does to themselves, into the pending pool (<see cref="PendingSelfDamage"/>).</summary>
+    public void AddSelfDamage(int amount)
+    {
+      if (amount <= 0)
+        return;
+      PendingDamage += amount;
+      PendingSelfDamage += amount;
+    }
+
+    /// <summary>Whether damage someone or something else did is pending (more pending than the character did to themselves).</summary>
+    public bool HurtPending => PendingDamage > PendingSelfDamage;
+
+    /// <summary>After the pool applied: what's self-inflicted is never more than what's still pending.</summary>
+    internal void SettleSelfDamage() => PendingSelfDamage = Math.Clamp(PendingSelfDamage, 0, Math.Max(0, PendingDamage));
+
     public static readonly PropertyInfo<int> PendingHealingProperty = RegisterProperty<int>(nameof(PendingHealing));
     public int PendingHealing
     {
@@ -143,6 +169,7 @@ namespace GameMechanics
         Value = existing.FatValue;
         BaseValue = existing.FatBaseValue;
         PendingDamage = existing.FatPendingDamage;
+        PendingSelfDamage = existing.FatPendingSelfDamage;
         PendingHealing = existing.FatPendingHealing;
       }
     }
@@ -154,6 +181,7 @@ namespace GameMechanics
       existing.FatValue = Value;
       existing.FatBaseValue = BaseValue;
       existing.FatPendingDamage = PendingDamage;
+      existing.FatPendingSelfDamage = PendingSelfDamage;
       existing.FatPendingHealing = PendingHealing;
     }
   }
