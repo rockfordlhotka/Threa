@@ -346,6 +346,12 @@ public sealed class ExchangePayments : IDisposable
             if (data is null)
                 return new LockInResult(LockInStatus.Refused, "Choose a defense first.", false);
 
+            // Stage 5b: a resisted power isn't defended against: the target rolls its resistance, which costs nothing and
+            // isn't an action (whatever the caller chose, it is locked in as that). ResistAS is set below from the stored target
+            var resistWith = interaction.AttackerData.PowerAttack is { IsResisted: true } resisted ? resisted.ResistWith : null;
+            if (resistWith != null)
+                data = ResistingDefense(data);
+
             // Stage 16: against an attacker the defender can't see, passive defense only (the screens offer only that;
             // this holds it whoever locks in). Read before the paying unit of work: vision isn't worked out inside one
             if (data.DefenseType != DefenseType.Passive && interaction.AttackerData.ActionType != TargetingActionType.Medical
@@ -371,6 +377,8 @@ public sealed class ExchangePayments : IDisposable
                 if (charged)
                     stored = await stored.SaveAsync();
                 await combat.AttachDefenderEquipmentAsync(stored, data);
+                if (resistWith != null)
+                    (data.ResistAS, data.ResistName) = Powers.PowerResistance.AbilityScore(stored, resistWith);
                 return ((string?)null, charged);
             }));
             if (refusal != null)
@@ -397,6 +405,16 @@ public sealed class ExchangePayments : IDisposable
                 () => _targeting.UpdateDefenderDataAsync(interactionId, data, isConfirmed: true));
         }
     }
+
+    // The defense against a resisted power (stage 5b): passive, nothing paid, no boost, none of the map's defense
+    // modifiers (cover, moving, posture, light: a resistance roll isn't dodged); its size and damage class kept
+    private static TargetingDefenderData ResistingDefense(TargetingDefenderData chosen) => new()
+    {
+        DefenseType = DefenseType.Passive,
+        DodgeAS = chosen.DodgeAS,
+        Size = chosen.Size,
+        DamageClass = chosen.DamageClass
+    };
 
     // Whether the defender doesn't see the attacker on the table's map (stage 16; Map.MapQueries.AttackerUnseenAsync), as
     // the caller; false without a map, or when the caller may not read the table's map (the lock-in's own checks refuse it)

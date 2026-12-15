@@ -93,9 +93,14 @@
                                 }
                                 @if (cast.EffectTemplateId != null)
                                 {
-                                    <p class="mb-1">A hit puts its effect on the target.</p>
+                                    <p class="mb-1" data-testid="power-attack-effect">@(cast.IsResisted ? "If not resisted, it puts" : "A hit puts") @(cast.EffectName ?? "its effect") on the target.</p>
                                 }
-                                <p class="mb-0 text-muted">Cast and paid: it can't be parried or called back.</p>
+                                @if (cast.IsResisted)
+                                {
+                                    @* Stage 5b: resisted, not dodged *@
+                                    <p class="mb-1" data-testid="power-attack-resisted">The target resists with @cast.ResistWith: its AS + roll against AV @cast.AV.</p>
+                                }
+                                <p class="mb-0 text-muted">Cast and paid: it can't be @(cast.IsResisted ? "dodged" : "parried") or called back.</p>
                             </div>
                         </div>
                     }
@@ -121,6 +126,8 @@
                 <div class="col-md-6">
                     <TargetingDefenderPanel DefenderName="@(IsAttacker && Interaction.AttackerData.FiredBlind ? "Whoever is at the spot" : Interaction.DefenderName)"
                                             ActionType="@Interaction.AttackerData.ActionType"
+                                            ResistWith="@Interaction.AttackerData.PowerAttack?.ResistWith"
+                                            PowerName="@Interaction.AttackerData.PowerAttack?.PowerName"
                                             IsRangedAttack="@(Interaction.AttackerData.ActionType == TargetingActionType.RangedAttack)"
                                             Options="@(IsAttacker ? DefenseOptions.None : (DefenderOptions ?? DefenseOptions.None).AgainstUnseenAttacker(attackerUnseen))"
                                             MapSuggestedCover="@MapCover(Interaction.AttackerData)"

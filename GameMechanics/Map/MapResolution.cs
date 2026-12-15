@@ -138,8 +138,10 @@ public static class MapResolution
                 });
             }
         }
+        // (a resisted power isn't dodged: the light doesn't count against it, powers stage 5b)
         var lightNow = LightRules.Attack(attack, now.TargetLight);
-        if (defense.LightTV == LightRules.Attack(attack, defenseFrom.TargetLight).Value && lightNow.Value != defense.LightTV)
+        if (attack.PowerAttack is not { IsResisted: true }
+            && defense.LightTV == LightRules.Attack(attack, defenseFrom.TargetLight).Value && lightNow.Value != defense.LightTV)
         {
             lightTV = lightNow.Value;
             defenseChanges.Add(lightNow.Value == 0 ? "no light modifier now" : $"light now {lightNow.Describe("TV")}");

@@ -462,11 +462,19 @@ public class PowerCastingService
         }
         var targetName = targetRow?.Name ?? caster.Name;
 
+        // What it is resisted with (stage 5b): an attribute or a skill the game defines, never a typo resisted at AS 0
+        if (PowerCasting.IsResisted(power.Power) && !string.IsNullOrWhiteSpace(power.Power.Check.ResistWith)
+            && !PowerResistance.IsKnown(power.Power.Check.ResistWith, caster.SkillDefinitions))
+            throw new PowerCastRefusedException(
+                $"{power.Name} is resisted with \"{power.Power.Check.ResistWith?.Trim()}\", which is no attribute or skill: the GM fixes it in the skill editor.");
+
         // Its effect: still there, and nothing harmful on someone else (an unwilling target: stage 5)
+        string? effectName = null;
         if (power.Power.Outcome.EffectTemplateId is int templateId)
         {
             var template = await _templateDal.GetTemplateAsync(templateId) is { IsActive: true } active ? active
                 : throw new PowerCastRefusedException($"{power.Name}'s effect has been deleted: the GM sets it again in the skill editor.");
+            effectName = template.Name;
             // An attack's target defends (stage 5a): it is no willing target
             if (PowerCasting.HarmfulRefusal(power, template, self || isAttack) is { } harmful)
                 throw new PowerCastRefusedException(harmful);
@@ -657,12 +665,14 @@ public class PowerCastingService
             var attackOutcome = new PowerCastOutcome(
                 roll.Succeeded
                     ? PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll,
-                        [.. parts, $"{targetName} defends against AV {roll.Total}"])
+                        [.. parts, PowerCasting.IsResisted(power.Power)
+                            ? $"{targetName} resists with {power.Power.Check.ResistWith!.Trim()} against AV {roll.Total}"
+                            : $"{targetName} defends against AV {roll.Total}"])
                     : PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
                 Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle);
             return new CasterCast(attackOutcome, null, roll.Succeeded
                 ? new PendingAttack(table!.Id, caster.Name, targetId, targetName,
-                    AttackData(power, roll, points, xPaid.Amount, casterId, facts, targetName, now))
+                    AttackData(power, roll, points, xPaid.Amount, casterId, facts, targetName, now, effectName))
                 : null);
         }
 
@@ -700,10 +710,11 @@ public class PowerCastingService
     /// A cast power attack's side of the exchange (stage 5a): its AV the cast's total; a hit's damage of the power's type
     /// with the power's base damage and the power poured in that buys it (<see cref="PowerCasting.DamageBonus"/>, as a
     /// weapon's SV modifier); its effect, lengthened by power that buys duration; its reach with what X bought; and the
-    /// map's facts when it was cast, so the map is read again when it resolves.
+    /// map's facts when it was cast, so the map is read again when it resolves; what its target resists with (stage 5b),
+    /// and its effect's name, so the target is told what it puts on them (decision 76).
     /// </summary>
     internal static TargetingAttackerData AttackData(CastablePower power, CastRoll roll, int points, int x, int casterId,
-        MapTargetFacts? facts, string targetName, long castAt)
+        MapTargetFacts? facts, string targetName, long castAt, string? effectName = null)
     {
         var settings = power.Power;
         var range = PowerCasting.RangeWith(settings, x);
@@ -732,7 +743,9 @@ public class PowerCastingService
                 EffectTemplateId = settings.Outcome.EffectTemplateId,
                 DurationPoints = PowerCasting.BuysNow(settings).HasFlag(PowerPumpBuys.Duration) ? points : 0,
                 Range = range,
-                CastAt = castAt
+                CastAt = castAt,
+                ResistWith = PowerCasting.IsResisted(settings) ? settings.Check.ResistWith?.Trim() : null,
+                EffectName = effectName
             }
         };
         return facts is { Known: true }

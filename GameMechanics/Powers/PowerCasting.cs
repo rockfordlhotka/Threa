@@ -204,11 +204,19 @@ public static class PowerCasting
     /// <summary>
     /// Whether <paramref name="power"/> is an attack (stage 5a, decision 55): cast, then defended against through the
     /// targeted exchange (<see cref="Messaging.TargetingActionType.PowerAttack"/>), the cast's total its AV. An attack
-    /// delivery, or a power cast on someone else that is rolled against the target's defense.
+    /// delivery, or a power cast on someone else that is rolled against the target's defense or (stage 5b) resistance.
     /// </summary>
     public static bool IsAttack(PowerSettings power) =>
         power.Delivery.Kind == PowerDeliveryKind.Attack
-        || power.Delivery.Kind == PowerDeliveryKind.Other && power.Check.Kind == PowerCheckKind.TargetDefense;
+        || power.Delivery.Kind == PowerDeliveryKind.Other
+            && power.Check.Kind is PowerCheckKind.TargetDefense or PowerCheckKind.TargetResistance;
+
+    /// <summary>
+    /// Whether <paramref name="power"/>'s target resists it instead of defending (stage 5b): an attack whose check is
+    /// against the target's resistance (<see cref="PowerCheck.ResistWith"/>; <see cref="PowerResistance"/>).
+    /// </summary>
+    public static bool IsResisted(PowerSettings power) =>
+        IsAttack(power) && power.Check.Kind == PowerCheckKind.TargetResistance;
 
     /// <summary>Why a power like this can't be cast on this path yet (a later stage builds it), or null.</summary>
     public static string? NotYet(CastablePower power)
@@ -216,12 +224,12 @@ public static class PowerCasting
         var settings = power.Power;
         if (settings.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
             return $"{power.Name} reaches an area or a place: casting those comes in a later stage.";
-        if (settings.Check.Kind is PowerCheckKind.TargetResistance)
-            return $"{power.Name} is resisted by an unwilling target: that comes in a later stage.";
         if (IsAttack(settings))
         {
             if (settings.Check.Kind == PowerCheckKind.None)
                 return $"{power.Name} is an attack: it needs a casting roll (its total is what the target defends against).";
+            if (IsResisted(settings) && string.IsNullOrWhiteSpace(settings.Check.ResistWith))
+                return $"{power.Name} is resisted, but doesn't say with what.";
             if (settings.Outcome.ResultTable != null && string.IsNullOrWhiteSpace(settings.Outcome.DamageType))
                 return $"{power.Name} reads its result from a table: that comes in a later stage.";
             if (settings.Outcome.Healing != PowerHealing.None)
@@ -233,8 +241,8 @@ public static class PowerCasting
         }
         else
         {
-            if (settings.Check.Kind is PowerCheckKind.TargetDefense)
-                return $"{power.Name} is rolled against its target's defense: only a power cast on someone else can be.";
+            if (settings.Check.Kind is PowerCheckKind.TargetDefense or PowerCheckKind.TargetResistance)
+                return $"{power.Name} is rolled against its target's {(settings.Check.Kind == PowerCheckKind.TargetDefense ? "defense" : "resistance")}: only a power cast on someone else can be.";
             if (!string.IsNullOrWhiteSpace(settings.Outcome.DamageType))
                 return $"{power.Name} does damage: only an attack can (its target defends).";
         }

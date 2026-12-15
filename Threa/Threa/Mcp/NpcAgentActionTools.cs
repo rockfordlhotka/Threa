@@ -137,7 +137,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "the NPC's species' size (" + SpeciesSizes.TvList + "; get_surroundings and get_npc give it). The map's " +
                  "facts are taken again when the exchange resolves: cover, moving, prone/crouching and light left at the map's " +
                  "suggestion follow where the tokens are (and how the NPC's token lies) then (a value you named stays yours), " +
-                 "and the result's MapChanges says what changed.")]
+                 "and the result's MapChanges says what changed. Against a resisted power (get_pending_attacks' ResistWith) " +
+                 "the NPC rolls its resistance instead: free, not an action; the defense, boosts, cover and light named are ignored.")]
     public async Task<AgentActionResult> DefendAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attack's interaction id, from get_pending_attacks.")] Guid interactionId,

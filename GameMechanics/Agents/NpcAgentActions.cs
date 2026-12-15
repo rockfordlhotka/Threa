@@ -560,6 +560,9 @@ public class NpcAgentActions
     public async Task<IReadOnlyList<DefenseType>> GetDefensesAsync(Guid tableId, Guid interactionId)
     {
         var (_, interaction, options) = await PlanDefenseContextAsync(tableId, interactionId);
+        // Powers stage 5b: a resisted power is resisted, not defended (passive stands for the resistance roll)
+        if (interaction.AttackerData.PowerAttack is { IsResisted: true })
+            return [DefenseType.Passive];
         return options.GetAvailable(interaction.AttackerData.ActionType);
     }
 
@@ -575,6 +578,9 @@ public class NpcAgentActions
     {
         var (_, interaction, options) = await PlanDefenseContextAsync(tableId, interactionId);
         var attackType = interaction.AttackerData.ActionType;
+        // A resisted power (stage 5b) is resisted whatever the stance
+        if (interaction.AttackerData.PowerAttack is { IsResisted: true })
+            return DefenseType.Passive;
         if (options.PreferredDefense(attackType) is not { } preferred)
             return null;
         var withPreferred = new DefenseChoices
@@ -629,7 +635,10 @@ public class NpcAgentActions
         }
 
         var npc = plan.Npc;
-        var defense = plan.Options.Build(choices);
+        // A resisted power (stage 5b) is a free resistance roll, whatever was named
+        var defense = plan.Options.Build(plan.Interaction.AttackerData.PowerAttack is { IsResisted: true }
+            ? new DefenseChoices { DefenseType = DefenseType.Passive }
+            : choices);
         // The exchange pays on the NPC as stored, attaches its equipment and confirms (ExchangePayments)
         var lockIn = await _exchange.LockInDefenseAsync(interactionId, defense);
         if (lockIn.Status == LockInStatus.Ended)
@@ -674,9 +683,14 @@ public class NpcAgentActions
 
         var exchange = ToExchange(done);
         return AgentActionResult.From(AgentActionOutcome.Done,
-            (exchange.IsHit
-                ? $"{done.AttackerName} hit {npc.Name}: {exchange.FatigueDamage} FAT, {exchange.VitalityDamage} VIT, {exchange.Wounds} wound(s)."
-                : $"{npc.Name} avoided {done.AttackerName}'s attack.") + MapChangesText(exchange),
+            (done.AttackerData.PowerAttack is { IsResisted: true } resisted
+                ? exchange.IsHit
+                    ? $"{npc.Name} failed to resist {done.AttackerName}'s {resisted.PowerName}: it took hold" +
+                      (resisted.DealsDamage ? $" ({exchange.FatigueDamage} FAT, {exchange.VitalityDamage} VIT, {exchange.Wounds} wound(s))." : ".")
+                    : $"{npc.Name} resisted {done.AttackerName}'s {resisted.PowerName}."
+                : exchange.IsHit
+                    ? $"{done.AttackerName} hit {npc.Name}: {exchange.FatigueDamage} FAT, {exchange.VitalityDamage} VIT, {exchange.Wounds} wound(s)."
+                    : $"{npc.Name} avoided {done.AttackerName}'s attack.") + MapChangesText(exchange),
             proposal.Id, exchange);
     }
 
@@ -685,6 +699,11 @@ public class NpcAgentActions
     private async Task<DefensePlan> PlanDefenseAsync(Guid tableId, Guid interactionId, DefenseChoices choices)
     {
         var (npc, interaction, options) = await PlanDefenseContextAsync(tableId, interactionId);
+        // Powers stage 5b: a resisted power is rolled against what the NPC resists with, whatever defense was named
+        // (ExchangePayments locks it in as a free resistance roll)
+        if (interaction.AttackerData.PowerAttack is { IsResisted: true } resisted)
+            return new DefensePlan(npc, interaction, options,
+                $"{npc.Name} resists {interaction.AttackerName}'s {resisted.PowerName} with {resisted.ResistWith} (free)");
         if (options.Validate(choices, interaction.AttackerData.ActionType) is { } error)
             throw new AgentActionException(error);
 

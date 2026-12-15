@@ -897,15 +897,15 @@ Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemS
 
 ## Built (stage 5a): power attacks
 
-Decisions 5, 7, 54, 55 and 61. Stage 5 is four PRs: **5a attacks (built)**, 5b resistance and the targets' dialog
-(decision 76), 5c result-table outcomes, 5d reactions (an instant as a defense, a counter) and item powers that roll with
-the wielder's skill.
+Decisions 5, 7, 54, 55 and 61. Stage 5 is five PRs: **5a attacks (built)**, **5b resistance (built)**, 5c the targets'
+dialog (decision 76), 5d result-table outcomes, 5e reactions (an instant as a defense, a counter) and item powers that roll
+with the wielder's skill.
 
 - **What is an attack:** `PowerCasting.IsAttack`: an Attack delivery, or a power cast on someone else whose check is
   against the target's defense. Its check's TV is the **casting TV** (decision 55; the skill editor shows "Casting TV" for a
   check against a target, and the rule checks it for every rolled check). `NotYet` refuses an attack with no roll, a
-  result table without SV damage (5c), healing, sustaining, or neither damage nor an effect; a resistance check waits for
-  5b; damage is refused on anything that isn't an attack (its target would have no defense). `AttackRefusal`: an attack
+  result table without SV damage (5d), healing, sustaining, or neither damage nor an effect (a resistance check came with
+  5b); damage is refused on anything that isn't an attack (its target would have no defense). `AttackRefusal`: an attack
   needs a target that isn't its caster, can't be subtle (its target sees it coming) and takes one action (a full round or
   longer comes later).
 - **Base damage:** `PowerOutcome.BaseDamage` (decision 61, free like a weapon's; the skill editor's "Base damage" beside
@@ -930,9 +930,39 @@ the wielder's skill.
 - **The map:** the cast is refused by the map as any cast (`PowerCasting.MapRefusal`); the attack carries the facts, and at
   resolution the exchange is called off when the target is out of the power's reach now (`MapResolution`), out of sight or
   behind a wall, as any attack.
-- **Not yet:** resistance and the targets' dialog (5b); result tables (5c); reactions and item powers rolled with the
-  wielder's skill (5d); cover against a power at range, map effects for a cast (a later polish); a sustained or full-round
-  attack; the NPC agent casting (stage 12).
+- **Not yet:** the targets' dialog (5c); result tables (5d); reactions and item powers rolled with the wielder's skill
+  (5e); cover against a power at range, map effects for a cast (a later polish); a sustained or full-round attack; the NPC
+  agent casting (stage 12).
+
+## Built (stage 5b): resistance
+
+Decision 55 (the casting TV, then the target's saving throw) and rule (b) as Rocky accepted it 2026-12-15: resistance works
+like a defense, SV = the cast's total - the target's resistance roll.
+
+- **What is resisted:** a power cast on someone else (or an Attack delivery) whose check is against the target's resistance
+  is an attack (`PowerCasting.IsAttack`) and **resisted** (`PowerCasting.IsResisted`): cast against its casting TV, paid
+  whatever the roll, and a success starts the targeted exchange as any power attack (5a). `NotYet` refuses one that doesn't
+  say what it is resisted with, and a resistance check on a power that only reaches its caster.
+- **What it is resisted with:** `PowerCheck.ResistWith`, an attribute code (`WIL`) or a skill by name or id.
+  `PowerResistance.AbilityScore`: an attribute as an attribute check has it (`ActionAbilityScore.ForAttribute`, attribute - 5
+  with effects), a skill as `SkillLookup.Resolve` has it (level 0 when unlearned). A cast resisted with anything that is
+  neither an attribute nor a defined skill is refused (`PowerResistance.IsKnown`), so a typo never resists at AS 0.
+  The cast carries it (`PowerAttackData.ResistWith`) with its effect's name (`EffectName`), so the target is told what the
+  power puts on them.
+- **The target's side:** not a defense: a free roll that isn't an action. Whatever defense is chosen or built,
+  `ExchangePayments.LockInDefenseAsync` locks in a passive one with nothing paid and no boost, and sets
+  `TargetingDefenderData.ResistAS`/`ResistName` from the target as stored (the server's reading, whatever the caller sent).
+  An unanswered resisted power resolves at the round's end as any attack (`EndOfRoundAsync` goes through the same lock-in).
+  The defender's targeting panel shows "resisted, not dodged" and a Resist button instead of the defense choices; the
+  attacker's cast card says what it is resisted with and what it puts on the target. The NPC agent's pending attacks carry
+  `ResistWith`; its `defend` resists (free; offered only passive), whatever defense it names.
+- **Resolution:** `TargetingResolver.ResolvePowerAttack` rolls the resistance: TV = ResistAS + 4dF+ (no dodge, no shield
+  block, no light, none of the map's defense changes at resolution: it isn't dodged), SV = AV - TV, "Resists with WIL: 5 + 2 (roll) = TV 7" in the breakdown; a miss reads
+  "is resisted". A dead target doesn't resist. A hit's damage goes through armor by type, as any (armor always absorbs, and
+  only armor that absorbs that type does), and its effect goes on as for any power attack. A concentrating target checks
+  its concentration as against any attack.
+- **Not yet:** boosting the resistance roll (it isn't an action; a boost would be a cost that isn't one); the targets'
+  dialog (5c).
 
 ## Stages (one PR each)
 
@@ -954,11 +984,13 @@ Each stage leaves the app working, and each shared piece is built once and used 
 4. **Sockets (built).** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
-5. **Power attacks** (5a attacks built; 5b, 5c, 5d to come). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
+5. **Power attacks** (5a attacks and 5b resistance built; 5c the targets' dialog, 5d result tables, 5e reactions to come). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
    exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
    dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).
 6. **Area powers.** Map area templates pick targets; one roll, each target defends or resists; map effects play.
+   Chain-target powers too (Rocky asked 2026-12-15): a delivery that jumps from one target to the next, each target
+   defending or resisting and told what lands on them as one target is (stages 5b, 5c).
 7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
 8. **Extended actions.** Steps (with their action options), the running AV, opposition, the risk track for the GM, participants, per-step
    costs and components, ruined by any broken concentration, over game time; the GM's call for a step; rituals as
