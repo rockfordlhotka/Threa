@@ -204,6 +204,7 @@ public class CombatService
     private readonly IChildDataPortal<EffectRecord> _effectPortal;
     private readonly AttackEffectService _attackEffects;
     private readonly IItemTemplateDal _templateDal;
+    private readonly IEffectTemplateDal _effectTemplates;
     private readonly ICharacterItemDal _itemDal;
     private readonly ISkillDal _skillDal;
     private readonly IDiceRoller _diceRoller;
@@ -216,8 +217,10 @@ public class CombatService
         ICharacterItemDal itemDal,
         ISkillDal skillDal,
         IDiceRoller diceRoller,
-        ApplicationContext applicationContext)
+        ApplicationContext applicationContext,
+        IEffectTemplateDal effectTemplates)
     {
+        _effectTemplates = effectTemplates;
         _applicationContext = applicationContext;
         _effectPortal = effectPortal;
         _attackEffects = attackEffects;
@@ -1193,7 +1196,8 @@ public class CombatService
         // Concentration (CONCENTRATION_SYSTEM.md "Concentration Checks"): against an attack, hit or
         // miss, an active defense breaks it and a passive defense checks it against the attacker's
         // AV. Being treated (a medical action) isn't an attack
-        bool isAttack = interaction.AttackerData.ActionType is TargetingActionType.MeleeAttack or TargetingActionType.RangedAttack;
+        bool isAttack = interaction.AttackerData.ActionType is TargetingActionType.MeleeAttack or TargetingActionType.RangedAttack
+            or TargetingActionType.PowerAttack;
         bool activeDefense = interaction.DefenderData is { DefenseType: not DefenseType.Passive };
         string? concentration = isAttack
             ? CheckConcentrationUnderAttack(defender, activeDefense,
@@ -1229,6 +1233,17 @@ public class CombatService
         {
             // Non-fatal: the damage still applies
             warning = $"Could not apply weapon on-hit effects: {ex.Message}";
+        }
+
+        // A power attack's effect (stage 5a): from the power's template, as a cast on a willing target puts it on
+        if (interaction.AttackerData.PowerAttack is { EffectTemplateId: int templateId } cast)
+        {
+            var template = await _effectTemplates.GetTemplateAsync(templateId) is { IsActive: true } active ? active : null;
+            if (template == null)
+                warning = $"{cast.PowerName}'s effect was deleted (GM: put it on by hand).";
+            else if (defender.Effects.AddEffect(Powers.PowerEffects.Create(_effectPortal, template, interaction.AttackerName,
+                         null, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _)))
+                effects.Add(template.Name);
         }
 
         concentration = BreakConcentrationIfIncapacitated(defender) ?? concentration;
@@ -1453,7 +1468,9 @@ public class CombatService
         // An attack (or treating someone) is an action: it ends the actor's concentration
         // (CONCENTRATION_SYSTEM.md "Voluntary Breaking"), when it resolves, so a cancelled one doesn't
         string? concentration = null;
-        if (interaction.Resolution != null && ConcentrationBehavior.IsConcentrating(attacker))
+        // A power attack was an action when it was cast (it ended concentration then); its resolving isn't another
+        if (interaction.Resolution != null && interaction.AttackerData.ActionType != TargetingActionType.PowerAttack
+            && ConcentrationBehavior.IsConcentrating(attacker))
         {
             ConcentrationBehavior.BreakConcentration(attacker, "Took an action - concentration broken");
             string acting = interaction.AttackerData.ActionType == TargetingActionType.Medical ? "treating someone" : "attacking";

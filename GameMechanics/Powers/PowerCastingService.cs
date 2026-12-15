@@ -19,7 +19,8 @@ using Threa.Dal.Dto;
 namespace GameMechanics.Powers;
 
 /// <summary>A cast's roll: its SV (0 without a check) and how it reads.</summary>
-public sealed record CastRoll(bool Succeeded, int SuccessValue, string Text);
+/// <param name="Total">The roll's total (AS + boost + penalty + 4dF+): a power attack's AV (stage 5a); 0 without a roll.</param>
+public sealed record CastRoll(bool Succeeded, int SuccessValue, string Text, int Total = 0);
 
 /// <summary>What landed on a cast's target: the parts of the message, and whether its effect went on.</summary>
 public sealed record CastLanding(List<string> Parts, bool EffectLanded);
@@ -61,7 +62,7 @@ public class PowerCastResolver
         var tv = power.Power.Check.TV + Math.Max(0, extraTV);
         var sv = abilityScore + roll - tv;
         var text = $"{power.Name} {abilityScore} {(roll < 0 ? "-" : "+")} {Math.Abs(roll)} = {abilityScore + roll} vs TV {tv}, SV {PowerCasting.Signed(sv)}";
-        return new CastRoll(sv >= 0, sv, text);
+        return new CastRoll(sv >= 0, sv, text, abilityScore + roll);
     }
 
     /// <summary>
@@ -158,20 +159,8 @@ public class PowerCastResolver
                 parts.Add("its effect was deleted (GM: put it on by hand)");
             else
             {
-                var sustained = sustainId != null;
-                // Only a timed effect lasts longer: one that lasts until removed stays so
-                var longer = !sustained && buys.HasFlag(PowerPumpBuys.Duration)
-                    && EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue) != null;
-                var duration = sustained ? null : EffectTemplate.DurationSecondsOf(template.DurationType,
-                    (template.DefaultDurationValue ?? 0) + (longer ? points : 0));
-                var effect = _effectPortal.CreateChild(template.EffectType, template.Name, (string?)null, duration,
-                    template.StateJson ?? new EffectState().Serialize(), now);
-                effect.Description = template.Description;
-                effect.Source = subtle ? UnknownSource : casterName;
-                if (sustained)
-                    effect.SourceEffectId = sustainId;
-                else
-                    effect.NextEffect = NextEffect.FromJson(NextEffect.ToJson(template.NextEffect));
+                var effect = PowerEffects.Create(_effectPortal, template, subtle ? UnknownSource : casterName, sustainId, now,
+                    buys.HasFlag(PowerPumpBuys.Duration) ? points : 0, out var longer);
                 landed = target.Effects.AddEffect(effect);
                 parts.Add(landed
                     ? $"{template.Name} on {target.Name}{(longer ? $" ({PowerCasting.Signed(points)} {template.DurationType.ToString().ToLowerInvariant()})" : "")}"
@@ -334,13 +323,15 @@ public class PowerCastingService
     private readonly ICharacterItemDal _itemDal;
     private readonly IItemTemplateDal _itemTemplateDal;
     private readonly ItemManagementService _items;
+    private readonly ExchangePayments _exchange;
 
     public PowerCastingService(IDataPortal<CharacterEdit> characterPortal, ICharacterDal characterDal, ITableDal tableDal,
         PowerPoolPayment pools, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork, CombatService combat,
         PowerCastResolver resolver, MapQueries mapQueries, IServiceScopeFactory scopes, ApplicationContext applicationContext,
         ILogger<PowerCastingService> logger, ICharacterItemDal itemDal, IItemTemplateDal itemTemplateDal,
-        ItemManagementService items)
+        ItemManagementService items, ExchangePayments exchange)
     {
+        _exchange = exchange;
         _itemDal = itemDal;
         _itemTemplateDal = itemTemplateDal;
         _items = items;
@@ -363,6 +354,8 @@ public class PowerCastingService
     public async Task<PowerCastOutcome> CastAsync(int casterId, CastRequest request)
     {
         var cast = await _unitOfWork.RunAsync(() => CastOnCasterAsync(casterId, request));
+        if (cast.Attack is { } attack)
+            return await StartAttackAsync(casterId, cast.Outcome, attack);
         if (cast.Landing is not { } landing)
             return cast.Outcome;
 
@@ -409,7 +402,31 @@ public class PowerCastingService
     private sealed record Landing(int TargetId, string TargetName, string CasterName, CastablePower Power, CastRoll Roll,
         Guid? SustainId, List<string> CasterParts, long Now, int Points, bool Subtle);
 
-    private sealed record CasterCast(PowerCastOutcome Outcome, Landing? Landing);
+    private sealed record CasterCast(PowerCastOutcome Outcome, Landing? Landing, PendingAttack? Attack = null);
+
+    // A power attack cast and paid, its exchange started once the caster is saved
+    private sealed record PendingAttack(Guid TableId, string CasterName, int TargetId, string TargetName, TargetingAttackerData Data);
+
+    // Starts the cast power attack's exchange (stage 5a), its side confirmed as the caller; the target defends there. If
+    // it can't be started, the cast stays spent and the message asks the GM to resolve it by hand
+    private async Task<PowerCastOutcome> StartAttackAsync(int casterId, PowerCastOutcome outcome, PendingAttack attack)
+    {
+        try
+        {
+            var (interaction, _) = await _exchange.StartPowerAttackAsync(_applicationContext.User, attack.TableId, casterId,
+                attack.CasterName, attack.TargetId, attack.TargetName, attack.Data);
+            return outcome with { InteractionId = interaction.InteractionId };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Power attack {Power} by character {CasterId} on character {TargetId} wasn't started",
+                attack.Data.SkillName, casterId, attack.TargetId);
+            return outcome with
+            {
+                Message = $"{outcome.Message} It didn't reach {attack.TargetName} (GM: resolve it by hand, AV {attack.Data.PowerAttack?.AV})."
+            };
+        }
+    }
 
     private async Task<CasterCast> CastOnCasterAsync(int casterId, CastRequest request)
     {
@@ -419,6 +436,8 @@ public class PowerCastingService
         var table = await _tableDal.GetTableForCharacterAsync(casterId);
         var targetId = request.TargetId ?? casterId;
         var self = targetId == casterId;
+        // Stage 5a: an attack is cast here, then defended against in the targeted exchange, which changes the target
+        var isAttack = PowerCasting.IsAttack(power.Power);
 
         // At a table everything is timed from the table's clock (a character's can lag it)
         var tableNow = table != null ? CharacterChronicle.TableTime(table) : caster.CurrentGameTimeSeconds;
@@ -448,7 +467,8 @@ public class PowerCastingService
         {
             var template = await _templateDal.GetTemplateAsync(templateId) is { IsActive: true } active ? active
                 : throw new PowerCastRefusedException($"{power.Name}'s effect has been deleted: the GM sets it again in the skill editor.");
-            if (PowerCasting.HarmfulRefusal(power, template, self) is { } harmful)
+            // An attack's target defends (stage 5a): it is no willing target
+            if (PowerCasting.HarmfulRefusal(power, template, self || isAttack) is { } harmful)
                 throw new PowerCastRefusedException(harmful);
         }
 
@@ -496,7 +516,11 @@ public class PowerCastingService
         MapTargetFacts? facts = null;
         if (!self)
         {
-            if (await AccessChecks.CanAccessCharacterAsync(_applicationContext, targetId, write: true))
+            if (isAttack)
+            {
+                // The exchange applies the hit to the target as stored
+            }
+            else if (await AccessChecks.CanAccessCharacterAsync(_applicationContext, targetId, write: true))
                 target = await _characterPortal.FetchAsync(targetId);
             else
                 landLater = true;
@@ -626,6 +650,22 @@ public class PowerCastingService
         parts.AddRange(pumped.Parts);
         var points = xPaid.Amount + pumped.Amount;
 
+        // A power attack (stage 5a): a success starts the exchange its target defends in, its total the AV
+        if (isAttack)
+        {
+            caster = await caster.SaveAsync();
+            var attackOutcome = new PowerCastOutcome(
+                roll.Succeeded
+                    ? PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll,
+                        [.. parts, $"{targetName} defends against AV {roll.Total}"])
+                    : PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
+                Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle);
+            return new CasterCast(attackOutcome, null, roll.Succeeded
+                ? new PendingAttack(table!.Id, caster.Name, targetId, targetName,
+                    AttackData(power, roll, points, request.X, casterId, facts, targetName))
+                : null);
+        }
+
         if (landLater && roll.Succeeded)
         {
             caster = await caster.SaveAsync();
@@ -654,6 +694,49 @@ public class PowerCastingService
         {
             PlayersMessage = subtle ? PowerCastResolver.SeenOf(targetName, landing) : null
         }, null);
+    }
+
+    /// <summary>
+    /// A cast power attack's side of the exchange (stage 5a): its AV the cast's total; a hit's damage of the power's type
+    /// with the power's base damage and the power poured in that buys it (<see cref="PowerCasting.DamageBonus"/>, as a
+    /// weapon's SV modifier); its effect, lengthened by power that buys duration; its reach with what X bought; and the
+    /// map's facts when it was cast, so the map is read again when it resolves.
+    /// </summary>
+    internal static TargetingAttackerData AttackData(CastablePower power, CastRoll roll, int points, int x, int casterId,
+        MapTargetFacts? facts, string targetName)
+    {
+        var settings = power.Power;
+        var range = PowerCasting.RangeWith(settings, x);
+        var dealsDamage = !string.IsNullOrWhiteSpace(settings.Outcome.DamageType);
+        var bonus = PowerCasting.DamageBonus(settings, points);
+        var data = new TargetingAttackerData
+        {
+            ActionType = TargetingActionType.PowerAttack,
+            SkillId = power.Skill.Id,
+            SkillName = power.Name,
+            SkillAS = power.Skill.AbilityScore,
+            WeaponName = power.Name,
+            DamageType = DamageTypeNames.Parse(settings.Outcome.DamageType),
+            WeaponSVModifier = bonus,
+            WeaponDamageClass = 1,
+            AttackerCharacterId = casterId,
+            Reach = range <= 0 ? GameRules.MeleeReach : range,
+            PowerAttack = new PowerAttackData
+            {
+                SkillId = power.Skill.Id,
+                PowerName = power.Name,
+                AV = roll.Total,
+                RollText = roll.Text,
+                DealsDamage = dealsDamage,
+                DamageBonus = bonus,
+                EffectTemplateId = settings.Outcome.EffectTemplateId,
+                DurationPoints = PowerCasting.BuysNow(settings).HasFlag(PowerPumpBuys.Duration) ? points : 0,
+                Range = range
+            }
+        };
+        return facts is { Known: true }
+            ? data.WithMap(facts, null, null, fillRange: false, fillMoving: false, targetName: targetName)
+            : data;
     }
 
     // Records the X paid (and its Drives) on caster's running full-round cast, whose payload was stored as it started

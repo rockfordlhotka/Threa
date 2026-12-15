@@ -202,6 +202,12 @@ public class TargetingInteractionManager : ITargetingInteractionManager
                 _logger.LogDebug("Ignored attacker update for finished interaction {InteractionId}", interactionId);
                 return;
             }
+            // A power attack's side was cast (stage 5a): once confirmed it stays as it is
+            if (interaction.AttackerConfirmed && interaction.AttackerData.ActionType == TargetingActionType.PowerAttack)
+            {
+                _logger.LogDebug("Ignored attacker update for cast power attack {InteractionId}", interactionId);
+                return;
+            }
 
             unconfirmed = interaction.AttackerConfirmed && !isConfirmed;
             interaction.AttackerData = data;
@@ -540,6 +546,7 @@ public class TargetingInteractionManager : ITargetingInteractionManager
         {
             TargetingActionType.RangedAttack => TargetingResolver.ResolveRangedAttack(attackerData, defenderData, _diceRoller),
             TargetingActionType.Medical => TargetingResolver.ResolveMedicalAction(attackerData, _diceRoller),
+            TargetingActionType.PowerAttack => TargetingResolver.ResolvePowerAttack(attackerData, defenderData, _diceRoller),
             _ => TargetingResolver.ResolveMeleeAttack(attackerData, defenderData, _diceRoller)
         };
 

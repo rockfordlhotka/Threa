@@ -107,10 +107,11 @@
             <option value="@PowerCheckKind.TargetResistance">Against the target's resistance roll</option>
             <option value="@PowerCheckKind.None">No roll</option>
         </select>
-        @if (Power.CheckKind == PowerCheckKind.FixedTV)
+        @if (Power.CheckKind != PowerCheckKind.None)
         {
+            @* Decision 55: a check against a target is the casting TV first, then the target defends or resists *@
             <div class="d-flex gap-2 align-items-center mt-1">
-                <label class="small mb-0" for="powerTV">TV</label>
+                <label class="small mb-0" for="powerTV">@(Power.CheckKind == PowerCheckKind.FixedTV ? "TV" : "Casting TV")</label>
                 <input id="powerTV" type="number" class="form-control form-control-sm" style="max-width: 5rem"
                        @bind="Power.CheckTV" @bind:event="onchange" @bind:after="Changed" />
             </div>
@@ -192,7 +193,15 @@
                     <option value="@type">@type</option>
                 }
             </select>
+            @if (!string.IsNullOrWhiteSpace(Power.DamageType))
+            {
+                <label class="small mb-0" for="powerBaseDamage">Base damage</label>
+                <input id="powerBaseDamage" type="number" min="0" class="form-control form-control-sm" style="max-width: 5rem"
+                       title="Free like a weapon's (added to the hit's SV); power poured in adds to it"
+                       @bind="Power.BaseDamage" @bind:event="onchange" @bind:after="Changed" data-testid="power-base-damage" />
+            }
         </div>
+        <span class="text-danger small">@Error(PowerSettingsEdit.BaseDamageProperty)</span>
         <div class="d-flex gap-2 align-items-center mb-1">
             <label class="small mb-0" style="width: 7rem" for="powerTable">Result table</label>
             <select id="powerTable" class="form-control form-control-sm" style="max-width: 16rem" @bind="ResultTableText" @bind:after="Changed">

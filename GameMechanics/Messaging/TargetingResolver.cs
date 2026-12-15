@@ -53,40 +53,7 @@ public static class TargetingResolver
         int av = avBase + attackRoll;
 
         // Calculate defender TV based on defense type
-        int tv;
-        int defenseRoll = 0;
-        string defenseBreakdown;
-        ShieldBlockRoll? shieldBlock = null;
-
-        switch (defenderData.DefenseType)
-        {
-            case DefenseType.Passive:
-                tv = defenderData.DodgeAS - 1;
-                defenseBreakdown = $"Passive Defense: Dodge AS {defenderData.DodgeAS} - 1 = TV {tv}";
-                break;
-            case DefenseType.Dodge:
-                defenseRoll = diceRoller.Roll4dFPlus();
-                tv = defenderData.DodgeAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost + defenderData.MultipleActionPenalty;
-                defenseBreakdown = $"Active Dodge: {defenderData.DodgeAS} + {defenseRoll} (roll) + {defenderData.APBoost + defenderData.FATBoost} (boost){MultipleActionText(defenderData.MultipleActionPenalty)} = TV {tv}";
-                break;
-            case DefenseType.Parry:
-                defenseRoll = diceRoller.Roll4dFPlus();
-                tv = defenderData.ParryAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost + defenderData.MultipleActionPenalty;
-                defenseBreakdown = $"Parry: {defenderData.ParryAS} + {defenseRoll} (roll) + {defenderData.APBoost + defenderData.FATBoost} (boost){MultipleActionText(defenderData.MultipleActionPenalty)} = TV {tv}";
-                break;
-            case DefenseType.ShieldBlock:
-                // COMBAT_SYSTEM.md "Active Defense: Shield Block": the block is rolled vs a
-                // fixed TV 8 and makes the shield absorb; it does not set the TV against the
-                // attack, so the attack is against the passive TV.
-                tv = defenderData.DodgeAS - 1;
-                shieldBlock = RollShieldBlock(defenderData, diceRoller);
-                defenseBreakdown = $"Passive Defense: Dodge AS {defenderData.DodgeAS} - 1 = TV {tv}; {shieldBlock.Breakdown}";
-                break;
-            default:
-                tv = defenderData.DodgeAS - 1;
-                defenseBreakdown = $"Default Passive: TV {tv}";
-                break;
-        }
+        var (tv, defenseBreakdown, shieldBlock) = DefenseTV(defenderData, diceRoller, parryAllowed: true);
 
         // Stage 16: a target the attacker can't see (in the dark, only sensed, struck blind at a spot): +2 TV
         if (defenderData.LightTV != 0)
@@ -195,6 +162,127 @@ public static class TargetingResolver
             PhysicalityAVPenalty = physBonus?.AttackerAVPenalty ?? 0,
             PhysicalityPenaltyRounds = physBonus?.PenaltyDurationRounds ?? 0,
             PhysicalityDescription = physBonus?.Description
+        };
+    }
+
+    // The defense's TV against a melee attack, or a power attack (parryAllowed false: a power can't be parried, so a
+    // parry, which the defense options don't offer against one, counts as passive): passive Dodge AS - 1, an active dodge
+    // or parry rolled, a shield block rolled against its own TV beside the passive TV (it makes the shield absorb)
+    private static (int TV, string Breakdown, ShieldBlockRoll? ShieldBlock) DefenseTV(TargetingDefenderData defenderData,
+        IDiceRoller diceRoller, bool parryAllowed)
+    {
+        int tv;
+        int defenseRoll;
+        string defenseBreakdown;
+        ShieldBlockRoll? shieldBlock = null;
+
+        switch (defenderData.DefenseType)
+        {
+            case DefenseType.Passive:
+                tv = defenderData.DodgeAS - 1;
+                defenseBreakdown = $"Passive Defense: Dodge AS {defenderData.DodgeAS} - 1 = TV {tv}";
+                break;
+            case DefenseType.Dodge:
+                defenseRoll = diceRoller.Roll4dFPlus();
+                tv = defenderData.DodgeAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost + defenderData.MultipleActionPenalty;
+                defenseBreakdown = $"Active Dodge: {defenderData.DodgeAS} + {defenseRoll} (roll) + {defenderData.APBoost + defenderData.FATBoost} (boost){MultipleActionText(defenderData.MultipleActionPenalty)} = TV {tv}";
+                break;
+            case DefenseType.Parry when parryAllowed:
+                defenseRoll = diceRoller.Roll4dFPlus();
+                tv = defenderData.ParryAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost + defenderData.MultipleActionPenalty;
+                defenseBreakdown = $"Parry: {defenderData.ParryAS} + {defenseRoll} (roll) + {defenderData.APBoost + defenderData.FATBoost} (boost){MultipleActionText(defenderData.MultipleActionPenalty)} = TV {tv}";
+                break;
+            case DefenseType.ShieldBlock:
+                // COMBAT_SYSTEM.md "Active Defense: Shield Block": the block is rolled vs a
+                // fixed TV 8 and makes the shield absorb; it does not set the TV against the
+                // attack, so the attack is against the passive TV.
+                tv = defenderData.DodgeAS - 1;
+                shieldBlock = RollShieldBlock(defenderData, diceRoller);
+                defenseBreakdown = $"Passive Defense: Dodge AS {defenderData.DodgeAS} - 1 = TV {tv}; {shieldBlock.Breakdown}";
+                break;
+            default:
+                tv = defenderData.DodgeAS - 1;
+                defenseBreakdown = $"Default Passive: TV {tv}";
+                break;
+        }
+        return (tv, defenseBreakdown, shieldBlock);
+    }
+
+    /// <summary>
+    /// Resolves a power attack (design/POWERS.md "Built (stage 5a)", decision 55): the power was cast already, so its AV
+    /// is the cast's total (<see cref="PowerAttackData.AV"/>), not rolled again; the target defends as against a melee
+    /// attack (passive, dodge or a shield block; a power can't be parried), with the light's modifier. A hit with SV
+    /// damage goes through shield and armor as a weapon's does, the power's base damage and the power poured in added
+    /// to the SV (<see cref="PowerAttackData.DamageBonus"/>, as a weapon's SV modifier); the power's effect is put on
+    /// the target when the hit is applied (<see cref="Combat.CombatService.ApplyHitAsync"/>).
+    /// </summary>
+    public static TargetingResolutionData ResolvePowerAttack(
+        TargetingAttackerData attackerData,
+        TargetingDefenderData defenderData,
+        IDiceRoller diceRoller)
+    {
+        var cast = attackerData.PowerAttack
+            ?? throw new ArgumentException("A power attack carries its cast.", nameof(attackerData));
+        int av = cast.AV;
+
+        var (tv, defenseBreakdown, shieldBlock) = DefenseTV(defenderData, diceRoller, parryAllowed: false);
+        if (defenderData.LightTV != 0)
+        {
+            tv += defenderData.LightTV;
+            defenseBreakdown += $"; {LightText(defenderData.LightTV)} = TV {tv}";
+        }
+        if (defenderData.IsDefenseless)
+        {
+            shieldBlock = null;
+            defenseBreakdown += "; dead: no defense, the attack hits";
+        }
+        defenseBreakdown += AtResolutionText(attackerData.MapChangesToDefense);
+
+        int rawSV = av - tv;
+        int sv = defenderData.IsDefenseless ? Math.Max(0, rawSV) : rawSV;
+        bool isHit = sv >= 0;
+        var hitLocation = isHit ? new HitLocationCalculator(diceRoller).DetermineHitLocation() : HitLocation.Torso;
+
+        var damage = isHit && cast.DealsDamage
+            ? ResolveDamage(attackerData, defenderData, sv, hitLocation, shieldBlock, diceRoller,
+                critical: Combat.Effects.AttackEffectContext.IsCritical(sv))
+            : DamageOutcome.None;
+
+        string attackBreakdown = $"Cast: {cast.RollText}; AV {av}" + AtResolutionText(attackerData.MapChangesToAttack);
+        string svText = SvText(av, tv, rawSV, sv);
+        if (isHit && cast.DealsDamage && cast.DamageBonus != 0)
+            svText += $"; {cast.PowerName} adds {cast.DamageBonus} to the damage";
+        string defenderDetails = $"{attackBreakdown}\n{defenseBreakdown}\n{svText}";
+        if (isHit && cast.DealsDamage)
+            defenderDetails += $"\nHit Location: {hitLocation}\n{damage.Summary}";
+
+        string narrative = !isHit
+            ? $"{cast.PowerName} misses."
+            : cast.DealsDamage
+                ? GenerateHitNarrative(sv, hitLocation, cast.PowerName)
+                : $"{cast.PowerName} takes hold (SV {sv}).";
+
+        return new TargetingResolutionData
+        {
+            AttackerAV = av,
+            DefenderTV = tv,
+            DiceRoll = 0,
+            SuccessValue = sv,
+            IsHit = isHit,
+            HitLocation = hitLocation,
+            DamageClass = attackerData.WeaponDamageClass,
+            FATDamage = damage.Fatigue,
+            VITDamage = damage.Vitality,
+            WoundCount = damage.Wounds,
+            ShieldBlockRV = shieldBlock?.RV,
+            ShieldBlockSucceeded = shieldBlock?.Succeeded ?? false,
+            DamageByType = damage.ByType,
+            FullyAbsorbed = isHit && cast.DealsDamage && damage.FullyAbsorbed,
+            DamageSummary = isHit && cast.DealsDamage ? damage.Summary : null,
+            AttackerNarrative = narrative,
+            DefenderDetails = defenderDetails,
+            AttackBreakdown = attackBreakdown,
+            DefenseBreakdown = defenseBreakdown
         };
     }
 

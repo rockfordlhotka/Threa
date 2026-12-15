@@ -22,7 +22,9 @@
                 <text>@GetTitle()</text>
             }
         </h5>
-        @if (IsAttacker && Interaction?.State != TargetingState.Resolved && Interaction?.State != TargetingState.Cancelled)
+        @* A power attack was cast already (stage 5a): there is nothing to call back *@
+        @if (IsAttacker && Interaction?.State != TargetingState.Resolved && Interaction?.State != TargetingState.Cancelled
+             && Interaction?.AttackerData.ActionType != TargetingActionType.PowerAttack)
         {
             <button type="button" class="btn btn-outline-light btn-sm" @onclick="Cancel">
                 <i class="bi bi-x-lg"></i> Cancel Attack
@@ -76,6 +78,29 @@
             <!-- Split View: Attacker and Defender Panels -->
             <div class="row g-3">
                 <div class="col-md-6">
+                    @if (Interaction.AttackerData.PowerAttack is { } cast)
+                    {
+                        @* Stage 5a: a power attack's side is the cast, fixed when it was cast *@
+                        <div class="card border-danger" data-testid="power-attack-side">
+                            <div class="card-header bg-danger bg-opacity-10">
+                                <strong>@Interaction.AttackerName</strong> casts <strong>@cast.PowerName</strong>
+                            </div>
+                            <div class="card-body small">
+                                <p class="mb-1"><strong>AV @cast.AV</strong> (@cast.RollText)</p>
+                                @if (cast.DealsDamage)
+                                {
+                                    <p class="mb-1">A hit deals @Interaction.AttackerData.DamageType damage: SV@(cast.DamageBonus > 0 ? $" + {cast.DamageBonus}" : "") through armor.</p>
+                                }
+                                @if (cast.EffectTemplateId != null)
+                                {
+                                    <p class="mb-1">A hit puts its effect on the target.</p>
+                                }
+                                <p class="mb-0 text-muted">Cast and paid: it can't be parried or called back.</p>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
                     <TargetingAttackerPanel AttackerName="@Interaction.AttackerName"
                                             ActionType="@Interaction.AttackerData.ActionType"
                                             BaseSkillAS="@Interaction.AttackerData.SkillAS"
@@ -91,6 +116,7 @@
                                             AllowMapOverride="@(IsAttacker && AllowMapOverride)"
                                             OnDataUpdated="UpdateAttackerData"
                                             OnConfirmChanged="ToggleAttackerConfirm" />
+                    }
                 </div>
                 <div class="col-md-6">
                     <TargetingDefenderPanel DefenderName="@(IsAttacker && Interaction.AttackerData.FiredBlind ? "Whoever is at the spot" : Interaction.DefenderName)"

@@ -62,6 +62,7 @@ public class PowerSettingsTests : TestBase
         power.AreaMeters = 4;
         power.EffectTemplateId = 9;
         power.DamageType = "Energy";
+        power.BaseDamage = 4;
         power.ResultTable = ResultTableType.SpellEffect;
         power.Healing = PowerHealing.AtOnceBySV;
         power.PumpFatigue = true;
@@ -90,6 +91,7 @@ public class PowerSettingsTests : TestBase
         Assert.AreEqual(4, p.AreaMeters);
         Assert.AreEqual(9, p.EffectTemplateId);
         Assert.AreEqual("Energy", p.DamageType);
+        Assert.AreEqual(4, p.BaseDamage);
         Assert.AreEqual(ResultTableType.SpellEffect, p.ResultTable);
         Assert.AreEqual(PowerHealing.AtOnceBySV, p.Healing);
         Assert.IsTrue(p.PumpFatigue);
@@ -157,7 +159,15 @@ public class PowerSettingsTests : TestBase
         power.CheckKind = PowerCheckKind.FixedTV;
         power.CheckTV = 0;
         StringAssert.Contains(Broken(power), "fixed TV");
+        // Decision 55: a check against the target's defense rolls the casting TV first (stage 5a)
+        power.CheckKind = PowerCheckKind.TargetDefense;
+        StringAssert.Contains(Broken(power), "casting TV");
+        power.CheckKind = PowerCheckKind.FixedTV;
         power.CheckTV = 8;
+
+        power.BaseDamage = -1;
+        Assert.IsFalse(power.IsValid, "base damage below 0");
+        power.BaseDamage = 0;
 
         power.Delivery = PowerDeliveryKind.Place;
         StringAssert.Contains(Broken(power), "size in meters");

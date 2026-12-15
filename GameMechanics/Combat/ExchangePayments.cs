@@ -205,6 +205,9 @@ public sealed class ExchangePayments : IDisposable
                 return new LockInResult(LockInStatus.Confirmed, null, false);
 
             var data = attack ?? interaction.AttackerData;
+            // A power attack is cast, not locked in (StartPowerAttackAsync confirms it, paid)
+            if (data.ActionType == TargetingActionType.PowerAttack || interaction.AttackerData.ActionType == TargetingActionType.PowerAttack)
+                return new LockInResult(LockInStatus.Refused, PowerAttackFixedMessage, false);
             // Stage 17: a melee attack is checked again with the tokens as they are now (below: they may have moved
             // since it was built; stage 19 checks everything again at resolution); a GM's allowance and a blind attack
             // at a spot aren't
@@ -264,6 +267,37 @@ public sealed class ExchangePayments : IDisposable
             books.Gate.Release();
         }
     }
+
+    /// <summary>
+    /// Starts a power attack's exchange (design/POWERS.md "Built (stage 5a)"): the power was cast, paid and rolled
+    /// already (<see cref="Powers.PowerCastingService"/>), so its side is confirmed at once with nothing to refund (a
+    /// called-off exchange leaves the cast spent, decision 3) and can't be unlocked; the result is applied to the attacker
+    /// as <paramref name="caller"/>. The target then defends as against any attack.
+    /// </summary>
+    public async Task<(TargetingInteraction Interaction, int QueuePosition)> StartPowerAttackAsync(IPrincipal caller,
+        Guid tableId, int attackerId, string attackerName, int defenderId, string defenderName, TargetingAttackerData attack)
+    {
+        if (attack.ActionType != TargetingActionType.PowerAttack || attack.PowerAttack is null)
+            throw new ArgumentException("Only a cast power attack starts this way.", nameof(attack));
+        var (interaction, queuePosition) = await _targeting.StartInteractionAsync(tableId, attackerId, attackerName,
+            defenderId, defenderName, attack);
+        var books = BooksFor(interaction.InteractionId);
+        await books.Gate.WaitAsync();
+        try
+        {
+            lock (_lock)
+                books.AttackActor = caller;
+            await _targeting.UpdateAttackerDataAsync(interaction.InteractionId, attack, isConfirmed: true);
+        }
+        finally
+        {
+            books.Gate.Release();
+        }
+        return (_targeting.GetInteraction(interaction.InteractionId) ?? interaction, queuePosition);
+    }
+
+    /// <summary>A power attack's side can't be locked in or unlocked: it was cast (stage 5a).</summary>
+    public const string PowerAttackFixedMessage = "This power was already cast: its side of the exchange can't change.";
 
     /// <summary>
     /// Locks in the defense: checks it against the defender as stored
@@ -507,6 +541,8 @@ public sealed class ExchangePayments : IDisposable
                     ? new ExchangeStepResult(false, "The exchange resolved first: its cost was spent on it.")
                     : new ExchangeStepResult(interaction is not null && !IsFinished(interaction), OwedMessage(books));
             }
+            if (side == ExchangeSide.Attacker && interaction.AttackerData.ActionType == TargetingActionType.PowerAttack)
+                return new ExchangeStepResult(false, PowerAttackFixedMessage);
 
             try
             {
@@ -956,7 +992,9 @@ public sealed class ExchangePayments : IDisposable
             _activityLog.Publish(interaction.TableId, outcome.ConcentrationNote, source, ActivityCategory.Combat);
         if (!outcome.Applied)
             return;
-        _activityLog.Publish(interaction.TableId,
+        // A power attack without SV damage (stage 5a) only puts its effect on
+        if (interaction.AttackerData.PowerAttack is not { DealsDamage: false })
+            _activityLog.Publish(interaction.TableId,
             $"{interaction.DefenderName} took {outcome.FatigueDamage} FAT and {outcome.VitalityDamage} VIT damage" +
             (outcome.Wounds > 0 ? $" and {interaction.Resolution?.DescribeWounds()}" : "") +
             $" from {interaction.AttackerName}", source, ActivityCategory.Combat);

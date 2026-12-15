@@ -325,7 +325,7 @@ public class PowerCastingTests : TestBase
     [TestMethod]
     public async Task Cast_AttackOrUnwillingCheck_NotYet()
     {
-        var alia = await CasterAsync(p => p.Delivery.Kind = PowerDeliveryKind.Attack);
+        var alia = await CasterAsync(p => p.Delivery.Kind = PowerDeliveryKind.Area);
         var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
         StringAssert.Contains(ex.Message, "later stage");
 
