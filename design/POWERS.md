@@ -1035,14 +1035,14 @@ an attack, the hit's SV).
 
 Decisions 33 and 38, and the rule Rocky accepted 2026-12-15: an instant cast as a defense is used like a dodge (its
 cast's total is the TV) and its costs stay spent. Where the decisions left a rule open, the simplest reading was taken;
-those are marked **(default)** for Rocky to confirm.
+Rocky accepted them by merging PR #389 (2026-12-15).
 
 - **A reaction** (`PowerReactions`): an instant (`PowerSettings.Speed` Instant) with a roll (a check that isn't None),
   cast at once, out of turn. It is rolled as any cast (its skill's AS + boost + the multiple-action penalty + 4dF+,
   against its TV plus its action options) and paid as one (the action, 1 AP + 1 FAT or 2 AP with its boost, counted,
   ending concentration and parry mode; its pools, sources, generic points and components), whatever the roll. It takes
   no X, pump, Drive or faster steps (nothing for them to buy). A failure against its own TV gets the fail penalty and
-  any backlash, as any failed cast. **(default)** Nothing of its outcome lands (no effect, healing or damage): the
+  any backlash, as any failed cast. Nothing of its outcome lands (no effect, healing or damage): the
   reaction is its roll. `PowerCastingService.ReactAsync` casts one on a loaded character inside the caller's unit of
   work; `PowerCasting.ReactionRefusal` says why one can't be cast.
 - **As a defense** (decision 38): in a targeted exchange the defender picks `DefenseType.Power` with the instant
@@ -1051,7 +1051,7 @@ those are marked **(default)** for Rocky to confirm.
   `TargetingResolver` uses its total as the TV, as an active dodge's roll (the light's modifier added; against a
   dodgeable ranged attack the higher of the ranged TV and it). Not against a medical action or an attacker the defender
   doesn't see (passive only), not against a ranged attack that can't be dodged (it wouldn't count), and not against a
-  resisted power (resisting isn't a defense: it is locked in as the resistance roll, and nothing is cast). **(default)**
+  resisted power (resisting isn't a defense: it is locked in as the resistance roll, and nothing is cast).
   It is cast only once the attack is locked in, so the exchange resolves on it at once: its total never reaches an
   attacker who could still change or call off the attack. Once locked in it can't be unlocked or refunded (it was
   cast); a called-off exchange leaves it spent. It is an active defense for concentration. The boost is the cast's
@@ -1064,7 +1064,7 @@ those are marked **(default)** for Rocky to confirm.
   counter). The counter is cast (paid, rolled), then its total is compared with the countered cast's: at least as high,
   the countered power is stopped (the offer is withdrawn: nothing lands and a sustained concentration ends,
   `PowerOfferService.WithdrawAsync`; the exchange is called off, `ExchangePayments.CancelAsync`: nothing lands); lower,
-  the power goes on. Both casts' costs stay spent. **(default)** A subtle cast can't be countered (it goes unnoticed,
+  the power goes on. Both casts' costs stay spent. A subtle cast can't be countered (it goes unnoticed,
   decision 39); with a battle map up the counterer must see the caster (range isn't checked); a cast that lands at once
   (on its caster) or a casting still in progress (a full round or longer) can't be countered; a counter that comes too
   late (the offer was answered, the exchange resolved) stays spent and stops nothing. Logged at the table (the totals
@@ -1074,7 +1074,7 @@ those are marked **(default)** for Rocky to confirm.
   a trigger) or using the item rolls the wielder's AS with that skill (`SkillLookup.Resolve`: level 0 when unlearned)
   + 4dF+ against the check's TV, a use with the multiple-action penalty (it is an action). Pools are paid whatever the
   roll; a failure doesn't switch it on, or doesn't apply that On Use effect (a consumable is still used up). Without a
-  skill the item power has no roll, as before. **(default)** No boost and no fail penalty for an item's roll.
+  skill the item power has no roll, as before. No boost and no fail penalty for an item's roll.
 - **Where:** the defender's targeting panel offers "Cast an instant" with the instant to cast; the Play page's Magic
   tab lists the casts the character can counter; the item effect dialog's Power box has "Rolled with" (a skill) and
   its TV.
