@@ -473,8 +473,12 @@ public class PowerCastingService
         if (components.Count > 0)
         {
             componentItems = [];
-            foreach (var item in (await _itemDal.GetCharacterItemsAsync(casterId))
-                         .Where(i => !i.IsEquipped && components.ContainsKey(i.ItemTemplateId) && i.StackSize > 0))
+            var owned = await _itemDal.GetCharacterItemsAsync(casterId);
+            // In use: equipped, or socketed in something (a gem in a sword is never a component); stage 4
+            var inUse = Items.ItemSockets.InUse(owned).Select(i => i.Id).ToHashSet();
+            foreach (var item in owned
+                         .Where(i => !inUse.Contains(i.Id) && Items.ItemSockets.HostOf(i, owned) == null
+                                     && components.ContainsKey(i.ItemTemplateId) && i.StackSize > 0))
                 // A component that holds other items isn't used up (its contents would be left nowhere)
                 if ((await _itemDal.GetContainerContentsAsync(item.Id)).Count == 0)
                     componentItems.Add(item);

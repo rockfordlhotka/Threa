@@ -329,6 +329,46 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         set => SetProperty(BurnMinutesProperty, value);
     }
 
+    public static readonly PropertyInfo<string> SocketsJsonProperty = RegisterProperty<string>(nameof(SocketsJsonForRules), "Sockets");
+    // The sockets, as JSON so they survive CSLA's clone
+    private string SocketsJson
+    {
+        get => GetProperty(SocketsJsonProperty) is { Length: > 0 } json ? json : "[]";
+        set => SetProperty(SocketsJsonProperty, value);
+    }
+
+    /// <summary>The sockets as stored JSON: for the editor's error text only; read and change them with <see cref="GetSockets"/>/<see cref="SetSockets"/>.</summary>
+    public string SocketsJsonForRules => SocketsJson;
+
+    /// <summary>
+    /// Its sockets (design/POWERS.md "Sockets", stage 4): groups, each taking certain kinds (a Skillwire's chips, a sword's
+    /// gems), permanent or not. Copies: change them with <see cref="SetSockets"/>.
+    /// </summary>
+    public List<ItemSocketDefinition> GetSockets() =>
+        System.Text.Json.JsonSerializer.Deserialize<List<ItemSocketDefinition>>(SocketsJson) ?? [];
+
+    /// <summary>Sets the sockets (kinds trimmed and lower-cased, blanks dropped).</summary>
+    public void SetSockets(IEnumerable<ItemSocketDefinition> sockets) =>
+        SocketsJson = System.Text.Json.JsonSerializer.Serialize(sockets
+            .Select(g => new ItemSocketDefinition
+            {
+                Count = g.Count,
+                Kinds = g.Kinds.Select(k => (k ?? "").Trim().ToLowerInvariant()).Where(k => k.Length > 0).Distinct().ToList(),
+                Permanent = g.Permanent
+            })
+            .ToList());
+
+    public static readonly PropertyInfo<string?> SocketKindProperty = RegisterProperty<string?>(nameof(SocketKind), "Goes in a socket");
+    /// <summary>
+    /// The kind of socket this item goes in (<see cref="SocketKinds"/>: a gem, a rune), or null: none. A skill chip is a
+    /// chip without saying so.
+    /// </summary>
+    public string? SocketKind
+    {
+        get => GetProperty(SocketKindProperty);
+        set => SetProperty(SocketKindProperty, string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant());
+    }
+
     public static readonly PropertyInfo<string> PoolsJsonProperty = RegisterProperty<string>(nameof(PoolsJsonForRules), "Item pools");
     // The pools other than fuel (a battery, charges), as JSON so they survive CSLA's clone; fuel is BurnMinutes
     private string PoolsJson
@@ -472,6 +512,12 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
                 context.AddErrorResult("A burn time needs a switchable light (Effects tab: while equipped, gives light, the wearer can switch it on and off).");
         }));
 
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Lambda(SocketsJsonProperty, context =>
+        {
+            if (context.Target is ItemTemplateEdit template && ItemSockets.SettingsRefusal(template.GetSockets()) is { } refusal)
+                context.AddErrorResult(refusal);
+        }));
+
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Lambda(PoolsJsonProperty, context =>
         {
             if (context.Target is ItemTemplateEdit template && ItemPools.Refusal(template.GetPools()) is { } refusal)
@@ -610,6 +656,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerRetrievalAP = data.ContainerRetrievalAP;
             LoadProperty(LoadedBurnSecondsProperty, data.BurnSeconds is > 0 ? data.BurnSeconds : null);
             BurnMinutes = MinutesOf(data.BurnSeconds);
+            LoadProperty(SocketsJsonProperty, System.Text.Json.JsonSerializer.Serialize(data.Sockets ?? []));
+            LoadProperty(SocketKindProperty, data.SocketKind);
             LoadProperty(PoolsJsonProperty, System.Text.Json.JsonSerializer.Serialize(
                 (data.Pools ?? []).Where(p => p.Kind != ItemPoolKinds.Fuel).ToList()));
             UseTakes = data.UseTakes;
@@ -671,6 +719,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             ContainerAllowedTypes = ContainerAllowedTypes,
             ContainerWeightReduction = ContainerWeightReduction,
             ContainerRetrievalAP = ContainerRetrievalAP,
+            Sockets = GetSockets(),
+            SocketKind = SocketKind,
             // Pools first: the burn time adds the fuel pool to them
             Pools = GetPools(),
             BurnSeconds = BurnSecondsToStore,
@@ -696,7 +746,7 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
             : (EquipmentSlot != EquipmentSlot.None ? new List<EquipmentSlot> { EquipmentSlot } : new List<EquipmentSlot>());
 
         // Start from the stored template so fields this object does not expose
-        // (SkillBonuses, AttributeModifiers, MaxChipSlots) survive the save. The
+        // (SkillBonuses, AttributeModifiers) survive the save. The
         // SQLite DAL replaces the whole JSON record, so a fresh DTO would wipe them.
         var dto = await dal.GetTemplateAsync(Id);
         dto.Id = Id;
@@ -737,6 +787,8 @@ public partial class ItemTemplateEdit : BusinessBase<ItemTemplateEdit>
         dto.ContainerAllowedTypes = ContainerAllowedTypes;
         dto.ContainerWeightReduction = ContainerWeightReduction;
         dto.ContainerRetrievalAP = ContainerRetrievalAP;
+        dto.Sockets = GetSockets();
+        dto.SocketKind = SocketKind;
         // Pools first: the burn time adds the fuel pool to them
         dto.Pools = GetPools();
         dto.BurnSeconds = BurnSecondsToStore;

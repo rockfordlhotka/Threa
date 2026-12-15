@@ -178,7 +178,8 @@ public sealed class DefenseOptions
     /// </summary>
     public static async Task<DefenseOptions> ForCharacterAsync(CharacterEdit character, ICharacterItemDal itemDal, ISkillDal skillDal)
     {
-        var equipped = await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id);
+        // In use: equipped, and what's socketed in them (a gem's bonus counts on the defense too)
+        var equipped = Items.ItemSockets.InUse(await itemDal.GetCharacterItemsAsync(character.Id));
         // As in AttackOptions: a character built in memory needs its items for item bonuses in its AS
         if (character.GetEquippedItems() == null)
             character.SetEquippedItems(equipped);

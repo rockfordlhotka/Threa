@@ -35,6 +35,8 @@ public class CharacterInventory : ReadOnlyBase<CharacterInventory>
     [NonSerialized]
     private List<CharacterItem> _equipped = [];
     [NonSerialized]
+    private List<CharacterItem> _inUse = [];
+    [NonSerialized]
     private Dictionary<int, ItemTemplate> _templates = [];
 
     public static readonly PropertyInfo<int> CharacterIdProperty = RegisterProperty<int>(nameof(CharacterId));
@@ -54,6 +56,12 @@ public class CharacterInventory : ReadOnlyBase<CharacterInventory>
     /// <summary>The equipped items.</summary>
     public IReadOnlyList<CharacterItem> Equipped => _equipped;
 
+    /// <summary>
+    /// The items in use: the equipped ones and what's socketed in them (<see cref="ItemSockets.InUse"/>). Attacks and
+    /// defenses are built from these, so a gem's on-hit effect goes with its sword.
+    /// </summary>
+    public IReadOnlyList<CharacterItem> InUse => _inUse;
+
     /// <summary>The items' templates by id (a template that no longer exists isn't there).</summary>
     public IReadOnlyDictionary<int, ItemTemplate> Templates => _templates;
 
@@ -71,6 +79,7 @@ public class CharacterInventory : ReadOnlyBase<CharacterInventory>
     {
         _items = items;
         _equipped = items.Where(i => i.IsEquipped).ToList();
+        _inUse = ItemSockets.InUse(items);
         _templates = items.Where(i => i.Template != null)
             .GroupBy(i => i.ItemTemplateId)
             .ToDictionary(g => g.Key, g => g.First().Template!);

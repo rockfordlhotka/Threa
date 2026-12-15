@@ -52,6 +52,7 @@ internal static class SchemaInitializer
         new(27, "Powers: a database that ran migration 26 before its school was renamed gets Dark, not Shadow", RenameShadowSchoolToDark),
         new(28, "Powers: a light's burn time becomes its item's fuel pool (templates and items)", MoveBurnTimeToFuelPools),
         new(29, "Powers: the library of outside sources (a plane, a deity, a power grid)", CreatePowerSources),
+        new(30, "Powers: a Skillwire's chip slots become its chip sockets", MoveChipSlotsToSockets),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -978,6 +979,17 @@ internal static class SchemaInitializer
                     'fuel', json_object('Current', json_extract(Json, '$.BurnSeconds'), 'AsOfSeconds', 0)))
                 WHERE json_type(Json, '$.BurnSeconds') = 'integer';
             UPDATE CharacterItems SET Json = json_remove(Json, '$.BurnSeconds') WHERE json_type(Json, '$.BurnSeconds') IS NOT NULL;");
+    }
+
+    // design/POWERS.md "Built (stage 4)": the Skillwire is the first item with sockets; its chip slots become one group of
+    // chip sockets (skill chips say nothing: a chip is a chip-socket item by its type)
+    private static void MoveChipSlotsToSockets(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            UPDATE ItemTemplates SET Json = json_set(Json, '$.Sockets', json_array(json_object(
+                    'Count', json_extract(Json, '$.MaxChipSlots'), 'Kinds', json_array('chip'))))
+                WHERE json_type(Json, '$.MaxChipSlots') = 'integer' AND json_extract(Json, '$.MaxChipSlots') > 0;
+            UPDATE ItemTemplates SET Json = json_remove(Json, '$.MaxChipSlots') WHERE json_type(Json, '$.MaxChipSlots') IS NOT NULL;");
     }
 
     // design/POWERS.md "Built (stage 2d)": the staff's library of outside sources. How each stands at a table is in the

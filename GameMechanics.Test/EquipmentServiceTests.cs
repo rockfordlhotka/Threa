@@ -295,12 +295,12 @@ public class EquipmentServiceTests : TestBase
         var skillwire = await GiveAsync(g, g.Skillwire, EquipmentSlot.ImplantNeural);
         var chip = await GiveAsync(g, g.Chip);
 
-        var load = await g.Service.LoadChipAsync(g.CharacterId, chip.Id, null, inCombat: true);
+        var load = await g.Service.SocketAsync(g.CharacterId, chip.Id, null, inCombat: true);
         Assert.IsTrue(load.WasAction);
         Assert.AreEqual(skillwire.Id, (await g.Items.GetItemAsync(chip.Id)).ContainerItemId);
         Assert.AreEqual(5, (await FetchAsync(g)).ActionPoints.Available);
 
-        var unload = await g.Service.UnloadChipAsync(g.CharacterId, chip.Id, inCombat: false);
+        var unload = await g.Service.UnsocketAsync(g.CharacterId, chip.Id, inCombat: false);
         Assert.IsFalse(unload.WasAction);
         Assert.IsNull((await g.Items.GetItemAsync(chip.Id)).ContainerItemId);
         Assert.AreEqual(5, (await FetchAsync(g)).ActionPoints.Available);
@@ -315,7 +315,7 @@ public class EquipmentServiceTests : TestBase
         var second = await GiveAsync(g, g.Chip);
 
         var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-            () => g.Service.LoadChipAsync(g.CharacterId, second.Id, null, inCombat: true));
+            () => g.Service.SocketAsync(g.CharacterId, second.Id, null, inCombat: true));
 
         StringAssert.Contains(ex.Message, "full");
         Assert.AreEqual(6, (await FetchAsync(g)).ActionPoints.Available, "Not paid");
@@ -328,7 +328,7 @@ public class EquipmentServiceTests : TestBase
         var chip = await GiveAsync(g, g.Chip, container: Guid.NewGuid());
 
         var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-            () => g.Service.UnloadChipAsync(g.CharacterId, chip.Id, inCombat: false));
+            () => g.Service.UnsocketAsync(g.CharacterId, chip.Id, inCombat: false));
 
         StringAssert.Contains(ex.Message, "isn't in a Skillwire");
     }

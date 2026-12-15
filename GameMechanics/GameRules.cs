@@ -180,4 +180,12 @@ public static class GameRules
 
     /// <summary>A Huge species' token: 3 m across.</summary>
     public const double HugeFootprintMeters = 3.0;
+
+    // Sockets (design/POWERS.md "Built (stage 4)")
+
+    /// <summary>How deep sockets nest (a gem in a mount in a sword): a chain longer than this is a loop.</summary>
+    public const int MaxSocketDepth = 8;
+
+    /// <summary>The most sockets an item template can have, all groups together.</summary>
+    public const int MaxSocketsPerItem = 20;
 }

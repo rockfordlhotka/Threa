@@ -191,7 +191,7 @@ public partial class CombatContent
     {
         var inventory = await InventoryPortal.FetchAsync(character.Id);
         var catalog = await TemplateCatalogPortal.FetchAsync();
-        var equipped = inventory.Equipped.ToList();
+        var equipped = inventory.InUse.ToList();
         return (AttackOptions.ForCharacter(character, equipped, catalog.Templates), equipped);
     }
 

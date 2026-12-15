@@ -16,19 +16,22 @@ public enum EquipmentChangeKind
     Equip,
     /// <summary>Take an equipped item off, into inventory.</summary>
     Unequip,
-    /// <summary>Slot a skill chip into an equipped Skillwire.</summary>
-    LoadChip,
-    /// <summary>Pull a skill chip out of its Skillwire, into inventory.</summary>
-    UnloadChip
+    /// <summary>
+    /// Socket an item (design/POWERS.md "Sockets"): a skill chip into an equipped Skillwire, a gem or rune into a sword.
+    /// </summary>
+    Socket,
+    /// <summary>Take a socketed item out (a chip out of its Skillwire), into inventory.</summary>
+    Unsocket
 }
 
 /// <summary>
 /// An equipment change to one of a character's items. <paramref name="Slot"/>: for
 /// <see cref="EquipmentChangeKind.Equip"/>, the slot asked for (null: the item's own; needed when
-/// it may go in several). <paramref name="SkillwireId"/>: for
-/// <see cref="EquipmentChangeKind.LoadChip"/>, the Skillwire (null: the character's only one).
+/// it may go in several). <paramref name="HostId"/>: for
+/// <see cref="EquipmentChangeKind.Socket"/>, the item to socket it in (null: the one that takes it; a chip: the
+/// character's only Skillwire).
 /// </summary>
-public sealed record EquipmentRequest(EquipmentChangeKind Kind, Guid ItemId, EquipmentSlot? Slot = null, Guid? SkillwireId = null);
+public sealed record EquipmentRequest(EquipmentChangeKind Kind, Guid ItemId, EquipmentSlot? Slot = null, Guid? HostId = null);
 
 /// <summary>What an equipment change did.</summary>
 /// <param name="Message">The activity-log line.</param>
@@ -39,9 +42,9 @@ public sealed record EquipmentOutcome(string Message, bool WasAction, string? Co
 /// <summary>
 /// Changing what a character has equipped, for the Play page's inventory and an NPC agent's
 /// equip and unequip (EQUIPMENT_SYSTEM.md "Changing Equipment in Combat"): equip, unequip, and
-/// slotting a skill chip into a Skillwire or pulling it out. Out of combat these are free. In
-/// combat (<c>inCombat</c>: the character's table, or local play, is in combat) changing what's in
-/// hand, jewelry and chips is an action (paid with <see cref="CombatService.PayAction"/>, ending
+/// socketing an item or taking it out (a skill chip into a Skillwire, a gem into a sword; design/POWERS.md "Sockets").
+/// Out of combat these are free. In combat (<c>inCombat</c>: the character's table, or local play, is in combat)
+/// changing what's in hand, jewelry and what's socketed is an action (paid with <see cref="CombatService.PayAction"/>, ending
 /// concentration and parry mode), and other worn gear can't be changed
 /// (<see cref="EquipmentRules.InCombat"/>).
 /// </summary>
@@ -83,6 +86,18 @@ public class EquipmentService
             return null;
         if (EquipmentRules.InCombat(template, slots) == CombatEquipChange.NotInCombat)
             return $"{character.Name} can't {what} during combat: only what's in hand, jewelry and skill chips can be changed in combat.";
+        return ActionRefusal(character, inCombat, cost, what);
+    }
+
+    /// <summary>
+    /// Why the character can't take an equipment action now (<paramref name="what"/>: "slot Hacking chip"), or null:
+    /// in combat it must be able to act and pay. Socketing anything is an action in combat (stage 4; setting an enchanted
+    /// gem becomes an extended action with stage 8).
+    /// </summary>
+    public static string? ActionRefusal(CharacterEdit character, bool inCombat, ActionCost cost, string what)
+    {
+        if (!inCombat)
+            return null;
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't {what}.";
         if (!character.ActionPoints.CanPay(cost))
@@ -101,15 +116,15 @@ public class EquipmentService
         ActionCostType costType = ActionCostType.OneAPOneFat) =>
         ChangeAsync(characterId, new EquipmentRequest(EquipmentChangeKind.Unequip, itemId), inCombat, costType);
 
-    /// <summary>Slots a skill chip into a Skillwire (null: the character's only one).</summary>
-    public Task<EquipmentOutcome> LoadChipAsync(int characterId, Guid chipId, Guid? skillwireId, bool inCombat,
+    /// <summary>Sockets the item in a host (null: the one that takes it; a chip: the character's only Skillwire).</summary>
+    public Task<EquipmentOutcome> SocketAsync(int characterId, Guid itemId, Guid? hostId, bool inCombat,
         ActionCostType costType = ActionCostType.OneAPOneFat) =>
-        ChangeAsync(characterId, new EquipmentRequest(EquipmentChangeKind.LoadChip, chipId, SkillwireId: skillwireId), inCombat, costType);
+        ChangeAsync(characterId, new EquipmentRequest(EquipmentChangeKind.Socket, itemId, HostId: hostId), inCombat, costType);
 
-    /// <summary>Pulls a skill chip out of its Skillwire into inventory.</summary>
-    public Task<EquipmentOutcome> UnloadChipAsync(int characterId, Guid chipId, bool inCombat,
+    /// <summary>Takes a socketed item (a chip out of its Skillwire) out, into inventory.</summary>
+    public Task<EquipmentOutcome> UnsocketAsync(int characterId, Guid itemId, bool inCombat,
         ActionCostType costType = ActionCostType.OneAPOneFat) =>
-        ChangeAsync(characterId, new EquipmentRequest(EquipmentChangeKind.UnloadChip, chipId), inCombat, costType);
+        ChangeAsync(characterId, new EquipmentRequest(EquipmentChangeKind.Unsocket, itemId), inCombat, costType);
 
     /// <summary>
     /// Makes the change: loads the character and the item (the character's) fresh, checks, pays in
@@ -167,8 +182,8 @@ public class EquipmentService
         {
             EquipmentChangeKind.Equip => await PlanEquipAsync(character, item, template, request.Slot, inCombat, cost),
             EquipmentChangeKind.Unequip => PlanUnequip(character, item, template, inCombat, cost),
-            EquipmentChangeKind.LoadChip => await PlanLoadChipAsync(character, item, template, request.SkillwireId, inCombat, cost),
-            EquipmentChangeKind.UnloadChip => await PlanUnloadChipAsync(character, item, template, inCombat, cost),
+            EquipmentChangeKind.Socket => await PlanSocketAsync(character, item, template, request.HostId, inCombat, cost),
+            EquipmentChangeKind.Unsocket => await PlanUnsocketAsync(character, item, template, inCombat, cost),
             _ => throw new InvalidOperationException("Unknown equipment change.")
         };
     }
@@ -185,6 +200,9 @@ public class EquipmentService
             ?? throw new InvalidOperationException(slotRefusal!);
         if (item.IsEquipped && slots.ToHashSet().SetEquals(SlotsOf(item)))
             throw new InvalidOperationException($"{name} is already equipped there.");
+        if (item.ContainerItemId.HasValue
+            && ItemSockets.RemovalRefusal(item, await _itemDal.GetCharacterItemsAsync(character.Id)) is { } fixedIn)
+            throw new InvalidOperationException(fixedIn);
 
         // What it replaces comes off: not a cursed item, and in combat only what can change in combat
         var displaced = (await _itemDal.GetEquippedItemsAsync(character.Id))
@@ -234,67 +252,113 @@ public class EquipmentService
         };
     }
 
-    private async Task<Func<Task<EquipmentOutcome>>> PlanLoadChipAsync(CharacterEdit character, CharacterItem chip,
-        ItemTemplate template, Guid? skillwireId, bool inCombat, ActionCost cost)
+    // Socket the item (a chip in a Skillwire, a gem in a sword) in the host asked for, or the one host that takes it
+    private async Task<Func<Task<EquipmentOutcome>>> PlanSocketAsync(CharacterEdit character, CharacterItem item,
+        ItemTemplate template, Guid? hostId, bool inCombat, ActionCost cost)
     {
-        string name = NameOf(chip, template);
-        if (template.ItemType != ItemType.SkillChip)
-            throw new InvalidOperationException($"{name} isn't a skill chip.");
-        var skillwires = (await _itemDal.GetEquippedItemsAsync(character.Id))
-            .Where(i => i.Template?.MaxChipSlots.HasValue == true)
+        string name = NameOf(item, template);
+        var kind = ItemSockets.KindOf(template)
+            ?? throw new InvalidOperationException($"{name} doesn't go in a socket.");
+        bool chip = kind == SocketKinds.Chip;
+        var items = await _itemDal.GetCharacterItemsAsync(character.Id);
+        var hosts = items
+            .Where(i => i.Id != item.Id && ItemSockets.KindsTaken(i.Template).Contains(kind, StringComparer.OrdinalIgnoreCase))
             .ToList();
-        var skillwire = skillwireId is { } id
-            ? skillwires.FirstOrDefault(s => s.Id == id)
-                ?? throw new InvalidOperationException("That isn't an equipped Skillwire.")
-            : skillwires.Count == 1 ? skillwires[0]
-            : throw new InvalidOperationException(skillwires.Count == 0
-                ? $"{character.Name} has no Skillwire equipped."
-                : "Name the Skillwire to load the chip into.");
-        string skillwireName = NameOf(skillwire, skillwire.Template!);
-        if (chip.ContainerItemId == skillwire.Id)
-            throw new InvalidOperationException($"{name} is already in {skillwireName}.");
-        int loaded = (await _itemDal.GetContainerContentsAsync(skillwire.Id)).Count;
-        if (loaded >= skillwire.Template!.MaxChipSlots!.Value)
-            throw new InvalidOperationException($"{skillwireName} is full ({loaded} chip slots used).");
-        if (CombatRefusal(character, template, [], inCombat, cost, $"slot {name}") is { } refusal)
+        CharacterItem host;
+        if (hostId is { } id)
+        {
+            host = items.FirstOrDefault(i => i.Id == id) is { } named && ItemSockets.HasSockets(named.Template)
+                ? named
+                : throw new InvalidOperationException(chip ? "That isn't a Skillwire." : "That item has no sockets.");
+        }
+        else
+        {
+            // The one host in use with room for it (a chip: the equipped Skillwire), else the one host there is
+            var inUse = ItemSockets.InUse(items).Select(i => i.Id).ToHashSet();
+            var withRoom = hosts.Where(h => ItemSockets.Refusal(h, h.Template!, item, template, Contents(h, items)) == null).ToList();
+            var choices = withRoom.Where(h => inUse.Contains(h.Id)).ToList() is { Count: > 0 } used ? used : withRoom;
+            host = choices.Count == 1 ? choices[0]
+                : hosts.Count == 1 ? hosts[0]
+                : throw new InvalidOperationException(hosts.Count == 0
+                    ? chip ? $"{character.Name} has no Skillwire." : $"{character.Name} has nothing with a socket that takes a {kind}."
+                    : chip ? "Name the Skillwire to load the chip into." : $"Name the item to set {name} in.");
+        }
+        // A chip goes in a Skillwire that is in use, as before sockets (a Skillwire is an implant)
+        if (chip && !ItemSockets.IsInUse(host, items) && host.Template!.ItemType == ItemType.Implant)
+            throw new InvalidOperationException("That isn't an equipped Skillwire.");
+        string hostName = NameOf(host, host.Template!);
+        if (item.ContainerItemId == host.Id)
+            throw new InvalidOperationException($"{name} is already in {hostName}.");
+        if (IsInside(host, item.Id, items))
+            throw new InvalidOperationException($"{name} can't go in {hostName}: it holds it.");
+        if (ItemSockets.Refusal(host, host.Template!, item, template, Contents(host, items)) is { } full)
+            throw new InvalidOperationException(full);
+        // Out of a socket it's in now: not one it's set in for good, and a cursed thing in use doesn't come out;
+        // equipped, it comes off first
+        if (ItemSockets.RemovalRefusal(item, items) is { } fixedIn)
+            throw new InvalidOperationException(fixedIn);
+        if ((item.IsEquipped || ItemSockets.HostOf(item, items) != null && ItemSockets.IsInUse(item, items))
+            && _items.GetUnequipBlockReason(character, item.Id, items) is { } cursed)
+            throw new InvalidOperationException(cursed);
+        string what = chip ? $"slot {name}" : $"set {name} in {hostName}";
+        if (ActionRefusal(character, inCombat, cost, what) is { } refusal)
             throw new InvalidOperationException(refusal);
 
         return async () =>
         {
-            var (paid, broke) = PayIfInCombat(character, inCombat, cost, "Took chip action");
-            Require(await _items.MoveToContainerAsync(character, chip.Id, skillwire.Id));
-            return new EquipmentOutcome($"{character.Name} slots {name} into {skillwireName}{paid}", inCombat, broke);
+            var (paid, broke) = PayIfInCombat(character, inCombat, cost, chip ? "Took chip action" : "Took socket action");
+            Require(await _items.MoveToContainerAsync(character, item.Id, host.Id));
+            return new EquipmentOutcome(chip
+                ? $"{character.Name} slots {name} into {hostName}{paid}"
+                : $"{character.Name} sets {name} in {hostName}{paid}", inCombat, broke);
         };
     }
 
-    private async Task<Func<Task<EquipmentOutcome>>> PlanUnloadChipAsync(CharacterEdit character, CharacterItem chip,
+    // Take a socketed item out, into inventory
+    private async Task<Func<Task<EquipmentOutcome>>> PlanUnsocketAsync(CharacterEdit character, CharacterItem item,
         ItemTemplate template, bool inCombat, ActionCost cost)
     {
-        string name = NameOf(chip, template);
-        CharacterItem? skillwire = null;
-        if (chip.ContainerItemId is { } containerId)
-        {
-            try
-            {
-                skillwire = await _itemDal.GetItemAsync(containerId);
-            }
-            catch (NotFoundException)
-            {
-                // Its container is gone: it isn't in a Skillwire
-            }
-        }
-        if (template.ItemType != ItemType.SkillChip || skillwire?.Template?.MaxChipSlots.HasValue != true)
-            throw new InvalidOperationException($"{name} isn't in a Skillwire.");
-        if (CombatRefusal(character, template, [], inCombat, cost, $"pull {name}") is { } refusal)
+        string name = NameOf(item, template);
+        var items = await _itemDal.GetCharacterItemsAsync(character.Id);
+        var host = ItemSockets.HostOf(item, items);
+        bool chip = ItemSockets.KindOf(template) == SocketKinds.Chip;
+        if (host == null)
+            throw new InvalidOperationException(chip ? $"{name} isn't in a Skillwire." : $"{name} isn't in a socket.");
+        if (ItemSockets.RemovalRefusal(item, items) is { } fixedIn)
+            throw new InvalidOperationException(fixedIn);
+        if (ItemSockets.IsInUse(item, items) && _items.GetUnequipBlockReason(character, item.Id, items) is { } cursed)
+            throw new InvalidOperationException(cursed);
+        string hostName = NameOf(host, host.Template!);
+        string what = chip ? $"pull {name}" : $"take {name} out of {hostName}";
+        if (ActionRefusal(character, inCombat, cost, what) is { } refusal)
             throw new InvalidOperationException(refusal);
 
         return async () =>
         {
-            var (paid, broke) = PayIfInCombat(character, inCombat, cost, "Took chip action");
-            Require(await _items.MoveToContainerAsync(character, chip.Id, null));
-            return new EquipmentOutcome($"{character.Name} pulls {name} from {NameOf(skillwire, skillwire.Template!)}{paid}",
-                inCombat, broke);
+            var (paid, broke) = PayIfInCombat(character, inCombat, cost, chip ? "Took chip action" : "Took socket action");
+            Require(await _items.MoveToContainerAsync(character, item.Id, null));
+            return new EquipmentOutcome(chip
+                ? $"{character.Name} pulls {name} from {hostName}{paid}"
+                : $"{character.Name} takes {name} out of {hostName}{paid}", inCombat, broke);
         };
+    }
+
+    private static List<CharacterItem> Contents(CharacterItem host, IEnumerable<CharacterItem> items) =>
+        items.Where(i => i.ContainerItemId == host.Id).ToList();
+
+    // Whether the host is the item or inside it (putting the item in would make a loop)
+    private static bool IsInside(CharacterItem host, Guid itemId, IReadOnlyList<CharacterItem> items)
+    {
+        var current = host;
+        for (int depth = 0; depth < 100; depth++)
+        {
+            if (current.Id == itemId)
+                return true;
+            if (current.ContainerItemId is not { } parent || items.FirstOrDefault(i => i.Id == parent) is not { } next)
+                return false;
+            current = next;
+        }
+        return true;
     }
 
     private (string Paid, string? Broke) PayIfInCombat(CharacterEdit character, bool inCombat, ActionCost cost, string reason)

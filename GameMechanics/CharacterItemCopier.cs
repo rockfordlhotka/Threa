@@ -58,7 +58,7 @@ internal static class CharacterItemCopier
     /// <summary>
     /// Gives <paramref name="characterId"/> the item effects its copied items would have
     /// given had the GM added them (and equipped the equipped ones) on that character:
-    /// possession effects for every item, while-equipped effects for equipped items.
+    /// possession effects for every item, while-equipped effects for equipped items and what's socketed in them.
     /// </summary>
     /// <remarks>
     /// Item effects are stored on the character as effect records tied to the item
@@ -96,11 +96,16 @@ internal static class CharacterItemCopier
         if (withEffects.Count == 0)
             return;
 
+        // In use: equipped, or socketed in something equipped (design/POWERS.md "Sockets": a gem in a drawn sword)
+        foreach (var item in items)
+            item.Template ??= templates.GetValueOrDefault(item.ItemTemplateId);
+        var inUse = Items.ItemSockets.InUse(items).Select(i => i.Id).ToHashSet();
+
         var character = await characterPortal.FetchAsync(characterId);
         foreach (var item in withEffects)
         {
             var template = templates[item.ItemTemplateId];
-            if (item.IsEquipped)
+            if (inUse.Contains(item.Id))
                 await effectService.OnItemAcquiredAndEquippedAsync(character, item, template);
             else
                 await effectService.OnItemPickedUpAsync(character, item, template);

@@ -50,12 +50,13 @@
                              OnDrop="ConfirmDropItem"
                              OnReloadMagazine="OpenReloadAmmoContainerModal" OnUnloadMagazine="OpenUnloadAmmoContainerModal"
                              OnReloadWeapon="OpenReloadWeaponModal" OnUnloadWeapon="OpenUnloadWeaponModal"
-                             OnEquip="EquipSelectedItemDirect" OnUse="UseSelectedItem" OnPutIn="PutSelectedItemIn" />
+                             OnEquip="EquipSelectedItemDirect" OnUse="UseSelectedItem" OnPutIn="PutSelectedItemIn"
+                             OnSetIn="SetSelectedItemIn" OnOpenSockets="OpenSkillwirePanel" />
 
         <InventoryCurrency Character="Character" Table="Table" />
     </div>
 
-    <!-- Equipment Slots / Container Panel / Skillwire Panel -->
+    <!-- Equipment Slots / Container Panel / Sockets Panel -->
     <div class="col-md-5">
         @if (InCombat || SelectedIsUsable)
         {
@@ -70,8 +71,8 @@
         }
         @if (skillwirePanel != null)
         {
-            <SkillwirePanel View="view" Skillwire="skillwirePanel" Chips="skillwireChips" SelectedChip="selectedSkillwireChip"
-                            OnSelectChip="SelectSkillwireChip" OnClose="CloseSkillwirePanel" OnUnloadChip="UnloadChipFromSkillwire" />
+            <SocketsPanel View="view" Host="skillwirePanel" Socketed="skillwireChips" Selected="selectedSkillwireChip" Character="Character"
+                          OnSelect="SelectSkillwireChip" OnClose="CloseSkillwirePanel" OnTakeOut="UnloadChipFromSkillwire" />
         }
         @if (selectedContainer != null)
         {
@@ -127,7 +128,7 @@
     private List<CharacterItem> containerContents = new();
     private CharacterItem? selectedContainerItem;
 
-    // Skillwire chip panel state
+    // Sockets panel state (a Skillwire's chips, a sword's gems)
     private CharacterItem? skillwirePanel;
     private List<CharacterItem> skillwireChips = new();
     private CharacterItem? selectedSkillwireChip;
@@ -244,8 +245,8 @@
         if (!view.IsContainer(item))
         {
             CloseContainerPanel();
-            // Close skillwire panel unless user is selecting a chip to load
-            if (view.TemplateOf(item)?.ItemType != ItemType.SkillChip)
+            // Close the sockets panel unless the user is selecting something to set in a socket
+            if (!view.IsSocketable(item))
                 CloseSkillwirePanel();
         }
     }
@@ -276,19 +277,26 @@
 
             var equippedInSlot = view.EquippedIn(slot);
 
-            // A Skillwire's slot: load the selected chip, or open its chip panel
-            if (view.IsSkillwire(equippedInSlot))
+            // An item with sockets in the slot (a Skillwire, a socketed sword): set the selected thing in it; with nothing
+            // selected a Skillwire opens its chips (a sword comes off as usual: its sockets open from "Sockets"); anything
+            // else selected is equipped there as usual
+            if (view.HasSockets(equippedInSlot))
             {
-                if (selectedItem == null)
+                if (selectedItem == null && view.IsChipHost(equippedInSlot))
                 {
                     OpenSkillwirePanel(equippedInSlot!);
                     return;
                 }
-                if (view.TemplateOf(selectedItem)?.ItemType == ItemType.SkillChip)
+                if (selectedItem != null && view.Takes(equippedInSlot, selectedItem))
+                {
                     await LoadChipIntoSkillwire(selectedItem.Id, equippedInSlot!.Id);
-                else
-                    errorMessage = "Only skill chips can be loaded into a Skillwire. Select a skill chip from inventory first.";
-                return;
+                    return;
+                }
+                if (selectedItem != null && view.TemplateOf(selectedItem)?.ItemType == ItemType.SkillChip)
+                {
+                    errorMessage = $"{view.Name(equippedInSlot!)} doesn't take skill chips.";
+                    return;
+                }
             }
 
             // Nothing selected: take off what's in the slot
@@ -512,9 +520,9 @@
                 return;
             }
 
-            // A chip into a Skillwire is slotting it (an action in combat); stowing an equipped item
+            // Into an item with sockets is socketing it (an action in combat); stowing an equipped item
             // in combat is unequipping it first, which has its own cost
-            if (view.IsSkillwire(container))
+            if (view.HasSockets(container))
             {
                 await LoadChipIntoSkillwire(itemId, containerId);
                 return;
@@ -560,10 +568,10 @@
         {
             ClearMessages();
 
-            // A chip out of a Skillwire is pulling it (an action in combat)
-            if (view.IsSkillwire(selectedContainer))
+            // Out of a socket is taking it out (an action in combat)
+            if (view.HasSockets(selectedContainer))
             {
-                if (await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.UnloadChip, selectedContainerItem.Id)))
+                if (await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.Unsocket, selectedContainerItem.Id)))
                     CloseContainerPanel();
                 return;
             }
@@ -588,7 +596,14 @@
         }
     }
 
-    // ---------- Skillwire chips ----------
+    // ---------- Sockets (a Skillwire's chips, a sword's gems) ----------
+
+    private async Task SetSelectedItemIn(Guid hostId)
+    {
+        if (selectedItem == null) return;
+        ClearMessages();
+        await LoadChipIntoSkillwire(selectedItem.Id, hostId);
+    }
 
     private void OpenSkillwirePanel(CharacterItem skillwire)
     {
@@ -613,7 +628,7 @@
     {
         try
         {
-            if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.LoadChip, chipId, SkillwireId: skillwireId)))
+            if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.Socket, chipId, HostId: skillwireId)))
                 return;
             Select(null);
 
@@ -623,7 +638,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error loading chip: {Threa.Services.UserErrors.Describe(ex)}";
+            errorMessage = $"Error socketing it: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 
@@ -634,7 +649,7 @@
         try
         {
             var skillwireId = skillwirePanel.Id;
-            if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.UnloadChip, selectedSkillwireChip.Id)))
+            if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.Unsocket, selectedSkillwireChip.Id)))
                 return;
             selectedSkillwireChip = null;
 
@@ -645,7 +660,7 @@
         }
         catch (Exception ex)
         {
-            errorMessage = $"Error unloading chip: {Threa.Services.UserErrors.Describe(ex)}";
+            errorMessage = $"Error taking it out: {Threa.Services.UserErrors.Describe(ex)}";
         }
     }
 

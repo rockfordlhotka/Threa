@@ -81,7 +81,8 @@ public sealed class AttackOptions
     /// Skill definitions, for weapon skills the character hasn't learned (used at level 0).
     /// </param>
     /// <param name="equippedItems">
-    /// The character's equipped items with templates, when the caller already has them.
+    /// The character's items in use (equipped, and what's socketed in them: <see cref="Items.ItemSockets.InUse"/>) with
+    /// templates, when the caller already has them.
     /// </param>
     public static async Task<AttackOptions> ForCharacterAsync(
         CharacterEdit character,
@@ -90,7 +91,8 @@ public sealed class AttackOptions
         ISkillDal skillDal,
         IEnumerable<CharacterItem>? equippedItems = null)
     {
-        var equippedItemList = (equippedItems ?? await itemDal.GetEquippedItemsWithTemplatesAsync(character.Id)).ToList();
+        // In use: equipped, and what's socketed in them (a gem's on-hit effect goes with its sword)
+        var equippedItemList = (equippedItems ?? Items.ItemSockets.InUse(await itemDal.GetCharacterItemsAsync(character.Id))).ToList();
         var templates = await templateDal.GetAllTemplatesAsync();
         var skills = await skillDal.GetAllSkillsAsync();
         return ForCharacter(character, equippedItemList, templates, skills);
@@ -101,7 +103,10 @@ public sealed class AttackOptions
     /// character's <see cref="CharacterInventory"/> and the <see cref="ItemTemplateCatalog"/>).
     /// </summary>
     /// <param name="character">The attacker.</param>
-    /// <param name="equippedItems">The character's equipped items, with their templates.</param>
+    /// <param name="equippedItems">
+    /// The character's items in use (<see cref="CharacterInventory.InUse"/>: equipped, and what's socketed in them), with
+    /// their templates.
+    /// </param>
     /// <param name="templates">
     /// The active item templates: unarmed attacks (Punch, Kick) and the loaded rounds' ammunition.
     /// </param>

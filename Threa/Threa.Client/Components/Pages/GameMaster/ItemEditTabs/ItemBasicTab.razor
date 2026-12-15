@@ -65,6 +65,63 @@
         </td>
     </tr>
 
+    @* Powers stage 4: sockets (a Skillwire's chips, a sword's gems), and the socket this item goes in *@
+    <tr>
+        <td>@(Vm.GetPropertyInfo(() => Item.SocketsJsonForRules).FriendlyName)</td>
+        <td data-testid="item-sockets">
+            @{ var sockets = Item.GetSockets(); }
+            @for (var i = 0; i < sockets.Count; i++)
+            {
+                var index = i;
+                var socket = sockets[i];
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1" data-testid="item-socket-row">
+                    <input type="number" class="form-control form-control-sm" style="width: 5em" min="1" max="20"
+                           value="@socket.Count" @onchange="e => ChangeSocket(index, g => g.Count = ParseInt(e.Value, g.Count))" data-testid="item-socket-count" />
+                    <span class="small">taking</span>
+                    @foreach (var kind in Threa.Dal.Dto.SocketKinds.Offered.Union(socket.Kinds))
+                    {
+                        var k = kind;
+                        <label class="form-check form-check-inline small mb-0">
+                            <input type="checkbox" class="form-check-input" checked="@socket.Kinds.Contains(k)"
+                                   @onchange="e => ChangeSocket(index, g => { if (e.Value is true) { if (!g.Kinds.Contains(k)) g.Kinds.Add(k); } else g.Kinds.Remove(k); })" />
+                            @Threa.Dal.Dto.SocketKinds.Describe(k)
+                        </label>
+                    }
+                    <label class="form-check form-check-inline small mb-0" title="What's set in these can't be taken out: a carved rune, a fixed setting, a hard-wired chip">
+                        <input type="checkbox" class="form-check-input" checked="@socket.Permanent"
+                               @onchange="e => ChangeSocket(index, g => g.Permanent = e.Value is true)" data-testid="item-socket-permanent" />
+                        for good
+                    </label>
+                    <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => RemoveSocket(index)" title="Remove these sockets">
+                        <i class="bi bi-x"></i>
+                    </button>
+                </div>
+            }
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="AddSocket" data-testid="item-socket-add">
+                <i class="bi bi-plus"></i> Add sockets
+            </button>
+            <span class="text-danger">@(Vm.GetPropertyInfo(() => Item.SocketsJsonForRules).ErrorText)</span>
+            <small class="text-muted d-block">
+                While this item is equipped, what's set in its sockets works as if equipped (bonuses, granted skills, effects,
+                powers; on a weapon, its on-hit effects). "For good": it can never be taken out.
+            </small>
+        </td>
+    </tr>
+    <tr>
+        <td>@(Vm.GetPropertyInfo(() => Item.SocketKind).FriendlyName)</td>
+        <td>
+            <select class="form-select form-select-sm d-inline-block" style="width: 10em" value="@(Item.SocketKind ?? "")"
+                    @onchange="e => Item.SocketKind = e.Value?.ToString()" data-testid="item-socket-kind">
+                <option value="">(no)</option>
+                @foreach (var kind in Threa.Dal.Dto.SocketKinds.Offered.Union(Item.SocketKind is { } own ? [own] : []))
+                {
+                    <option value="@kind">@Threa.Dal.Dto.SocketKinds.Describe(kind)</option>
+                }
+            </select>
+            <small class="text-muted ms-2">A gem or rune goes in a socket of that kind (a skill chip is a chip already).</small>
+        </td>
+    </tr>
+
     @* Powers stage 2c: pools its items hold besides fuel (a battery, an enchantment's charges); powers spend them (stage 3) *@
     <tr>
         <td>@(Vm.GetPropertyInfo(() => Item.PoolsJsonForRules).FriendlyName)</td>
@@ -313,6 +370,30 @@
         if (index >= 0 && index < pools.Count)
             pools.RemoveAt(index);
         Item.SetPools(pools);
+    }
+
+    private void ChangeSocket(int index, Action<Threa.Dal.Dto.ItemSocketDefinition> change)
+    {
+        var sockets = Item.GetSockets();
+        if (index < 0 || index >= sockets.Count)
+            return;
+        change(sockets[index]);
+        Item.SetSockets(sockets);
+    }
+
+    private void AddSocket()
+    {
+        var sockets = Item.GetSockets();
+        sockets.Add(new Threa.Dal.Dto.ItemSocketDefinition { Count = 1, Kinds = [Threa.Dal.Dto.SocketKinds.Gem] });
+        Item.SetSockets(sockets);
+    }
+
+    private void RemoveSocket(int index)
+    {
+        var sockets = Item.GetSockets();
+        if (index >= 0 && index < sockets.Count)
+            sockets.RemoveAt(index);
+        Item.SetSockets(sockets);
     }
 
     private static int ParseInt(object? value, int fallback) => int.TryParse(value?.ToString(), out var n) ? n : fallback;

@@ -149,10 +149,10 @@ public static class ContainerRules
 
     /// <summary>
     /// Whether things can be put in the item by hand: a bag, backpack, chest... (not a magazine or
-    /// quiver, which take rounds by reloading, and not a Skillwire, which takes skill chips).
+    /// quiver, which take rounds by reloading, and not an item with sockets, a Skillwire: things are socketed in it).
     /// </summary>
     public static bool HoldsItems(ItemTemplate template) =>
-        IsContainer(template) && template.ItemType != ItemType.AmmoContainer && !template.MaxChipSlots.HasValue;
+        IsContainer(template) && template.ItemType != ItemType.AmmoContainer && !ItemSockets.HasSockets(template);
 
     /// <summary>
     /// Whether <paramref name="container"/> is the item <paramref name="itemId"/> or anywhere inside

@@ -14,10 +14,18 @@ namespace GameMechanics.Combat.Effects;
 /// <paramref name="FromLoadedAmmo"/>: it comes from the round loaded in a ranged weapon
 /// (<see cref="AttackEffectService.LoadedAmmoGrants"/>; the source is that weapon), and goes only
 /// with a shot from it.
+/// <paramref name="FromSocket"/>: it comes from something socketed in the source item (a gem in a sword; design/POWERS.md
+/// "Sockets"), so it goes with that item as the item's own do, but isn't on the item's template.
 /// </summary>
 public sealed record CarriedOnHitGrant(AttackEffectGrant Grant, Guid? SourceItemId, int SourceTemplateId,
-    bool OnlyWithThisWeapon = false, bool FromWeaponItem = false, bool FromLoadedAmmo = false)
+    bool OnlyWithThisWeapon = false, bool FromWeaponItem = false, bool FromLoadedAmmo = false, bool FromSocket = false)
 {
+    /// <summary>
+    /// Whether the defender's side reads it from the weapon's template (the weapon in hand's own effects) rather than
+    /// from what the attack carries: not its loaded round's or a socketed gem's.
+    /// </summary>
+    public bool OnWeaponTemplate => !FromLoadedAmmo && !FromSocket;
+
     /// <summary>
     /// Whether it goes with an attack made with this weapon (its effects and its bonus damage): an
     /// unarmed attack's only when made with it; an equipped weapon's, or its loaded round's, only

@@ -188,6 +188,11 @@ public class ItemActivationService
         return payment;
     }
 
+    // Equipped, or socketed in an item that is (design/POWERS.md "Sockets")
+    private async Task<bool> InUseAsync(CharacterEdit character, CharacterItem item) =>
+        item.IsEquipped
+        || item.ContainerItemId.HasValue && ItemSockets.IsInUse(item, await _itemDal.GetCharacterItemsAsync(character.Id));
+
     // A power that drains the item's pool while on must have an amount left to drain once its cost is paid
     private static void CheckDrain(CharacterEdit character, CharacterItem item, ItemTemplate template, ItemEffectDefinition effect,
         string name, IReadOnlyDictionary<string, int> spends)
@@ -206,8 +211,9 @@ public class ItemActivationService
     private async Task<Func<Task<ActivationOutcome>>> PlanToggleAsync(CharacterEdit character, CharacterItem item, ItemTemplate template,
         string name, string? effectName, bool on)
     {
-        if (!item.IsEquipped)
-            throw new InvalidOperationException($"{name} isn't equipped: only an equipped item's effects can be turned on or off.");
+        if (!await InUseAsync(character, item))
+            throw new InvalidOperationException(
+                $"{name} isn't equipped: only an equipped item's effects (or a socketed one's in an equipped item) can be turned on or off.");
         var toggleable = ToggleableEffects(template);
         if (toggleable.Count == 0)
             throw new InvalidOperationException($"{name} has no effect that can be turned on or off.");
@@ -488,7 +494,7 @@ public class ItemActivationService
 
             if (payload.Kind == FullRoundActionKind.ItemToggle)
             {
-                if (!item.IsEquipped)
+                if (!await InUseAsync(character, item))
                     throw new InvalidOperationException($"{name} isn't equipped");
                 var effect = ToggleableEffects(template).FirstOrDefault(e => e.Name.Equals(payload.EffectName, StringComparison.OrdinalIgnoreCase))
                     ?? throw new InvalidOperationException($"{name} no longer has the effect {payload.EffectName}");
