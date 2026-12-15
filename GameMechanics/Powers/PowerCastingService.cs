@@ -426,7 +426,7 @@ public class PowerCastingService
     // its map effect (the area's blast, the chain's beams)
     private sealed record PendingMany(Guid TableId, IReadOnlyList<PendingAttack> Attacks, IReadOnlyList<PowerOffer> Offers,
         MapTemplate? Area, double MetersPerSquare, IReadOnlyList<int> Chain, IReadOnlySet<int> HiddenTargets,
-        bool PlayEffects);
+        bool ShowsCaster, bool AimedAtCaster);
 
     // Starts what a cast area or chain does to each target (stage 6): each attack's exchange (as the caller) and each offer.
     // One that can't be started leaves the cast spent, and the message asks the GM to resolve that one by hand
@@ -445,11 +445,13 @@ public class PowerCastingService
                 (many.HiddenTargets.Contains(attack.TargetId) ? gmNotes : notes).Add($"It didn't reach {attack.TargetName} (GM: resolve it by hand, AV {attack.Data.PowerAttack?.AV}).");
         }
         var offers = many.Offers.Select(o => _offers.Add(o).OfferId).ToList();
-        // A subtle cast, or a caster the players can't see, plays nothing (a chain's beams start at the caster)
-        if (many.PlayEffects && many.Area is { } area)
-            await _mapEffects.PlayAreaAsync(many.TableId, area, many.MetersPerSquare);
-        if (many.PlayEffects && many.Chain.Count > 0)
-            await _mapEffects.PlayChainAsync(many.TableId, casterId, many.Chain);
+        // What it does is seen even when its casting isn't (Rocky 2026-12-15): a subtle cast, or a caster the players can't
+        // see, still plays, but never at the caster: no beam from their token, no blast centred on it, a cone's or line's
+        // blast only over its far half
+        if ((many.ShowsCaster || !many.AimedAtCaster) && many.Area is { } area)
+            await _mapEffects.PlayAreaAsync(many.TableId, area, many.MetersPerSquare, clearOfCaster: !many.ShowsCaster);
+        if (many.Chain.Count > 0)
+            await _mapEffects.PlayChainAsync(many.TableId, casterId, many.Chain, fromCaster: many.ShowsCaster);
         return outcome with
         {
             GmMessage = gmNotes.Count == 0 ? outcome.GmMessage
@@ -800,6 +802,9 @@ public class PowerCastingService
                 parts.Add(What(shownTargets));
             else if (hiddenNpc.Count == 0)
                 parts.Add(chain ? "it reaches no one" : "it catches no one");
+            // An area can catch its own caster (design/POWERS.md "Built (stage 6)": a warning, never a refusal)
+            if (picked.Targets.Any(t => t.Id == caster.Id))
+                parts.Add(PowerCasting.CaughtWarning(caster.Name, power.Name));
             if (hiddenNpc.Count > 0)
                 gmLines.Add($"{caster.Name}'s {power.Name} also reaches {Names(hiddenNpc)}, hidden from the players: {What(hiddenNpc)}.");
             if (picked.Hidden.Count > 0)
@@ -835,11 +840,12 @@ public class PowerCastingService
         }
         return new CasterCast(outcome, Many: new PendingMany(table.Id, attacks, offers, picked.Area, picked.MetersPerSquare,
             chain ? picked.Targets.Select(t => t.Id).ToList() : [], hiddenNpc.Select(t => t.Id).ToHashSet(),
-            PlayEffects: !subtle && !casterHidden));
+            ShowsCaster: !subtle && !casterHidden, AimedAtCaster: picked.AimedAtCaster));
     }
 
     // The targets of an area or a chain (stage 6), as stored: who the area catches on the map (or, without one, whom the
-    // caster names), or the chain's targets in the caster's order; each at the caster's table and alive, never the caster.
+    // caster names), or the chain's targets in the caster's order; each at the caster's table and alive. An area can catch
+    // the caster (warned, never refused: Rocky 2026-12-15); a chain never reaches them.
     // `x` is the X paid toward range (a circle's middle, a chain's first target)
     private async Task<PickedTargets> PickTargetsAsync(CharacterEdit caster, CastablePower power, CastRequest request,
         GameTable table, int x)
@@ -850,11 +856,12 @@ public class PowerCastingService
             || ThreaPrincipal.AgentTableId(_applicationContext.User) == table.Id;
         var range = PowerCasting.RangeWith(settings, x);
 
-        // A character the caster names: at the table, not the caster, alive, and (for a player) one the players see
-        async Task<Character> NamedAsync(int id)
+        // A character the caster names: at the table, alive, and (for a player) one the players see; the caster only in
+        // a circle (it can catch them: a warning, never a refusal; a chain jumps from them, never back to them)
+        async Task<Character> NamedAsync(int id, bool casterToo = false)
         {
             var notHere = new PowerCastRefusedException($"That character isn't at {caster.Name}'s table.");
-            if (id == caster.Id)
+            if (id == caster.Id && !casterToo)
                 throw new PowerCastRefusedException($"{power.Name} doesn't reach its own caster: pick others.");
             if (!roster.Exists(tc => tc.CharacterId == id))
                 throw notHere;
@@ -884,8 +891,10 @@ public class PowerCastingService
             var facts = await _mapQueries.GetFactsAsync(table.Id, caster.Id, named);
             // With the caster on the map, a target the caller learns nothing of (a token not shown to players) isn't seen
             var onMap = !staff && await _mapQueries.PostureOfAsync(table.Id, caster.Id) != null;
+            // (one with no token on the scene has no map facts, as for one target: nothing to refuse)
             foreach (var target in targets)
-                if (facts[target.Id] is { Known: true, CanSee: false } || onMap && !facts[target.Id].Known)
+                if (facts[target.Id] is { Known: true, CanSee: false }
+                    || onMap && !facts[target.Id].Known && await _mapQueries.HasTokenAsync(table.Id, target.Id))
                     throw new PowerCastRefusedException($"You can't see {target.Name}.");
             if (PowerCasting.MapRefusal(facts[targets[0].Id], power, targets[0].Name, x) is { } first)
                 throw new PowerCastRefusedException(first);
@@ -917,7 +926,8 @@ public class PowerCastingService
                 throw new PowerCastRefusedException($"There's no battle map up: name whom {power.Name} catches.");
             var targets = new List<Character>();
             foreach (var id in named)
-                targets.Add(await NamedAsync(id));
+                // A circle can catch its caster; a cone or a line starts at them, so it never does
+                targets.Add(await NamedAsync(id, casterToo: settings.Delivery.AreaShape == PowerAreaShape.Circle));
             return new PickedTargets(targets, [], null, 0);
         }
         if (plan.Refusal != null)
@@ -927,13 +937,14 @@ public class PowerCastingService
             if (roster.Exists(tc => tc.CharacterId == target.CharacterId)
                 && await _characterDal.GetCharacterAsync(target.CharacterId) is { DiedAtGameTime: null } row)
                 caught.Add(row);
-        return new PickedTargets(caught, plan.Hidden.Select(h => h.Name).ToList(), plan.Template, plan.MetersPerSquare);
+        return new PickedTargets(caught, plan.Hidden.Select(h => h.Name).ToList(), plan.Template, plan.MetersPerSquare,
+            plan.AimedAtCaster);
     }
 
     // Whom an area or a chain reaches: its targets (as stored), the names of characters an area covers that the caller
     // isn't shown (for the GM's line), and the area as placed, for its map effect
     private sealed record PickedTargets(IReadOnlyList<Character> Targets, IReadOnlyList<string> Hidden, MapTemplate? Area,
-        double MetersPerSquare);
+        double MetersPerSquare, bool AimedAtCaster = false);
 
     /// <summary>
     /// Casts <paramref name="request"/>'s power as a reaction (design/POWERS.md "Built (stage 5e)": a defense, a counter) on

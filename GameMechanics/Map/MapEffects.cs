@@ -490,10 +490,12 @@ public sealed class MapEffectPublisher
 
     /// <summary>
     /// A power's area going off (design/POWERS.md "Built (stage 6)"): an explosion over <paramref name="template"/> as the
-    /// GM's Play effect places one (<see cref="MapEffectPlayer.BlastOf"/>) on the table's active scene. Never fails the
-    /// cast: anything going wrong is logged and nothing plays.
+    /// GM's Play effect places one (<see cref="MapEffectPlayer.BlastOf"/>) on the table's active scene. With
+    /// <paramref name="clearOfCaster"/> (a subtle cast, or a caster the players don't see) a cone's or line's explosion
+    /// covers only its far half, so it doesn't reach back to the caster at its start. Never fails the cast: anything going
+    /// wrong is logged and nothing plays.
     /// </summary>
-    public async Task PlayAreaAsync(Guid tableId, MapTemplate template, double metersPerSquare)
+    public async Task PlayAreaAsync(Guid tableId, MapTemplate template, double metersPerSquare, bool clearOfCaster = false)
     {
         if (_effects == null)
             return;
@@ -502,6 +504,13 @@ public sealed class MapEffectPublisher
             if (await ActiveTokensAsync(tableId) is not { } s)
                 return;
             var (x, y, radius) = MapEffectPlayer.BlastOf(template, metersPerSquare);
+            if (clearOfCaster && template.Kind != MapTemplateKind.Circle)
+            {
+                // Halfway along it with half its length reaches its start: move it on to the far half's middle instead
+                x += (x - template.X) / 2;
+                y += (y - template.Y) / 2;
+                radius /= 2;
+            }
             _effects.Publish(new MapEffectMessage
             {
                 TableId = tableId,
@@ -520,10 +529,11 @@ public sealed class MapEffectPublisher
     /// <summary>
     /// A chain power jumping (design/POWERS.md "Built (stage 6)"): a beam from <paramref name="casterId"/>'s token to the
     /// first of <paramref name="targetIds"/>, then from each to the next, on the table's active scene (a link whose tokens
-    /// aren't both there is skipped). Each viewer's map shows only what it may (<see cref="MapEffectVisibility"/>). Never
-    /// fails the cast: anything going wrong is logged.
+    /// aren't both there is skipped). Each viewer's map shows only what it may (<see cref="MapEffectVisibility"/>). With
+    /// <paramref name="fromCaster"/> false (a subtle cast, or a caster the players don't see) nothing starts at the
+    /// caster's token: the beams run between the targets only. Never fails the cast: anything going wrong is logged.
     /// </summary>
-    public async Task PlayChainAsync(Guid tableId, int casterId, IReadOnlyList<int> targetIds)
+    public async Task PlayChainAsync(Guid tableId, int casterId, IReadOnlyList<int> targetIds, bool fromCaster = true)
     {
         if (_effects == null || targetIds.Count == 0)
             return;
@@ -531,7 +541,7 @@ public sealed class MapEffectPublisher
         {
             if (await ActiveTokensAsync(tableId) is not { } s)
                 return;
-            var from = TokenOf(s.Tokens, casterId);
+            var from = fromCaster ? TokenOf(s.Tokens, casterId) : null;
             foreach (var id in targetIds)
             {
                 var to = TokenOf(s.Tokens, id);

@@ -262,6 +262,13 @@ public static class PowerCasting
         _ => MapTemplateKind.Circle
     };
 
+    /// <summary>
+    /// The warning when an area catches its own caster (design/POWERS.md "Built (stage 6)": warned, never refused), in the
+    /// cast's line and on the Magic tab before casting.
+    /// </summary>
+    public static string CaughtWarning(string casterName, string powerName) =>
+        $"{casterName} is caught in their own {powerName} too";
+
     /// <summary>Names in a sentence: "Bo", "Bo and Cy", "Bo, Cy and Dee".</summary>
     public static string JoinNames(IEnumerable<string> names)
     {
@@ -455,7 +462,9 @@ public static class PowerCasting
         if (!PowerReactions.IsReaction(power.Power))
             return power.Power.Speed != PowerSpeed.Instant
                 ? $"{power.Name} isn't an instant: only an instant can be cast as a reaction."
-                : $"{power.Name} has no roll: a reaction is its roll.";
+                : IsMultiTarget(power.Power)
+                    ? $"{power.Name} reaches many targets: a reaction is one defense or one counter."
+                    : $"{power.Name} has no roll: a reaction is its roll.";
         if (caster.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {caster.Name} can't cast {power.Name}.";
         if (request.X != 0 || request.Pump != 0 || request.DriveVitality != 0 || request.FasterSteps != 0)

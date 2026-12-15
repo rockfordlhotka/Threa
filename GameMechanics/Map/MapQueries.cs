@@ -212,6 +212,15 @@ public sealed record MapAreaPlan
     /// <summary>The characters it covers that the caller isn't shown (an NPC the GM hid): for a GM-only line only.</summary>
     public IReadOnlyList<MapAreaTarget> Hidden { get; init; } = [];
 
+    /// <summary>
+    /// Whether the area catches its own caster (a circle over them; Rocky 2026-12-15: warn, don't prevent). The caster is
+    /// then one of <see cref="Targets"/>.
+    /// </summary>
+    public bool CatchesCaster { get; init; }
+
+    /// <summary>Whether the area was aimed at the caster's own token (its middle is there).</summary>
+    public bool AimedAtCaster { get; init; }
+
     /// <summary>The area as placed (squares), for its map effect.</summary>
     public MapTemplate? Template { get; init; }
 
@@ -542,8 +551,8 @@ public sealed class MapQueries
     /// table's active scene, a circle of <paramref name="sizeMeters"/> radius whose middle is <paramref name="spot"/>
     /// (squares) or <paramref name="atCharacterId"/>'s token, within <paramref name="rangeValue"/> of the caster (0: within
     /// reach) and with a line of sight from it; or a cone or line from the caster, <paramref name="sizeMeters"/> long,
-    /// pointing there. Caught: every character token (not the caster's, not the dead's) whose footprint overlaps the
-    /// shape (<see cref="MapTemplate.TokensIn{T}"/>) with a line from the area's middle (a cone's or line's: the caster)
+    /// pointing there. Caught: every character token (not the dead's; the caster's only by a circle, Rocky 2026-12-15:
+    /// warned, not prevented, <see cref="MapAreaPlan.CatchesCaster"/>) whose footprint overlaps the shape (<see cref="MapTemplate.TokensIn{T}"/>) with a line from the area's middle (a cone's or line's: the caster)
     /// to it past the walls. A caller who doesn't see every token is given only the characters players are shown (or the
     /// caster's side found, stage 22) in <see cref="MapAreaPlan.Targets"/>; the others caught are in
     /// <see cref="MapAreaPlan.Hidden"/>, for a GM-only line. Not <see cref="MapAreaPlan.Known"/> without a map or a token
@@ -564,12 +573,19 @@ public sealed class MapQueries
         var found = seesAll ? NoneFound : await FoundByAsync(scene, casterId);
         MapAreaPlan Refused(string reason) => new() { Known = true, Refusal = reason, MetersPerSquare = mps };
 
-        // Where it is aimed: a character's token (one the caller is shown), else a spot on the map
+        // A caller who doesn't see everything knows only of tokens shown to players that the caster's side sees now (its
+        // own sight, or the party's with Shared vision); the caster's own token is always its own to know
+        var seen = seesAll ? null : await SideSeesAsync(scene, casterId);
+        bool Known(SceneTokenDto t) =>
+            seesAll || t.CharacterId == casterId || SceneView.ShownTo(t, doc, found) && seen!.Contains(t.Id);
+
+        // Where it is aimed: a character's token the caller knows of (so no refusal tells where an unseen one is), else a
+        // spot on the map
         MapPoint aim;
         if (atCharacterId is { } atId)
         {
-            if (scene.TokenOf(atId) is not { } at || !seesAll && !SceneView.ShownTo(at, doc, found))
-                return Refused("That character isn't on the map.");
+            if (scene.TokenOf(atId) is not { } at || !Known(at))
+                return Refused("You can't see that character on the map: aim at a spot instead.");
             aim = new MapPoint(at.X, at.Y);
         }
         else if (spot is { } s)
@@ -609,24 +625,40 @@ public sealed class MapQueries
             template = new MapTemplate(kind, caster.X, caster.Y, aim.X, aim.Y, size);
         }
 
+        // A circle can catch its own caster (Rocky 2026-12-15: warn, don't prevent); a cone or line starts at the caster,
+        // so it never does
         var caught = template.TokensIn(
-                scene.Tokens.Where(t => t.Kind == SceneTokenKind.Character && t.CharacterId is { } c && c != casterId
+                scene.Tokens.Where(t => t.Kind == SceneTokenKind.Character && t.CharacterId is { } c
+                                        && (c != casterId || kind == MapTemplateKind.Circle)
                                         && t.Character is { IsDead: false }),
                 t => (t.X, t.Y, MapTokenSize.Meters(t)), mps)
             .Where(t => MapGeometry.HasLineOfSight(origin, scene.Footprint(t), scene.Walls))
             .ToList();
-        // A caller who doesn't see everything is told only of tokens shown to players that the caster's side sees now
-        // (its own sight, or the party's with Shared vision): the rest are the GM's line, so no name in the fog leaks
-        var seen = seesAll ? null : await SideSeesAsync(scene, casterId);
-        var shown = caught.Where(t => seesAll || SceneView.ShownTo(t, doc, found) && seen!.Contains(t.Id)).ToList();
+        // The caller is told only of the tokens it knows of: the rest are the GM's line, so no name in the fog leaks
+        var shown = caught.Where(Known).ToList();
         return new MapAreaPlan
         {
             Known = true,
             Template = template,
             MetersPerSquare = mps,
+            CatchesCaster = caught.Any(t => t.CharacterId == casterId),
+            AimedAtCaster = atCharacterId == casterId,
             Targets = shown.Select(t => new MapAreaTarget(t.CharacterId!.Value, t.Character!.Name)).ToList(),
             Hidden = caught.Except(shown).Select(t => new MapAreaTarget(t.CharacterId!.Value, t.Character!.Name)).ToList()
         };
+    }
+
+    /// <summary>
+    /// Whether <paramref name="characterId"/> has a token on the table's active scene, shown to the caller or not (false
+    /// without a map). For telling "not on the map" (no map facts: nothing to refuse) from "a token the caller isn't
+    /// shown" (not seen); it says nothing more about the token.
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
+    public async Task<bool> HasTokenAsync(Guid tableId, int characterId)
+    {
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+            throw new Csla.Security.SecurityException("Only the table's members can read its map.");
+        return (await LoadActiveSceneAsync(tableId))?.TokenOf(characterId) != null;
     }
 
     /// <summary>

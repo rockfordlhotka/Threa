@@ -56,6 +56,9 @@ public class PowerAreaTests : TestBase
     private PowerCastingService Casting => Services!.GetRequiredService<PowerCastingService>();
     private PowerOfferTracker Offers => Services!.GetRequiredService<PowerOfferTracker>();
     private ITargetingInteractionManager Targeting => Services!.GetRequiredService<ITargetingInteractionManager>();
+    private ExchangePayments Payments => Services!.GetRequiredService<ExchangePayments>();
+    private PowerOfferService OfferAnswers => Services!.GetRequiredService<PowerOfferService>();
+    private System.Security.Principal.IPrincipal Caller => Services!.GetRequiredService<ApplicationContext>().User;
 
     private Guid _tableId;
 
@@ -220,15 +223,144 @@ public class PowerAreaTests : TestBase
     }
 
     [TestMethod]
-    public async Task Cast_AreaAroundTheCaster_CasterNotCaught()
+    public async Task Cast_AreaAroundTheCaster_CatchesTheCasterTooWithAWarning()
     {
-        var (alia, _, _, _) = await FieldAsync(p => p.Delivery.AreaMeters = 30);
+        var (alia, bo, cy, dee) = await FieldAsync(p => p.Delivery.AreaMeters = 30);
         CastTotal(alia, 12);
 
         var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(X: 3, Y: 2)));
 
-        Assert.IsFalse(Exchanges(outcome).Any(e => e.DefenderId == alia.Id));
-        Assert.AreEqual(3, outcome.InteractionIds.Count);
+        // Warned, never refused, and the caster is not dropped (Rocky 2026-12-15)
+        CollectionAssert.AreEquivalent(new[] { alia.Id, bo.Id, cy.Id, dee.Id },
+            Exchanges(outcome).Select(e => e.DefenderId).ToList());
+        StringAssert.Contains(outcome.Message, PowerCasting.CaughtWarning("Alia", "Blast"));
+    }
+
+    [TestMethod]
+    public async Task Cast_AreaClearOfTheCaster_NoWarning()
+    {
+        var (alia, bo, _, _) = await FieldAsync();
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id)));
+
+        Assert.IsFalse(outcome.Message.Contains("caught in"), outcome.Message);
+    }
+
+    [TestMethod]
+    public async Task Cast_AreaOnItsCaster_TheirOwnExchangeHitsThem()
+    {
+        var (alia, _, _, _) = await FieldAsync();
+        CastTotal(alia, 12);
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: alia.Id)));
+        var own = Exchanges(outcome).Single();
+        Assert.AreEqual(alia.Id, own.AttackerId);
+        Assert.AreEqual(alia.Id, own.DefenderId);
+
+        Assert.IsTrue((await Payments.LockInDefenseAsync(Caller, own.InteractionId, new TargetingDefenderData
+            { DefenseType = DefenseType.Passive, DodgeAS = 5 })).Confirmed);
+        var hit = await Payments.ApplyHitAsync(Caller, own.InteractionId);
+        await Payments.ApplyAttackerAftermathAsync(Caller, own.InteractionId);
+
+        Assert.IsTrue(hit.Outcome!.Applied);
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsTrue(alia.Effects.Any(e => e.Name == "Scorched"));
+        Assert.IsTrue(alia.Fatigue.PendingDamage + alia.Vitality.PendingDamage > 0, "their own blast's damage is pending");
+        Assert.AreEqual(3, alia.Pool(Fire)!.Current, "the cast paid once, the exchange nothing more");
+    }
+
+    [TestMethod]
+    public async Task Cast_ResistedAreaOnItsCaster_TheyResistItAsAnyTarget()
+    {
+        var (alia, _, _, _) = await FieldAsync(p =>
+            p.Check = new PowerCheck { Kind = PowerCheckKind.TargetResistance, TV = 8, ResistWith = "WIL" });
+        CastTotal(alia, 30);
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: alia.Id)));
+        var own = Exchanges(outcome).Single();
+        Assert.AreEqual(alia.Id, own.DefenderId);
+
+        // Their side is their resistance, as any target's (the dice's default roll: the AV 30 gets through)
+        var locked = await Payments.LockInDefenseAsync(Caller, own.InteractionId,
+            new TargetingDefenderData { DefenseType = DefenseType.Passive });
+        Assert.IsTrue(locked.Confirmed, locked.Message);
+        Assert.IsNotNull(Targeting.GetInteraction(own.InteractionId)!.DefenderData!.ResistAS, "they resist with their WIL");
+        var hit = await Payments.ApplyHitAsync(Caller, own.InteractionId);
+        await Payments.ApplyAttackerAftermathAsync(Caller, own.InteractionId);
+
+        Assert.IsTrue(hit.Outcome!.Applied);
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsTrue(alia.Effects.Any(e => e.Name == "Scorched"));
+    }
+
+    [TestMethod]
+    public async Task Cast_AreaForAlliesOnItsCaster_TheyGetTheirOwnOffer()
+    {
+        var (alia, _, _, _) = await FieldAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Outcome = new PowerOutcome { EffectTemplateId = BlessedId };
+        });
+        CastTotal(alia, 12);
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: alia.Id)));
+        var offer = Offers.ForTable(_tableId).Single();
+        Assert.AreEqual(alia.Id, offer.TargetId);
+        StringAssert.Contains(outcome.Message, PowerCasting.CaughtWarning("Alia", "Blast"));
+
+        var answer = await OfferAnswers.AnswerAsync(offer.OfferId, PowerOfferChoice.Accept);
+
+        Assert.IsTrue(answer.Answered, answer.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsTrue(alia.Effects.Any(e => e.Name == "Blessed"));
+    }
+
+    [TestMethod]
+    public async Task Cast_AreaWithoutAMapNamingItsCaster_CaughtWithAWarning()
+    {
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(null, bo.Id, alia.Id));
+
+        CollectionAssert.AreEquivalent(new[] { bo.Id, alia.Id }, Exchanges(outcome).Select(e => e.DefenderId).ToList());
+        StringAssert.Contains(outcome.Message, PowerCasting.CaughtWarning("Alia", "Blast"));
+    }
+
+    /// <summary>A power for allies cast with no gestures and no vocals: subtle.</summary>
+    private void SubtleAllies(PowerSettings p)
+    {
+        p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+        p.Outcome = new PowerOutcome { EffectTemplateId = BlessedId };
+        p.Requirements = new PowerRequirements { Gestures = true };
+    }
+
+    [TestMethod]
+    public async Task Cast_SubtleArea_StillPlaysItsExplosion()
+    {
+        var (alia, bo, _, _) = await FieldAsync(SubtleAllies);
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id)) with { SkipGestures = true });
+
+        Assert.IsTrue(outcome.Subtle);
+        // The casting was subtle, the effect isn't (Rocky 2026-12-15): it plays, and only over itself
+        var blast = _effects.Published.Single();
+        Assert.AreEqual(MapEffectNames.Explosion, blast.Effect);
+        Assert.AreEqual(6, blast.From!.X, 1e-9);
+        Assert.IsNull(blast.To);
+    }
+
+    [TestMethod]
+    public async Task Cast_SubtleAreaAimedAtItsCaster_PlaysNothing()
+    {
+        var (alia, _, _, _) = await FieldAsync(SubtleAllies);
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: alia.Id)) with { SkipGestures = true });
+
+        Assert.IsTrue(outcome.Subtle);
+        Assert.AreEqual(1, outcome.OfferIds.Count);
+        Assert.IsFalse(_effects.Published.Any(), "an explosion over the caster's token would give them away");
     }
 
     [TestMethod]
@@ -471,7 +603,7 @@ public class PowerAreaTests : TestBase
     }
 
     [TestMethod]
-    public async Task Cast_ChainOnItsCaster_Refused()
+    public async Task Cast_ChainBackToItsCaster_Refused()
     {
         var (alia, bo, _, _) = await FieldAsync(p => Chain(p, 3, 10));
 
@@ -495,14 +627,12 @@ public class PowerAreaTests : TestBase
     }
 
     [TestMethod]
-    public async Task Cast_SubtleChainForAllies_PlaysNoBeams()
+    public async Task Cast_SubtleChainForAllies_PlaysTheBeamsBetweenTargetsOnly()
     {
         var (alia, bo, cy, _) = await FieldAsync(p =>
         {
+            SubtleAllies(p);
             Chain(p, 2, 10);
-            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
-            p.Outcome = new PowerOutcome { EffectTemplateId = BlessedId };
-            p.Requirements = new PowerRequirements { Gestures = true };
         });
         CastTotal(alia, 12);
 
@@ -510,7 +640,28 @@ public class PowerAreaTests : TestBase
 
         Assert.IsTrue(outcome.Subtle);
         Assert.AreEqual(2, outcome.OfferIds.Count);
-        Assert.IsFalse(_effects.Published.Any(), "a subtle cast's beams would point at its caster");
+        // The effect is seen, its caster isn't (Rocky 2026-12-15): Bo to Cy, nothing from Alia's token
+        var beam = _effects.Published.Single();
+        Assert.AreEqual(MapEffectNames.Beam, beam.Effect);
+        Assert.AreEqual(6, beam.From!.X, 1e-9);
+        Assert.AreEqual(7.5, beam.To!.X, 1e-9);
+    }
+
+    [TestMethod]
+    public async Task Cast_ChainByAnUnseenCaster_PlaysTheBeamsBetweenTargetsOnly()
+    {
+        var (alia, bo, cy, dee) = await FieldAsync(p => Chain(p, 2, 10));
+        alia.IsNpc = true;
+        alia.VisibleToPlayers = false;
+        alia = await alia.SaveAsync();
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Blast(null, bo.Id, cy.Id, dee.Id));
+
+        var beams = _effects.Published.Where(m => m.Effect == MapEffectNames.Beam).ToList();
+        Assert.AreEqual(2, beams.Count);
+        Assert.IsFalse(beams.Any(b => Math.Abs(b.From!.X - 2) < 1e-9 || Math.Abs(b.To!.X - 2) < 1e-9),
+            "nothing starts or ends at the hidden caster's token");
     }
 
     [TestMethod]
@@ -530,7 +681,93 @@ public class PowerAreaTests : TestBase
         StringAssert.Contains(outcome.Message, "on Bo and Cy");
     }
 
+    [TestMethod]
+    public async Task Cast_SubtleCone_ItsExplosionCoversOnlyItsFarHalf()
+    {
+        var alia = await CasterAsync(p =>
+        {
+            SubtleAllies(p);
+            p.Delivery.AreaShape = PowerAreaShape.Cone;
+            p.Delivery.AreaMeters = 9;
+        });
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync([], (alia.Id, 4, 2), (bo.Id, 8, 2));
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id)) with { SkipGestures = true });
+
+        Assert.IsTrue(outcome.Subtle);
+        // 9 m from (4, 2): its far half's middle 6.75 m along (4.5 squares), a quarter of its length across, so it doesn't
+        // reach back to the caster at its start
+        var blast = _effects.Published.Single();
+        Assert.AreEqual(8.5, blast.From!.X, 1e-9);
+        Assert.AreEqual(2.25, blast.Radius!.Value, 1e-9);
+    }
+
+    [TestMethod]
+    public async Task Cast_AreaWithoutAMap_ACasterCantNameThemselvesForACone()
+    {
+        var alia = await CasterAsync(p => p.Delivery.AreaShape = PowerAreaShape.Cone);
+        var bo = await CharacterAsync("Bo", 43);
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(
+            () => Casting.CastAsync(alia.Id, Blast(null, bo.Id, alia.Id)));
+
+        StringAssert.Contains(ex.Message, "doesn't reach its own caster");
+    }
+
+    [TestMethod]
+    public async Task Cast_AreaByAPlayerAimedAtACharacterTheyDontSee_RefusedWithoutWhereTheyAre()
+    {
+        var alia = await CasterAsync(p => p.Delivery.Range = 10, playerId: 43);
+        var bo = await CharacterAsync("Bo", 42); // an NPC players are shown (not of the party, whose eyes see each other)
+        bo.IsNpc = true;
+        bo.VisibleToPlayers = true;
+        bo = await bo.SaveAsync();
+        // A wall right across the field between them
+        await SceneAsync([Wall(4, 0, 4, 20)], (alia.Id, 2, 2), (bo.Id, 6, 2));
+        SignIn(43, GameMechanics.Player.Roles.Player);
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(
+            () => Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id))));
+
+        StringAssert.Contains(ex.Message, "can't see that character");
+        Assert.IsFalse(ex.Message.Contains(" m "), ex.Message);
+    }
+
+    [TestMethod]
+    public async Task Cast_ChainByAPlayerToATargetWithNoToken_ReachesThemAsOneTargetWould()
+    {
+        var alia = await CasterAsync(p => Chain(p, 2, 10), playerId: 43);
+        var bo = await CharacterAsync("Bo", 44);
+        var cy = await CharacterAsync("Cy", 45);
+        await SceneAsync([], (alia.Id, 2, 2), (bo.Id, 6, 2)); // Cy isn't on the map
+        CastTotal(alia, 12);
+        SignIn(43, GameMechanics.Player.Roles.Player);
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(null, bo.Id, cy.Id));
+
+        CollectionAssert.AreEqual(new[] { bo.Id, cy.Id }, Exchanges(outcome).Select(e => e.DefenderId).ToList());
+    }
+
     // ----- the rules -----
+
+    [TestMethod]
+    public void IsReaction_AnAreaOrAChain_IsNot()
+    {
+        var power = new PowerSettings
+        {
+            Speed = PowerSpeed.Instant,
+            Check = new PowerCheck { Kind = PowerCheckKind.TargetDefense },
+            Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Attack }
+        };
+
+        Assert.IsTrue(PowerReactions.IsReaction(power));
+        power.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, AreaMeters = 3 };
+        Assert.IsFalse(PowerReactions.IsReaction(power));
+        power.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Chain, ChainJumps = 1, ChainMeters = 3 };
+        Assert.IsFalse(PowerReactions.IsReaction(power));
+    }
 
     [TestMethod]
     public void DamageBonus_AreaAndChain_HalfAPointOfPower()

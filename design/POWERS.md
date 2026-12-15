@@ -1085,8 +1085,9 @@ those are marked **(default)** for Rocky to confirm.
 
 Decisions 10, 54, 56 and 76, and Rocky's ask of 2026-12-15 (a chain-lightning sort of power). One PR: an area and a chain
 are the same thing once their targets are picked (one cast, many targets), so they share one path; only how the targets
-are picked differs (6a areas, 6b chains, built together). Where the decisions leave a rule open, the simplest reading is
-taken and marked **(default)** for Rocky to confirm.
+are picked differs (6a areas, 6b chains, built together). Where the decisions left a rule open, the simplest reading was
+taken; Rocky confirmed them on 2026-12-15 (PR #390), changing two: an area can catch its own caster (warned, not
+prevented), and a subtle or hidden caster's visible effect still plays on the map.
 
 - **One cast, many targets:** paid once and rolled once, as any cast (the action, its boost, the pools, X, the pump and
   Drive); a failure lands nothing on anyone. On a success each target gets what one target of the same power gets
@@ -1095,48 +1096,61 @@ taken and marked **(default)** for Rocky to confirm.
   other power waits for each target's answer, accept or resist (stage 5c, decision 76). So each target is told what lands
   on them, as one target is.
 - **Damage:** the power's base damage hits every target in full; each point of power poured in adds ½ (rounded down) to
-  each target's damage (decision 54). **(default)** A chain counts as an area for this (its power is spread too).
-- **An area's shape** (a new setting, `PowerDelivery.AreaShape`): **(default)** a circle of the area's radius whose
+  each target's damage (decision 54). A chain counts as an area for this (its power is spread too).
+- **An area's shape** (a new setting, `PowerDelivery.AreaShape`): a circle of the area's radius whose
   middle the caster places within the power's range (range 0: within reach), or a cone (60°) or a line (1 m wide) from
   the caster, the area's size its length; the battle map's area templates (`MapTemplate`) make the shape. Decision 56
   (an area is a diameter) stays the pricing's reading of the radius.
 - **Who an area catches** (`MapQueries`): every character whose token's footprint overlaps the shape, the way the area
   template lists them, where a line from the area's middle (a cone's or line's: the caster) reaches the token without
-  a wall in between. **(default)** Not the caster (their own power never catches them), not the dead. A circle's
-  middle needs a line of sight from the caster, not light (it is a place, not a target). **(default)** A player's caster
-  catches only characters the players are shown (or that their side found, stage 22) and that the caster's side sees
-  now; an NPC the GM hid, or one in the dark or the fog, that the area covers is named to the GM in a GM-only line, to
-  apply by hand, so nothing about it reaches the players. A subtle cast, or a caster the players can't see, plays no
-  map effect. The table's GM
-  and the NPC agent catch everyone.
+  a wall in between; not the dead. **A circle can catch its own caster** (Rocky 2026-12-15: "warn, don't prevent"): the
+  Magic tab warns before casting (from the map where the area is aimed, or, without a map, when the caster ticks
+  themselves) and the cast's line says so (`PowerCasting.CaughtWarning`); the caster is never dropped, and gets their
+  own exchange (they defend or resist their own power, as any target) or their own offer. A cone or a line starts at
+  the caster, so it never catches them. A circle's middle needs a line of sight from the caster, not light (it is a
+  place, not a target). A player's caster catches only characters the players are shown (or that their side found,
+  stage 22) and that the caster's side sees now; an NPC the GM hid, or one in the dark or the fog, that the area covers
+  is named to the GM in a GM-only line, to apply by hand, so nothing about it reaches the players. The table's GM and
+  the NPC agent catch everyone.
 - **A chain** (`PowerDeliveryKind.Chain`, with `ChainJumps`, how many more targets after the first, and
   `ChainMeters`, how far one jump reaches): the caster picks its targets in order; the first as any power cast on someone
   else (seen, a line of sight, within range), each next one within `ChainMeters` of the one before it with a line
-  between them, none twice, never the caster, at most 1 + `ChainJumps`. **(default)** Every target faces the same total:
-  a target who defends doesn't stop the chain, and there is no fall-off per jump.
-- **Without a battle map:** **(default)** the caster names the targets (an area: any number; a chain: at most its
-  count), the GM's call, as a ranged attack without a map is.
-- **X buys range** for a circle's middle and a chain's first target, not a cone's or line's length. **(default)**
-- **Not for an area or a chain yet:** **(default)** sustaining (one concentration for many targets' effects: with places,
+  between them, none twice, never the caster (it jumps from them, not back to them), at most 1 + `ChainJumps`. Every
+  target faces the same total: a target who defends doesn't stop the chain, and there is no fall-off per jump.
+- **Without a battle map:** the caster names the targets (an area: any number, themselves too, with the warning; a
+  chain: at most its count), the GM's call, as a ranged attack without a map is.
+- **X buys range** for a circle's middle and a chain's first target, not a cone's or line's length.
+- **Not for an area or a chain yet:** sustaining (one concentration for many targets' effects: with places,
   stage 7), healing like treatment (the caster's one concentration), and casting time (one action only; a full round or
-  longer later, as for one target's attack). A subtle cast is refused for one that is rolled against its targets' defense
+  longer later, as for one target's attack), and casting one as a reaction (stage 5e: a reaction is one defense or one
+  counter, `PowerReactions.IsReaction`). A subtle cast is refused for one that is rolled against its targets' defense
   (they see it coming), as for one target.
 - **Each target's exchange** is built without the map's facts between the caster and that target (the area or the chain
-  reached them, not the caster's line): **(default)** no light or cover filled in and nothing read again at resolution;
+  reached them, not the caster's line): no light or cover filled in and nothing read again at resolution;
   the defender's side may set cover by hand. A counter (stage 5e) stops the part aimed at one target: one exchange or one
   offer.
 - **Map effects:** on a success an area plays an explosion over itself (a circle at its middle with its radius, a cone
   or line halfway along it with half its length, as the GM's Play effect does) and a chain a beam from the caster to each
-  target in turn; each exchange's hit then plays its impact as now. **(default)**
+  target in turn; each exchange's hit then plays its impact as now. **A subtle cast's effect isn't subtle** (Rocky
+  2026-12-15: "just because the casting was subtle does not mean the effect is subtle"): a subtle cast, or a caster the
+  players can't see, still plays the area's explosion and the chain's beams between its targets, but nothing that
+  gives the caster away: no beam from the caster's token, and no explosion of a circle aimed at the caster's own token.
+  A cone's or line's explosion then covers only its far half (`PlayAreaAsync`'s `clearOfCaster`), so it doesn't reach
+  back to the caster at its start; it still shows which way it came from, as the effect itself would.
+  There is no setting yet for an effect that can't be seen at all: decision 78's "not visible to normal senses", when
+  psionics is built, will play no map effect for such a power.
 - **Where:** `PowerSettings` (`PowerDelivery.AreaShape`, `ChainJumps`, `ChainMeters`) and the skill editor's power
   section; `CastRequest.Area` (where a circle is placed or a cone or line points: a spot, or a character's token) and
   `CastRequest.TargetIds` (a chain's targets in order, or an area's without a map); `PowerCasting` (the refusals, what
   power buys); `MapQueries.PlanAreaAsync` (who an area catches); `PowerCastingService` (the one cast, then an exchange or
   an offer per target, `PowerCastOutcome.InteractionIds`/`OfferIds`, and `GmMessage` for the targets players aren't shown); `MapEffectPublisher` (the blast and the chain's
-  beams); the Play page's Magic tab (aim an area at a character or a spot; pick a chain's targets in order).
+  beams); the Play page's Magic tab (aim an area at a spot or a character: for a player, one their side sees now; pick a
+  chain's targets in order).
 - **Not yet:** casting from the battle map's own area tool (the Magic tab aims), the NPC agent casting (stage 12),
-  powers on a place (stage 7), an area's size read from an RV scale (stage 5d's "Not yet"), and an area or a chain that
-  takes a full round or longer.
+  powers on a place (stage 7), an area's size read from an RV scale (stage 5d's "Not yet"), an area or a chain that
+  takes a full round or longer, and an attacker's view of many exchanges at once (the Play page's and the GM's
+  character modal follow one: a caster's page shows the last of its targets' exchanges; each resolves server-side all
+  the same).
 
 
 ## Stages (one PR each)
