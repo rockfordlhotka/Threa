@@ -307,6 +307,9 @@ public sealed class ExchangePayments : IDisposable
     /// <summary>A power attack's side can't be locked in or unlocked: it was cast (stage 5a).</summary>
     public const string PowerAttackFixedMessage = "This power was already cast: its side of the exchange can't change.";
 
+    /// <summary>An instant cast as the defense can't be unlocked: it was cast (stage 5e).</summary>
+    public const string PowerDefenseFixedMessage = "The instant was already cast as the defense: it can't change.";
+
     /// <summary>
     /// Locks in the defense: checks it against the defender as stored
     /// (<see cref="CombatService.DefenseRefusal"/>), pays an active defense or a free parry's boost
@@ -352,6 +355,15 @@ public sealed class ExchangePayments : IDisposable
             if (resistWith != null)
                 data = ResistingDefense(data);
 
+            // Stage 5e: an instant cast as the defense is cast below, on the defender as stored; what it rolled is always
+            // the server's own (never what the caller sent)
+            var castsDefense = data.DefenseType == DefenseType.Power;
+            data.ReactionCast = null;
+            if (castsDefense && interaction.AttackerData.ActionType == TargetingActionType.Medical)
+                return new LockInResult(LockInStatus.Refused, "A medical action isn't defended against.", false);
+            if (castsDefense && data.Reaction is null)
+                return new LockInResult(LockInStatus.Refused, "Pick the instant to cast as the defense.", false);
+
             // Stage 16: against an attacker the defender can't see, passive defense only (the screens offer only that;
             // this holds it whoever locks in). Read before the paying unit of work: vision isn't worked out inside one
             if (data.DefenseType != DefenseType.Passive && interaction.AttackerData.ActionType != TargetingActionType.Medical
@@ -373,6 +385,19 @@ public sealed class ExchangePayments : IDisposable
                     return ((string?)notYours, false);
                 if (CombatService.DefenseRefusal(stored, data) is { } refused)
                     return ((string?)refused, false);
+                if (castsDefense)
+                {
+                    // Paid and rolled as a cast, whatever the roll; nothing to refund (stage 5e)
+                    try
+                    {
+                        data.ReactionCast = await sp.GetRequiredService<Powers.PowerCastingService>().ReactAsync(stored, data.Reaction!);
+                    }
+                    catch (Powers.PowerCastRefusedException ex)
+                    {
+                        return ((string?)ex.Message, false);
+                    }
+                    stored = await stored.SaveAsync();
+                }
                 bool charged = combat.PayDefenseCost(stored, data);
                 if (charged)
                     stored = await stored.SaveAsync();
@@ -383,6 +408,9 @@ public sealed class ExchangePayments : IDisposable
             }));
             if (refusal != null)
                 return new LockInResult(LockInStatus.Refused, refusal, false);
+            if (castsDefense)
+                await PublishAsync(interaction.TableId, interaction.DefenderId, interaction.InteractionId,
+                    $"Cast {data.ReactionCast?.PowerName} as a defense");
 
             var payment = !paid ? null : new Payment
             {
@@ -569,6 +597,8 @@ public sealed class ExchangePayments : IDisposable
             }
             if (side == ExchangeSide.Attacker && interaction.AttackerData.ActionType == TargetingActionType.PowerAttack)
                 return new ExchangeStepResult(false, PowerAttackFixedMessage);
+            if (side == ExchangeSide.Defender && interaction.DefenderData?.DefenseType == DefenseType.Power)
+                return new ExchangeStepResult(false, PowerDefenseFixedMessage);
 
             try
             {

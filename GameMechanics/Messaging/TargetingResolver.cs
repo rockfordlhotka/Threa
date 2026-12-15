@@ -200,6 +200,12 @@ public static class TargetingResolver
                 shieldBlock = RollShieldBlock(defenderData, diceRoller);
                 defenseBreakdown = $"Passive Defense: Dodge AS {defenderData.DodgeAS} - 1 = TV {tv}; {shieldBlock.Breakdown}";
                 break;
+            case DefenseType.Power when defenderData.ReactionCast is { } cast:
+                // Stage 5e: an instant cast as the defense, used like a dodge: the cast's total is the TV (its boost
+                // and multiple-action penalty are in it)
+                tv = cast.Total;
+                defenseBreakdown = $"{PowerDefenseText(cast)} = TV {tv}";
+                break;
             default:
                 tv = defenderData.DodgeAS - 1;
                 defenseBreakdown = $"Default Passive: TV {tv}";
@@ -207,6 +213,9 @@ public static class TargetingResolver
         }
         return (tv, defenseBreakdown, shieldBlock);
     }
+
+    // "Casts Ward: Ward 6 + 2 = 8 vs TV 7, SV +1"
+    private static string PowerDefenseText(Powers.ReactionRoll cast) => $"Casts {cast.PowerName}: {cast.Text}";
 
     /// <summary>
     /// Resolves a power attack (design/POWERS.md "Built (stage 5a)", decision 55): the power was cast already, so its AV
@@ -366,6 +375,12 @@ public static class TargetingResolver
             int dodgeTV = defenderData.DodgeAS + defenseRoll + defenderData.APBoost + defenderData.FATBoost + defenderData.MultipleActionPenalty;
             tv = Math.Max(baseTV, dodgeTV);
             defenseBreakdown = $"Active Dodge vs Dodgeable: max({baseTV} base, {dodgeTV} dodge{MultipleActionText(defenderData.MultipleActionPenalty)}) = TV {tv}";
+        }
+        else if (attackerData.IsDodgeable && defenderData is { DefenseType: DefenseType.Power, ReactionCast: { } cast })
+        {
+            // Stage 5e: an instant cast as the defense is used as a dodge is
+            tv = Math.Max(baseTV, cast.Total);
+            defenseBreakdown = $"{PowerDefenseText(cast)}; max({baseTV} base, {cast.Total} cast) = TV {tv}";
         }
         else
         {

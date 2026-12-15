@@ -841,6 +841,20 @@ public class TargetingDefenderData
     /// <summary>What the defender resisted with, as it reads ("WIL", "Mental Fortitude"), set with <see cref="ResistAS"/>.</summary>
     public string? ResistName { get; set; }
 
+    /// <summary>
+    /// A <see cref="DefenseType.Power"/> defense (design/POWERS.md "Built (stage 5e)"): the instant to cast, with its
+    /// action's cost and boost, how its generic points are paid and its action options (no X, pump or Drive). Null for any
+    /// other defense.
+    /// </summary>
+    public Powers.CastRequest? Reaction { get; init; }
+
+    /// <summary>
+    /// The instant cast as this defense, set by the server when the defense is locked in
+    /// (<see cref="Combat.ExchangePayments.LockInDefenseAsync"/>, <see cref="Powers.PowerCastingService.ReactAsync"/>),
+    /// whatever the caller sent: its total is the defense's TV. Null until then, and for any other defense.
+    /// </summary>
+    public Powers.ReactionRoll? ReactionCast { get; set; }
+
     /// <summary>A copy with what its map defaults were filled in from (stage 19), everything else kept.</summary>
     internal TargetingDefenderData AtLockIn(global::GameMechanics.Map.MapTargetFacts? facts, Threa.Dal.Dto.TokenPosture? posture) =>
         Copy(Cover, IsMoving, LightTV, IsProne, IsCrouching, facts, posture);
@@ -882,7 +896,9 @@ public class TargetingDefenderData
         PaidFromHeldAP = PaidFromHeldAP,
         DamageClass = DamageClass,
         ResistAS = ResistAS,
-        ResistName = ResistName
+        ResistName = ResistName,
+        Reaction = Reaction,
+        ReactionCast = ReactionCast
     };
 }
 

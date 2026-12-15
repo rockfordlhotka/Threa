@@ -30,6 +30,13 @@ namespace GameMechanics.Combat
     /// On success, shield absorbs damage (handled in Phase 3).
     /// This is a "free action" like Physicality bonus.
     /// </summary>
-    ShieldBlock
+    ShieldBlock,
+
+    /// <summary>
+    /// An instant power cast as the defense (design/POWERS.md "Built (stage 5e)", decision 38): the cast is paid and
+    /// rolled when the defense is locked in, and its total is the TV, as an active dodge's roll is. Paid as the cast,
+    /// never refunded.
+    /// </summary>
+    Power
   }
 }
