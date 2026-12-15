@@ -195,7 +195,7 @@ public sealed record MapBlindSpot
 }
 
 /// <summary>
-/// Who a power's area catches (<see cref="MapQueries.PlanAreaAsync"/>, design/POWERS.md "Plan (stage 6)"), or why it
+/// Who a power's area catches (<see cref="MapQueries.PlanAreaAsync"/>, design/POWERS.md "Built (stage 6)"), or why it
 /// can't be placed.
 /// </summary>
 public sealed record MapAreaPlan
@@ -538,7 +538,7 @@ public sealed class MapQueries
     }
 
     /// <summary>
-    /// Who a power's area catches (design/POWERS.md "Plan (stage 6)"): the area placed by <paramref name="casterId"/> on the
+    /// Who a power's area catches (design/POWERS.md "Built (stage 6)"): the area placed by <paramref name="casterId"/> on the
     /// table's active scene, a circle of <paramref name="sizeMeters"/> radius whose middle is <paramref name="spot"/>
     /// (squares) or <paramref name="atCharacterId"/>'s token, within <paramref name="rangeValue"/> of the caster (0: within
     /// reach) and with a line of sight from it; or a cone or line from the caster, <paramref name="sizeMeters"/> long,

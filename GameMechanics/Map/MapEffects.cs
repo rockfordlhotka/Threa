@@ -489,7 +489,7 @@ public sealed class MapEffectPublisher
     }
 
     /// <summary>
-    /// A power's area going off (design/POWERS.md "Plan (stage 6)"): an explosion over <paramref name="template"/> as the
+    /// A power's area going off (design/POWERS.md "Built (stage 6)"): an explosion over <paramref name="template"/> as the
     /// GM's Play effect places one (<see cref="MapEffectPlayer.BlastOf"/>) on the table's active scene. Never fails the
     /// cast: anything going wrong is logged and nothing plays.
     /// </summary>
@@ -518,7 +518,7 @@ public sealed class MapEffectPublisher
     }
 
     /// <summary>
-    /// A chain power jumping (design/POWERS.md "Plan (stage 6)"): a beam from <paramref name="casterId"/>'s token to the
+    /// A chain power jumping (design/POWERS.md "Built (stage 6)"): a beam from <paramref name="casterId"/>'s token to the
     /// first of <paramref name="targetIds"/>, then from each to the next, on the table's active scene (a link whose tokens
     /// aren't both there is skipped). Each viewer's map shows only what it may (<see cref="MapEffectVisibility"/>). Never
     /// fails the cast: anything going wrong is logged.

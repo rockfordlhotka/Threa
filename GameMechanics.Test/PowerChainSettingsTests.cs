@@ -10,7 +10,7 @@ using Threa.Dal.Dto;
 namespace GameMechanics.Test;
 
 /// <summary>
-/// design/POWERS.md "Plan (stage 6)": the chain delivery's settings on <see cref="PowerSettingsEdit"/> and their
+/// design/POWERS.md "Built (stage 6)": the chain delivery's settings on <see cref="PowerSettingsEdit"/> and their
 /// rules, the DTO round-trip of an area's shape and a chain's jumps and jump distance, and what the cast screen
 /// says they reach.
 /// </summary>

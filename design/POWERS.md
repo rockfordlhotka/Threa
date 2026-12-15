@@ -1081,7 +1081,7 @@ those are marked **(default)** for Rocky to confirm.
 - **Not yet:** the NPC agent casting reactions (stage 12); the local Defend screen (no exchange) defending with an
   instant; a reaction paid from AP a full-round action holds.
 
-## Plan (stage 6): areas and chains
+## Built (stage 6): areas and chains
 
 Decisions 10, 54, 56 and 76, and Rocky's ask of 2026-12-15 (a chain-lightning sort of power). One PR: an area and a chain
 are the same thing once their targets are picked (one cast, many targets), so they share one path; only how the targets
@@ -1130,10 +1130,11 @@ taken and marked **(default)** for Rocky to confirm.
   section; `CastRequest.Area` (where a circle is placed or a cone or line points: a spot, or a character's token) and
   `CastRequest.TargetIds` (a chain's targets in order, or an area's without a map); `PowerCasting` (the refusals, what
   power buys); `MapQueries.PlanAreaAsync` (who an area catches); `PowerCastingService` (the one cast, then an exchange or
-  an offer per target, `PowerCastOutcome.InteractionIds`/`OfferIds`); `MapEffectPublisher` (the blast and the chain's
+  an offer per target, `PowerCastOutcome.InteractionIds`/`OfferIds`, and `GmMessage` for the targets players aren't shown); `MapEffectPublisher` (the blast and the chain's
   beams); the Play page's Magic tab (aim an area at a character or a spot; pick a chain's targets in order).
-- **Not in this stage:** casting from the battle map's own area tool (the Magic tab aims), the NPC agent casting (stage
-  12), powers on a place (stage 7).
+- **Not yet:** casting from the battle map's own area tool (the Magic tab aims), the NPC agent casting (stage 12),
+  powers on a place (stage 7), an area's size read from an RV scale (stage 5d's "Not yet"), and an area or a chain that
+  takes a full round or longer.
 
 
 ## Stages (one PR each)
@@ -1160,7 +1161,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
    exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
    dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).
-6. **Area powers** (6a areas, 6b chains, one PR: "Plan (stage 6)"). Map area templates pick targets; one roll, each
+6. **Area powers (built)** (6a areas, 6b chains, one PR: "Built (stage 6)"). Map area templates pick targets; one roll, each
    target defends or resists; map effects play. Chain-target powers too (Rocky asked 2026-12-15): a delivery that jumps
    from one target to the next, each target defending or resisting and told what lands on them as one target is (stages
    5b, 5c).

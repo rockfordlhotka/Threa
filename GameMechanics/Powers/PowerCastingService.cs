@@ -820,7 +820,7 @@ public class PowerCastingService
             // An NPC players can't see, or a caster they can't: that target's lines are the GM's only
             var targetGmOnly = casterHidden || target.IsNpc && !target.VisibleToPlayers;
             if (isAttack)
-                // The area or the chain reached it, not the caster's line: no map facts between them (Plan (stage 6))
+                // The area or the chain reached it, not the caster's line: no map facts between them (Built (stage 6))
                 attacks.Add(new PendingAttack(table.Id, caster.Name, target.Id, target.Name,
                     AttackData(power, roll, points, xPaid.Amount, caster.Id, null, target.Name, now, effectName)));
             else if (PowerOffers.Holds(settings))
