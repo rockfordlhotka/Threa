@@ -82,7 +82,8 @@ builder.Services
             "can. On the battle map (get_surroundings says what the NPC sees there, from its own eyes) " +
             "move, turn and set_posture (stand, crouch, go prone) aren't proposals: they're done at once and the GM sees them. " +
             "When the GM calls for a roll from NPCs (a RollCall need), answer_roll_call answers each NPC at once (not a proposal; " +
-            "not an action; a boost is your choice). " +
+            "not an action; a boost is your choice). A power cast on an NPC (a PowerOffer need) waits for answer_power_offer: " +
+            "accept it, or resist it (then defend the resisted attack it starts); there is no free decline. " +
             "get_proposals lists what is still waiting for the GM. Full guide: the threa skill " +
             "document (Threa/Threa/Mcp/SKILL.md in the Threa repo).";
     })
@@ -95,7 +96,8 @@ builder.Services
     .WithTools<NpcAgentTools>()
     .WithTools<NpcAgentActionTools>()
     .WithTools<NpcAgentTurnTools>()
-    .WithTools<NpcAgentRollCallTools>();
+    .WithTools<NpcAgentRollCallTools>()
+    .WithTools<NpcAgentPowerOfferTools>();
 
 // Health checks for Kubernetes probes
 builder.Services.AddHealthChecks();

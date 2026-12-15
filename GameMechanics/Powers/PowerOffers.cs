@@ -224,7 +224,7 @@ public sealed record PowerOfferAnswer(bool Answered, string Message, bool Target
 
 /// <summary>
 /// Reading and answering offers (stage 5c; a scoped service): the target's player answers their character's, the
-/// table's GM anyone's at their table. Accepting lands it on the target as stored, as the caller (who may change it); a
+/// table's NPC agent its NPCs' (<c>answer_power_offer</c>), the table's GM anyone's at their table. Accepting lands it on the target as stored, as the caller (who may change it); a
 /// sustained concentration with nothing to sustain is then ended on the caster. Resisting starts a resisted power
 /// attack. The answer is logged at the table.
 /// </summary>
@@ -304,7 +304,9 @@ public class PowerOfferService
         if (_tracker.Get(offerId) is not { } offer)
             return new PowerOfferAnswer(false, "That power is no longer waiting for an answer.");
         if (!IsOwn(offer) && !await IsGmAsync(offer.TableId))
-            return new PowerOfferAnswer(false, $"Only {offer.TargetName}'s player or the GM can answer that.");
+            return new PowerOfferAnswer(false, offer.TargetIsNpc
+                ? $"Only the table's NPC agent or the GM can answer for {offer.TargetName}."
+                : $"Only {offer.TargetName}'s player or the GM can answer that.");
         if (!await StillAtTableAsync(offer))
             return new PowerOfferAnswer(false, $"{offer.PowerName} lapsed: {offer.TargetName} or its caster left the table.");
         if (_tracker.Take(offerId) is not { } taken)
@@ -389,7 +391,8 @@ public class PowerOfferService
             Publish(taken.TableId,
                 $"{who} resists {taken.CasterName}'s {taken.PowerName}, but the resistance roll couldn't be started (GM: settle it by hand){dropped}.",
                 taken.CasterName, gmOnly: true);
-            return new PowerOfferAnswer(false, $"Resisting {taken.PowerName} couldn't be started; the GM settles it.");
+            // Answered (taken): asking again would find nothing
+            return new PowerOfferAnswer(true, $"Resisting {taken.PowerName} couldn't be started; the GM settles it.");
         }
     }
 
@@ -419,7 +422,7 @@ public class PowerOfferService
                 DurationPoints = offer.Points > 0 && PowerCasting.BuysNow(offer.Power).HasFlag(PowerPumpBuys.Duration) ? offer.Points : 0,
                 Range = range,
                 CastAt = offer.CastAt,
-                ResistWith = string.IsNullOrWhiteSpace(offer.Power.Check.ResistWith) ? DefaultResistWith : offer.Power.Check.ResistWith.Trim(),
+                ResistWith = ResistWithOf(offer),
                 SustainId = offer.SustainId,
                 Healing = offer.Healing
             }
@@ -429,10 +432,15 @@ public class PowerOfferService
     /// <summary>What a target resists a power with when the power names nothing (Focus: willpower).</summary>
     public const string DefaultResistWith = "WIL";
 
-    // The target's player (a player's character only: an NPC's offers are the GM's until agents answer them, stage 12)
+    /// <summary>What the target of <paramref name="offer"/> resists it with: the power's own, else <see cref="DefaultResistWith"/>.</summary>
+    public static string ResistWithOf(PowerOffer offer) =>
+        string.IsNullOrWhiteSpace(offer.Power.Check.ResistWith) ? DefaultResistWith : offer.Power.Check.ResistWith.Trim();
+
+    // The target's own answerer: its player for a player's character, the table's NPC agent for an NPC (Rocky 2026-12-15)
     private bool IsOwn(PowerOffer offer) =>
-        !offer.TargetIsNpc && ThreaPrincipal.AgentTableId(_applicationContext.User) == null
-        && ThreaPrincipal.PlayerId(_applicationContext.User) == offer.TargetPlayerId;
+        ThreaPrincipal.AgentTableId(_applicationContext.User) is { } agentTable
+            ? agentTable == offer.TableId && offer.TargetIsNpc
+            : !offer.TargetIsNpc && ThreaPrincipal.PlayerId(_applicationContext.User) == offer.TargetPlayerId;
 
     private Task<bool> IsGmAsync(Guid tableId) => AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId);
 

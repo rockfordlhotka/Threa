@@ -7,19 +7,21 @@ using System.Threading.Tasks;
 using Csla;
 using GameMechanics.GamePlay;
 using GameMechanics.Messaging;
+using GameMechanics.Powers;
 using GameMechanics.RollCalls;
 using GameMechanics.Time;
 
 namespace GameMechanics.Agents;
 
 /// <summary>Something at the table that an NPC agent may need to decide about.</summary>
-/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked or RollCall.</param>
+/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, RollCall or PowerOffer.</param>
 /// <param name="Message">What happened and what the agent can do about it.</param>
 /// <param name="NpcIds">The NPCs concerned (empty when it's the whole table).</param>
 /// <param name="Phase">For a call or a phase: "P-2", "P", "P+1".</param>
 /// <param name="InteractionId">For an attack: the id to pass to defend.</param>
 /// <param name="IsNew">True when it wasn't in the cursor the agent passed in.</param>
 /// <param name="CallId">For the GM's call for a roll: the id to pass to answer_roll_call.</param>
+/// <param name="OfferId">For a power cast on an NPC (design/POWERS.md stage 5c): the id to pass to answer_power_offer.</param>
 public sealed record AgentTurnNeed(
     string Kind,
     string Message,
@@ -27,7 +29,8 @@ public sealed record AgentTurnNeed(
     string? Phase,
     Guid? InteractionId,
     bool IsNew,
-    Guid? CallId = null);
+    Guid? CallId = null,
+    Guid? OfferId = null);
 
 /// <summary>What <see cref="NpcTurnWatcher.WaitAsync"/> found.</summary>
 /// <param name="Status">"Decide" when something new needs a decision, "TimedOut" when nothing did in time.</param>
@@ -45,19 +48,20 @@ public sealed record AgentTurnResult(
 /// <summary>
 /// Waits until a table's NPCs have something to decide (design/NPC_AGENT_MCP.md, stage 5): combat
 /// starting or ending, a call for buy-backs or buy-forwards, a phase in which an NPC acts, an
-/// attack on an NPC, or the GM's call for a roll from NPCs (design/CALLED_ROLLS.md, in or out of combat).
+/// attack on an NPC, the GM's call for a roll from NPCs (design/CALLED_ROLLS.md, in or out of combat), or a power cast
+/// on an NPC waiting for it to accept or resist it (design/POWERS.md "Built (stage 5c)").
 /// </summary>
 /// <remarks>
 /// <para>
 /// Each of those has a key (<c>combat:on</c>, <c>buyback:3</c>, <c>buyforward:3:1</c>,
-/// <c>phase:3:-2</c>, <c>attack:{id}</c>, <c>rollcall:{id}</c>). The cursor a wait returns holds the keys open at the
+/// <c>phase:3:-2</c>, <c>attack:{id}</c>, <c>rollcall:{id}</c>, <c>offer:{id}</c>). The cursor a wait returns holds the keys open at the
 /// time, and the next wait returns only when a key the cursor doesn't hold appears, or combat ends.
 /// So the agent isn't woken twice for the same phase or attack, and a declaration or a resolved
 /// exchange (which changes nothing an NPC has to decide) doesn't wake it at all.
 /// </para>
 /// <para>
 /// It wakes on <see cref="RoundPhaseTracker.Changed"/> (every timeline step, and combat starting or
-/// ending, which resets the timeline) and <see cref="RollCallTracker.Changed"/>; attacks on NPCs are in memory and checked every
+/// ending, which resets the timeline), <see cref="RollCallTracker.Changed"/> and <see cref="PowerOfferTracker.Changed"/>; attacks on NPCs are in memory and checked every
 /// <see cref="PollInterval"/>; everything is read again every <see cref="RefreshInterval"/>
 /// (an NPC joining the table, a change made some other way).
 /// </para>
@@ -72,14 +76,17 @@ public class NpcTurnWatcher
     private readonly ITargetingInteractionManager _targeting;
     private readonly RoundPhaseTracker _roundPhases;
     private readonly RollCallTracker _rollCalls;
+    private readonly PowerOfferTracker _offers;
 
     public NpcTurnWatcher(
         IDataPortal<TableEdit> tablePortal,
         IDataPortal<TableCharacterList> characterListPortal,
         ITargetingInteractionManager targeting,
         RoundPhaseTracker roundPhases,
-        RollCallTracker rollCalls)
+        RollCallTracker rollCalls,
+        PowerOfferTracker offers)
     {
+        _offers = offers;
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
         _targeting = targeting;
@@ -116,6 +123,7 @@ public class NpcTurnWatcher
 
         _roundPhases.Changed += OnChanged;
         _rollCalls.Changed += OnRollCallChanged;
+        _offers.Changed += OnRollCallChanged;
         try
         {
             while (true)
@@ -149,6 +157,7 @@ public class NpcTurnWatcher
         {
             _roundPhases.Changed -= OnChanged;
             _rollCalls.Changed -= OnRollCallChanged;
+            _offers.Changed -= OnRollCallChanged;
         }
     }
 
@@ -161,7 +170,7 @@ public class NpcTurnWatcher
     }
 
     private sealed record Item(string Key, string Kind, string Message, IReadOnlyList<int> NpcIds,
-        string? Phase = null, Guid? InteractionId = null, Guid? CallId = null);
+        string? Phase = null, Guid? InteractionId = null, Guid? CallId = null, Guid? OfferId = null);
 
     private sealed record Situation(bool InCombat, int Round, RoundPhaseState? Timeline,
         IReadOnlyList<int> NpcIds, IReadOnlyList<Item> Items)
@@ -171,7 +180,8 @@ public class NpcTurnWatcher
             var needs = Items
                 // Being in or out of combat is news only when it changed
                 .Where(i => !(i.Key is CombatOn or CombatOff) || !seen.Contains(i.Key))
-                .Select(i => new AgentTurnNeed(i.Kind, i.Message, i.NpcIds, i.Phase, i.InteractionId, !seen.Contains(i.Key), i.CallId))
+                .Select(i => new AgentTurnNeed(i.Kind, i.Message, i.NpcIds, i.Phase, i.InteractionId, !seen.Contains(i.Key), i.CallId,
+                    i.OfferId))
                 .ToList();
             return new AgentTurnResult(
                 status,
@@ -202,6 +212,7 @@ public class NpcTurnWatcher
             items.Add(new Item(CombatOff, "CombatEnded", "The table is out of combat.", []));
             items.AddRange(AttackItems(allNpcIds));
             items.AddRange(RollCallItems(tableId, characters));
+            items.AddRange(OfferItems(tableId, characters));
             return new Situation(false, table.CurrentRound, null, npcIds, items);
         }
 
@@ -246,6 +257,7 @@ public class NpcTurnWatcher
 
         items.AddRange(AttackItems(allNpcIds));
         items.AddRange(RollCallItems(tableId, characters));
+        items.AddRange(OfferItems(tableId, characters));
         return new Situation(true, round, timeline, npcIds, items);
     }
 
@@ -287,6 +299,25 @@ public class NpcTurnWatcher
                 "(apBoost/fatBoost, +1 AS each) is paid from the NPC and is your choice, no GM approval.",
                 waiting, CallId: call.CallId);
         }
+    }
+
+    /// <summary>
+    /// Powers cast on the table's NPCs that can answer (not dead or passed out: the GM answers for those) waiting for an
+    /// answer (stage 5c), oldest first; an offer whose caster has left the table has lapsed and isn't listed. The agent
+    /// is told what its NPC knows: no caster for a subtle cast or a hidden NPC's.
+    /// </summary>
+    private IEnumerable<Item> OfferItems(Guid tableId, TableCharacterList characters)
+    {
+        var able = characters.Where(c => c.IsNpc && !c.IsDead && !c.IsPassedOut).Select(c => c.CharacterId).ToHashSet();
+        var here = characters.Select(c => c.CharacterId).ToHashSet();
+        foreach (var offer in _offers.ForTable(tableId)
+                     .Where(o => o.TargetIsNpc && able.Contains(o.TargetId) && here.Contains(o.CasterId)))
+            yield return new Item($"offer:{offer.OfferId:N}", "PowerOffer",
+                $"{offer.Describe()} Answer with answer_power_offer (the offer id below): accept it, and it lands; or " +
+                $"resist it, and {offer.TargetName} rolls {PowerOfferService.ResistWithOf(offer)} against the cast's " +
+                "total, as a defense against an attack (then defend it when it is reported as Attacked). There is no " +
+                "declining it for free.",
+                [offer.TargetId], OfferId: offer.OfferId);
     }
 
     private static string? Phase(int? phase) =>

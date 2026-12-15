@@ -263,6 +263,7 @@ like a character"):
   | `BuyForwardCall` | `buyforward:{round}:{phase}` | The GM calls for buy-forwards |
   | `Attacked` | `attack:{interaction}` | An attack on an NPC is waiting for its defense |
   | `RollCall` | `rollcall:{call}` | The GM's call for a roll is waiting for NPCs that can roll (design/CALLED_ROLLS.md "Built (stage 4)"); in or out of combat; `CallId` for `answer_roll_call` |
+  | `PowerOffer` | `offer:{offer}` | A power cast on a living NPC is waiting for it to accept or resist it (design/POWERS.md "Built (stage 5c)"); `OfferId` for `answer_power_offer` (accept, or resist: a resisted power attack the NPC then defends) |
 
 - The result's **cursor** holds the keys open at the time; the next wait returns only when a key
   it doesn't hold appears (or combat ends). So the agent isn't woken twice for the same phase or

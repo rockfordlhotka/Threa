@@ -25,7 +25,8 @@ public sealed class NpcAgentTurnTools(NpcTurnWatcher watcher)
                  "or ended, the GM calling for buy-backs (answer with buy_back_time) or buy-forwards " +
                  "(act_in_next_phase), a phase in which NPCs act (P for all of them; attack now), a character " +
                  "attacking an NPC (defend), or the GM calling for a roll from NPCs (RollCall, in or out of combat: " +
-                 "answer each NPC with answer_roll_call and the need's CallId). Needs lists everything open, IsNew marks what wasn't in the cursor. " +
+                 "answer each NPC with answer_roll_call and the need's CallId), or a power cast on an NPC (PowerOffer: " +
+                 "accept or resist it with answer_power_offer and the need's OfferId). Needs lists everything open, IsNew marks what wasn't in the cursor. " +
                  "Pass the returned cursor to the next call so you aren't woken again for the same thing; leave it " +
                  "out the first time (then whatever is open now is returned at once). Status is \"Decide\", or " +
                  "\"TimedOut\" when nothing came up in time: just call again with the cursor. Call it as a task if " +

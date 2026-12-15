@@ -975,8 +975,8 @@ decline**: not wanting it is resisting it, which works as if the power were an a
   isn't asked, as medical treatment isn't; a cast on oneself and an attack (the defend/resist screen is its answer) never
   wait. A sustained power's concentration starts at the cast, as before.
 - **Who answers:** `PowerOfferService` (scoped). The target's player (their Play page's `PowerOfferModal`, over everything
-  until answered) and the table's GM for anyone (the GM table's `PowerOffersPanel`); an NPC's are the GM's until agents
-  answer them (stage 12). The dialog says who cast it ("Someone" for a subtle cast, decision 39), what accepting it does
+  until answered), the table's NPC agent its NPCs' (Rocky 2026-12-15: `wait_for_npc_turn` reports a `PowerOffer` need,
+  answered with `answer_power_offer`; a dead or passed-out NPC's are left to the GM), and the table's GM anyone's (the GM table's `PowerOffersPanel`). The dialog says who cast it ("Someone" for a subtle cast, decision 39), what accepting it does
   (the effect, the healing) and what resisting rolls; a hidden NPC caster isn't named to the target's player either.
   An offer whose target or caster has left the table lapses, and so does a sustained power's whose concentration has
   ended before the answer (nothing lands: an effect linked to it would never end). A full-round cast's offer is made once
@@ -992,7 +992,7 @@ decline**: not wanting it is resisting it, which works as if the power were an a
   can't be started is answered all the same (a GM line; the sustain ends). The concentration ending while the resisted
   exchange is open isn't checked again: what lands then is linked to an ended concentration (the GM removes it).
 - **Logged:** every answer at the table (a subtle cast's player line names no caster; a hidden NPC's GM-only).
-- **Not yet:** NPC agents answering (stage 12); answering before a full round's cast completes.
+- **Not yet:** answering before a full round's cast completes.
 
 ## Stages (one PR each)
 
