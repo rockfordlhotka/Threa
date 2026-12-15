@@ -13,7 +13,8 @@ namespace GameMechanics.Items;
 /// (<see cref="ItemEffectDefinition.Power"/>) takes its pool costs when it is switched on or its item used (the item's
 /// battery or charges, mana, an outside source: <see cref="PowerPoolPayment"/>), may drain a pool while it's on
 /// (<see cref="PowerLasting.DrainPool"/>), and may switch itself on (<see cref="PowerSettings.Triggers"/>). An item power has
-/// no roll: it just works. An effect without power settings plays as it always has.
+/// no roll unless it names the wielder's skill (<see cref="PowerCheck.Skill"/>, stage 5e). An effect without power settings
+/// plays as it always has.
 /// </summary>
 public static class ItemPowers
 {
@@ -36,8 +37,9 @@ public static class ItemPowers
     /// <summary>
     /// Why <paramref name="power"/> can't be an item effect's power settings on a template with <paramref name="templatePools"/> (null: not known), or null: its pools
     /// name a school's mana, an outside source or one of the item's own pools (battery, charges: one the item has); its
-    /// generic points, X, pump and roll are a cast's, not an item's; a drain needs one of the item's pools, an amount and how
-    /// often; triggers only for a switchable effect, and low health at 1 or more.
+    /// generic points, X and pump are a cast's, not an item's, and so is its roll unless it names the wielder's skill
+    /// (<see cref="PowerCheck.Skill"/>, stage 5e: then a fixed-TV check against a TV of 1 or more); a drain needs one of
+    /// the item's pools, an amount and how often; triggers only for a switchable effect, and low health at 1 or more.
     /// </summary>
     public static string? SettingsRefusal(PowerSettings power, List<ItemPoolDefinition>? templatePools, bool toggleable)
     {
@@ -54,6 +56,13 @@ public static class ItemPowers
         }
         if (power.GenericCost > 0 || power.VariableCost || power.Pump.Fatigue)
             return "An item's power has no generic points, X or pump: those are a cast's.";
+        if (!string.IsNullOrWhiteSpace(power.Check.Skill))
+        {
+            if (power.Check.Kind != PowerCheckKind.FixedTV)
+                return "An item's power rolled with a skill is rolled against a fixed TV.";
+            if (power.Check.TV < 1)
+                return "Its TV is 1 or more.";
+        }
         if (!string.IsNullOrEmpty(power.Lasting.DrainPool))
         {
             if (!toggleable)
@@ -80,6 +89,45 @@ public static class ItemPowers
         : templatePools != null && templatePools.Find(kind) is not { Max: > 0 }
             ? $"The item has no {ItemPoolKinds.Describe(kind).ToLowerInvariant()} pool: add one on its Basic tab."
             : null;
+
+    // --- The roll (stage 5e) ---
+
+    /// <summary>An item power rolled with its wielder's skill: the roll's result, for the log.</summary>
+    public sealed record ItemPowerRoll(bool Succeeded, int SuccessValue, string Text);
+
+    /// <summary>Whether <paramref name="effect"/>'s power is rolled with its wielder's skill (stage 5e).</summary>
+    public static bool IsRolled(ItemEffectDefinition effect) => !string.IsNullOrWhiteSpace(effect.Power?.Check.Skill);
+
+    /// <summary>
+    /// Why <paramref name="effect"/>'s power can't be rolled for <paramref name="character"/> (the skill it names isn't one
+    /// the game defines), or null: checked before anything is paid.
+    /// </summary>
+    public static string? SkillRefusal(CharacterEdit character, ItemEffectDefinition effect) =>
+        IsRolled(effect) && SkillLookup.Resolve(character, effect.Power!.Check.Skill!, character.SkillDefinitions) == null
+            ? $"{effect.Name} is rolled with \"{effect.Power.Check.Skill}\", which isn't a skill the game defines: the GM fixes it in the item editor."
+            : null;
+
+    /// <summary>
+    /// Rolls <paramref name="effect"/>'s power for <paramref name="character"/> (stage 5e): the AS of the skill its settings
+    /// name (<see cref="SkillLookup.Resolve"/>: level 0 when unlearned) + <paramref name="multipleActionPenalty"/> + 4dF+
+    /// against the check's TV. Null when the effect isn't rolled. Check <see cref="SkillRefusal"/> before paying.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The skill it names isn't one the game defines.</exception>
+    public static ItemPowerRoll? Roll(CharacterEdit character, ItemEffectDefinition effect, IDiceRoller dice,
+        int multipleActionPenalty = 0)
+    {
+        if (!IsRolled(effect))
+            return null;
+        var skillName = effect.Power!.Check.Skill!;
+        var skill = SkillLookup.Resolve(character, skillName, character.SkillDefinitions)
+            ?? throw new InvalidOperationException($"The skill \"{skillName}\" isn't one the game defines.");
+        var tv = effect.Power.Check.TV;
+        var roll = dice.Roll4dFPlus();
+        var abilityScore = skill.AbilityScore + multipleActionPenalty;
+        var sv = abilityScore + roll - tv;
+        var text = $"{skill.Name} {abilityScore} {(roll < 0 ? "-" : "+")} {Math.Abs(roll)} = {abilityScore + roll} vs TV {tv}, SV {PowerCasting.Signed(sv)}";
+        return new ItemPowerRoll(sv >= 0, sv, text);
+    }
 
     /// <summary>
     /// What <paramref name="item"/> holds of its pool <paramref name="kind"/> now: while one of its effects drains it, what that

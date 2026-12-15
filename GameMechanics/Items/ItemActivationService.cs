@@ -60,6 +60,9 @@ public sealed record ActivationOutcome(string Message, bool WasAction, string? C
 /// <para><see cref="ChangeAsync"/> is one unit of work on the stored character (load, check, pay,
 /// change the effects and the item, save). Refusals throw <see cref="InvalidOperationException"/>
 /// with a message for the user; <see cref="RefusalAsync"/> checks without changing anything.</para>
+/// <para>An item effect whose power names the wielder's skill (<c>PowerCheck.Skill</c>, design/POWERS.md stage 5e)
+/// is rolled for it when it is switched on or used (<see cref="ItemPowers.Roll"/>): a failure still pays what
+/// was paid and does nothing.</para>
 /// </remarks>
 public class ItemActivationService
 {
@@ -72,10 +75,11 @@ public class ItemActivationService
     private readonly IUnitOfWork _unitOfWork;
     private readonly PowerPoolPayment _pools;
     private readonly ITableDal _tableDal;
+    private readonly IDiceRoller _dice;
 
     public ItemActivationService(ItemManagementService items, ItemEffectService itemEffects, ICharacterItemDal itemDal,
         CombatService combat, IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
-        IUnitOfWork unitOfWork, PowerPoolPayment pools, ITableDal tableDal)
+        IUnitOfWork unitOfWork, PowerPoolPayment pools, ITableDal tableDal, IDiceRoller dice)
     {
         _pools = pools;
         _tableDal = tableDal;
@@ -86,6 +90,7 @@ public class ItemActivationService
         _characterPortal = characterPortal;
         _effectPortal = effectPortal;
         _unitOfWork = unitOfWork;
+        _dice = dice;
     }
 
     /// <summary>The item's effects that can be turned on and off.</summary>
@@ -235,6 +240,9 @@ public class ItemActivationService
         var payment = on ? await PlanPaymentAsync(character, item, template, spends, $"{name}'s {effect.Name}") : null;
         if (on)
             CheckDrain(character, item, template, effect, name, spends);
+        // A rolled power's skill (stage 5e), before anything is paid
+        if (on && ItemPowers.SkillRefusal(character, effect) is { } noSkill)
+            throw new InvalidOperationException(noSkill);
         string costNote = spends.Count > 0 ? $", {ItemPowers.DescribeSpends(spends)}" : "";
 
         // Turning it on takes a full round or longer (lighting a torch): a full-round action, on when it completes
@@ -282,9 +290,21 @@ public class ItemActivationService
             {
                 if (payment != null)
                     await payment.PayAsync();
+                // A rolled power (stage 5e): the wielder's skill; no multiple-action penalty (a toggle isn't an action)
+                var roll = ItemPowers.IsRolled(effect) ? ItemPowers.Roll(character, effect, _dice) : null;
+                if (roll is { Succeeded: false })
+                {
+                    // It fails: it stays off, but the toggle's AP is still paid (as it is when it comes on)
+                    if (effect.ToggleApCost > 0)
+                        character.ActionPoints.Pay(new ActionCost(effect.ToggleApCost, 0));
+                    return new ActivationOutcome(
+                        $"{character.Name} tries to turn {effect.Name} on ({name}), but it fails ({roll.Text}){paid}", false, null);
+                }
                 // ItemEffectService pays the toggle's AP (not an action) and adds the effect
                 string burning = await TurnOnAsync(character, item, template, effect, name, paid: false);
-                return new ActivationOutcome($"{character.Name} turns {effect.Name} on ({name}{burning}){paid}", false, null);
+                return new ActivationOutcome(roll != null
+                    ? $"{character.Name} turns {effect.Name} on ({name}{burning}; {roll.Text}){paid}"
+                    : $"{character.Name} turns {effect.Name} on ({name}{burning}){paid}", false, null);
             }
             var result = _itemEffects.ToggleImplantEffectOff(character, item.Id, effect);
             if (!result.Success)
@@ -357,6 +377,9 @@ public class ItemActivationService
             throw new InvalidOperationException($"{cannotAct}: {character.Name} can't use {name}.");
         // An item power (stage 3d: a wand's charges) takes its On Use effects' pool costs, paid with the action
         var spends = ItemPowers.Spends(OnUseEffects(template));
+        // A rolled power's skill (stage 5e), before anything is paid
+        if (OnUseEffects(template).Select(e => ItemPowers.SkillRefusal(character, e)).FirstOrDefault(r => r != null) is { } noSkill)
+            throw new InvalidOperationException(noSkill);
         var payment = await PlanPaymentAsync(character, item, template, spends, name);
         string costNote = spends.Count > 0 ? $", {ItemPowers.DescribeSpends(spends)}" : "";
 
@@ -385,17 +408,20 @@ public class ItemActivationService
         return async () =>
         {
             string? broke = CombatService.EndConcentrationForAction(character, $"Used {name}");
+            // The roll's multiple-action penalty is read before the action is counted (stage 5e)
+            var penalty = ActionAbilityScore.MultipleActionPenalty(character);
             _combat.PayAction(character, cost);
             if (payment != null)
                 await payment.PayAsync();
-            string what = await ApplyUseAsync(character, item, template, name, usedUp);
+            string what = await ApplyUseAsync(character, item, template, name, usedUp, penalty);
             return new ActivationOutcome($"{character.Name} uses {name}{what} ({EquipmentService.Describe(cost)}{costNote})", true, broke);
         };
     }
 
     // Uses up a consumable, then applies the item's On Use effects (none if it couldn't be used up); returns what the
     // log adds (": Healing (3 rounds)")
-    private async Task<string> ApplyUseAsync(CharacterEdit character, CharacterItem item, ItemTemplate template, string name, bool usedUp)
+    private async Task<string> ApplyUseAsync(CharacterEdit character, CharacterItem item, ItemTemplate template, string name,
+        bool usedUp, int multipleActionPenalty = 0)
     {
         if (usedUp)
         {
@@ -409,14 +435,34 @@ public class ItemActivationService
         var applied = new List<string>();
         foreach (var definition in OnUseEffects(template))
         {
+            // A rolled power (stage 5e): the wielder's skill, with the action's multiple-action penalty; a failure
+            // skips the effect. A consumable is used up whatever the rolls.
+            var roll = ItemPowers.IsRolled(definition)
+                ? ItemPowers.Roll(character, definition, _dice, multipleActionPenalty)
+                : null;
+            if (roll is { Succeeded: false })
+            {
+                applied.Add($"{definition.Name} fails ({roll.Text})");
+                continue;
+            }
             var effect = await _effectPortal.CreateChildAsync(definition, usedUp ? (Guid?)null : item.Id,
                 character.CurrentGameTimeSeconds);
             if (character.Effects.AddEffect(effect))
-                applied.Add(definition.DurationRounds is { } rounds ? $"{definition.Name} ({rounds} rounds)" : definition.Name);
+                applied.Add(AppliedEntry(definition, roll));
         }
 
         return applied.Count > 0 ? $": {string.Join(", ", applied)}" : " (no effects recorded: the GM applies it)";
     }
+
+    // What the log says of an applied On Use effect: its rounds, and its roll's text when it was rolled (stage 5e)
+    private static string AppliedEntry(ItemEffectDefinition definition, ItemPowers.ItemPowerRoll? roll) =>
+        definition.DurationRounds is { } rounds
+            ? roll != null
+                ? $"{definition.Name} ({rounds} rounds; {roll.Text})"
+                : $"{definition.Name} ({rounds} rounds)"
+            : roll != null
+                ? $"{definition.Name} ({roll.Text})"
+                : definition.Name;
 
     /// <summary>
     /// Switches an item power on by itself (decision 18, design/POWERS.md "Built (stage 3d)"): its wearer hurt, at low health, or
@@ -436,6 +482,16 @@ public class ItemActivationService
             var spends = ItemPowers.Spends(due.Effect);
             var payment = await PlanPaymentAsync(character, due.Item, due.Template, spends, $"{name}'s {due.Effect.Name}");
             CheckDrain(character, due.Item, due.Template, due.Effect, name, spends);
+            string costNote = spends.Count > 0 ? $" ({ItemPowers.DescribeSpends(spends)})" : "";
+            // A rolled power (stage 5e): the wielder's skill, no multiple-action penalty (a trigger is free)
+            var roll = ItemPowers.IsRolled(due.Effect) ? ItemPowers.Roll(character, due.Effect, _dice) : null;
+            if (roll is { Succeeded: false })
+            {
+                // It fails: it stays off, but its costs are still paid
+                if (payment != null)
+                    await payment.PayAsync();
+                return $"{character.Name}'s {due.Effect.Name} ({name}) would switch itself on ({why}), but its roll fails ({roll.Text}){costNote}.";
+            }
             // On first, then paid (off a drain it just started, if it drains the same pool): a power that can't come on spends nothing
             string burning = await TurnOnAsync(character, due.Item, due.Template, due.Effect, name, paid: true);
             if (payment != null)
@@ -452,8 +508,9 @@ public class ItemActivationService
                     throw;
                 }
             }
-            string costNote = spends.Count > 0 ? $" ({ItemPowers.DescribeSpends(spends)})" : "";
-            return $"{character.Name}'s {due.Effect.Name} switches itself on ({name}{burning}; {why}){costNote}.";
+            return roll != null
+                ? $"{character.Name}'s {due.Effect.Name} switches itself on ({name}{burning}; {why}; {roll.Text}){costNote}."
+                : $"{character.Name}'s {due.Effect.Name} switches itself on ({name}{burning}; {why}){costNote}.";
         }
         catch (InvalidOperationException ex)
         {
@@ -501,6 +558,10 @@ public class ItemActivationService
                 if (IsOn(character, item.Id, effect))
                     throw new InvalidOperationException($"{effect.Name} is already on");
                 CheckFuel(item, template, effect, name);
+                // A rolled power (stage 5e): rolled when the full round completes (no multiple-action penalty)
+                var roll = ItemPowers.IsRolled(effect) ? ItemPowers.Roll(character, effect, _dice) : null;
+                if (roll is { Succeeded: false })
+                    return $"{character.Name}'s turning {effect.Name} on is done, but it fails ({roll.Text}).";
                 string burning = await TurnOnAsync(character, item, template, effect, name, paid: true);
                 return $"{character.Name} turns {effect.Name} on ({name}{burning}).";
             }
@@ -508,7 +569,9 @@ public class ItemActivationService
             bool usedUp = IsUsedUp(template);
             if (usedUp && item.IsEquipped)
                 throw new InvalidOperationException($"{name} is equipped");
-            return $"{character.Name} uses {name}{await ApplyUseAsync(character, item, template, name, usedUp)}.";
+            if (OnUseEffects(template).Select(e => ItemPowers.SkillRefusal(character, e)).FirstOrDefault(r => r != null) is { } noSkill)
+                throw new InvalidOperationException(noSkill.TrimEnd('.'));
+            return $"{character.Name} uses {name}{await ApplyUseAsync(character, item, template, name, usedUp, 0)}.";
         }
         catch (InvalidOperationException ex)
         {

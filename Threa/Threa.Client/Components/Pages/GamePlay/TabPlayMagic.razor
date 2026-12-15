@@ -1,9 +1,10 @@
-@* Magic Tab for gameplay: mana pools and gathering (design/POWERS.md stage 2), and casting powers (stage 3a) *@
+@* Magic Tab for gameplay: mana pools and gathering (design/POWERS.md stage 2), casting powers (stage 3a), and reactions (stage 5e) *@
 @using GameMechanics
 @using GameMechanics.Combat
 @using GameMechanics.Powers
 @using Threa.Dal.Dto
 @inject PowerCastingService castingService
+@inject PowerCounterService counterService
 @inject Csla.IDataPortal<GameMechanics.GamePlay.TableCharacterList> tableCharacterPortal
 @inject GameMechanics.Messaging.IActivityLogService activityLog
 @inject GameMechanics.Messaging.ITimeEventPublisher timeEventPublisher
@@ -272,6 +273,79 @@
                 </div>
             </div>
         }
+
+        @* Counter a power (decision 33, stage 5e): an instant cast against someone else's power while it waits *@
+        @if (Table != null && Character != null && PowerReactions.Instants(Character).Count > 0)
+        {
+            <div class="card mt-3" data-testid="power-counter">
+                <div class="card-header">
+                    <strong>Counter a power</strong>
+                </div>
+                <div class="card-body">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@busy"
+                            @onclick="LoadCounterablesAsync" data-testid="power-counter-look">Look</button>
+                    @if (counterError != null)
+                    {
+                        <div class="alert alert-danger py-2 mt-2 mb-0" data-testid="power-counter-error">@counterError</div>
+                    }
+                    @if (counterable.Count == 0)
+                    {
+                        <p class="text-muted small mb-0 mt-2">
+                            Nothing to counter: a power can be countered while it waits for its target's answer, or while
+                            its target defends.
+                        </p>
+                    }
+                    else
+                    {
+                        <div class="d-flex flex-wrap align-items-end gap-3 mt-2">
+                            <div>
+                                <label class="form-label small mb-0" for="counter-skill">Counter with</label>
+                                <select class="form-select form-select-sm" id="counter-skill" data-testid="power-counter-skill"
+                                        @bind="counterSkillId">
+                                    @foreach (var instant in PowerReactions.Instants(Character))
+                                    {
+                                        <option value="@instant.Skill.Id">@instant.Name</option>
+                                    }
+                                </select>
+                            </div>
+                            <div>
+                                <span class="form-label small mb-0 d-block">The action</span>
+                                <label class="me-2 mb-0">
+                                    <input type="radio" name="counter-cost" value="@ActionCostType.OneAPOneFat"
+                                           checked="@(counterCostType == ActionCostType.OneAPOneFat)"
+                                           @onchange="() => counterCostType = ActionCostType.OneAPOneFat" /> 1 AP + 1 FAT
+                                </label>
+                                <label class="mb-0">
+                                    <input type="radio" name="counter-cost" value="@ActionCostType.TwoAP"
+                                           checked="@(counterCostType == ActionCostType.TwoAP)"
+                                           @onchange="() => counterCostType = ActionCostType.TwoAP" /> 2 AP
+                                </label>
+                            </div>
+                        </div>
+                        <table class="table table-sm table-hover mt-2 mb-0" data-testid="power-counter-list">
+                            <thead>
+                                <tr>
+                                    <th>What</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var c in counterable)
+                                {
+                                    <tr>
+                                        <td>@c.Describe()</td>
+                                        <td class="text-end">
+                                            <button type="button" class="btn btn-sm btn-outline-danger" disabled="@busy"
+                                                    @onclick="() => CounterAsync(c)" data-testid="power-counter-button">Counter</button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            </div>
+        }
     </div>
 </div>
 
@@ -314,6 +388,13 @@
     private string? message;
     private string? error;
 
+    // Counter a power (decision 33, stage 5e): the powers that can be countered now, and the counter's choices
+    private IReadOnlyList<CounterableCast> counterable = [];
+    private string? counterError;
+    private string? counterSkillId;
+    private ActionCostType counterCostType = ActionCostType.OneAPOneFat;
+    private int counterDefaultsForId = -1;
+
     protected override async Task OnParametersSetAsync()
     {
         powers = Character != null ? PowerCasting.Powers(Character) : [];
@@ -335,6 +416,66 @@
                 targets = [];
                 error = Threa.Services.UserErrors.Describe(ex);
             }
+        }
+
+        // The powers that can be countered now (decision 33, stage 5e), and the counter's starting choices
+        if (Table != null)
+        {
+            await LoadCounterablesAsync();
+            if (Character != null && counterDefaultsForId != Character.Id)
+            {
+                counterDefaultsForId = Character.Id;
+                counterSkillId = PowerReactions.Instants(Character).FirstOrDefault()?.Skill.Id;
+                counterCostType = ActionCost.DefaultType(Character.ActionPoints.Available, Character.Fatigue.Value);
+            }
+        }
+    }
+
+    private async Task LoadCounterablesAsync()
+    {
+        if (Character == null)
+        {
+            counterable = [];
+            return;
+        }
+        counterError = null;
+        try
+        {
+            counterable = await counterService.CounterableAsync(Character.Id);
+        }
+        catch (Exception ex)
+        {
+            counterable = [];
+            counterError = Threa.Services.UserErrors.Describe(ex);
+        }
+    }
+
+    // CounterAsync logs to the table itself; the page only shows what came of it
+    private async Task CounterAsync(CounterableCast c)
+    {
+        if (Owner == null || Character == null || counterSkillId == null)
+            return;
+        busy = true;
+        try
+        {
+            CounterOutcome? outcome = null;
+            var characterId = Character.Id;
+            if (!await Owner.ChangeAndReloadAsync(async () =>
+                {
+                    outcome = await counterService.CounterAsync(characterId, c.Kind, c.Id,
+                        new CastRequest { SkillId = counterSkillId!, Cost = ActionCost.For(counterCostType) });
+                }))
+                return;
+            message = outcome?.Message;
+            await LoadCounterablesAsync();
+        }
+        catch (Exception ex)
+        {
+            counterError = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
         }
     }
 

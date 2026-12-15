@@ -814,7 +814,7 @@ Decisions 36, 37 and 39 and "Action options" / "Suppression" above. The rules ar
 - **No roll:** a power with no roll may skip what's blocked at no cost (there's no TV to raise), but can't be cast faster.
 - **Where:** the Magic tab's cast screen shows the options a power has, any blocked one marked with its effect, the TV
   with them, and whether the cast is subtle.
-- **Not yet:** instants as reactions (decision 38, with stage 5), suppression by tag (stage 11), the NPC agent (stage 12).
+- **Not yet:** suppression by tag (stage 11), the NPC agent (stage 12). (Instants as reactions: built in stage 5e.)
 
 ## Built (stage 3d): items' powers
 
@@ -853,8 +853,8 @@ paid the one way, `PowerPoolPayment` (`GameMechanics/Powers/PowerPoolPayment.cs`
   at the table (GM-only for an NPC players can't see; one that can't fire is logged once per batch). It stays on until
   switched off or out of power. The warning before a time skip (`TimeSkipPreview`) doesn't play triggers out, and in solo
   play a trigger's pool is spent when it fires, before the character is saved.
-- **Not yet:** an item power with a roll (one that casts with the wielder's skill, stage 5); suppression by tag
-  (stage 11); the NPC agent sees no item pools (stage 12).
+- **Not yet:** suppression by tag (stage 11); the NPC agent sees no item pools (stage 12). (An item power rolled with the
+  wielder's skill: built in stage 5e.)
 
 ## Built (stage 4): sockets
 
@@ -891,15 +891,14 @@ Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemS
   template), a gem in a sword only with attacks made with that sword.
 - **Inert:** a socketed item whose charges are spent is inert (`ItemSockets.IsInert`, shown in the sockets panel): it stays,
   its charge-costing powers are refused until the GM (or an over-time recharge) fills it.
-- **Not yet:** setting or moving an enchanted gem as an extended action that risks it (stage 8); an item power that rolls with
-  the wielder's skill (stage 5); the GM's own inventory screen has no socket panel (the GM socketing for a character goes
+- **Not yet:** setting or moving an enchanted gem as an extended action that risks it (stage 8); the GM's own inventory screen has no socket panel (the GM socketing for a character goes
   through the Play page or the agent).
 
 ## Built (stage 5a): power attacks
 
 Decisions 5, 7, 54, 55 and 61. Stage 5 is five PRs: **5a attacks (built)**, **5b resistance (built)**, **5c the targets'
-answer (built, decision 76)**, **5d the RV scales (built)**, 5e reactions (an instant as a defense, a counter) and item powers that roll
-with the wielder's skill.
+answer (built, decision 76)**, **5d the RV scales (built)**, **5e reactions (an instant as a defense, a counter) and item powers
+that roll with the wielder's skill (built)**.
 
 - **What is an attack:** `PowerCasting.IsAttack`: an Attack delivery, or a power cast on someone else whose check is
   against the target's defense. Its check's TV is the **casting TV** (decision 55; the skill editor shows "Casting TV" for a
@@ -930,8 +929,7 @@ with the wielder's skill.
 - **The map:** the cast is refused by the map as any cast (`PowerCasting.MapRefusal`); the attack carries the facts, and at
   resolution the exchange is called off when the target is out of the power's reach now (`MapResolution`), out of sight or
   behind a wall, as any attack.
-- **Not yet:** reactions and item powers rolled with the wielder's skill
-  (5e); cover against a power at range, map effects for a cast (a later polish); a sustained or full-round attack; the NPC
+- **Not yet:** cover against a power at range, map effects for a cast (a later polish); a sustained or full-round attack; the NPC
   agent casting (stage 12).
 
 ## Built (stage 5b): resistance
@@ -1100,7 +1098,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
 4. **Sockets (built).** The Skillwire generalized: hosts, socketable item types, what a socketed item passes through its
    host (effects, bonuses, granted skills, powers); gems and runes; the Skillwire moved onto it with no change in
    how chips play.
-5. **Power attacks** (5a attacks, 5b resistance, 5c the targets' answer and 5d the RV scales built; 5e reactions to come). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
+5. **Power attacks (built)** (5a attacks, 5b resistance, 5c the targets' answer, 5d the RV scales and 5e reactions). Through the targeted exchange, built like a weapon attack; SV damage through armor, or a
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
    exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
    dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).

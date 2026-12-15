@@ -103,6 +103,43 @@
                                 </label>
                             </div>
                         }
+
+                        @if (Options.Reactions.Count > 0 || defenseType == DefenseType.Power)
+                        {
+                            @* Stage 5e: an instant cast as the defense (decision 38): paid and rolled at lock-in, its total the TV *@
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="defenseType" id="defPower" data-testid="defense-power"
+                                       checked="@(defenseType == DefenseType.Power)"
+                                       disabled="@(IsReadOnly || !CanUse(DefenseType.Power))"
+                                       @onchange="() => SetDefenseType(DefenseType.Power)">
+                                <label class="form-check-label @(!Shown(CanUse(DefenseType.Power)) ? "text-muted" : "")" for="defPower">
+                                    <strong>Cast an instant</strong>
+                                    <small class="@(!Shown(CanUse(DefenseType.Power)) ? "text-danger" : "text-muted") d-block">
+                                        @(Shown(CanUse(DefenseType.Power))
+                                            ? "TV = the cast's total (its own cost and mana; can't be undone)"
+                                            : UnavailableReason)
+                                    </small>
+                                </label>
+                                @if (defenseType == DefenseType.Power && !IsReadOnly)
+                                {
+                                    <select class="form-select form-select-sm" data-testid="defense-power-pick"
+                                            @bind="reactionSkillId" @bind:after="OnDataChanged">
+                                        @foreach (var (skillId, name) in Options.Reactions)
+                                        {
+                                            <option value="@skillId">@name</option>
+                                        }
+                                    </select>
+                                }
+                                @if (IsReadOnly && InitialData?.ReactionCast is { } cast)
+                                {
+                                    <small class="text-muted d-block" data-testid="defense-power-cast">Casts @cast.PowerName: @cast.Text</small>
+                                }
+                                else if (IsReadOnly && defenseType == DefenseType.Power)
+                                {
+                                    <small class="text-muted d-block">an instant</small>
+                                }
+                            </div>
+                        }
                     </div>
                 </div>
 
@@ -390,6 +427,8 @@
     private int fatBoost;
     private int defenseTVBoost;
     private ActionCostType defenseCostType = ActionCostType.OneAPOneFat;
+    // Stage 5e: the instant cast as the defense (DefenseType.Power), by skill id
+    private string? reactionSkillId;
 
     protected override void OnParametersSet()
     {
@@ -406,6 +445,7 @@
             apBoost = InitialData.APBoost;
             fatBoost = InitialData.FATBoost;
             defenseCostType = InitialData.DefenseCostType;
+            reactionSkillId = InitialData.Reaction?.SkillId ?? reactionSkillId;
         }
         else
         {
@@ -484,6 +524,9 @@
     {
         defenseChosen = true;
         defenseType = type;
+        // Stage 5e: the instant to cast as the defense starts at the first one
+        if (type == DefenseType.Power && string.IsNullOrEmpty(reactionSkillId) && Options.Reactions.Count > 0)
+            reactionSkillId = Options.Reactions[0].SkillId;
         // Reset boost when switching defense types
         if (type == DefenseType.Passive)
         {
@@ -540,15 +583,25 @@
         {
             DefenseType = defenseType,
             CostType = defenseCostType,
-            APBoost = apBoost,
-            FATBoost = fatBoost,
+            // Stage 5e: an instant cast as the defense is boosted as a cast, not as a defense
+            APBoost = defenseType == DefenseType.Power ? 0 : apBoost,
+            FATBoost = defenseType == DefenseType.Power ? 0 : fatBoost,
             IsMoving = isMoving,
             IsProne = isProne,
             IsCrouching = isCrouching,
             MapPostureBuiltFrom = postureBuiltFrom,
             Cover = cover,
             Size = size,
-            LightTV = lightTV
+            LightTV = lightTV,
+            // Stage 5e: the instant to cast, its action paid as 1 AP + 1 FAT or 2 AP plus its boost
+            Reaction = defenseType == DefenseType.Power
+                ? new GameMechanics.Powers.CastRequest
+                {
+                    SkillId = reactionSkillId ?? "",
+                    Cost = ActionCost.For(defenseCostType, apBoost, fatBoost),
+                    Boost = defenseTVBoost
+                }
+                : null
         });
 
     // Why an active defense isn't offered: the attacker can't be seen (stage 16), the defender can't act at all, or can't pay
