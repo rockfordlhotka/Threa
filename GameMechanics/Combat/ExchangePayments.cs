@@ -1111,6 +1111,52 @@ public sealed class ExchangePayments : IDisposable
         // says why, whatever path resolved it. Only once the books are done: a log subscriber that throws can't skip a refund
         if (e.Change == TargetingChange.Cancelled && e.Interaction is { CalledOffAtResolution: true } off)
             LogCalledOff(off);
+        // Stage 5c: a resisted power called off puts nothing on, so its caster's sustained concentration has nothing to
+        // sustain (a resolved one's miss ends it in the attacker's aftermath)
+        if (e.Change == TargetingChange.Cancelled && e.Interaction.AttackerData.PowerAttack is { SustainId: Guid sustainId })
+            _ = Detached(() => DropSustainAsync(e.Interaction, sustainId));
+    }
+
+    // Ends the caster's sustained concentration of a called-off power attack, as a principal for the caster only (the
+    // change follows from the exchange, whoever called it off); a failure is a GM line
+    private async Task DropSustainAsync(TargetingInteraction off, Guid sustainId)
+    {
+        string? dropped;
+        try
+        {
+            dropped = await RunAsAsync(ThreaPrincipal.ForCharacter(off.AttackerId), sp => InUnit(sp, async (portal, combat) =>
+            {
+                var caster = await portal.FetchAsync(off.AttackerId);
+                var result = Powers.PowerCastResolver.DropSustain(caster, sustainId);
+                if (caster.IsDirty)
+                    _ = await caster.SaveAsync();
+                return result;
+            }));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Ending character {CasterId}'s sustained concentration for called-off interaction {InteractionId} failed",
+                off.AttackerId, off.InteractionId);
+            dropped = "still sustained with nothing to sustain (GM: end it)";
+        }
+        if (dropped == null)
+            return;
+        await PublishAsync(off.TableId, off.AttackerId, off.InteractionId, "Nothing to sustain");
+        try
+        {
+            _activityLog.Publish(new ActivityLogMessage
+            {
+                TableId = off.TableId,
+                Message = $"{off.AttackerName}'s {off.AttackerData.PowerAttack?.PowerName} on {off.DefenderName} was called off: {dropped}.",
+                Source = off.AttackerName,
+                Category = ActivityCategory.Combat,
+                GmOnly = true
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Logging interaction {InteractionId}'s ended sustain failed", off.InteractionId);
+        }
     }
 
     // The books' side of a change; whether anything is owed or still to apply. Holding _lock

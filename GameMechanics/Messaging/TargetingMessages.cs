@@ -87,6 +87,15 @@ public sealed record PowerAttackData
     /// <summary>The name of the effect a hit puts on the target (its template's), so the target is told what it is (decision 76).</summary>
     public string? EffectName { get; init; }
 
+    /// <summary>
+    /// The caster's sustained concentration a hit's effect is linked to (stage 5c: a sustained power its target chose to
+    /// resist), or null; a miss ends it (nothing to sustain).
+    /// </summary>
+    public Guid? SustainId { get; init; }
+
+    /// <summary>The FAT and VIT healing a hit gives (stage 5c: a healing power its target chose to resist), or 0.</summary>
+    public int Healing { get; init; }
+
     /// <summary>Whether the target resists this power instead of defending (<see cref="ResistWith"/>).</summary>
     public bool IsResisted => !string.IsNullOrWhiteSpace(ResistWith);
 }

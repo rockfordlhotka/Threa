@@ -178,6 +178,12 @@ public sealed record PowerCastOutcome(string Message, bool Started, bool? Succee
     /// otherwise (or when it couldn't be started: the message says so).
     /// </summary>
     public Guid? InteractionId { get; init; }
+
+    /// <summary>
+    /// A success on someone else that isn't an attack (stage 5c): the offer waiting for its target to accept or resist it;
+    /// null otherwise.
+    /// </summary>
+    public Guid? OfferId { get; init; }
 }
 
 /// <summary>

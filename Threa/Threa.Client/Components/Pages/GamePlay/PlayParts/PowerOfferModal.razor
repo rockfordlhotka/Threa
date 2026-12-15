@@ -1,0 +1,189 @@
+@* A power cast on this character, waiting for its answer (design/POWERS.md "Built (stage 5c)", decision 76): over
+   everything on the Play page until the player accepts it or resists it (Rocky 2026-12-15: there is no free decline;
+   resisting is a resisted power attack, the cast's total against the character's resistance roll). Offers queue oldest
+   first; one made while the player was away shows when they arrive. *@
+@using GameMechanics.Powers
+@using Threa.Services
+@implements IDisposable
+@inject PowerOfferService Offers
+@inject PowerOfferTracker Tracker
+
+@if (Character != null && (current != null || notice != null))
+{
+    <div class="power-offer-overlay" style="position: fixed; inset: 0; z-index: 2000; background-color: rgba(0,0,0,0.6);
+         display: flex; align-items: center; justify-content: center;" data-testid="power-offer-modal">
+        <div class="modal-dialog modal-dialog-centered" style="min-width: min(32rem, 95vw);">
+            <div class="modal-content" style="background-color: var(--color-bg-secondary);">
+                @if (current != null)
+                {
+                    var resistWith = string.IsNullOrWhiteSpace(current.Power.Check.ResistWith)
+                        ? PowerOfferService.DefaultResistWith : current.Power.Check.ResistWith.Trim();
+                    <div class="modal-header">
+                        <h5 class="modal-title"><i class="bi bi-stars me-2"></i>@current.FromName casts @current.PowerName on you</h5>
+                        @if (queue.Count > 1)
+                        {
+                            <span class="badge bg-secondary" title="More are waiting">1 of @queue.Count</span>
+                        }
+                    </div>
+                    <div class="modal-body">
+                        <div class="mb-2">If you accept it:</div>
+                        <ul data-testid="power-offer-what">
+                            @foreach (var line in current.What)
+                            {
+                                <li>@line</li>
+                            }
+                        </ul>
+                        <div class="text-muted small">
+                            Or resist it: you roll @resistWith (your AS + 4dF+) against the cast's total, AV @current.Roll.Total.
+                            Resisting is free and isn't an action; if your roll falls short, it takes hold anyway.
+                        </div>
+                        @if (error != null)
+                        {
+                            <div class="alert alert-warning py-2 small mt-2 mb-0" data-testid="power-offer-error">@error</div>
+                        }
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-danger" disabled="@busy" @onclick="() => AnswerAsync(PowerOfferChoice.Resist)" data-testid="power-offer-resist">
+                            <i class="bi bi-shield-exclamation me-1"></i>Resist
+                        </button>
+                        <button type="button" class="btn btn-primary" disabled="@busy" @onclick="() => AnswerAsync(PowerOfferChoice.Accept)" data-testid="power-offer-accept">
+                            <i class="bi bi-check-lg me-1"></i>Accept
+                        </button>
+                    </div>
+                }
+                else
+                {
+                    <div class="modal-header">
+                        <h5 class="modal-title"><i class="bi bi-stars me-2"></i>A power on you</h5>
+                    </div>
+                    <div class="modal-body" data-testid="power-offer-notice">@notice</div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" @onclick="Dismiss" data-testid="power-offer-notice-ok">OK</button>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public GameMechanics.CharacterEdit? Character { get; set; }
+
+    [Parameter, EditorRequired] public Guid TableId { get; set; }
+
+    /// <summary>The Play page: an accepted power changes the character, so it is reloaded through its owner.</summary>
+    [Parameter, EditorRequired] public ICharacterOwner Owner { get; set; } = default!;
+
+    private IReadOnlyList<PowerOffer> queue = [];
+    private PowerOffer? current;
+    private string? notice;
+    private string? error;
+    private bool busy, disposed;
+    private int loadedFor;
+
+    // One read at a time; a change while reading reads again once it's done
+    private Task? loadTask;
+    private bool reloadWanted;
+
+    protected override void OnInitialized() => Tracker.Changed += OnChanged;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Character != null && loadedFor != Character.Id)
+        {
+            loadedFor = Character.Id;
+            await LoadAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Tracker.Changed -= OnChanged;
+    }
+
+    private void OnChanged(Guid tableId, Guid offerId)
+    {
+        if (tableId != TableId || disposed) return;
+        _ = InvokeAsync(async () =>
+        {
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    private Task LoadAsync()
+    {
+        if (loadTask is { IsCompleted: false })
+        {
+            reloadWanted = true;
+            return loadTask;
+        }
+        return loadTask = ReadAsync();
+    }
+
+    private async Task ReadAsync()
+    {
+        try
+        {
+            do
+            {
+                reloadWanted = false;
+                if (Character == null) return;
+                // Only this character's player's own (the GM answers from the GM table)
+                queue = (await Offers.GetWaitingForAsync(Character.Id, ownOnly: true)).Where(o => o.TableId == TableId).ToList();
+                if (busy)
+                    continue;
+                if (current != null && queue.All(o => o.OfferId != current.OfferId))
+                {
+                    // Answered elsewhere (another tab, or the GM), or it lapsed
+                    notice = $"{current.FromName}'s {current.PowerName} was answered or lapsed.";
+                    current = null;
+                }
+                current ??= notice == null ? queue.FirstOrDefault() : null;
+            } while (reloadWanted && !disposed);
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+        }
+    }
+
+    private void Dismiss()
+    {
+        notice = null;
+        current = queue.FirstOrDefault();
+    }
+
+    private async Task AnswerAsync(PowerOfferChoice choice)
+    {
+        if (current == null || busy) return;
+        busy = true;
+        error = null;
+        var offer = current;
+        PowerOfferAnswer? answer = null;
+        try
+        {
+            if (choice == PowerOfferChoice.Accept)
+                await Owner.ChangeAndReloadAsync(async () => answer = await Offers.AnswerAsync(offer.OfferId, choice));
+            else
+                // Resisting changes nothing yet: the targeted exchange it starts opens the defense screen
+                answer = await Offers.AnswerAsync(offer.OfferId, choice);
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+        if (answer is { Answered: false })
+            error = answer.Message;
+        else if (answer != null)
+        {
+            current = null;
+            await LoadAsync();
+        }
+    }
+}
