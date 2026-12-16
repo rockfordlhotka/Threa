@@ -1152,6 +1152,59 @@ prevented), and a subtle or hidden caster's visible effect still plays on the ma
   character modal follow one: a caster's page shows the last of its targets' exchanges; each resolves server-side all
   the same).
 
+## Built (stage 7): powers on a place
+
+Decision 11 (a place is battle map regions with their triggers and effects, lasting the power's duration or the
+caster's concentration; with no map up, a note to the GM). A power on a place is built on the battle map's regions
+and triggers (design/BATTLE_MAP.md "Built (stage 9)", stage 24's damage) and on stage 6's shapes and aiming: casting
+one draws a scene region, and the region's trigger does the power to whoever is in it. Where the decision leaves a
+rule open, the simplest reading is taken and marked **(default)** for Rocky to confirm.
+
+- **The settings** (`PowerDeliveryKind.Place`): the place's shape and size are an area's (`AreaShape`: a circle
+  placed within the power's range, or a cone or line from the caster; `AreaMeters`), and three new settings:
+  `PlaceWhen` (when it acts on someone: as they come in, as a round ends with them inside, or both; both by default),
+  `PlaceSeconds` (how long a place with a duration lasts) and the place's own map traits, `PlaceTerrain` (difficult
+  terrain: a web, a bog) and `PlaceDarkness` (magical darkness, stage 15 of the battle map). **(default)** A place
+  lasts for `PlaceSeconds` (Lasting: Duration) or while the caster sustains it (Lasting: Sustained, the drain tier
+  as any sustained power's); an instant place is refused (a moment's blast is an area, stage 6), as is a toggle.
+- **Casting it:** paid and rolled once, as any cast, aimed as an area is (`CastRequest.Area`: a spot, or a
+  character's token; a circle's middle within range with a line of sight, `MapQueries.PlanAreaAsync`). A success
+  draws a region on the active scene in the shape (a circle as a circle region, a cone or a line as a polygon),
+  on its hidden Regions layer (players are never sent regions, as before), named for the power
+  ("Alia's Wall of Fire"; a subtle cast's only "Wall of Fire"), its terrain and darkness the power's, with one
+  automatic trigger (anyone; on entering, at a round's end inside, or both, as `PlaceWhen` says). **(default)** The
+  region keeps what it came from (`MapRegionDto.Power`: the caster, the power, when it ends, the concentration that
+  holds it). A failure draws nothing.
+- **What it does to those in it** (the trigger, through the trigger's own actions, so a token moving in, a round
+  ending or the GM firing it by hand all go through stage 9's path): the power's effect template put on them, and
+  its damage as a fixed SV (stage 24: armor absorbs, `CombatService.ApplyFixedDamageAsync`). **(default)** The SV is
+  fixed when it is cast: the cast's SV + the power's base damage + ½ a point per point of power poured in (as an
+  area's, decision 54). **(default)** The trigger makes no roll (as every trigger): a place is rolled against a fixed
+  TV only; a place rolled against its targets' defense or resistance is refused for now (stage 8's opposition or a
+  later stage). **(default)** Healing in a place is refused for now (a trigger has no healing). **(default)** Those
+  inside when it is cast are acted on at once, as if they had just come in (each once, through the same trigger).
+  **(default)** The caster is caught by their own place like anyone (Rocky's "warn, don't prevent", stage 6): the
+  Magic tab warns before casting when a circle would cover them.
+- **How long it lasts:** **(default)** a place with a duration ends at the table time it was cast plus
+  `PlaceSeconds`; a sustained one ends when its concentration does (it drains each round as any; dropping it,
+  breaking it or the GM removing it ends the place). Places are ended by the table's clock: each round advance, time
+  skip and time set takes away the table's places that have run out or whose concentration is gone
+  (`PowerPlaces.EndAsync`, from `TableTimeService`, after the round's end triggers have fired: a place lasting a
+  round acts at that round's end), logged at the table ("Alia's Wall of Fire ends"; a hidden caster's, the GM's
+  line). **(default)** A sustained place whose concentration ended between rounds is taken away at the next clock
+  step, not at once. The GM can delete a place by hand in the region editor as any region (the caster's
+  concentration then holds nothing and is theirs to drop).
+- **Without a battle map** (or the caster without a token): the cast is paid and rolled as any, and the GM gets a
+  GM-only note to apply it by hand (where the caster aimed it, what it does, how long; decision 11). A sustained one
+  still starts its concentration.
+- **Seen on the map:** players aren't sent regions, so a place shows them only what it does: the cast plays an
+  explosion over it as an area does (stage 6, and as there a subtle or hidden caster's plays too, but nothing at the
+  caster's token), its darkness darkens, and what its trigger does to someone is in the log. **(default)** No
+  lasting picture of the place for players yet.
+- **Not yet:** a lasting picture of a place on the players' map; a place that moves with its caster; healing in a
+  place; a place that its targets defend against or resist; the NPC agent casting one (stage 12); a place cast as a
+  ritual (stage 8).
+
 
 ## Stages (one PR each)
 
