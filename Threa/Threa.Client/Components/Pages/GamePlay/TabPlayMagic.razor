@@ -5,6 +5,7 @@
 @using Threa.Dal.Dto
 @inject PowerCastingService castingService
 @inject PowerCounterService counterService
+@inject GameMechanics.Map.MapQueries mapQueries
 @inject Csla.IDataPortal<GameMechanics.GamePlay.TableCharacterList> tableCharacterPortal
 @inject GameMechanics.Messaging.IActivityLogService activityLog
 @inject GameMechanics.Messaging.ITimeEventPublisher timeEventPublisher
@@ -102,7 +103,8 @@
                         }
                     </p>
 
-                    @if (selected.Power.Delivery.Kind == PowerDeliveryKind.Other || PowerCasting.IsAttack(selected.Power))
+                    @if (!PowerCasting.IsMultiTarget(selected.Power)
+                         && (selected.Power.Delivery.Kind == PowerDeliveryKind.Other || PowerCasting.IsAttack(selected.Power)))
                     {
                         var attack = PowerCasting.IsAttack(selected.Power);
                         <div class="mb-2">
@@ -123,6 +125,101 @@
                                     <option value="@other.CharacterId">@other.CharacterName</option>
                                 }
                             </select>
+                        </div>
+                    }
+
+                    @if (selected.Power.Delivery.Kind == PowerDeliveryKind.Area)
+                    {
+                        var circle = selected.Power.Delivery.AreaShape == PowerAreaShape.Circle;
+                        <div class="mb-2" data-testid="power-area">
+                            <label class="form-label small mb-0">@(circle ? "Its middle at" : "Pointing at")</label>
+                            <select class="form-select form-select-sm" @bind="areaAt" @bind:after="PreviewAreaAsync" data-testid="power-area-at">
+                                <option value="0">(pick)</option>
+                                @if (circle && Character != null)
+                                {
+                                    <option value="@Character.Id">@Character.Name (yourself)</option>
+                                }
+                                @foreach (var other in targets)
+                                {
+                                    <option value="@other.CharacterId">@other.CharacterName</option>
+                                }
+                                <option value="-1">A spot on the map</option>
+                            </select>
+                            @if (areaAt == -1)
+                            {
+                                <div class="row g-2 mt-1">
+                                    <div class="col-sm-3">
+                                        <label class="form-label small mb-0">X (squares)</label>
+                                        <input type="number" step="0.5" class="form-control form-control-sm" @bind="areaX" @bind:after="PreviewAreaAsync" data-testid="power-area-x" />
+                                    </div>
+                                    <div class="col-sm-3">
+                                        <label class="form-label small mb-0">Y (squares)</label>
+                                        <input type="number" step="0.5" class="form-control form-control-sm" @bind="areaY" @bind:after="PreviewAreaAsync" data-testid="power-area-y" />
+                                    </div>
+                                </div>
+                            }
+                            <div class="small text-muted mt-1">With a battle map up, who it catches is worked out from the map@(circle ? ", and that can be you" : "").</div>
+                            <div class="mt-1" data-testid="power-area-targets">
+                                <div class="small">Without a battle map up, it catches:</div>
+                                @if (circle && Character != null)
+                                {
+                                    var self = Character.Id;
+                                    <label class="me-3 mb-0"><input type="checkbox" checked="@areaTargets.Contains(self)" @onchange="() => ToggleAreaTarget(self)" /> @Character.Name (yourself)</label>
+                                }
+                                @foreach (var other in targets)
+                                {
+                                    var id = other.CharacterId;
+                                    <label class="me-3 mb-0"><input type="checkbox" checked="@areaTargets.Contains(id)" @onchange="() => ToggleAreaTarget(id)" /> @other.CharacterName</label>
+                                }
+                            </div>
+                            @if (CatchesCaster)
+                            {
+                                @* Warned, never refused (design/POWERS.md "Built (stage 6)") *@
+                                <div class="alert alert-warning py-1 px-2 small mt-2 mb-0" data-testid="power-area-caught">
+                                    Careful: @PowerCasting.CaughtWarning(Character!.Name, selected.Name).
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    @if (selected.Power.Delivery.Kind == PowerDeliveryKind.Chain)
+                    {
+                        var jumpMeters = (selected.Power.Delivery.ChainMeters ?? 0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+                        <div class="mb-2" data-testid="power-chain">
+                            <div class="small mb-1">Its targets, in the order it reaches them:</div>
+                            @if (chain.Count == 0)
+                            {
+                                <div class="small text-muted">No target yet: pick the first.</div>
+                            }
+                            else
+                            {
+                                <ol class="small mb-2">
+                                    @for (var i = 0; i < chain.Count; i++)
+                                    {
+                                        var index = i;
+                                        var id = chain[i];
+                                        <li class="d-flex align-items-center gap-2">
+                                            <span>@ChainTargetName(id)</span>
+                                            <button type="button" class="btn btn-sm btn-outline-secondary"
+                                                    @onclick="() => chain.RemoveAt(index)">×</button>
+                                        </li>
+                                    }
+                                </ol>
+                            }
+                            @if (chain.Count < 1 + selected.Power.Delivery.ChainJumps)
+                            {
+                                <div class="d-flex align-items-center gap-2">
+                                    <select class="form-select form-select-sm w-auto" @bind="chainNext" data-testid="power-chain-next">
+                                        <option value="0">(pick)</option>
+                                        @foreach (var other in targets.Where(t => !chain.Contains(t.CharacterId)))
+                                        {
+                                            <option value="@other.CharacterId">@other.CharacterName</option>
+                                        }
+                                    </select>
+                                    <button type="button" class="btn btn-sm btn-primary" @onclick="AddChainTarget" data-testid="power-chain-add">Add</button>
+                                </div>
+                            }
+                            <div class="small text-muted mt-1">Each next target must be within @jumpMeters m of the one before it.</div>
                         </div>
                     }
 
@@ -210,7 +307,7 @@
                             {
                                 <div class="col-sm-3">
                                     <label class="form-label small mb-0">X (before the roll)</label>
-                                    <input type="number" min="0" class="form-control form-control-sm" @bind="x" data-testid="power-x" />
+                                    <input type="number" min="0" class="form-control form-control-sm" @bind="x" @bind:after="PreviewAreaAsync" data-testid="power-x" />
                                 </div>
                                 <div class="col-sm-3">
                                     <label class="form-label small mb-0">X paid with</label>
@@ -266,7 +363,7 @@
                         <div class="alert alert-warning py-2" data-testid="power-refusal">@refusal</div>
                     }
 
-                    <button class="btn btn-primary" disabled="@(busy || refusal != null)" @onclick="CastAsync" data-testid="power-confirm">
+                    <button class="btn btn-primary" disabled="@(busy || refusal != null || MissingTargets)" @onclick="CastAsync" data-testid="power-confirm">
                         Cast @selected.Name
                     </button>
                     <button class="btn btn-secondary" disabled="@busy" @onclick="() => selected = null">Cancel</button>
@@ -371,6 +468,17 @@
     private Guid? targetsTableId;
     private CastablePower? selected;
     private int targetId;
+    // An area or a chain (design/POWERS.md "Built (stage 6)"): where the area is aimed on the battle map (0: nothing
+    // picked, -1: a spot), whom an area catches without a battle map up, and the chain's targets in order
+    private int areaAt;
+    private double areaX;
+    private double areaY;
+    private List<int> areaTargets = [];
+    private List<int> chain = [];
+    private int chainNext;
+    // What the battle map says of the area as aimed now (stage 6): whether a map is up, and whether it catches the caster
+    private bool areaMapKnown;
+    private bool areaMapCatchesCaster;
     private ActionCostType costType = ActionCostType.OneAPOneFat;
     private int boost;
     private string genericChoice = GenericAP;
@@ -399,7 +507,12 @@
     {
         powers = Character != null ? PowerCasting.Powers(Character) : [];
         if (selected != null)
+        {
             selected = powers.FirstOrDefault(p => p.Skill.Id == selected.Skill.Id);
+            // The map may have changed since (tokens moved): read again whether the area as aimed catches the caster
+            if (selected?.Power.Delivery.Kind == PowerDeliveryKind.Area)
+                await PreviewAreaAsync();
+        }
 
         // The others at the table a power can be cast on (not the dead, not NPCs hidden from the players)
         if (Table != null && Character != null && targetsTableId != Table.Id)
@@ -493,6 +606,14 @@
         await OnParametersSetAsync();
         selected = power;
         targetId = Character?.Id ?? 0;
+        areaAt = 0;
+        areaX = 0;
+        areaY = 0;
+        areaTargets.Clear();
+        chain.Clear();
+        chainNext = 0;
+        areaMapKnown = false;
+        areaMapCatchesCaster = false;
         costType = ActionCost.DefaultType(Character?.ActionPoints.Available ?? 0, Character?.Fatigue.Value ?? 0);
         boost = 0;
         genericChoice = GenericAP;
@@ -508,32 +629,95 @@
         fasterSteps = 0;
         error = null;
         message = null;
+        await PreviewAreaAsync();
     }
 
-    private CastRequest Request() => new()
+    // An area that would catch its caster is warned of before casting, never refused (design/POWERS.md "Built (stage
+    // 6)"): with a battle map up, as the map has it where it is aimed now; without one, when the caster ticks themselves
+    private bool CatchesCaster => selected?.Power.Delivery.Kind == PowerDeliveryKind.Area && Character != null
+        && (areaMapKnown ? areaMapCatchesCaster : areaTargets.Contains(Character.Id));
+
+    private async Task PreviewAreaAsync()
     {
-        SkillId = selected?.Skill.Id ?? "",
-        TargetId = targetId == 0 || targetId == Character?.Id ? null : targetId,
-        Cost = ActionCost.For(costType, Math.Max(0, boost)),
-        Boost = Math.Max(0, boost),
-        GenericPayment = genericChoice switch
+        areaMapKnown = false;
+        areaMapCatchesCaster = false;
+        if (Table == null || Character == null || selected?.Power.Delivery.Kind != PowerDeliveryKind.Area)
+            return;
+        var delivery = selected.Power.Delivery;
+        try
         {
-            GenericAP => GenericPayment.TwoAP,
-            GenericAPAndFAT => GenericPayment.APAndFAT,
-            _ => GenericPayment.Mana
-        },
-        GenericPool = genericChoice is GenericAP or GenericAPAndFAT ? null : genericChoice,
-        X = x,
-        XPool = xPool == FatChoice ? null : xPool,
-        Pump = pump,
-        PumpPool = pumpPool == FatChoice ? null : pumpPool,
-        DriveVitality = driveVitality,
-        MaxDrives = maxDrives,
-        SkipGestures = skipGestures,
-        SkipVocals = skipVocals,
-        SkipComponents = skipComponents,
-        FasterSteps = fasterSteps
-    };
+            var plan = await mapQueries.PlanAreaAsync(Table.Id, Character.Id, PowerCasting.TemplateKind(delivery.AreaShape),
+                delivery.AreaMeters ?? 0, PowerCasting.RangeWith(selected.Power, x),
+                areaAt == -1 ? new GameMechanics.Map.MapPoint(areaX, areaY) : null, areaAt > 0 ? areaAt : null);
+            areaMapKnown = plan.Known;
+            areaMapCatchesCaster = plan.CatchesCaster;
+        }
+        catch (Exception)
+        {
+            // Only a preview: the cast checks the map itself
+        }
+    }
+
+    // The cast button also waits for a chain's target, and an area's aim or, without a battle map up, whom it catches
+    private bool MissingTargets => selected != null && (selected.Power.Delivery.Kind switch
+    {
+        // With a battle map up the area is aimed (the server ignores the names); without one it catches whom is ticked
+        PowerDeliveryKind.Area => areaMapKnown ? areaAt == 0 : areaTargets.Count == 0,
+        PowerDeliveryKind.Chain => chain.Count == 0,
+        _ => false
+    });
+
+    private void ToggleAreaTarget(int characterId)
+    {
+        if (!areaTargets.Remove(characterId))
+            areaTargets.Add(characterId);
+    }
+
+    private void AddChainTarget()
+    {
+        if (chainNext != 0 && !chain.Contains(chainNext))
+            chain.Add(chainNext);
+        chainNext = 0;
+    }
+
+    private string ChainTargetName(int characterId) =>
+        targets.FirstOrDefault(t => t.CharacterId == characterId)?.CharacterName ?? "?";
+
+    private CastRequest Request()
+    {
+        var kind = selected?.Power.Delivery.Kind;
+        return new CastRequest
+        {
+            SkillId = selected?.Skill.Id ?? "",
+            // An area or a chain (stage 6) is never cast on one target: its targets go in Area and TargetIds
+            TargetId = (kind is PowerDeliveryKind.Area or PowerDeliveryKind.Chain
+                        || targetId == 0 || targetId == Character?.Id) ? null : targetId,
+            Cost = ActionCost.For(costType, Math.Max(0, boost)),
+            Boost = Math.Max(0, boost),
+            GenericPayment = genericChoice switch
+            {
+                GenericAP => GenericPayment.TwoAP,
+                GenericAPAndFAT => GenericPayment.APAndFAT,
+                _ => GenericPayment.Mana
+            },
+            GenericPool = genericChoice is GenericAP or GenericAPAndFAT ? null : genericChoice,
+            X = x,
+            XPool = xPool == FatChoice ? null : xPool,
+            Pump = pump,
+            PumpPool = pumpPool == FatChoice ? null : pumpPool,
+            DriveVitality = driveVitality,
+            MaxDrives = maxDrives,
+            SkipGestures = skipGestures,
+            SkipVocals = skipVocals,
+            SkipComponents = skipComponents,
+            FasterSteps = fasterSteps,
+            Area = kind == PowerDeliveryKind.Area
+                ? areaAt == -1 ? new CastArea(areaX, areaY) : areaAt > 0 ? new CastArea(AtCharacterId: areaAt) : null
+                : null,
+            TargetIds = kind == PowerDeliveryKind.Area ? areaTargets.ToList()
+                : kind == PowerDeliveryKind.Chain ? chain.ToList() : []
+        };
+    }
 
     private void Log(Guid tableId, string text, string source, GameMechanics.Messaging.ActivityCategory category, bool gmOnly) =>
         activityLog.Publish(new GameMechanics.Messaging.ActivityLogMessage
@@ -585,6 +769,9 @@
                 if (outcome.ConcentrationNote != null)
                     Log(Table.Id, outcome.ConcentrationNote, characterName, GameMechanics.Messaging.ActivityCategory.Effect, outcome.GmOnly || outcome.Subtle);
                 Log(Table.Id, outcome.Message, characterName, GameMechanics.Messaging.ActivityCategory.Action, outcome.GmOnly || outcome.Subtle);
+                // An area's or a chain's targets the players aren't shown (stage 6): the GM's line only
+                if (outcome.GmMessage != null)
+                    Log(Table.Id, outcome.GmMessage, characterName, GameMechanics.Messaging.ActivityCategory.Action, true);
                 if (outcome.PlayersMessage != null && !outcome.GmOnly)
                     Log(Table.Id, outcome.PlayersMessage, "Unseen", GameMechanics.Messaging.ActivityCategory.Effect, false);
                 // The target's page shows what landed; the sources' cards their amounts

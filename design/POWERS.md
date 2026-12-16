@@ -1035,14 +1035,14 @@ an attack, the hit's SV).
 
 Decisions 33 and 38, and the rule Rocky accepted 2026-12-15: an instant cast as a defense is used like a dodge (its
 cast's total is the TV) and its costs stay spent. Where the decisions left a rule open, the simplest reading was taken;
-those are marked **(default)** for Rocky to confirm.
+Rocky accepted them by merging PR #389 (2026-12-15).
 
 - **A reaction** (`PowerReactions`): an instant (`PowerSettings.Speed` Instant) with a roll (a check that isn't None),
   cast at once, out of turn. It is rolled as any cast (its skill's AS + boost + the multiple-action penalty + 4dF+,
   against its TV plus its action options) and paid as one (the action, 1 AP + 1 FAT or 2 AP with its boost, counted,
   ending concentration and parry mode; its pools, sources, generic points and components), whatever the roll. It takes
   no X, pump, Drive or faster steps (nothing for them to buy). A failure against its own TV gets the fail penalty and
-  any backlash, as any failed cast. **(default)** Nothing of its outcome lands (no effect, healing or damage): the
+  any backlash, as any failed cast. Nothing of its outcome lands (no effect, healing or damage): the
   reaction is its roll. `PowerCastingService.ReactAsync` casts one on a loaded character inside the caller's unit of
   work; `PowerCasting.ReactionRefusal` says why one can't be cast.
 - **As a defense** (decision 38): in a targeted exchange the defender picks `DefenseType.Power` with the instant
@@ -1051,7 +1051,7 @@ those are marked **(default)** for Rocky to confirm.
   `TargetingResolver` uses its total as the TV, as an active dodge's roll (the light's modifier added; against a
   dodgeable ranged attack the higher of the ranged TV and it). Not against a medical action or an attacker the defender
   doesn't see (passive only), not against a ranged attack that can't be dodged (it wouldn't count), and not against a
-  resisted power (resisting isn't a defense: it is locked in as the resistance roll, and nothing is cast). **(default)**
+  resisted power (resisting isn't a defense: it is locked in as the resistance roll, and nothing is cast).
   It is cast only once the attack is locked in, so the exchange resolves on it at once: its total never reaches an
   attacker who could still change or call off the attack. Once locked in it can't be unlocked or refunded (it was
   cast); a called-off exchange leaves it spent. It is an active defense for concentration. The boost is the cast's
@@ -1064,7 +1064,7 @@ those are marked **(default)** for Rocky to confirm.
   counter). The counter is cast (paid, rolled), then its total is compared with the countered cast's: at least as high,
   the countered power is stopped (the offer is withdrawn: nothing lands and a sustained concentration ends,
   `PowerOfferService.WithdrawAsync`; the exchange is called off, `ExchangePayments.CancelAsync`: nothing lands); lower,
-  the power goes on. Both casts' costs stay spent. **(default)** A subtle cast can't be countered (it goes unnoticed,
+  the power goes on. Both casts' costs stay spent. A subtle cast can't be countered (it goes unnoticed,
   decision 39); with a battle map up the counterer must see the caster (range isn't checked); a cast that lands at once
   (on its caster) or a casting still in progress (a full round or longer) can't be countered; a counter that comes too
   late (the offer was answered, the exchange resolved) stays spent and stops nothing. Logged at the table (the totals
@@ -1074,12 +1074,83 @@ those are marked **(default)** for Rocky to confirm.
   a trigger) or using the item rolls the wielder's AS with that skill (`SkillLookup.Resolve`: level 0 when unlearned)
   + 4dF+ against the check's TV, a use with the multiple-action penalty (it is an action). Pools are paid whatever the
   roll; a failure doesn't switch it on, or doesn't apply that On Use effect (a consumable is still used up). Without a
-  skill the item power has no roll, as before. **(default)** No boost and no fail penalty for an item's roll.
+  skill the item power has no roll, as before. No boost and no fail penalty for an item's roll.
 - **Where:** the defender's targeting panel offers "Cast an instant" with the instant to cast; the Play page's Magic
   tab lists the casts the character can counter; the item effect dialog's Power box has "Rolled with" (a skill) and
   its TV.
 - **Not yet:** the NPC agent casting reactions (stage 12); the local Defend screen (no exchange) defending with an
   instant; a reaction paid from AP a full-round action holds.
+
+## Built (stage 6): areas and chains
+
+Decisions 10, 54, 56 and 76, and Rocky's ask of 2026-12-15 (a chain-lightning sort of power). One PR: an area and a chain
+are the same thing once their targets are picked (one cast, many targets), so they share one path; only how the targets
+are picked differs (6a areas, 6b chains, built together). Where the decisions left a rule open, the simplest reading was
+taken; Rocky confirmed them on 2026-12-15 (PR #390), changing two: an area can catch its own caster (warned, not
+prevented), and a subtle or hidden caster's visible effect still plays on the map.
+
+- **One cast, many targets:** paid once and rolled once, as any cast (the action, its boost, the pools, X, the pump and
+  Drive); a failure lands nothing on anyone. On a success each target gets what one target of the same power gets
+  (decision 10): a power rolled against the target's defense or resistance starts its own exchange with that target, the
+  cast's total its AV (stages 5a, 5b; each target defends, resists, or casts an instant as it would against one); any
+  other power waits for each target's answer, accept or resist (stage 5c, decision 76). So each target is told what lands
+  on them, as one target is.
+- **Damage:** the power's base damage hits every target in full; each point of power poured in adds ½ (rounded down) to
+  each target's damage (decision 54). A chain counts as an area for this (its power is spread too).
+- **An area's shape** (a new setting, `PowerDelivery.AreaShape`): a circle of the area's radius whose
+  middle the caster places within the power's range (range 0: within reach), or a cone (60°) or a line (1 m wide) from
+  the caster, the area's size its length; the battle map's area templates (`MapTemplate`) make the shape. Decision 56
+  (an area is a diameter) stays the pricing's reading of the radius.
+- **Who an area catches** (`MapQueries`): every character whose token's footprint overlaps the shape, the way the area
+  template lists them, where a line from the area's middle (a cone's or line's: the caster) reaches the token without
+  a wall in between; not the dead. **A circle can catch its own caster** (Rocky 2026-12-15: "warn, don't prevent"): the
+  Magic tab warns before casting (from the map where the area is aimed, or, without a map, when the caster ticks
+  themselves) and the cast's line says so (`PowerCasting.CaughtWarning`); the caster is never dropped, and gets their
+  own exchange (they defend or resist their own power, as any target) or their own offer. A cone or a line starts at
+  the caster, so it never catches them. A circle's middle needs a line of sight from the caster, not light (it is a
+  place, not a target). A player's caster catches only characters the players are shown (or that their side found,
+  stage 22) and that the caster's side sees now; an NPC the GM hid, or one in the dark or the fog, that the area covers
+  is named to the GM in a GM-only line, to apply by hand, so nothing about it reaches the players. The table's GM and
+  the NPC agent catch everyone.
+- **A chain** (`PowerDeliveryKind.Chain`, with `ChainJumps`, how many more targets after the first, and
+  `ChainMeters`, how far one jump reaches): the caster picks its targets in order; the first as any power cast on someone
+  else (seen, a line of sight, within range), each next one within `ChainMeters` of the one before it with a line
+  between them, none twice, never the caster (it jumps from them, not back to them), at most 1 + `ChainJumps`. Every
+  target faces the same total: a target who defends doesn't stop the chain, and there is no fall-off per jump.
+- **Without a battle map:** the caster names the targets (an area: any number, themselves too, with the warning; a
+  chain: at most its count), the GM's call, as a ranged attack without a map is.
+- **X buys range** for a circle's middle and a chain's first target, not a cone's or line's length.
+- **Not for an area or a chain yet:** sustaining (one concentration for many targets' effects: with places,
+  stage 7), healing like treatment (the caster's one concentration), and casting time (one action only; a full round or
+  longer later, as for one target's attack), and casting one as a reaction (stage 5e: a reaction is one defense or one
+  counter, `PowerReactions.IsReaction`). A subtle cast is refused for one that is rolled against its targets' defense
+  (they see it coming), as for one target.
+- **Each target's exchange** is built without the map's facts between the caster and that target (the area or the chain
+  reached them, not the caster's line): no light or cover filled in and nothing read again at resolution;
+  the defender's side may set cover by hand. A counter (stage 5e) stops the part aimed at one target: one exchange or one
+  offer.
+- **Map effects:** on a success an area plays an explosion over itself (a circle at its middle with its radius, a cone
+  or line halfway along it with half its length, as the GM's Play effect does) and a chain a beam from the caster to each
+  target in turn; each exchange's hit then plays its impact as now. **A subtle cast's effect isn't subtle** (Rocky
+  2026-12-15: "just because the casting was subtle does not mean the effect is subtle"): a subtle cast, or a caster the
+  players can't see, still plays the area's explosion and the chain's beams between its targets, but nothing that
+  gives the caster away: no beam from the caster's token, and no explosion of a circle aimed at the caster's own token.
+  A cone's or line's explosion then covers only its far half (`PlayAreaAsync`'s `clearOfCaster`), so it doesn't reach
+  back to the caster at its start; it still shows which way it came from, as the effect itself would.
+  There is no setting yet for an effect that can't be seen at all: decision 78's "not visible to normal senses", when
+  psionics is built, will play no map effect for such a power.
+- **Where:** `PowerSettings` (`PowerDelivery.AreaShape`, `ChainJumps`, `ChainMeters`) and the skill editor's power
+  section; `CastRequest.Area` (where a circle is placed or a cone or line points: a spot, or a character's token) and
+  `CastRequest.TargetIds` (a chain's targets in order, or an area's without a map); `PowerCasting` (the refusals, what
+  power buys); `MapQueries.PlanAreaAsync` (who an area catches); `PowerCastingService` (the one cast, then an exchange or
+  an offer per target, `PowerCastOutcome.InteractionIds`/`OfferIds`, and `GmMessage` for the targets players aren't shown); `MapEffectPublisher` (the blast and the chain's
+  beams); the Play page's Magic tab (aim an area at a spot or a character: for a player, one their side sees now; pick a
+  chain's targets in order).
+- **Not yet:** casting from the battle map's own area tool (the Magic tab aims), the NPC agent casting (stage 12),
+  powers on a place (stage 7), an area's size read from an RV scale (stage 5d's "Not yet"), an area or a chain that
+  takes a full round or longer, and an attacker's view of many exchanges at once (the Play page's and the GM's
+  character modal follow one: a caster's page shows the last of its targets' exchanges; each resolves server-side all
+  the same).
 
 
 ## Stages (one PR each)
@@ -1106,9 +1177,10 @@ Each stage leaves the app working, and each shared piece is built once and used 
    named result table; on-hit effects; the map's facts. Instants as **reactions**: a spell as the defense in an
    exchange, and a counter in response to someone's spell (its casting broken or its effect stopped). The targets'
    dialog (decision 76): each target is told what a power puts on them and accepts it (or defends or resists).
-6. **Area powers.** Map area templates pick targets; one roll, each target defends or resists; map effects play.
-   Chain-target powers too (Rocky asked 2026-12-15): a delivery that jumps from one target to the next, each target
-   defending or resisting and told what lands on them as one target is (stages 5b, 5c).
+6. **Area powers (built)** (6a areas, 6b chains, one PR: "Built (stage 6)"). Map area templates pick targets; one roll, each
+   target defends or resists; map effects play. Chain-target powers too (Rocky asked 2026-12-15): a delivery that jumps
+   from one target to the next, each target defending or resisting and told what lands on them as one target is (stages
+   5b, 5c).
 7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
 8. **Extended actions.** Steps (with their action options), the running AV, opposition, the risk track for the GM, participants, per-step
    costs and components, ruined by any broken concentration, over game time; the GM's call for a step; rituals as

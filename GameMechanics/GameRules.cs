@@ -47,6 +47,12 @@ public static class GameRules
     public const int MaxPowerRangeValue = 100;
 
     /// <summary>
+    /// How many more targets after the first a chain may jump to (design/POWERS.md stage 6: at most
+    /// <c>1 + MaxChainJumps</c> targets).
+    /// </summary>
+    public const int MaxChainJumps = 20;
+
+    /// <summary>
     /// Gathering mana's TV before the place's lean (design/POWERS.md "Built (stage 2b)"), when the mana skill's
     /// definition can't be read (it sets the same, <c>ManaSkills.Create</c>).
     /// </summary>

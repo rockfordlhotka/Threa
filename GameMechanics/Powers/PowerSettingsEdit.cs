@@ -122,6 +122,30 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         set => SetProperty(AreaMetersProperty, value);
     }
 
+    public static readonly PropertyInfo<PowerAreaShape> AreaShapeProperty = RegisterProperty<PowerAreaShape>(nameof(AreaShape));
+    /// <summary>An area's shape: a circle, a cone or a line from the caster (design/POWERS.md stage 6).</summary>
+    public PowerAreaShape AreaShape
+    {
+        get => GetProperty(AreaShapeProperty);
+        set => SetProperty(AreaShapeProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> ChainJumpsProperty = RegisterProperty<int>(nameof(ChainJumps));
+    /// <summary>A chain: how many more targets after the first.</summary>
+    public int ChainJumps
+    {
+        get => GetProperty(ChainJumpsProperty);
+        set => SetProperty(ChainJumpsProperty, value);
+    }
+
+    public static readonly PropertyInfo<double?> ChainMetersProperty = RegisterProperty<double?>(nameof(ChainMeters));
+    /// <summary>A chain: the longest jump, meters, from one target to the next.</summary>
+    public double? ChainMeters
+    {
+        get => GetProperty(ChainMetersProperty);
+        set => SetProperty(ChainMetersProperty, value);
+    }
+
     public static readonly PropertyInfo<int?> EffectTemplateIdProperty = RegisterProperty<int?>(nameof(EffectTemplateId));
     /// <summary>The effect template put on the target, if any.</summary>
     public int? EffectTemplateId
@@ -238,6 +262,9 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         Delivery = PowerDeliveryKind.Self;
         Range = 0;
         AreaMeters = null;
+        AreaShape = PowerAreaShape.Circle;
+        ChainJumps = 0;
+        ChainMeters = null;
         EffectTemplateId = null;
         DamageType = null;
         BaseDamage = 0;
@@ -284,6 +311,9 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(CheckKindProperty, CheckTVProperty, ResistWithProperty));
         BusinessRules.AddRule(new AreaRule());
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(DeliveryProperty, AreaMetersProperty));
+        BusinessRules.AddRule(new ChainRule());
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(DeliveryProperty, ChainJumpsProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(ChainMetersProperty, ChainJumpsProperty));
         BusinessRules.AddRule(new PumpRule());
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(PumpFatigueProperty, PumpBuysProperty));
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(VariableCostProperty, PumpBuysProperty));
@@ -378,6 +408,34 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         }
     }
 
+    /// <summary>A chain jumps to 1 to <see cref="GameRules.MaxChainJumps"/> more targets, each jump within an
+    /// ordinary activation's reach (decision 52, as an area's size).</summary>
+    private sealed class ChainRule : Csla.Rules.BusinessRule
+    {
+        public ChainRule() : base(ChainJumpsProperty)
+        {
+            InputProperties.Add(ChainJumpsProperty);
+            InputProperties.Add(ChainMetersProperty);
+            InputProperties.Add(DeliveryProperty);
+            AffectedProperties.Add(ChainMetersProperty);
+        }
+
+        protected override void Execute(Csla.Rules.IRuleContext context)
+        {
+            if ((PowerDeliveryKind)context.InputPropertyValues[DeliveryProperty]! != PowerDeliveryKind.Chain)
+                return;
+            var jumps = (int)context.InputPropertyValues[ChainJumpsProperty]!;
+            if (jumps < 1 || jumps > GameRules.MaxChainJumps)
+                context.AddErrorResult(ChainJumpsProperty, $"A chain jumps to 1 to {GameRules.MaxChainJumps} more targets.");
+            var meters = (double?)context.InputPropertyValues[ChainMetersProperty];
+            if (meters is null or <= 0)
+                context.AddErrorResult(ChainMetersProperty, "A chain needs how far one jump reaches, in meters.");
+            else if (meters > Map.MapRange.Meters(GameRules.MaxPowerRangeValue))
+                context.AddErrorResult(ChainMetersProperty,
+                    $"Past {MaxReachText} (range {GameRules.MaxPowerRangeValue}) a chain's jump takes a ritual, not an ordinary activation.");
+        }
+    }
+
     /// <summary>A power that takes pumped FAT or an X says what a point of power buys.</summary>
     private sealed class PumpRule : Csla.Rules.BusinessRule
     {
@@ -434,6 +492,9 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             Delivery = settings.Delivery?.Kind ?? PowerDeliveryKind.Self;
             Range = settings.Delivery?.Range ?? 0;
             AreaMeters = settings.Delivery?.AreaMeters;
+            AreaShape = settings.Delivery?.AreaShape ?? PowerAreaShape.Circle;
+            ChainJumps = settings.Delivery?.ChainJumps ?? 0;
+            ChainMeters = settings.Delivery?.ChainMeters;
             EffectTemplateId = settings.Outcome?.EffectTemplateId;
             DamageType = settings.Outcome?.DamageType;
             BaseDamage = settings.Outcome?.BaseDamage ?? 0;
@@ -466,7 +527,10 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         {
             Kind = Delivery,
             Range = Range,
-            AreaMeters = Delivery is PowerDeliveryKind.Area or PowerDeliveryKind.Place ? AreaMeters : null
+            AreaMeters = Delivery is PowerDeliveryKind.Area or PowerDeliveryKind.Place ? AreaMeters : null,
+            AreaShape = Delivery == PowerDeliveryKind.Area ? AreaShape : PowerAreaShape.Circle,
+            ChainJumps = Delivery == PowerDeliveryKind.Chain ? ChainJumps : 0,
+            ChainMeters = Delivery == PowerDeliveryKind.Chain ? ChainMeters : null
         },
         Outcome = new PowerOutcome
         {

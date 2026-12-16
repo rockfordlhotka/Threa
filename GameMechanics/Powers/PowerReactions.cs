@@ -30,9 +30,12 @@ public sealed record ReactionRoll(string SkillId, string PowerName, int Total, s
 /// </summary>
 public static class PowerReactions
 {
-    /// <summary>Whether <paramref name="power"/> can be cast as a reaction: an instant with a roll (its roll is the reaction).</summary>
+    /// <summary>
+    /// Whether <paramref name="power"/> can be cast as a reaction: an instant with a roll (its roll is the reaction), not an
+    /// area or a chain (stage 6: its roll goes to many targets, a reaction's is one defense or one counter).
+    /// </summary>
     public static bool IsReaction(PowerSettings power) =>
-        power.Speed == PowerSpeed.Instant && power.Check.Kind != PowerCheckKind.None;
+        power.Speed == PowerSpeed.Instant && power.Check.Kind != PowerCheckKind.None && !PowerCasting.IsMultiTarget(power);
 
     /// <summary>The powers <paramref name="character"/> can cast as a reaction (whether it can pay for one now aside).</summary>
     public static IReadOnlyList<CastablePower> Instants(CharacterEdit character) =>
