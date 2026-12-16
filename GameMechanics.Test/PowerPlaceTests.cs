@@ -431,6 +431,45 @@ public class PowerPlaceTests : TestBase
     }
 
     [TestMethod]
+    public async Task Cast_SustainedPlaceWhoseEffectHasNoDuration_Refused()
+    {
+        var (alia, bo, _) = await FieldAsync(p => p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained });
+        var templates = Services!.GetRequiredService<IEffectTemplateDal>();
+        var scorched = await templates.GetTemplateAsync(ScorchedId);
+        scorched!.DurationType = DurationType.Permanent;
+        await templates.SaveTemplateAsync(scorched);
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(
+            () => Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id))));
+
+        StringAssert.Contains(ex.Message, "would outlast the place");
+    }
+
+    [TestMethod]
+    public async Task Cast_PlaceByACasterAheadOfTheTable_EndsOnTheTablesClock()
+    {
+        var (alia, bo, _) = await FieldAsync(p => p.Delivery.PlaceSeconds = 6);
+        alia.CurrentGameTimeSeconds = Start + 30;
+        alia = await alia.SaveAsync();
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
+
+        Assert.AreEqual(Start + 6, (await PlacesAsync()).Single().Power!.EndsAtSeconds);
+    }
+
+    [TestMethod]
+    public async Task Cast_PlaceClearOfItsCaster_NoWarning()
+    {
+        var (alia, bo, _) = await FieldAsync();
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
+
+        Assert.IsFalse(outcome.Message.Contains("caught in"), outcome.Message);
+    }
+
+    [TestMethod]
     public void DamageSV_CastsSVPlusBasePlusHalfThePowerPoured()
     {
         var power = new PowerSettings

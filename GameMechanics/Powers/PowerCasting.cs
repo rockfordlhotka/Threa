@@ -492,8 +492,8 @@ public static class PowerCasting
         if (!PowerReactions.IsReaction(power.Power))
             return power.Power.Speed != PowerSpeed.Instant
                 ? $"{power.Name} isn't an instant: only an instant can be cast as a reaction."
-                : IsMultiTarget(power.Power)
-                    ? $"{power.Name} reaches many targets: a reaction is one defense or one counter."
+                : IsMultiTarget(power.Power) || IsPlace(power.Power)
+                    ? $"{power.Name} reaches {(IsPlace(power.Power) ? "a place" : "many targets")}: a reaction is one defense or one counter."
                     : $"{power.Name} has no roll: a reaction is its roll.";
         if (caster.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {caster.Name} can't cast {power.Name}.";

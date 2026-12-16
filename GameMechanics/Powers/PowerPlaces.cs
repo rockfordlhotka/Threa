@@ -116,10 +116,12 @@ public sealed class PowerPlaces
 
     /// <summary>
     /// Draws a place's region on table <paramref name="tableId"/>'s active scene (<see cref="Draw"/>), in the caller's
-    /// unit of work. Returns the scene and the region.
+    /// unit of work. Returns the scene, the region, and whether <paramref name="casterId"/>'s token is in it (as the
+    /// region's trigger reads it: the token's middle inside).
     /// </summary>
     /// <exception cref="InvalidOperationException">No scene is up, or the region can't be drawn (the message says why).</exception>
-    internal async Task<(int SceneId, MapRegionDto Region)> DrawAsync(Guid tableId, Func<MapDocumentDto, MapRegionDto> draw)
+    internal async Task<(int SceneId, MapRegionDto Region, bool CasterInside)> DrawAsync(Guid tableId, int casterId,
+        Func<MapDocumentDto, MapRegionDto> draw)
     {
         var table = await _tableDal.GetTableAsync(tableId);
         if (table?.ActiveSceneId is not int sceneId)
@@ -127,7 +129,9 @@ public sealed class PowerPlaces
         var scene = await _sceneDal.GetSceneAsync(sceneId);
         var region = draw(scene.Document);
         await _sceneDal.SaveSceneDocumentAsync(scene);
-        return (sceneId, region);
+        var casterInside = (await _sceneDal.GetTokensAsync(sceneId))
+            .Any(t => t.CharacterId == casterId && RegionTriggers.Inside(scene.Document, region, t.X, t.Y));
+        return (sceneId, region, casterInside);
     }
 
     /// <summary>
@@ -186,6 +190,17 @@ public sealed class PowerPlaces
             var held = new Dictionary<(int, Guid), bool>();
             foreach (var summary in await _sceneDal.GetScenesByTableAsync(tableId))
             {
+                // Read first, outside any write: most clock steps end nothing, and most scenes hold no place
+                var stored = await _sceneDal.GetSceneAsync(summary.Id);
+                var due = false;
+                foreach (var region in stored.Document.Regions.Where(r => r.Power != null))
+                    if (await EndedAsync(region.Power!, now, held))
+                    {
+                        due = true;
+                        break;
+                    }
+                if (!due)
+                    continue;
                 var ended = new List<MapRegionDto>();
                 var darkness = false;
                 await _unitOfWork.RunAsync(async () =>

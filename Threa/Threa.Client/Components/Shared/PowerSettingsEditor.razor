@@ -430,7 +430,10 @@
     /// <summary>Stores the shown number and unit as the place's seconds, so the rule can read them.</summary>
     private Task PlaceDurationChanged()
     {
-        Power.PlaceSeconds = placeNumber > 0 ? (int)Math.Round(placeNumber * UnitSeconds) : null;
+        // Past the longest a place may last is past the rule's limit (no int overflow), so its message says so
+        Power.PlaceSeconds = placeNumber > 0
+            ? (int)Math.Min(Math.Round(placeNumber * UnitSeconds), GameMechanics.GameRules.MaxPlaceSeconds + 1L)
+            : null;
         return Changed();
     }
 

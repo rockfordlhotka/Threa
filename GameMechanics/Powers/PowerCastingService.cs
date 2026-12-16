@@ -736,8 +736,16 @@ public class PowerCastingService
 
         string? effectName = null;
         if (settings.Outcome.EffectTemplateId is int templateId)
-            effectName = (await _templateDal.GetTemplateAsync(templateId) is { IsActive: true } active ? active
-                : throw new PowerCastRefusedException($"{power.Name}'s effect has been deleted: the GM sets it again in the skill editor.")).Name;
+        {
+            var template = await _templateDal.GetTemplateAsync(templateId) is { IsActive: true } active ? active
+                : throw new PowerCastRefusedException($"{power.Name}'s effect has been deleted: the GM sets it again in the skill editor.");
+            effectName = template.Name;
+            // What a place's trigger puts on lasts its template's own time: one with none would outlast a sustained place
+            if (settings.Lasting.Kind == PowerLastingKind.Sustained
+                && EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue) == null)
+                throw new PowerCastRefusedException(
+                    $"{power.Name} is a sustained place whose effect, {template.Name}, has no duration of its own: it would outlast the place. The GM gives the effect a duration.");
+        }
 
         var castPoints = await PlanPointsAsync(caster, power, request, table, tableNow,
             sourceRefusal => PowerCasting.Refusal(caster, power, request, targetIsCaster: false, sourceRefusal));
@@ -806,16 +814,18 @@ public class PowerCastingService
                     CasterName = caster.Name,
                     PowerName = power.Name,
                     EndsAtSeconds = settings.Lasting.Kind == PowerLastingKind.Sustained
-                        ? null : now + Math.Max(1, settings.Delivery.PlaceSeconds ?? 0),
+                        // On the table's clock, which ends it (a caster's own clock can be ahead of it)
+                        ? null : tableNow + Math.Max(1, settings.Delivery.PlaceSeconds ?? 0),
                     SustainId = sustainId,
                     GmOnly = casterHidden
                 };
                 try
                 {
-                    var (sceneId, region) = await _places.DrawAsync(table.Id, doc => PowerPlaces.Draw(doc, plan.Template!,
+                    var (sceneId, region, casterInside) = await _places.DrawAsync(table.Id, caster.Id, doc => PowerPlaces.Draw(doc, plan.Template!,
                         plan.MetersPerSquare, settings, name, from, settings.Outcome.EffectTemplateId, effectName, damageSV));
                     parts.Add($"{what} {lasts}");
-                    if (plan.CatchesCaster)
+                    // Warned, never refused (stage 6): as the region's trigger reads it, the caster's token's middle inside
+                    if (casterInside)
                         parts.Add(PowerCasting.CaughtWarning(caster.Name, power.Name));
                     pending = new PendingPlace(table.Id, sceneId, region, plan.Template!, plan.MetersPerSquare,
                         ClearOfCaster: subtle || casterHidden, plan.AimedAtCaster);
@@ -836,7 +846,7 @@ public class PowerCastingService
                 // No battle map up (decision 11): a note to the GM, who applies it by hand
                 var where = request.Area switch
                 {
-                    { AtCharacterId: int at } => $"around {(at == caster.Id ? caster.Name : (await _characterDal.GetCharacterAsync(at)).Name)}",
+                    { AtCharacterId: int at } => $"around {(at == caster.Id ? caster.Name : await NameOrNullAsync(at) ?? "the character it was aimed at")}",
                     { } spot => $"at {MapQueries.SpotText(new MapPoint(spot.X, spot.Y))}",
                     _ => "where it was aimed"
                 };
@@ -859,6 +869,19 @@ public class PowerCastingService
             // A subtle cast (decision 39): players see what the place does, not who cast it
             PlayersMessage = subtle ? seen : null
         }, Place: pending);
+    }
+
+    // A character's name for a note, or null when it is gone
+    private async Task<string?> NameOrNullAsync(int characterId)
+    {
+        try
+        {
+            return (await _characterDal.GetCharacterAsync(characterId)).Name;
+        }
+        catch (NotFoundException)
+        {
+            return null;
+        }
     }
 
     // What a place does to whoever is in it: "Scorched and SV 5 Energy damage on whoever comes in, magical darkness"

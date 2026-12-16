@@ -1181,8 +1181,9 @@ rule open, the simplest reading is taken and marked **(default)** for Rocky to c
   fixed when it is cast: the cast's SV + the power's base damage + ½ a point per point of power poured in (as an
   area's, decision 54). **(default)** The trigger makes no roll (as every trigger): a place is rolled against a fixed
   TV only; a place rolled against its targets' defense or resistance is refused for now (stage 8's opposition or a
-  later stage). **(default)** Healing in a place is refused for now (a trigger has no healing). **(default)** Those
-  inside when it is cast are acted on at once, as if they had just come in (each once, through the same trigger).
+  later stage). **(default)** Healing in a place is refused for now (a trigger has no healing). **(default)** What the trigger
+  puts on someone lasts its template's own time, not the place's: a sustained place whose effect has no duration of
+  its own is refused, as the effect would outlast it. **(default)** Those inside when it is cast are acted on at once, as if they had just come in (each once, through the same trigger).
   **(default)** The caster is caught by their own place like anyone (Rocky's "warn, don't prevent", stage 6): the
   Magic tab warns before casting when a circle would cover them.
 - **How long it lasts:** **(default)** a place with a duration ends at the table time it was cast plus
