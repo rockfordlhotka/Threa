@@ -12,6 +12,7 @@
 // found by searching, stage 22); with
 // setRegionOptions({ editRegions }) the 'region-draw' tool draws one (RegionDrawn) and
 // 'region-select' picks one (RegionClicked).
+// Places (powers stage 7): setPlaces draws the powers cast on places the viewer is sent (shape and label only, just under the fog, which covers any part not seen now; a darkness place as an outline).
 // Vision (stage 5): setVision draws the viewer's fog of war over the map (black where never
 // explored, dimmed where explored, clear where a character of theirs sees now; the GM's as a tint),
 // last-seen markers as ghosts, and the lights as glows. With editFog on, the 'fog-brush' tool paints
@@ -326,6 +327,8 @@ class ThreaMap {
         this.drawWalls();
         this.drawNotes();
         this.drawVision();
+        // Places sent before the scene was are drawn now
+        this.drawPlaces();
         // Stage 12: lights sent before the scene was are drawn now
         this.drawLightMarkers();
         if (key !== this.sceneKey) {
@@ -2051,6 +2054,59 @@ class ThreaMap {
             return false;
         }
         return true;
+    }
+
+    // ----- Places (powers stage 7) -----
+    // The powers cast on a place (a Wall of Fire, a Web, a cloud of darkness), as the viewer is sent
+    // them: the shape and its label only, drawn over the background and the walls, just under the fog
+    // (so what the viewer doesn't see now of it stays hidden). The layer takes no pointer events, so a place never blocks a click on a token, a door or
+    // the map. A darkness place gets no fill (the fog and vision already darken it), only an outline.
+
+    /** The powers cast on places: [{ id, shape: 'Circle'|'Rectangle'|'Polygon', points: [{x, y}], radius, label, darkness }] (squares; the points as a region's). */
+    setPlaces(places) {
+        if (this.destroyed || !this.app) return;
+        this.places = places || [];
+        this.drawPlaces();
+    }
+
+    ensurePlaceLayer() {
+        if (this.placeLayer) return this.placeLayer;
+        // Just under the fog (so the fog covers any part the viewer doesn't see now: a place is sent whole
+        // when some part of it is seen), over the background and the walls; never takes pointer events
+        this.placeLayer = new Container();
+        this.placeLayer.eventMode = 'none';
+        this.world.addChildAt(this.placeLayer, this.world.getChildIndex(this.layers.fog));
+        return this.placeLayer;
+    }
+
+    drawPlaces() {
+        if (this.destroyed || !this.world) return;
+        const layer = this.ensurePlaceLayer();
+        layer.removeChildren().forEach(c => c.destroy());
+        if (!this.scene) return;
+        for (const p of this.places || []) {
+            const dark = !!p.darkness;
+            const color = dark ? 0x7e57c2 : 0xff7043;
+            const g = new Graphics();
+            if (!dark) {
+                this.tracePath(g, p);
+                g.fill({ color, alpha: 0.22 });
+            }
+            this.tracePath(g, p);
+            g.stroke({ width: 0.05 * BASE, color, alpha: dark ? 0.9 : 0.8 });
+            layer.addChild(g);
+            const label = (p.label || '').trim();
+            if (!label) continue;
+            const text = new Text({
+                text: label,
+                style: { fontFamily: 'sans-serif', fontSize: 14, fill: 0xffffff, stroke: { color: 0x000000, width: 3 } }
+            });
+            text.anchor.set(0.5);
+            const m = this.regionMiddle(p);
+            text.position.set(m.x * BASE, m.y * BASE);
+            layer.addChild(text);
+        }
+        layer.visible = true;
     }
 
     // ----- Lights (stage 12) -----

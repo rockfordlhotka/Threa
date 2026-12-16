@@ -537,11 +537,13 @@ public class SceneLayerEditor : CommandBase<SceneLayerEditor>
             await MapLayerChanges.PrepareImageAsync(scene.Document, change, imageDal, applicationContext);
             var before = MapLayerChanges.PlayersPart(scene.Document);
             var regionsBefore = MapRegionJson.SerializeList(scene.Document.Regions);
+            var placesBefore = ScenePlaces.Key(scene.Document);
             var result = MapLayerChanges.Apply(scene.Document, change);
             if (result.Changed == 0)
                 return result;
             await sceneDal.SaveSceneDocumentAsync(scene);
-            forPlayers = before != MapLayerChanges.PlayersPart(scene.Document);
+            // Players are drawn powers' places (SceneView.Places): a layer change that takes one away reloads them too
+            forPlayers = before != MapLayerChanges.PlayersPart(scene.Document) || placesBefore != ScenePlaces.Key(scene.Document);
             // A deleted layer's regions, and triggers that pointed at it (stage 9's editor reads them)
             regionsChanged = regionsBefore != MapRegionJson.SerializeList(scene.Document.Regions);
             // The object tokens on a deleted layer go with it

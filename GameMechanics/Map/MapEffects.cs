@@ -200,12 +200,13 @@ public static class MapEffectVisibility
     /// near its edge is (<paramref name="metersPerSquare"/> turns its radius into squares). An effect
     /// that travels from its start (<see cref="MapEffectNames.Travels"/>: a shot, a beam, a muzzle
     /// flash) whose start isn't seen (a shot from a hidden NPC) isn't sent at all: its impact or miss
-    /// still plays at the target. Any other effect between two points keeps only its end.
+    /// still plays at the target. Any other effect between two points keeps only its end. A GM-only effect
+    /// (<see cref="MapEffectMessage.GmOnly"/>: an invisible power's) reaches only <paramref name="gm"/>.
     /// </summary>
     public static MapEffectMessage? ForViewer(MapEffectMessage message, int? viewSceneId, IReadOnlySet<Guid> shownTokens,
-        Func<double, double, bool>? pointVisible = null, double metersPerSquare = GameRules.DefaultMetersPerSquare)
+        Func<double, double, bool>? pointVisible = null, double metersPerSquare = GameRules.DefaultMetersPerSquare, bool gm = false)
     {
-        if (viewSceneId != message.SceneId || message.Where is not { } where)
+        if (viewSceneId != message.SceneId || message.Where is not { } where || message.GmOnly && !gm)
             return null;
         bool Sees(MapEffectPoint p) => p.TokenId is { } id ? shownTokens.Contains(id)
             : pointVisible == null || AreaSeen(p, message.Radius, metersPerSquare, pointVisible);
@@ -223,7 +224,8 @@ public static class MapEffectVisibility
                 To = message.To,
                 Radius = message.Radius,
                 Color = message.Color,
-                Timestamp = message.Timestamp
+                Timestamp = message.Timestamp,
+                GmOnly = message.GmOnly
             };
         }
         return message;
@@ -493,9 +495,11 @@ public sealed class MapEffectPublisher
     /// GM's Play effect places one (<see cref="MapEffectPlayer.BlastOf"/>) on the table's active scene. With
     /// <paramref name="clearOfCaster"/> (a subtle cast, or a caster the players don't see) a cone's or line's explosion
     /// covers only its far half, so it doesn't reach back to the caster at its start. Never fails the cast: anything going
-    /// wrong is logged and nothing plays.
+    /// wrong is logged and nothing plays. With <paramref name="gmOnly"/> (an invisible power, Rocky 2026-12-16) only the
+    /// GM's map plays it.
     /// </summary>
-    public async Task PlayAreaAsync(Guid tableId, MapTemplate template, double metersPerSquare, bool clearOfCaster = false)
+    public async Task PlayAreaAsync(Guid tableId, MapTemplate template, double metersPerSquare, bool clearOfCaster = false,
+        bool gmOnly = false)
     {
         if (_effects == null)
             return;
@@ -517,7 +521,8 @@ public sealed class MapEffectPublisher
                 SceneId = s.SceneId,
                 Effect = MapEffectNames.Explosion,
                 From = new MapEffectPoint(x, y),
-                Radius = radius > 0 ? Math.Min(radius, MapEffectPlayer.MaxRadiusMeters) : null
+                Radius = radius > 0 ? Math.Min(radius, MapEffectPlayer.MaxRadiusMeters) : null,
+                GmOnly = gmOnly
             });
         }
         catch (Exception ex)
@@ -531,9 +536,11 @@ public sealed class MapEffectPublisher
     /// first of <paramref name="targetIds"/>, then from each to the next, on the table's active scene (a link whose tokens
     /// aren't both there is skipped). Each viewer's map shows only what it may (<see cref="MapEffectVisibility"/>). With
     /// <paramref name="fromCaster"/> false (a subtle cast, or a caster the players don't see) nothing starts at the
-    /// caster's token: the beams run between the targets only. Never fails the cast: anything going wrong is logged.
+    /// caster's token: the beams run between the targets only. Never fails the cast: anything going wrong is logged. With
+    /// <paramref name="gmOnly"/> (an invisible power, Rocky 2026-12-16) only the GM's map plays them.
     /// </summary>
-    public async Task PlayChainAsync(Guid tableId, int casterId, IReadOnlyList<int> targetIds, bool fromCaster = true)
+    public async Task PlayChainAsync(Guid tableId, int casterId, IReadOnlyList<int> targetIds, bool fromCaster = true,
+        bool gmOnly = false)
     {
         if (_effects == null || targetIds.Count == 0)
             return;
@@ -552,7 +559,8 @@ public sealed class MapEffectPublisher
                         SceneId = s.SceneId,
                         Effect = MapEffectNames.Beam,
                         From = new MapEffectPoint(from.X, from.Y, from.Id),
-                        To = new MapEffectPoint(to.X, to.Y, to.Id)
+                        To = new MapEffectPoint(to.X, to.Y, to.Id),
+                        GmOnly = gmOnly
                     });
                 from = to;
             }

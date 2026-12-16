@@ -41,6 +41,12 @@ public sealed class MapEffectMessage
 
     public DateTime Timestamp { get; init; } = DateTime.UtcNow;
 
+    /// <summary>
+    /// For the GM's map only: what an invisible power does (Rocky 2026-12-16: silence isn't seen,
+    /// <c>PowerCasting.IsVisible</c>); a player's map (and the GM's "See as") never plays it.
+    /// </summary>
+    public bool GmOnly { get; init; }
+
     /// <summary>Where it happens: the end point, else the start.</summary>
     public MapEffectPoint? Where => To ?? From;
 }

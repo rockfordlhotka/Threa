@@ -202,6 +202,17 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         set => SetProperty(BaseDamageProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> VisibleProperty = RegisterProperty<bool>(nameof(Visible));
+    /// <summary>
+    /// Whether what it does can be seen (fire, fog; not silence; decision 80): only then is its place drawn and its map
+    /// effects played on players' maps. On by default; a place of darkness is always seen (<see cref="PowerCasting.IsVisible"/>).
+    /// </summary>
+    public bool Visible
+    {
+        get => GetProperty(VisibleProperty);
+        set => SetProperty(VisibleProperty, value);
+    }
+
     public static readonly PropertyInfo<PowerScale> ScaleProperty = RegisterProperty<PowerScale>(nameof(Scale));
     /// <summary>The RV scale its outcome reads from the SV (stage 5d, <see cref="PowerScales"/>).</summary>
     public PowerScale Scale
@@ -304,6 +315,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         EffectTemplateId = null;
         DamageType = null;
         BaseDamage = 0;
+        Visible = true;
         Scale = PowerScale.None;
         Healing = PowerHealing.None;
         VariableCost = false;
@@ -574,6 +586,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             EffectTemplateId = settings.Outcome?.EffectTemplateId;
             DamageType = settings.Outcome?.DamageType;
             BaseDamage = settings.Outcome?.BaseDamage ?? 0;
+            Visible = settings.Outcome?.Visible ?? true;
             Scale = settings.Outcome?.Scale ?? PowerScale.None;
             Healing = settings.Outcome?.Healing ?? PowerHealing.None;
             PumpFatigue = settings.Pump?.Fatigue ?? false;
@@ -617,6 +630,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             EffectTemplateId = EffectTemplateId,
             DamageType = string.IsNullOrWhiteSpace(DamageType) ? null : DamageType,
             BaseDamage = string.IsNullOrWhiteSpace(DamageType) ? 0 : BaseDamage,
+            Visible = Visible,
             Scale = Scale,
             Healing = Healing
         },

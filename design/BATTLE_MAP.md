@@ -2025,7 +2025,9 @@ cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegi
   triggers a region.
 - Players are never sent regions: `SceneView` has none (and never had); the GM's editor reads
   `SceneRegions` (the table's GM) or `LibraryMapRegions` (the map's owner). Only what a trigger does
-  reaches players.
+  reaches players. (Later: a found trap's outline, `SceneView.FoundRegions`, stage 22; and a power cast
+  on a place, its shape and label only while their side sees it, `SceneView.Places`, design/POWERS.md
+  "Built (stage 7)"; drawn by `setPlaces` just under the fog, never interactive.)
 - Inside a region = the token's **middle** strictly inside its shape (in meters); a token standing
   on the edge isn't, and a path along an edge doesn't enter (as `PathLength`). Object tokens never
   fire triggers.

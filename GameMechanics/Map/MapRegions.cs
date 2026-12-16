@@ -716,7 +716,7 @@ public class SceneRegionEditor : CommandBase<SceneRegionEditor>
     private async Task ChangeAsync(Guid tableId, int sceneId, Func<MapDocumentDto, Task<Guid>> change,
         ISceneDal sceneDal, IUnitOfWork unitOfWork, IMapUpdateService? updates)
     {
-        var darknessChanged = false;
+        var sightChanged = false;
         RegionId = await unitOfWork.RunAsync(async () =>
         {
             SceneDto scene;
@@ -730,19 +730,22 @@ public class SceneRegionEditor : CommandBase<SceneRegionEditor>
             }
             if (scene.TableId != tableId)
                 throw new InvalidOperationException(SceneMessages.SceneNotAtTable);
-            // Stage 15: a darkness region drawn, changed or deleted changes what everyone sees
+            // Stage 15: a darkness region drawn, changed or deleted changes what everyone sees; so does a power's place
+            // moved, renamed or deleted (players are drawn places, SceneView.Places)
             var darknessBefore = MapDarkness.RegionsKey(scene.Document);
+            var placesBefore = ScenePlaces.Key(scene.Document);
             var id = await change(scene.Document);
             if (id != Guid.Empty)
             {
                 await sceneDal.SaveSceneDocumentAsync(scene);
-                darknessChanged = MapDarkness.RegionsKey(scene.Document) != darknessBefore;
+                sightChanged = MapDarkness.RegionsKey(scene.Document) != darknessBefore
+                    || ScenePlaces.Key(scene.Document) != placesBefore;
             }
             return id;
         });
         if (RegionId != Guid.Empty)
             SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.RegionsChanged, SceneId = sceneId });
-        if (darknessChanged)
+        if (sightChanged)
             SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.VisionChanged, SceneId = sceneId });
     }
 }

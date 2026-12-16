@@ -393,6 +393,16 @@ public static class PowerCasting
         return null;
     }
 
+    /// <summary>
+    /// Whether what <paramref name="power"/> does can be seen (Rocky, 2026-12-16: "players should only see areas that have
+    /// a visible element - like fog, fire, etc."; silence isn't): a place of darkness always (its darkness is seen), else
+    /// its <see cref="PowerOutcome.Visible"/> (<b>(default)</b> on: the GM turns it off for a silence). Only a visible
+    /// power's place is drawn on players' maps (<c>SceneView.Places</c>) and its area's explosion or chain's beams played
+    /// for them; the GM sees them all.
+    /// </summary>
+    public static bool IsVisible(PowerSettings power) =>
+        (power.Delivery?.PlaceDarkness ?? false) || (power.Outcome?.Visible ?? true);
+
     /// <summary>The damage a power attack's hit adds to its SV: the power's base (decision 61) and the power poured in
     /// that buys damage (decision 54, +1 a point); 0 for a power without SV damage.</summary>
     public static int DamageBonus(PowerSettings power, int points)

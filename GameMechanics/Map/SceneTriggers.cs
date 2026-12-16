@@ -631,8 +631,10 @@ public sealed class SceneTriggers
                 {
                     if (template == null)
                         throw new InvalidOperationException("The effect template has been deleted.");
-                    // Its map effect (stage 25) plays at the token once the effect is saved
-                    await EffectSetter.ApplyTemplateAsync(tableId, characterId, template, _characterPortal, _effectPortal, _tableDal, _unitOfWork, _mapEffects);
+                    // Its map effect (stage 25) plays at the token once the effect is saved; none from a power's place
+                    // that can't be seen (decision 80, Rocky 2026-12-16: it would show players where a silence starts)
+                    await EffectSetter.ApplyTemplateAsync(tableId, characterId, template, _characterPortal, _effectPortal, _tableDal, _unitOfWork,
+                        region.Power is { Visible: false } && !region.Darkness ? null : _mapEffects);
                     await PublishCharacterAsync(tableId, characterId, template.Name);
                     // On the character's sheet anyway; named to the table only if the party sees them
                     return new TriggerOutcome($"put {template.Name} on {NameOf(token)}",

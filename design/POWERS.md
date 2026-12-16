@@ -319,6 +319,8 @@ sufficient. yes proceed")
     psionics is built, a power setting ("not visible to normal senses") makes every cast of it hidden the way a subtle
     cast is (stage 3c: GM-only lines, players told only what they can see), and a sense effect (as see invisible) lets a
     character with it notice. A power with no gestures or vocals isn't hidden by default; the GM marks it so.
+    (2026-12-16: decision 80's **Visible** setting already keeps an unseen power off players' maps; "not visible to
+    normal senses" can build on it, so that a character with the right sense is drawn it.)
 79. **Sockets** (Rocky 2026-12-15, on the stage 4 proposal): an item's sockets are groups, each taking certain kinds
     (chip, gem, rune, mod); a socketed item works through its host while the host is equipped (bonuses, granted skills,
     effects, switchable powers, a weapon's on-hit effects and bonus damage). A chip goes in an implant that takes chips
@@ -326,6 +328,15 @@ sufficient. yes proceed")
     makes setting an enchanted gem an extended action. Some sockets are **permanent**: a rune carved into a blade, a fixed
     gem setting, a hard-wired chip can never be taken out; it goes wherever its host goes. A spent enchantment stays in its
     socket as an inert gem that can be recharged.
+80. **Only visible power areas are on players' maps** (Rocky 2026-12-16): "players should only see areas that have a
+    visible element - like fog, fire, etc. If there's an area that causes people inside to be in silence, that wouldn't
+    appear on the map because it isn't visible." A power's settings say whether what it does can be seen
+    (`PowerOutcome.Visible`, the skill editor's "Visible (fog, fire...)" box for an area, a chain or a place); only a
+    visible power's place is drawn on players' maps (stage 7's follow-up) and its area's explosion, chain's beams and
+    place's cast explosion played for them; nor does a template's map effect play at a token an unseen place acts on. The
+    GM's map shows them all, except that token effect. Darkness is always visible. **(default)** A power is visible
+    unless the GM unticks the box (a silence), and so is every power stored before the setting (fog, webs and walls stay
+    on players' maps) (`PowerCasting.IsVisible`).
 
 ## Details to settle in their stage
 
@@ -1137,8 +1148,9 @@ prevented), and a subtle or hidden caster's visible effect still plays on the ma
   gives the caster away: no beam from the caster's token, and no explosion of a circle aimed at the caster's own token.
   A cone's or line's explosion then covers only its far half (`PlayAreaAsync`'s `clearOfCaster`), so it doesn't reach
   back to the caster at its start; it still shows which way it came from, as the effect itself would.
-  There is no setting yet for an effect that can't be seen at all: decision 78's "not visible to normal senses", when
-  psionics is built, will play no map effect for such a power.
+  An effect that can't be seen (decision 80, `PowerOutcome.Visible` off: a silence) plays its explosion or beams on the
+  GM's map only (`MapEffectMessage.GmOnly`, `MapEffectVisibility.ForViewer`'s `gm`); decision 78's "not visible to
+  normal senses", when psionics is built, can build on it.
 - **Where:** `PowerSettings` (`PowerDelivery.AreaShape`, `ChainJumps`, `ChainMeters`) and the skill editor's power
   section; `CastRequest.Area` (where a circle is placed or a cone or line points: a spot, or a character's token) and
   `CastRequest.TargetIds` (a chain's targets in order, or an area's without a map); `PowerCasting` (the refusals, what
@@ -1198,10 +1210,25 @@ rule open, the simplest reading is taken and marked **(default)** for Rocky to c
 - **Without a battle map** (or the caster without a token): the cast is paid and rolled as any, and the GM gets a
   GM-only note to apply it by hand (where the caster aimed it, what it does, how long; decision 11). A sustained one
   still starts its concentration.
-- **Seen on the map:** players aren't sent regions, so a place shows them only what it does: the cast plays an
-  explosion over it as an area does (stage 6, and as there a subtle or hidden caster's plays too, but nothing at the
-  caster's token), its darkness darkens, and what its trigger does to someone is in the log. **(default)** No
-  lasting picture of the place for players yet.
+- **Seen on the map:** the cast plays an explosion over it as an area does (stage 6, and as there a subtle or hidden
+  caster's plays too, but nothing at the caster's token), its darkness darkens, and what its trigger does to someone
+  is in the log. While it lasts, players are drawn it if it can be seen (decision 80: fire, fog, darkness; never a
+  silence, whose cast explosion plays on the GM's map only; the place keeps it as `MapRegionPowerDto.Visible`)
+  (Rocky, 2026-12-15, a follow-up to stage 7): a scene view
+  carries its places (`SceneView.Places`, `ScenePlace`: id, shape, points, radius, a label and whether it is
+  darkness; never its triggers, its notes, its caster's id or when it ends; players are still never sent regions),
+  built by `ScenePlaces.For`, and the canvas draws them just under the fog (`setPlaces`: a translucent orange fill
+  and outline with the label at its middle; the fog covers any part not seen now). **(default)** A player is sent a
+  place only while their side sees some part of it now (the eyes their view uses, as tokens are shown: nothing in
+  the fog, nothing remembered where they no longer see) or one of their side's tokens stands in it; the GM and a
+  whole map shown (stage 23) get every place; the NPC agent none. **(default)** The label is the region's name
+  ("Alia's Wall of Fire"; a subtle cast's "Wall of Fire"), and only the power's name for a caster the players don't
+  see. **(default)** A darkness place is drawn as an outline only (violet, no fill: its darkness shows through
+  vision) and counts as seen from the squares just outside its edge, as no one sees into it. **(default)** The GM
+  where regions are edited isn't drawn places too: the region editor already draws them as regions; the GM's "See
+  as" a player shows that player's places (and, as for walls, no region editing meanwhile). Drawing a place, taking
+  it away, and the GM moving or deleting one in the region editor or deleting its layer reload every view
+  (`MapUpdateKind.VisionChanged`, `ScenePlaces.Key`).
 - **Where:** `PowerSettings` (`PowerDelivery.PlaceWhen`, `PlaceSeconds`, `PlaceTerrain`, `PlaceDarkness`; rules in
   `PowerSettingsEdit`, a place's duration at most `GameRules.MaxPlaceSeconds`, a year: longer is a ritual) and the skill
   editor's power section (shape, size, when it acts, how long, terrain, darkness); `PowerCasting.IsPlace` and its
@@ -1210,7 +1237,7 @@ rule open, the simplest reading is taken and marked **(default)** for Rocky to c
   `DamageSV`; `EndAsync`, called by `TableTimeService` after round advances, time skips and time sets);
   `MapRegionDto.Power` (`MapRegionPowerDto`); the Play page's Magic tab (a place is aimed as an area is, with the
   caster warning).
-- **Not yet:** a lasting picture of a place on the players' map; a place that moves with its caster; healing in a
+- **Not yet:** a place that moves with its caster; healing in a
   place; a place that its targets defend against or resist; a place that takes a full round or longer to cast; the NPC
   agent casting one (stage 12); a place cast as a ritual (stage 8).
 

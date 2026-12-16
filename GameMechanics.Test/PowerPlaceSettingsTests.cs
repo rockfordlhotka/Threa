@@ -164,4 +164,46 @@ public class PowerPlaceSettingsTests : TestBase
         Assert.AreEqual(MapTerrain.Normal, stored.Power.Delivery.PlaceTerrain);
         Assert.IsFalse(stored.Power.Delivery.PlaceDarkness);
     }
+
+    // === Visible (Rocky 2026-12-16: players see only areas with something visible in them; decision 80) ===
+
+    [TestMethod]
+    public async Task Save_Visible_OnByDefaultAndKept()
+    {
+        var skill = await NewSpellAsync("visible-save");
+        skill.Power.Delivery = PowerDeliveryKind.Place;
+        skill.Power.Range = 3;
+        skill.Power.AreaMeters = 4;
+        skill.Power.Lasting = PowerLastingKind.Sustained;
+        Assert.IsTrue(skill.Power.Visible, "on by default: the GM turns it off for a silence");
+
+        skill.Power.Visible = false;
+        skill = await skill.SaveAsync();
+
+        Assert.IsFalse((await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("visible-save"))!.Power!.Outcome.Visible);
+        Assert.IsFalse((await Skills.FetchAsync("visible-save")).Power.Visible);
+    }
+
+    [TestMethod]
+    public void Deserialize_PowerStoredBeforeVisible_IsVisible()
+    {
+        var power = System.Text.Json.JsonSerializer.Deserialize<PowerOutcome>("{\"DamageType\":null}")!;
+
+        Assert.IsTrue(power.Visible);
+    }
+
+    [TestMethod]
+    [DataRow(true, false, true, DisplayName = "set visible")]
+    [DataRow(false, false, false, DisplayName = "set not visible (a silence)")]
+    [DataRow(false, true, true, DisplayName = "darkness always")]
+    public void IsVisible_Settings_MatchesTheRule(bool visible, bool darkness, bool expected)
+    {
+        var power = new PowerSettings
+        {
+            Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, PlaceDarkness = darkness },
+            Outcome = new PowerOutcome { Visible = visible }
+        };
+
+        Assert.AreEqual(expected, PowerCasting.IsVisible(power));
+    }
 }
