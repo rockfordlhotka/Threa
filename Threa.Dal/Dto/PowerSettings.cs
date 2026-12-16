@@ -185,6 +185,18 @@ public class PowerDelivery
 
     /// <summary>A chain: the longest jump, meters, from one target to the next.</summary>
     public double? ChainMeters { get; set; }
+
+    /// <summary>A place: when it acts on someone in it (design/POWERS.md stage 7).</summary>
+    public PowerPlaceWhen PlaceWhen { get; set; }
+
+    /// <summary>A place: how long a place with a duration lasts, in game seconds.</summary>
+    public int? PlaceSeconds { get; set; }
+
+    /// <summary>A place: the terrain it makes difficult (a web, a bog).</summary>
+    public MapTerrain PlaceTerrain { get; set; }
+
+    /// <summary>A place: whether it is magical darkness.</summary>
+    public bool PlaceDarkness { get; set; }
 }
 
 /// <summary>The shape an area takes (design/POWERS.md stage 6).</summary>
@@ -198,6 +210,19 @@ public enum PowerAreaShape
 
     /// <summary>A line 1 m wide from the caster, the area's size its length.</summary>
     Line = 2
+}
+
+/// <summary>When a power on a place acts on someone in it (design/POWERS.md stage 7).</summary>
+public enum PowerPlaceWhen
+{
+    /// <summary>As they come in, and as a round ends with them inside.</summary>
+    EntersOrEndsRound = 0,
+
+    /// <summary>As they come in.</summary>
+    Enters = 1,
+
+    /// <summary>As a round ends with them inside.</summary>
+    EndsRoundInside = 2
 }
 
 /// <summary>How a healing power heals.</summary>

@@ -70,6 +70,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Powers.PowerPoolPayment>();
         services.AddScoped<Powers.PowerCastResolver>();
         services.AddScoped<Powers.PowerCastingService>();
+        services.AddScoped<Powers.PowerPlaces>();
         services.AddSingleton<Powers.PowerOfferTracker>();
         services.AddScoped<Powers.PowerOfferService>();
         services.AddScoped<Powers.PowerCounterService>();

@@ -52,6 +52,9 @@ public static class GameRules
     /// </summary>
     public const int MaxChainJumps = 20;
 
+    /// <summary>How long a place with a duration lasts at most: a year, in seconds (design/POWERS.md stage 7; longer is a ritual).</summary>
+    public const int MaxPlaceSeconds = 365 * 24 * 60 * 60;
+
     /// <summary>
     /// Gathering mana's TV before the place's lean (design/POWERS.md "Built (stage 2b)"), when the mana skill's
     /// definition can't be read (it sets the same, <c>ManaSkills.Create</c>).

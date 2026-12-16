@@ -133,7 +133,9 @@ public class PowerCastResolver
         }
 
         Guid? sustainId = null;
-        if (power.Power.Lasting.Kind == PowerLastingKind.Sustained && power.Power.Outcome.EffectTemplateId != null)
+        // A sustained effect, or a sustained place (stage 7: its region lasts while this holds)
+        if (power.Power.Lasting.Kind == PowerLastingKind.Sustained
+            && (power.Power.Outcome.EffectTemplateId != null || PowerCasting.IsPlace(power.Power)))
         {
             var (fat, vit) = PowerCasting.SustainDrain(power.Power.Lasting.SustainTier);
             var concentration = _effectPortal.CreateChild(EffectType.Concentration, $"Sustaining: {power.Name}", null, (int?)null,
@@ -378,13 +380,15 @@ public class PowerCastingService
     private readonly ItemManagementService _items;
     private readonly ExchangePayments _exchange;
     private readonly MapEffectPublisher _mapEffects;
+    private readonly PowerPlaces _places;
 
     public PowerCastingService(IDataPortal<CharacterEdit> characterPortal, ICharacterDal characterDal, ITableDal tableDal,
         PowerPoolPayment pools, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork, CombatService combat,
         PowerCastResolver resolver, MapQueries mapQueries, PowerOfferTracker offers, ApplicationContext applicationContext,
         ILogger<PowerCastingService> logger, ICharacterItemDal itemDal, IItemTemplateDal itemTemplateDal,
-        ItemManagementService items, ExchangePayments exchange, MapEffectPublisher mapEffects)
+        ItemManagementService items, ExchangePayments exchange, MapEffectPublisher mapEffects, PowerPlaces places)
     {
+        _places = places;
         _mapEffects = mapEffects;
         _exchange = exchange;
         _itemDal = itemDal;
@@ -409,6 +413,12 @@ public class PowerCastingService
     public async Task<PowerCastOutcome> CastAsync(int casterId, CastRequest request)
     {
         var cast = await _unitOfWork.RunAsync(() => CastOnCasterAsync(casterId, request));
+        if (cast.Place is { } place)
+        {
+            await _places.StartAsync(place.TableId, place.SceneId, place.Region, place.Template, place.MetersPerSquare,
+                place.ClearOfCaster, place.AimedAtCaster);
+            return cast.Outcome;
+        }
         if (cast.Many is { } many)
             return await StartManyAsync(casterId, cast.Outcome, many);
         if (cast.Attack is { } attack)
@@ -420,7 +430,11 @@ public class PowerCastingService
     }
 
     private sealed record CasterCast(PowerCastOutcome Outcome, PendingAttack? Attack = null, PowerOffer? Offer = null,
-        PendingMany? Many = null);
+        PendingMany? Many = null, PendingPlace? Place = null);
+
+    // A place drawn (stage 7), started once the caster and the scene are saved: its explosion, and those in it acted on
+    private sealed record PendingPlace(Guid TableId, int SceneId, MapRegionDto Region, MapTemplate Template,
+        double MetersPerSquare, bool ClearOfCaster, bool AimedAtCaster);
 
     // An area's or a chain's success (stage 6), started once the caster is saved: an exchange or an offer per target, and
     // its map effect (the area's blast, the chain's beams)
@@ -506,6 +520,9 @@ public class PowerCastingService
         // Stage 6: an area or a chain is one cast on many targets
         if (PowerCasting.IsMultiTarget(power.Power))
             return await CastOnManyAsync(caster, power, request, table, tableNow, now);
+        // Stage 7: a place draws a region whose trigger does the power to whoever is in it
+        if (PowerCasting.IsPlace(power.Power))
+            return await CastOnPlaceAsync(caster, power, request, table, tableNow, now);
 
         // The target: at the caster's table, alive, and (for a player) one the players see
         Character? targetRow = null;
@@ -705,6 +722,214 @@ public class PowerCastingService
         {
             PlayersMessage = subtle ? PowerCastResolver.SeenOf(targetName, landing) : null
         });
+    }
+
+    // A place (design/POWERS.md "Built (stage 7)"): aimed as an area is, paid once and rolled once as any cast; a success
+    // draws its region on the active scene in this unit of work (its trigger does the power to whoever is in it), and once
+    // saved the region's explosion plays and whoever is in it is acted on. Without a map, the GM applies it by hand
+    private async Task<CasterCast> CastOnPlaceAsync(CharacterEdit caster, CastablePower power, CastRequest request,
+        GameTable? table, long tableNow, long now)
+    {
+        var settings = power.Power;
+        if (table == null)
+            throw new PowerCastRefusedException($"{power.Name} reaches a place: {caster.Name} isn't at a table.");
+
+        string? effectName = null;
+        if (settings.Outcome.EffectTemplateId is int templateId)
+        {
+            var template = await _templateDal.GetTemplateAsync(templateId) is { IsActive: true } active ? active
+                : throw new PowerCastRefusedException($"{power.Name}'s effect has been deleted: the GM sets it again in the skill editor.");
+            effectName = template.Name;
+            // What a place's trigger puts on lasts its template's own time: one with none would outlast a sustained place
+            if (settings.Lasting.Kind == PowerLastingKind.Sustained
+                && EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue) == null)
+                throw new PowerCastRefusedException(
+                    $"{power.Name} is a sustained place whose effect, {template.Name}, has no duration of its own: it would outlast the place. The GM gives the effect a duration.");
+        }
+
+        var castPoints = await PlanPointsAsync(caster, power, request, table, tableNow,
+            sourceRefusal => PowerCasting.Refusal(caster, power, request, targetIsCaster: false, sourceRefusal));
+        if (PowerOptions.RoundsWith(power, request.FasterSteps) > 0)
+            throw new PowerCastRefusedException($"{power.Name} takes a full round or longer: casting such a place comes in a later stage.");
+
+        // Where it goes: on the map, a circle's middle within range with a line of sight, or a cone or line from the caster
+        Task<MapAreaPlan> PlanAsync(int x) => _mapQueries.PlanAreaAsync(table.Id, caster.Id,
+            PowerCasting.TemplateKind(settings.Delivery.AreaShape), settings.Delivery.AreaMeters ?? 0,
+            PowerCasting.RangeWith(settings, x),
+            request.Area is { AtCharacterId: null } spot ? new MapPoint(spot.X, spot.Y) : null, request.Area?.AtCharacterId);
+        var plan = await PlanAsync(request.X);
+        if (plan.Refusal != null)
+            throw new PowerCastRefusedException(plan.Refusal);
+
+        var casterHidden = ActivityLogVisibility.HiddenFromPlayers(caster);
+        var penalty = ActionAbilityScore.MultipleActionPenalty(caster);
+        var failRounds = PowerCasting.FailPenaltyRounds(settings);
+        var extraTV = PowerOptions.ExtraTV(settings, request);
+        var subtle = PowerOptions.IsSubtle(settings, request);
+        var optionsNote = PowerOptions.Describe(settings, request);
+
+        var broke = CombatService.EndConcentrationForAction(caster, $"Cast {power.Name}");
+        await castPoints.PayAsync();
+        PayActionOf(caster, power, request);
+        var xPaid = _resolver.PayPower(caster, "X", request.X, request.XPool, request.DriveVitality, request.MaxDrives, 0);
+
+        // X fell short of the range it was to buy: everything is spent; the place is checked again with the range paid for
+        if (xPaid.Amount < request.X && plan.Known && (await PlanAsync(xPaid.Amount)).Refusal is { } shortRefusal)
+        {
+            caster = await caster.SaveAsync();
+            return new CasterCast(new PowerCastOutcome(
+                $"{caster.Name}'s {power.Name} falls short ({string.Join("; ", xPaid.Parts)}): {shortRefusal}",
+                Started: false, Succeeded: false, SuccessValue: null, broke, caster.Id, TargetChanged: false,
+                castPoints.Spent, casterHidden, subtle));
+        }
+
+        var roll = _resolver.Roll(power, request.Boost, penalty, extraTV);
+        var (parts, sustainId) = _resolver.OnCaster(caster, power, roll, caster.Id, "a place", failRounds);
+        parts.InsertRange(0, xPaid.Parts);
+        if (optionsNote != null)
+            parts.Insert(0, optionsNote);
+        var pumped = roll.Succeeded
+            ? _resolver.PayPower(caster, "pumped", request.Pump, request.PumpPool, request.DriveVitality, request.MaxDrives,
+                xPaid.Drives)
+            : new PowerPaid(0, 0, []);
+        parts.AddRange(pumped.Parts);
+        var points = xPaid.Amount + pumped.Amount;
+
+        PendingPlace? pending = null;
+        string? gmLine = null;
+        string? seen = null;
+        if (roll.Succeeded)
+        {
+            var damageSV = PowerPlaces.DamageSV(settings, roll.SuccessValue, points);
+            var what = PlaceWhat(settings, effectName, damageSV);
+            var lasts = settings.Lasting.Kind == PowerLastingKind.Sustained
+                ? "while it is sustained"
+                : $"for {PlaceTime(settings.Delivery.PlaceSeconds ?? 0)}";
+            var name = PowerPlaces.RegionName(caster.Name, power.Name, subtle);
+            if (plan.Known)
+            {
+                var from = new MapRegionPowerDto
+                {
+                    CasterId = caster.Id,
+                    CasterName = caster.Name,
+                    PowerName = power.Name,
+                    EndsAtSeconds = settings.Lasting.Kind == PowerLastingKind.Sustained
+                        // On the table's clock, which ends it (a caster's own clock can be ahead of it)
+                        ? null : tableNow + Math.Max(1, settings.Delivery.PlaceSeconds ?? 0),
+                    SustainId = sustainId,
+                    GmOnly = casterHidden
+                };
+                try
+                {
+                    var (sceneId, region, casterInside) = await _places.DrawAsync(table.Id, caster.Id, doc => PowerPlaces.Draw(doc, plan.Template!,
+                        plan.MetersPerSquare, settings, name, from, settings.Outcome.EffectTemplateId, effectName, damageSV));
+                    parts.Add($"{what} {lasts}");
+                    // Warned, never refused (stage 6): as the region's trigger reads it, the caster's token's middle inside
+                    if (casterInside)
+                        parts.Add(PowerCasting.CaughtWarning(caster.Name, power.Name));
+                    pending = new PendingPlace(table.Id, sceneId, region, plan.Template!, plan.MetersPerSquare,
+                        ClearOfCaster: subtle || casterHidden, plan.AimedAtCaster);
+                    seen = $"{name}: {what} {lasts}.";
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // The scene changed since it was aimed (or is full): the cast stands, the GM applies it by hand
+                    parts.Add($"it couldn't be drawn on the map ({ex.Message})");
+                    gmLine = $"GM: apply {caster.Name}'s {power.Name} by hand ({what} {lasts}).";
+                    // Nothing on the map to sustain: the concentration drains nothing (the GM's by hand)
+                    if (PowerCastResolver.DropSustain(caster, sustainId) != null)
+                        sustainId = null;
+                }
+            }
+            else
+            {
+                // No battle map up (decision 11): a note to the GM, who applies it by hand
+                var where = request.Area switch
+                {
+                    { AtCharacterId: int at } => $"around {(at == caster.Id ? caster.Name : await NameOrNullAsync(at) ?? "the character it was aimed at")}",
+                    { } spot => $"at {MapQueries.SpotText(new MapPoint(spot.X, spot.Y))}",
+                    _ => "where it was aimed"
+                };
+                parts.Add($"{what} {lasts}");
+                gmLine = $"GM: there's no battle map up: apply {caster.Name}'s {power.Name} {where} by hand ({PlaceShape(settings)}; {what} {lasts}).";
+                seen = $"{power.Name}: {what} {lasts}.";
+            }
+            if (sustainId != null)
+                parts.Add(PowerCastResolver.SustainNote(power));
+            if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } told)
+                parts.Add(told);
+        }
+        caster = await caster.SaveAsync();
+        return new CasterCast(new PowerCastOutcome(
+            PowerCastResolver.Describe(caster.Name, power.Name, null, roll, parts),
+            Started: false, roll.Succeeded, roll.SuccessValue, broke, caster.Id, TargetChanged: false, castPoints.Spent,
+            casterHidden, subtle)
+        {
+            GmMessage = gmLine,
+            // A subtle cast (decision 39): players see what the place does, not who cast it
+            PlayersMessage = subtle ? seen : null
+        }, Place: pending);
+    }
+
+    // A character's name for a note, or null when it is gone
+    private async Task<string?> NameOrNullAsync(int characterId)
+    {
+        try
+        {
+            return (await _characterDal.GetCharacterAsync(characterId)).Name;
+        }
+        catch (NotFoundException)
+        {
+            return null;
+        }
+    }
+
+    // What a place does to whoever is in it: "Scorched and SV 5 Energy damage on whoever comes in, magical darkness"
+    private static string PlaceWhat(PowerSettings settings, string? effectName, int? damageSV)
+    {
+        var on = new List<string>();
+        if (effectName != null)
+            on.Add(effectName);
+        if (damageSV != null)
+            on.Add($"SV {damageSV} {settings.Outcome.DamageType!.Trim()} damage");
+        var what = new List<string>();
+        if (on.Count > 0)
+            what.Add($"{PowerCasting.JoinNames(on)} on whoever {settings.Delivery.PlaceWhen switch
+            {
+                PowerPlaceWhen.Enters => "comes in",
+                PowerPlaceWhen.EndsRoundInside => "ends a round in it",
+                _ => "comes in or ends a round in it"
+            }}");
+        if (settings.Delivery.PlaceDarkness)
+            what.Add("magical darkness");
+        if (settings.Delivery.PlaceTerrain == MapTerrain.Difficult)
+            what.Add("difficult terrain");
+        return what.Count > 0 ? string.Join(", ", what) : "nothing to see";
+    }
+
+    // "a circle of 3 m radius", "a cone 9 m long", "a line 12 m long"
+    private static string PlaceShape(PowerSettings settings)
+    {
+        var size = (settings.Delivery.AreaMeters ?? 0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        return settings.Delivery.AreaShape switch
+        {
+            PowerAreaShape.Cone => $"a cone {size} m long",
+            PowerAreaShape.Line => $"a line {size} m long",
+            _ => $"a circle of {size} m radius"
+        };
+    }
+
+    // "3 rounds", "1 minute", "2 hours", "90 seconds"
+    internal static string PlaceTime(int seconds)
+    {
+        static string Of(int n, string unit) => $"{n} {unit}{(n == 1 ? "" : "s")}";
+        if (seconds > 0 && seconds % 3600 == 0)
+            return Of(seconds / 3600, "hour");
+        if (seconds > 0 && seconds % 60 == 0)
+            return Of(seconds / 60, "minute");
+        if (seconds > 0 && seconds % GameRules.SecondsPerRound == 0)
+            return Of(seconds / GameRules.SecondsPerRound, "round");
+        return Of(seconds, "second");
     }
 
     // An area or a chain (design/POWERS.md "Built (stage 6)"): its targets picked and checked (the area's from the map, a

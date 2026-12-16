@@ -313,6 +313,30 @@ public class MapRegionDto
     public int? NoticeTV { get; set; }
     public string Notes { get; set; } = string.Empty;
     public List<MapRegionTriggerDto> Triggers { get; set; } = [];
+
+    /// <summary>
+    /// A power cast on a place (design/POWERS.md "Built (stage 7)"): what drew the region and when it ends; null for a
+    /// region the GM drew. Kept when the GM edits the region (the editor changes only its name, notes, terrain and
+    /// triggers).
+    /// </summary>
+    public MapRegionPowerDto? Power { get; set; }
+}
+
+/// <summary>What a region drawn by a power on a place came from (design/POWERS.md "Built (stage 7)").</summary>
+public class MapRegionPowerDto
+{
+    public int CasterId { get; set; }
+    public string CasterName { get; set; } = string.Empty;
+    public string PowerName { get; set; } = string.Empty;
+
+    /// <summary>The table time (epoch seconds) it ends at, for a place with a duration; null for a sustained one.</summary>
+    public long? EndsAtSeconds { get; set; }
+
+    /// <summary>The caster's sustained concentration (its effect id) that holds it; null for one with a duration.</summary>
+    public Guid? SustainId { get; set; }
+
+    /// <summary>A caster the players don't see: its end is the GM's line only (a subtle cast's region isn't named for its caster).</summary>
+    public bool GmOnly { get; set; }
 }
 
 /// <summary>When a region's trigger fires (design/BATTLE_MAP.md "Regions and triggers").</summary>

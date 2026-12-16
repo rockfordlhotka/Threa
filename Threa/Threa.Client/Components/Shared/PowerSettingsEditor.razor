@@ -156,7 +156,7 @@
             </div>
             <span class="text-danger small">@Error(PowerSettingsEdit.RangeProperty)</span>
         }
-        @if (Power.Delivery == PowerDeliveryKind.Area)
+        @if (Power.Delivery is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
         {
             <div class="d-flex gap-2 align-items-center mt-1">
                 <label class="small mb-0" for="powerAreaShape">Shape</label>
@@ -170,10 +170,10 @@
         @if (Power.Delivery is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
         {
             <div class="d-flex gap-2 align-items-center mt-1">
-                <label class="small mb-0" for="powerArea">@(Power.Delivery == PowerDeliveryKind.Area && Power.AreaShape != PowerAreaShape.Circle ? "Length (m)" : "Radius (m)")</label>
+                <label class="small mb-0" for="powerArea">@((Power.Delivery == PowerDeliveryKind.Area || Power.Delivery == PowerDeliveryKind.Place) && Power.AreaShape != PowerAreaShape.Circle ? "Length (m)" : "Radius (m)")</label>
                 <input id="powerArea" type="number" min="0" step="0.5" class="form-control form-control-sm" style="max-width: 6rem"
                        @bind="Power.AreaMeters" @bind:event="onchange" @bind:after="Changed" />
-                @if (Power.AreaMeters is double radius && radius > 0 && (Power.Delivery != PowerDeliveryKind.Area || Power.AreaShape == PowerAreaShape.Circle))
+                @if (Power.AreaMeters is double radius && radius > 0 && Power.AreaShape == PowerAreaShape.Circle)
                 {
                     <span class="small text-muted">@((radius * 2).ToString("0.#")) m across: area @GameMechanics.Map.MapRange.RangeValue(radius * 2) (areas are measured across, on the range scale)</span>
                 }
@@ -194,6 +194,43 @@
                        @bind="Power.ChainMeters" @bind:event="onchange" @bind:after="Changed" />
             </div>
             <span class="text-danger small">@Error(PowerSettingsEdit.ChainMetersProperty)</span>
+        }
+        @if (Power.Delivery == PowerDeliveryKind.Place)
+        {
+            <div class="d-flex gap-2 align-items-center mt-1">
+                <label class="small mb-0" for="powerPlaceWhen">Acts on someone</label>
+                <select id="powerPlaceWhen" class="form-control form-control-sm" style="max-width: 16rem" @bind="Power.PlaceWhen" @bind:after="Changed">
+                    <option value="@PowerPlaceWhen.EntersOrEndsRound">Coming in or ending a round inside</option>
+                    <option value="@PowerPlaceWhen.Enters">Coming in</option>
+                    <option value="@PowerPlaceWhen.EndsRoundInside">Ending a round inside</option>
+                </select>
+            </div>
+            @if (Power.Lasting == PowerLastingKind.Duration)
+            {
+                <div class="d-flex gap-2 align-items-center mt-1">
+                    <label class="small mb-0" for="powerPlaceLasts">Lasts</label>
+                    <input id="powerPlaceLasts" type="number" min="1" class="form-control form-control-sm" style="max-width: 5rem"
+                           @bind="PlaceNumberText" @bind:event="onchange" @bind:after="PlaceDurationChanged" />
+                    <select class="form-control form-control-sm" style="max-width: 8rem" @bind="PlaceUnitText" @bind:after="PlaceDurationChanged">
+                        <option value="rounds">rounds</option>
+                        <option value="minutes">minutes</option>
+                        <option value="hours">hours</option>
+                    </select>
+                    <span class="small text-muted">stored as seconds: a round is 3, a minute 60, an hour 3600</span>
+                </div>
+                <span class="text-danger small">@Error(PowerSettingsEdit.PlaceSecondsProperty)</span>
+            }
+            <div class="d-flex gap-2 align-items-center mt-1">
+                <label class="small mb-0" for="powerPlaceTerrain">Terrain</label>
+                <select id="powerPlaceTerrain" class="form-control form-control-sm" style="max-width: 10rem" @bind="Power.PlaceTerrain" @bind:after="Changed">
+                    @foreach (var terrain in Enum.GetValues<MapTerrain>())
+                    {
+                        <option value="@terrain">@terrain</option>
+                    }
+                </select>
+                <span class="small text-muted">a web, a bog</span>
+            </div>
+            <label class="mb-0 d-block mt-1"><input type="checkbox" @bind="Power.PlaceDarkness" @bind:after="Changed" /> Magical darkness</label>
         }
     </td>
 </tr>
@@ -293,6 +330,7 @@
                 <option value="@PowerSustainTier.Epic">Epic: 2 FAT + 2 VIT a round</option>
             </select>
         }
+        <span class="text-danger small">@Error(PowerSettingsEdit.LastingProperty)</span>
     </td>
 </tr>
 
@@ -340,6 +378,63 @@
             Logger.LogWarning(ex, "Loading the power editor's lists failed");
             loadError = $"Couldn't load the schools, effects or items: {Threa.Services.UserErrors.Describe(ex)}";
         }
+    }
+
+    // A place's duration as it is shown: a number and a unit (design/POWERS.md stage 7); the setting stores seconds
+    private PowerSettingsEdit? placeDurationFor;
+    private double placeNumber;
+    private string placeUnit = "rounds";
+
+    /// <summary>Follows the power being edited, so a place's shown duration starts at the stored seconds.</summary>
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        if (!ReferenceEquals(placeDurationFor, Power))
+        {
+            placeDurationFor = Power;
+            if (Power.PlaceSeconds is int seconds)
+            {
+                placeUnit = seconds % GameMechanics.GameRules.SecondsPerHour == 0 ? "hours"
+                    : seconds % GameMechanics.GameRules.SecondsPerMinute == 0 ? "minutes" : "rounds";
+                placeNumber = (double)seconds / UnitSeconds;
+            }
+            else
+            {
+                placeUnit = "rounds";
+                placeNumber = 0;
+            }
+        }
+    }
+
+    private int UnitSeconds => placeUnit switch
+    {
+        "minutes" => GameMechanics.GameRules.SecondsPerMinute,
+        "hours" => GameMechanics.GameRules.SecondsPerHour,
+        _ => GameMechanics.GameRules.SecondsPerRound
+    };
+
+    // The shown number; the setting itself is written when the change is confirmed
+    private string PlaceNumberText
+    {
+        get => placeNumber.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
+        set => placeNumber = double.TryParse(value, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : 0;
+    }
+
+    private string PlaceUnitText
+    {
+        get => placeUnit;
+        set => placeUnit = value;
+    }
+
+    /// <summary>Stores the shown number and unit as the place's seconds, so the rule can read them.</summary>
+    private Task PlaceDurationChanged()
+    {
+        // Past the longest a place may last is past the rule's limit (no int overflow), so its message says so
+        Power.PlaceSeconds = placeNumber > 0
+            ? (int)Math.Min(Math.Round(placeNumber * UnitSeconds), GameMechanics.GameRules.MaxPlaceSeconds + 1L)
+            : null;
+        return Changed();
     }
 
     // A select's string for a nullable setting
