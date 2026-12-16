@@ -146,6 +146,38 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         set => SetProperty(ChainMetersProperty, value);
     }
 
+    public static readonly PropertyInfo<PowerPlaceWhen> PlaceWhenProperty = RegisterProperty<PowerPlaceWhen>(nameof(PlaceWhen));
+    /// <summary>A place: when it acts on someone in it (design/POWERS.md stage 7).</summary>
+    public PowerPlaceWhen PlaceWhen
+    {
+        get => GetProperty(PlaceWhenProperty);
+        set => SetProperty(PlaceWhenProperty, value);
+    }
+
+    public static readonly PropertyInfo<int?> PlaceSecondsProperty = RegisterProperty<int?>(nameof(PlaceSeconds));
+    /// <summary>A place: how long a place with a duration lasts, in game seconds.</summary>
+    public int? PlaceSeconds
+    {
+        get => GetProperty(PlaceSecondsProperty);
+        set => SetProperty(PlaceSecondsProperty, value);
+    }
+
+    public static readonly PropertyInfo<MapTerrain> PlaceTerrainProperty = RegisterProperty<MapTerrain>(nameof(PlaceTerrain));
+    /// <summary>A place: the terrain it makes difficult (a web, a bog).</summary>
+    public MapTerrain PlaceTerrain
+    {
+        get => GetProperty(PlaceTerrainProperty);
+        set => SetProperty(PlaceTerrainProperty, value);
+    }
+
+    public static readonly PropertyInfo<bool> PlaceDarknessProperty = RegisterProperty<bool>(nameof(PlaceDarkness));
+    /// <summary>A place: whether it is magical darkness.</summary>
+    public bool PlaceDarkness
+    {
+        get => GetProperty(PlaceDarknessProperty);
+        set => SetProperty(PlaceDarknessProperty, value);
+    }
+
     public static readonly PropertyInfo<int?> EffectTemplateIdProperty = RegisterProperty<int?>(nameof(EffectTemplateId));
     /// <summary>The effect template put on the target, if any.</summary>
     public int? EffectTemplateId
@@ -265,6 +297,10 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         AreaShape = PowerAreaShape.Circle;
         ChainJumps = 0;
         ChainMeters = null;
+        PlaceWhen = PowerPlaceWhen.EntersOrEndsRound;
+        PlaceSeconds = null;
+        PlaceTerrain = MapTerrain.Normal;
+        PlaceDarkness = false;
         EffectTemplateId = null;
         DamageType = null;
         BaseDamage = 0;
@@ -314,6 +350,9 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         BusinessRules.AddRule(new ChainRule());
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(DeliveryProperty, ChainJumpsProperty));
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(ChainMetersProperty, ChainJumpsProperty));
+        BusinessRules.AddRule(new PlaceRule());
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(DeliveryProperty, PlaceSecondsProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(LastingProperty, PlaceSecondsProperty));
         BusinessRules.AddRule(new PumpRule());
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(PumpFatigueProperty, PumpBuysProperty));
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(VariableCostProperty, PumpBuysProperty));
@@ -436,6 +475,39 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         }
     }
 
+    /// <summary>A place lasts a while: an instant or a toggle is no place (a moment's blast is an area), and a
+    /// duration gives <see cref="PlaceSeconds"/>, at least 1 second and at most <see cref="GameRules.MaxPlaceSeconds"/>.</summary>
+    private sealed class PlaceRule : Csla.Rules.BusinessRule
+    {
+        public PlaceRule() : base(PlaceSecondsProperty)
+        {
+            InputProperties.Add(DeliveryProperty);
+            InputProperties.Add(LastingProperty);
+            InputProperties.Add(PlaceSecondsProperty);
+            AffectedProperties.Add(LastingProperty);
+            AffectedProperties.Add(PlaceSecondsProperty);
+        }
+
+        protected override void Execute(Csla.Rules.IRuleContext context)
+        {
+            if ((PowerDeliveryKind)context.InputPropertyValues[DeliveryProperty]! != PowerDeliveryKind.Place)
+                return;
+            var lasting = (PowerLastingKind)context.InputPropertyValues[LastingProperty]!;
+            if (lasting is PowerLastingKind.Instant or PowerLastingKind.Toggle)
+            {
+                context.AddErrorResult(LastingProperty, "A place lasts a while: give it a duration or sustain it.");
+                return;
+            }
+            if (lasting != PowerLastingKind.Duration)
+                return;
+            var seconds = (int?)context.InputPropertyValues[PlaceSecondsProperty];
+            if (seconds is null or < 1)
+                context.AddErrorResult(PlaceSecondsProperty, "How long the place lasts: at least 1 second.");
+            else if (seconds > GameRules.MaxPlaceSeconds)
+                context.AddErrorResult(PlaceSecondsProperty, "A place lasts at most a year: longer is a ritual.");
+        }
+    }
+
     /// <summary>A power that takes pumped FAT or an X says what a point of power buys.</summary>
     private sealed class PumpRule : Csla.Rules.BusinessRule
     {
@@ -495,6 +567,10 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             AreaShape = settings.Delivery?.AreaShape ?? PowerAreaShape.Circle;
             ChainJumps = settings.Delivery?.ChainJumps ?? 0;
             ChainMeters = settings.Delivery?.ChainMeters;
+            PlaceWhen = settings.Delivery?.PlaceWhen ?? PowerPlaceWhen.EntersOrEndsRound;
+            PlaceSeconds = settings.Delivery?.PlaceSeconds;
+            PlaceTerrain = settings.Delivery?.PlaceTerrain ?? MapTerrain.Normal;
+            PlaceDarkness = settings.Delivery?.PlaceDarkness ?? false;
             EffectTemplateId = settings.Outcome?.EffectTemplateId;
             DamageType = settings.Outcome?.DamageType;
             BaseDamage = settings.Outcome?.BaseDamage ?? 0;
@@ -528,9 +604,13 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             Kind = Delivery,
             Range = Range,
             AreaMeters = Delivery is PowerDeliveryKind.Area or PowerDeliveryKind.Place ? AreaMeters : null,
-            AreaShape = Delivery == PowerDeliveryKind.Area ? AreaShape : PowerAreaShape.Circle,
+            AreaShape = Delivery is PowerDeliveryKind.Area or PowerDeliveryKind.Place ? AreaShape : PowerAreaShape.Circle,
             ChainJumps = Delivery == PowerDeliveryKind.Chain ? ChainJumps : 0,
-            ChainMeters = Delivery == PowerDeliveryKind.Chain ? ChainMeters : null
+            ChainMeters = Delivery == PowerDeliveryKind.Chain ? ChainMeters : null,
+            PlaceWhen = Delivery == PowerDeliveryKind.Place ? PlaceWhen : PowerPlaceWhen.EntersOrEndsRound,
+            PlaceSeconds = Delivery == PowerDeliveryKind.Place ? PlaceSeconds : null,
+            PlaceTerrain = Delivery == PowerDeliveryKind.Place ? PlaceTerrain : MapTerrain.Normal,
+            PlaceDarkness = Delivery == PowerDeliveryKind.Place ? PlaceDarkness : false
         },
         Outcome = new PowerOutcome
         {

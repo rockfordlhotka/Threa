@@ -349,7 +349,13 @@ public class PowerCastingTests : TestBase
     [TestMethod]
     public async Task Cast_AttackOrUnwillingCheck_NotYet()
     {
-        var alia = await CasterAsync(p => p.Delivery.Kind = PowerDeliveryKind.Place);
+        // Stage 7: a place's trigger makes no roll, so one rolled against its targets' defense waits for a later stage
+        var alia = await CasterAsync(p =>
+        {
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+            p.Check.Kind = PowerCheckKind.TargetDefense;
+        });
         var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
         StringAssert.Contains(ex.Message, "later stage");
 

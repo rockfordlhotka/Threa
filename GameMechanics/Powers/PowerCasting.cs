@@ -254,6 +254,36 @@ public static class PowerCasting
     public static bool IsMultiTarget(PowerSettings power) =>
         power.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Chain;
 
+    /// <summary>
+    /// Whether <paramref name="power"/> is cast on a place (design/POWERS.md "Built (stage 7)"): it draws a scene region
+    /// whose trigger does the power to whoever is in it, for a while.
+    /// </summary>
+    public static bool IsPlace(PowerSettings power) => power.Delivery.Kind == PowerDeliveryKind.Place;
+
+    // A place (stage 7): what its region's trigger can't do yet, or null. It lasts a while; it is rolled against a fixed
+    // TV only (a trigger makes no roll of its own); its effect and damage are the trigger's, so no healing
+    private static string? PlaceNotYet(CastablePower power)
+    {
+        var settings = power.Power;
+        if (!(settings.Delivery.AreaMeters > 0))
+            return $"{power.Name} is a place with no size: the GM sets it in the skill editor.";
+        if (settings.Lasting.Kind is PowerLastingKind.Instant or PowerLastingKind.Toggle)
+            return $"{power.Name} is a place that doesn't last: give it a duration or sustain it (a moment's blast is an area).";
+        if (settings.Lasting.Kind == PowerLastingKind.Duration && !(settings.Delivery.PlaceSeconds > 0))
+            return $"{power.Name} is a place with no duration: the GM sets how long it lasts in the skill editor.";
+        if (settings.Check.Kind is PowerCheckKind.TargetDefense or PowerCheckKind.TargetResistance)
+            return $"{power.Name} is a place rolled against its targets' {(settings.Check.Kind == PowerCheckKind.TargetDefense ? "defense" : "resistance")}: a place's trigger makes no roll, so that comes in a later stage.";
+        if (settings.Outcome.Healing != PowerHealing.None)
+            return $"{power.Name} is a place that heals: healing in a place comes in a later stage.";
+        if (settings.Outcome.EffectTemplateId == null && string.IsNullOrWhiteSpace(settings.Outcome.DamageType)
+            && !settings.Delivery.PlaceDarkness && settings.Delivery.PlaceTerrain == MapTerrain.Normal)
+            return $"{power.Name} is a place that does nothing: give it an effect, damage, darkness or terrain.";
+        foreach (var cost in settings.PoolCosts.Where(c => c.Amount > 0))
+            if (PowerPools.SchoolOf(cost.Pool) == null && PowerPools.SourceOf(cost.Pool) == null)
+                return $"{power.Name}'s cost from {PowerPools.Describe(cost.Pool)} can't be paid yet.";
+        return null;
+    }
+
     /// <summary>The battle map's area template shape for an area's <paramref name="shape"/>.</summary>
     public static MapTemplateKind TemplateKind(PowerAreaShape shape) => shape switch
     {
@@ -292,8 +322,8 @@ public static class PowerCasting
     public static string? NotYet(CastablePower power)
     {
         var settings = power.Power;
-        if (settings.Delivery.Kind == PowerDeliveryKind.Place)
-            return $"{power.Name} reaches a place: casting those comes in a later stage.";
+        if (IsPlace(settings))
+            return PlaceNotYet(power);
         if (IsMultiTarget(settings))
         {
             // One cast on many targets (stage 6): what one caster's concentration can't do for many comes later
@@ -370,8 +400,8 @@ public static class PowerCasting
         if (string.IsNullOrWhiteSpace(power.Outcome.DamageType))
             return 0;
         var poured = BuysNow(power).HasFlag(PowerPumpBuys.Damage) ? Math.Max(0, points) : 0;
-        // ½ a point for an area, and a chain, whose power is spread (stage 6), rounded down
-        return Math.Max(0, power.Outcome.BaseDamage) + (IsMultiTarget(power) ? poured / 2 : poured);
+        // ½ a point for an area, a chain (stage 6) and a place (stage 7), whose power is spread, rounded down
+        return Math.Max(0, power.Outcome.BaseDamage) + (IsMultiTarget(power) || IsPlace(power) ? poured / 2 : poured);
     }
 
     /// <summary>
@@ -537,15 +567,19 @@ public static class PowerCasting
     public static PowerPumpBuys BuysNow(PowerSettings power)
     {
         var now = PowerPumpBuys.None;
-        if (IsAttack(power) && !string.IsNullOrWhiteSpace(power.Outcome.DamageType))
+        // Damage: an attack's, and a place's trigger's (stage 7: its fixed SV)
+        if ((IsAttack(power) || IsPlace(power)) && !string.IsNullOrWhiteSpace(power.Outcome.DamageType))
             now |= PowerPumpBuys.Damage;
         if (power.Outcome.Healing == PowerHealing.AtOnceBySV)
             now |= PowerPumpBuys.Healing;
-        if (power.Outcome.EffectTemplateId != null && power.Lasting.Kind != PowerLastingKind.Sustained)
+        // Duration: an effect put on by the cast; a place's trigger puts its effect on for the template's own time
+        if (power.Outcome.EffectTemplateId != null && power.Lasting.Kind != PowerLastingKind.Sustained && !IsPlace(power))
             now |= PowerPumpBuys.Duration;
-        // Range: one target's, a circle's middle, a chain's first target (stage 6); not a cone's or line's length
+        // Range: one target's, a circle's middle (an area's or a place's), a chain's first target (stage 6); not a cone's or
+        // line's length
         if (power.Delivery.Kind is PowerDeliveryKind.Other or PowerDeliveryKind.Attack or PowerDeliveryKind.Chain
-            || power.Delivery.Kind == PowerDeliveryKind.Area && power.Delivery.AreaShape == PowerAreaShape.Circle)
+            || power.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place
+                && power.Delivery.AreaShape == PowerAreaShape.Circle)
             now |= PowerPumpBuys.Range;
         return power.Pump.Buys & now;
     }

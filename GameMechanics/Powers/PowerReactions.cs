@@ -35,7 +35,8 @@ public static class PowerReactions
     /// area or a chain (stage 6: its roll goes to many targets, a reaction's is one defense or one counter).
     /// </summary>
     public static bool IsReaction(PowerSettings power) =>
-        power.Speed == PowerSpeed.Instant && power.Check.Kind != PowerCheckKind.None && !PowerCasting.IsMultiTarget(power);
+        power.Speed == PowerSpeed.Instant && power.Check.Kind != PowerCheckKind.None && !PowerCasting.IsMultiTarget(power)
+        && !PowerCasting.IsPlace(power);
 
     /// <summary>The powers <paramref name="character"/> can cast as a reaction (whether it can pay for one now aside).</summary>
     public static IReadOnlyList<CastablePower> Instants(CharacterEdit character) =>

@@ -94,6 +94,7 @@ public class TableTimeService
     private readonly Threa.Dal.ISceneDal _sceneDal;
     private readonly IMapUpdateService? _mapUpdates;
     private readonly Map.SceneTriggers? _sceneTriggers;
+    private readonly Powers.PowerPlaces? _powerPlaces;
 
     public TableTimeService(
         IDataPortal<TableEdit> tablePortal,
@@ -105,8 +106,10 @@ public class TableTimeService
         Combat.TargetedExchange exchanges,
         Threa.Dal.ISceneDal sceneDal,
         IMapUpdateService? mapUpdates = null,
-        Map.SceneTriggers? sceneTriggers = null)
+        Map.SceneTriggers? sceneTriggers = null,
+        Powers.PowerPlaces? powerPlaces = null)
     {
+        _powerPlaces = powerPlaces;
         _sceneTriggers = sceneTriggers;
         _exchanges = exchanges;
         _sceneDal = sceneDal;
@@ -248,6 +251,8 @@ public class TableTimeService
         // Tokens that ended the round in a region (stage 9): after the characters' round processing,
         // so an effect a trigger puts on starts at the table's time, not a round ahead of it
         await FireRoundEndTriggersAsync(tableId);
+        // Powers on a place (stage 7) that have run out, after their round's end triggers fired
+        await EndPlacesAsync(tableId);
 
         await EnsureConnectedAsync();
 
@@ -291,6 +296,7 @@ public class TableTimeService
         log.Add(Log(tableId, $"Advanced time by {DescribeSeconds(seconds, skip)}", source, ActivityCategory.Time));
         var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
         log.AddRange(LogErrors(tableId, advancement, source));
+        await EndPlacesAsync(tableId);
 
         return new TableTimeResult { Table = table, Changed = true, Log = log, Advancement = advancement, Skip = skip };
     }
@@ -335,6 +341,7 @@ public class TableTimeService
             await ClearRoundMovementAsync(tableId, source); // at least a round passed
         var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
         log.AddRange(LogErrors(tableId, advancement, source));
+        await EndPlacesAsync(tableId);
 
         return new TableTimeResult { Table = table, Changed = true, Log = log, Advancement = advancement, Skip = skip };
     }
@@ -456,6 +463,16 @@ public class TableTimeService
         if (_sceneTriggers != null)
             await _sceneTriggers.FireRoundEndAsync(tableId);
     }
+    /// <summary>
+    /// Takes away the table's powers on a place that have run out or whose concentration is gone (design/POWERS.md
+    /// "Built (stage 7)"). Never fails the clock: <see cref="Powers.PowerPlaces.EndAsync"/> logs a failure.
+    /// </summary>
+    private async Task EndPlacesAsync(Guid tableId)
+    {
+        if (_powerPlaces != null)
+            await _powerPlaces.EndAsync(tableId);
+    }
+
     private async Task PublishTimeSkipAsync(Guid tableId, TimeSkip skip, string source)
     {
         await EnsureConnectedAsync();

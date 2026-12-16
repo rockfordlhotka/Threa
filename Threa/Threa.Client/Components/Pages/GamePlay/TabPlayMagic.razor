@@ -128,7 +128,7 @@
                         </div>
                     }
 
-                    @if (selected.Power.Delivery.Kind == PowerDeliveryKind.Area)
+                    @if (selected.Power.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
                     {
                         var circle = selected.Power.Delivery.AreaShape == PowerAreaShape.Circle;
                         <div class="mb-2" data-testid="power-area">
@@ -159,19 +159,23 @@
                                 </div>
                             }
                             <div class="small text-muted mt-1">With a battle map up, who it catches is worked out from the map@(circle ? ", and that can be you" : "").</div>
-                            <div class="mt-1" data-testid="power-area-targets">
-                                <div class="small">Without a battle map up, it catches:</div>
-                                @if (circle && Character != null)
-                                {
-                                    var self = Character.Id;
-                                    <label class="me-3 mb-0"><input type="checkbox" checked="@areaTargets.Contains(self)" @onchange="() => ToggleAreaTarget(self)" /> @Character.Name (yourself)</label>
-                                }
-                                @foreach (var other in targets)
-                                {
-                                    var id = other.CharacterId;
-                                    <label class="me-3 mb-0"><input type="checkbox" checked="@areaTargets.Contains(id)" @onchange="() => ToggleAreaTarget(id)" /> @other.CharacterName</label>
-                                }
-                            </div>
+                            @if (selected.Power.Delivery.Kind == PowerDeliveryKind.Area)
+                            {
+                                @* A place is applied by hand by the GM without a map, so it has no checkboxes (stage 7) *@
+                                <div class="mt-1" data-testid="power-area-targets">
+                                    <div class="small">Without a battle map up, it catches:</div>
+                                    @if (circle && Character != null)
+                                    {
+                                        var self = Character.Id;
+                                        <label class="me-3 mb-0"><input type="checkbox" checked="@areaTargets.Contains(self)" @onchange="() => ToggleAreaTarget(self)" /> @Character.Name (yourself)</label>
+                                    }
+                                    @foreach (var other in targets)
+                                    {
+                                        var id = other.CharacterId;
+                                        <label class="me-3 mb-0"><input type="checkbox" checked="@areaTargets.Contains(id)" @onchange="() => ToggleAreaTarget(id)" /> @other.CharacterName</label>
+                                    }
+                                </div>
+                            }
                             @if (CatchesCaster)
                             {
                                 @* Warned, never refused (design/POWERS.md "Built (stage 6)") *@
@@ -509,8 +513,8 @@
         if (selected != null)
         {
             selected = powers.FirstOrDefault(p => p.Skill.Id == selected.Skill.Id);
-            // The map may have changed since (tokens moved): read again whether the area as aimed catches the caster
-            if (selected?.Power.Delivery.Kind == PowerDeliveryKind.Area)
+            // The map may have changed since (tokens moved): read again whether the area or place as aimed catches the caster
+            if (selected?.Power.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
                 await PreviewAreaAsync();
         }
 
@@ -632,16 +636,21 @@
         await PreviewAreaAsync();
     }
 
-    // An area that would catch its caster is warned of before casting, never refused (design/POWERS.md "Built (stage
-    // 6)"): with a battle map up, as the map has it where it is aimed now; without one, when the caster ticks themselves
-    private bool CatchesCaster => selected?.Power.Delivery.Kind == PowerDeliveryKind.Area && Character != null
-        && (areaMapKnown ? areaMapCatchesCaster : areaTargets.Contains(Character.Id));
+    // An area or a place that would catch its caster is warned of before casting, never refused (design/POWERS.md
+    // "Built (stage 6)" and stage 7): with a battle map up, as the map has it where it is aimed now; without one, when
+    // the caster ticks themselves (a place the GM applies by hand without one, so never)
+    private bool CatchesCaster => selected != null
+        && selected.Power.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place
+        && Character != null
+        && (areaMapKnown ? areaMapCatchesCaster
+            : selected.Power.Delivery.Kind == PowerDeliveryKind.Area && areaTargets.Contains(Character.Id));
 
     private async Task PreviewAreaAsync()
     {
         areaMapKnown = false;
         areaMapCatchesCaster = false;
-        if (Table == null || Character == null || selected?.Power.Delivery.Kind != PowerDeliveryKind.Area)
+        if (Table == null || Character == null
+            || selected?.Power.Delivery.Kind is not (PowerDeliveryKind.Area or PowerDeliveryKind.Place))
             return;
         var delivery = selected.Power.Delivery;
         try
@@ -658,11 +667,14 @@
         }
     }
 
-    // The cast button also waits for a chain's target, and an area's aim or, without a battle map up, whom it catches
+    // The cast button also waits for a chain's target, an area's aim or, without a battle map up, whom it catches, and
+    // a place's aim with a map up (without one the GM applies it by hand, stage 7)
     private bool MissingTargets => selected != null && (selected.Power.Delivery.Kind switch
     {
         // With a battle map up the area is aimed (the server ignores the names); without one it catches whom is ticked
         PowerDeliveryKind.Area => areaMapKnown ? areaAt == 0 : areaTargets.Count == 0,
+        // A place is aimed with a map up; without one there is nothing the cast screen waits for
+        PowerDeliveryKind.Place => areaMapKnown && areaAt == 0,
         PowerDeliveryKind.Chain => chain.Count == 0,
         _ => false
     });
@@ -689,8 +701,9 @@
         return new CastRequest
         {
             SkillId = selected?.Skill.Id ?? "",
-            // An area or a chain (stage 6) is never cast on one target: its targets go in Area and TargetIds
-            TargetId = (kind is PowerDeliveryKind.Area or PowerDeliveryKind.Chain
+            // An area or a chain (stage 6) is never cast on one target: its targets go in Area and TargetIds; a place
+            // (stage 7) is aimed as an area is, and its TargetIds stay empty: the region's trigger picks those in it
+            TargetId = (kind is PowerDeliveryKind.Area or PowerDeliveryKind.Chain or PowerDeliveryKind.Place
                         || targetId == 0 || targetId == Character?.Id) ? null : targetId,
             Cost = ActionCost.For(costType, Math.Max(0, boost)),
             Boost = Math.Max(0, boost),
@@ -711,7 +724,7 @@
             SkipVocals = skipVocals,
             SkipComponents = skipComponents,
             FasterSteps = fasterSteps,
-            Area = kind == PowerDeliveryKind.Area
+            Area = kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place
                 ? areaAt == -1 ? new CastArea(areaX, areaY) : areaAt > 0 ? new CastArea(AtCharacterId: areaAt) : null
                 : null,
             TargetIds = kind == PowerDeliveryKind.Area ? areaTargets.ToList()

@@ -172,6 +172,9 @@ public class PowerSettingsTests : TestBase
         power.Delivery = PowerDeliveryKind.Place;
         StringAssert.Contains(Broken(power), "size in meters");
         power.AreaMeters = 6;
+        // Stage 7: a place lasts a while
+        StringAssert.Contains(Broken(power), "lasts a while");
+        power.Lasting = PowerLastingKind.Sustained;
         Assert.IsTrue(power.IsValid, Broken(power));
 
         // Decision 52: past range 100 (10 km), for the range or an area's radius, is a ritual

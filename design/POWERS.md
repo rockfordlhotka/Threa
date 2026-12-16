@@ -8,7 +8,7 @@ mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on it
 stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)),
 stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)), stage 3c, a cast's
 action options ([Built (stage 3c)](#built-stage-3c-action-options)), stage 3d, items' powers
-([Built (stage 3d)](#built-stage-3d-items-powers)), and stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+([Built (stage 3d)](#built-stage-3d-items-powers)), stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)), stages 5a-5e, power attacks to reactions (their Built sections), stage 6, areas and chains ([Built (stage 6)](#built-stage-6-areas-and-chains)), and stage 7, powers on a place ([Built (stage 7)](#built-stage-7-powers-on-a-place)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -1147,7 +1147,7 @@ prevented), and a subtle or hidden caster's visible effect still plays on the ma
   beams); the Play page's Magic tab (aim an area at a spot or a character: for a player, one their side sees now; pick a
   chain's targets in order).
 - **Not yet:** casting from the battle map's own area tool (the Magic tab aims), the NPC agent casting (stage 12),
-  powers on a place (stage 7), an area's size read from an RV scale (stage 5d's "Not yet"), an area or a chain that
+  an area's size read from an RV scale (stage 5d's "Not yet"), an area or a chain that
   takes a full round or longer, and an attacker's view of many exchanges at once (the Play page's and the GM's
   character modal follow one: a caster's page shows the last of its targets' exchanges; each resolves server-side all
   the same).
@@ -1201,9 +1201,17 @@ rule open, the simplest reading is taken and marked **(default)** for Rocky to c
   explosion over it as an area does (stage 6, and as there a subtle or hidden caster's plays too, but nothing at the
   caster's token), its darkness darkens, and what its trigger does to someone is in the log. **(default)** No
   lasting picture of the place for players yet.
+- **Where:** `PowerSettings` (`PowerDelivery.PlaceWhen`, `PlaceSeconds`, `PlaceTerrain`, `PlaceDarkness`; rules in
+  `PowerSettingsEdit`, a place's duration at most `GameRules.MaxPlaceSeconds`, a year: longer is a ritual) and the skill
+  editor's power section (shape, size, when it acts, how long, terrain, darkness); `PowerCasting.IsPlace` and its
+  refusals; `PowerCastingService` (the cast: aimed with `MapQueries.PlanAreaAsync`, the region drawn in the cast's unit
+  of work, `PowerCastOutcome.GmMessage` without a map); `PowerPlaces` (`Draw`, the region and its triggers;
+  `DamageSV`; `EndAsync`, called by `TableTimeService` after round advances, time skips and time sets);
+  `MapRegionDto.Power` (`MapRegionPowerDto`); the Play page's Magic tab (a place is aimed as an area is, with the
+  caster warning).
 - **Not yet:** a lasting picture of a place on the players' map; a place that moves with its caster; healing in a
-  place; a place that its targets defend against or resist; the NPC agent casting one (stage 12); a place cast as a
-  ritual (stage 8).
+  place; a place that its targets defend against or resist; a place that takes a full round or longer to cast; the NPC
+  agent casting one (stage 12); a place cast as a ritual (stage 8).
 
 
 ## Stages (one PR each)
@@ -1234,7 +1242,8 @@ Each stage leaves the app working, and each shared piece is built once and used 
    target defends or resists; map effects play. Chain-target powers too (Rocky asked 2026-12-15): a delivery that jumps
    from one target to the next, each target defending or resisting and told what lands on them as one target is (stages
    5b, 5c).
-7. **Powers on a place.** Scene regions with triggers and effects, lasting a duration or the concentration.
+7. **Powers on a place (built)** ("Built (stage 7)"). Scene regions with triggers and effects, lasting a duration or the
+   concentration.
 8. **Extended actions.** Steps (with their action options), the running AV, opposition, the risk track for the GM, participants, per-step
    costs and components, ruined by any broken concentration, over game time; the GM's call for a step; rituals as
    powers activated this way.
