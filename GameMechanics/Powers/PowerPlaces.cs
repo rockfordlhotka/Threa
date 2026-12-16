@@ -142,14 +142,15 @@ public sealed class PowerPlaces
     /// is logged, and the triggers' own failures go to the GM as notices.
     /// </summary>
     internal async Task StartAsync(Guid tableId, int sceneId, MapRegionDto region, MapTemplate template, double metersPerSquare,
-        bool clearOfCaster, bool aimedAtCaster)
+        bool clearOfCaster, bool aimedAtCaster, bool visible = true)
     {
         SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.RegionsChanged, SceneId = sceneId });
         // Everyone's view is fetched again: a darkness changes what they see, and players are drawn the place (stage 7's
         // follow-up, SceneView.Places) where they see it
         SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.VisionChanged, SceneId = sceneId });
         if (_mapEffects != null && !(clearOfCaster && aimedAtCaster))
-            await _mapEffects.PlayAreaAsync(tableId, template, metersPerSquare, clearOfCaster);
+            // An invisible place's (silence) on the GM's map only (Rocky 2026-12-16)
+            await _mapEffects.PlayAreaAsync(tableId, template, metersPerSquare, clearOfCaster, gmOnly: !visible);
 
         var enters = region.Triggers.FirstOrDefault(t => t.When == MapTriggerWhen.TokenEnters);
         if (_triggers == null || enters == null)

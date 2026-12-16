@@ -220,6 +220,21 @@ public class PowerAreaTests : TestBase
         var blast = _effects.Published.Single(m => m.Effect == MapEffectNames.Explosion);
         Assert.AreEqual(6, blast.From!.X, 1e-9);
         Assert.AreEqual(3, blast.Radius!.Value, 1e-9);
+        Assert.IsFalse(blast.GmOnly, "it does damage: visible by default");
+    }
+
+    [TestMethod]
+    public async Task Cast_InvisibleArea_ExplosionOnTheGmsMapOnly()
+    {
+        var (alia, bo, _, _) = await FieldAsync(p => p.Outcome.Visible = false);
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id)));
+
+        var blast = _effects.Published.Single(m => m.Effect == MapEffectNames.Explosion);
+        Assert.IsTrue(blast.GmOnly, "Rocky 2026-12-16: players see only areas with something visible in them");
+        Assert.IsNull(MapEffectVisibility.ForViewer(blast, blast.SceneId, new HashSet<Guid>()), "a player's map doesn't play it");
+        Assert.IsNotNull(MapEffectVisibility.ForViewer(blast, blast.SceneId, new HashSet<Guid>(), gm: true), "the GM's does");
     }
 
     [TestMethod]
@@ -544,6 +559,19 @@ public class PowerAreaTests : TestBase
         Assert.IsTrue(Exchanges(outcome).All(e => e.AttackerData.PowerAttack!.AV == 12));
         // A beam from link to link
         Assert.AreEqual(3, _effects.Published.Count(m => m.Effect == MapEffectNames.Beam));
+    }
+
+    [TestMethod]
+    public async Task Cast_InvisibleChain_BeamsOnTheGmsMapOnly()
+    {
+        var (alia, bo, cy, dee) = await FieldAsync(p => { Chain(p, 2, 10); p.Outcome.Visible = false; });
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Blast(null, bo.Id, cy.Id, dee.Id));
+
+        var beams = _effects.Published.Where(m => m.Effect == MapEffectNames.Beam).ToList();
+        Assert.AreEqual(3, beams.Count);
+        Assert.IsTrue(beams.All(b => b.GmOnly));
     }
 
     [TestMethod]

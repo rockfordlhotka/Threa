@@ -109,16 +109,19 @@ public sealed record ScenePlace(Guid Id, MapRegionShape Shape, IReadOnlyList<Map
 public static class ScenePlaces
 {
     /// <summary>
-    /// The places on <paramref name="doc"/> (regions a power drew, on a layer in play) a viewer is drawn: every one when
-    /// <paramref name="seenNow"/> is null (the GM, or the whole map shown), else only those of which some part is in
+    /// The places on <paramref name="doc"/> (regions a power drew, on a layer in play) a viewer is drawn. The GM
+    /// (<paramref name="gm"/>) gets every one; players only visible ones (<see cref="MapRegionPowerDto.Visible"/>: fire,
+    /// fog, darkness; not silence, Rocky 2026-12-16), every such one when <paramref name="seenNow"/> is null (the whole
+    /// map shown), else only those of which some part is in
     /// <paramref name="seenNow"/> (what the viewer's side sees now, as tokens are shown), so nothing in the fog is sent,
     /// and those one of the viewer's side's tokens stands in (<paramref name="standing"/>, the tokens' middles in
     /// squares: one inside a cloud of darkness sees nothing of it, but knows it is in it).
     /// </summary>
-    public static IReadOnlyList<ScenePlace> For(MapDocumentDto doc, FogMask? seenNow, IReadOnlyList<(double X, double Y)>? standing = null) =>
+    public static IReadOnlyList<ScenePlace> For(MapDocumentDto doc, bool gm, FogMask? seenNow = null,
+        IReadOnlyList<(double X, double Y)>? standing = null) =>
         MapLayers.RegionsInPlay(doc)
-            .Where(r => r.Power != null && (seenNow == null || Seen(r, seenNow)
-                || standing?.Any(s => RegionTriggers.Inside(doc, r, s.X, s.Y)) == true))
+            .Where(r => r.Power is { } power && (gm || (power.Visible || r.Darkness) && (seenNow == null || Seen(r, seenNow)
+                || standing?.Any(s => RegionTriggers.Inside(doc, r, s.X, s.Y)) == true)))
             .Select(r => new ScenePlace(r.Id, r.Shape, r.Points.Select(p => new MapPointDto { X = p.X, Y = p.Y }).ToList(),
                 r.Radius, LabelOf(r), r.Darkness))
             .ToList();
@@ -129,7 +132,7 @@ public static class ScenePlaces
     /// (<see cref="MapUpdateKind.VisionChanged"/>), as they aren't sent regions.
     /// </summary>
     public static string Key(MapDocumentDto doc) =>
-        string.Join("|", For(doc, null).Select(p => string.Create(CultureInfo.InvariantCulture,
+        string.Join("|", For(doc, gm: true).Select(p => string.Create(CultureInfo.InvariantCulture,
             $"{p.Id}:{p.Shape}:{p.Radius}:{p.Darkness}:{p.Label}:{string.Join(",", p.Points.Select(q => $"{q.X};{q.Y}"))}")));
 
     /// <summary>

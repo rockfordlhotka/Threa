@@ -1596,7 +1596,8 @@
                 return;
             // The tokens this viewer was sent, and for a bare point what their fog says they see now
             if (MapEffectVisibility.ForViewer(message, view?.SceneId, shownTokens,
-                    MapEffectVisibility.PointSeenBy(view?.Fog), view?.MetersPerSquare ?? GameMechanics.GameRules.DefaultMetersPerSquare) is not { } seen)
+                    MapEffectVisibility.PointSeenBy(view?.Fog), view?.MetersPerSquare ?? GameMechanics.GameRules.DefaultMetersPerSquare,
+                    gm: view?.IsGameMaster == true && view.ViewingAs == null) is not { } seen)
                 return;
             try
             {

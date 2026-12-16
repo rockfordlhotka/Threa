@@ -416,7 +416,7 @@ public class PowerCastingService
         if (cast.Place is { } place)
         {
             await _places.StartAsync(place.TableId, place.SceneId, place.Region, place.Template, place.MetersPerSquare,
-                place.ClearOfCaster, place.AimedAtCaster);
+                place.ClearOfCaster, place.AimedAtCaster, place.Region.Power?.Visible ?? true);
             return cast.Outcome;
         }
         if (cast.Many is { } many)
@@ -440,7 +440,7 @@ public class PowerCastingService
     // its map effect (the area's blast, the chain's beams)
     private sealed record PendingMany(Guid TableId, IReadOnlyList<PendingAttack> Attacks, IReadOnlyList<PowerOffer> Offers,
         MapTemplate? Area, double MetersPerSquare, IReadOnlyList<int> Chain, IReadOnlySet<int> HiddenTargets,
-        bool ShowsCaster, bool AimedAtCaster);
+        bool ShowsCaster, bool AimedAtCaster, bool Visible = true);
 
     // Starts what a cast area or chain does to each target (stage 6): each attack's exchange (as the caller) and each offer.
     // One that can't be started leaves the cast spent, and the message asks the GM to resolve that one by hand
@@ -463,9 +463,11 @@ public class PowerCastingService
         // see, still plays, but never at the caster: no beam from their token, no blast centred on it, a cone's or line's
         // blast only over its far half
         if ((many.ShowsCaster || !many.AimedAtCaster) && many.Area is { } area)
-            await _mapEffects.PlayAreaAsync(many.TableId, area, many.MetersPerSquare, clearOfCaster: !many.ShowsCaster);
+            await _mapEffects.PlayAreaAsync(many.TableId, area, many.MetersPerSquare, clearOfCaster: !many.ShowsCaster,
+                gmOnly: !many.Visible);
         if (many.Chain.Count > 0)
-            await _mapEffects.PlayChainAsync(many.TableId, casterId, many.Chain, fromCaster: many.ShowsCaster);
+            await _mapEffects.PlayChainAsync(many.TableId, casterId, many.Chain, fromCaster: many.ShowsCaster,
+                gmOnly: !many.Visible);
         return outcome with
         {
             GmMessage = gmNotes.Count == 0 ? outcome.GmMessage
@@ -817,7 +819,9 @@ public class PowerCastingService
                         // On the table's clock, which ends it (a caster's own clock can be ahead of it)
                         ? null : tableNow + Math.Max(1, settings.Delivery.PlaceSeconds ?? 0),
                     SustainId = sustainId,
-                    GmOnly = casterHidden
+                    GmOnly = casterHidden,
+                    // Rocky 2026-12-16: only a visible place is drawn on players' maps
+                    Visible = PowerCasting.IsVisible(settings)
                 };
                 try
                 {
@@ -1065,7 +1069,7 @@ public class PowerCastingService
         }
         return new CasterCast(outcome, Many: new PendingMany(table.Id, attacks, offers, picked.Area, picked.MetersPerSquare,
             chain ? picked.Targets.Select(t => t.Id).ToList() : [], hiddenNpc.Select(t => t.Id).ToHashSet(),
-            ShowsCaster: !subtle && !casterHidden, AimedAtCaster: picked.AimedAtCaster));
+            ShowsCaster: !subtle && !casterHidden, AimedAtCaster: picked.AimedAtCaster, Visible: PowerCasting.IsVisible(settings)));
     }
 
     // The targets of an area or a chain (stage 6), as stored: who the area catches on the map (or, without one, whom the

@@ -264,6 +264,14 @@ public class PowerOutcome
     public PowerScale Scale { get; set; } = PowerScale.None;
 
     public PowerHealing Healing { get; set; } = PowerHealing.None;
+
+    /// <summary>
+    /// Whether what it does can be seen (Rocky, 2026-12-16: fire, fog, darkness; not silence): only a visible power's
+    /// place is drawn on players' maps and its area's or chain's map effects played for them
+    /// (<c>GameMechanics.Powers.PowerCasting.IsVisible</c>; a place of darkness always is). Visible by default, and for
+    /// powers stored before it was kept: the GM turns it off for a silence.
+    /// </summary>
+    public bool Visible { get; set; } = true;
 }
 
 /// <summary>

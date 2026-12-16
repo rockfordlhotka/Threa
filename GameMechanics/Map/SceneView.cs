@@ -464,7 +464,7 @@ public class SceneView : ReadOnlyBase<SceneView>
             Walls = wallPortal.FetchChild(scene.Document.Walls, true, scene.Document);
             Fog = SceneFogs.For(vision, vision.Party, tokens, tokens.Select(t => t.Id).ToHashSet(), now, tint: true);
             Lights = SceneFogs.Glows(vision, scene.Document, vision.Party, all: true);
-            Places = ScenePlaces.For(scene.Document, null);
+            Places = ScenePlaces.For(scene.Document, gm: true);
             return;
         }
 
@@ -510,7 +510,8 @@ public class SceneView : ReadOnlyBase<SceneView>
             Fog = null;
             // Only glows that don't give away a token they aren't sent (review of #328, SceneFogs.WholeMapGlows)
             Lights = SceneFogs.WholeMapGlows(vision, scene.Document, through, sent);
-            Places = ScenePlaces.For(scene.Document, null);
+            // Only the visible ones (Rocky 2026-12-16): the whole map shown shows no silence
+            Places = ScenePlaces.For(scene.Document, gm: false);
             Walls = wallPortal.FetchChild(scene.Document.Walls
                 .Where(w => MapLayers.DoorShownToPlayers(scene.Document, w.LayerId)).ToList(), foundDoors);
             return;
@@ -538,7 +539,7 @@ public class SceneView : ReadOnlyBase<SceneView>
             seesNow.UnionWith(eye.VisibleNow);
         var standing = tokens.Where(t => t.CharacterId is { } sid && (through.Contains(sid) || own.Contains(sid)) && SceneVisibility.IsPartyToken(t))
             .Select(t => (t.X, t.Y)).ToList();
-        Places = ScenePlaces.For(scene.Document, seesNow, standing);
+        Places = ScenePlaces.For(scene.Document, gm: false, seesNow, standing);
         // Doors where they have looked
         var seen = vision.Shape.Empty();
         foreach (var id in through)

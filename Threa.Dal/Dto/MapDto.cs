@@ -337,6 +337,12 @@ public class MapRegionPowerDto
 
     /// <summary>A caster the players don't see: its end is the GM's line only (a subtle cast's region isn't named for its caster).</summary>
     public bool GmOnly { get; set; }
+
+    /// <summary>
+    /// Whether it can be seen (the power's <c>PowerCasting.IsVisible</c> as it was cast; Rocky 2026-12-16): only a visible
+    /// place is drawn on players' maps. True for places drawn before it was kept.
+    /// </summary>
+    public bool Visible { get; set; } = true;
 }
 
 /// <summary>When a region's trigger fires (design/BATTLE_MAP.md "Regions and triggers").</summary>

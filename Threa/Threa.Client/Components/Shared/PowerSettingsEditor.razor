@@ -266,6 +266,22 @@
             }
         </div>
         <span class="text-danger small">@Error(PowerSettingsEdit.BaseDamageProperty)</span>
+        @if (Power.Delivery is PowerDeliveryKind.Area or PowerDeliveryKind.Chain or PowerDeliveryKind.Place)
+        {
+            @* Rocky 2026-12-16: players see only areas with something visible in them *@
+            <label class="mb-1 d-block" title="Players' maps show its place, blast or beams only when it can be seen; the GM always sees them">
+                @if (Power.Delivery == PowerDeliveryKind.Place && Power.PlaceDarkness)
+                {
+                    <input type="checkbox" checked disabled data-testid="power-visible" />
+                }
+                else
+                {
+                    <input type="checkbox" @bind="Power.Visible" @bind:after="Changed" data-testid="power-visible" />
+                }
+                Visible (fog, fire...)
+                <span class="small text-muted">something like silence isn't: players' maps don't show it@(Power.PlaceDarkness && Power.Delivery == PowerDeliveryKind.Place ? " (darkness always is)" : "")</span>
+            </label>
+        }
         <div class="d-flex gap-2 align-items-center mb-1">
             <label class="small mb-0" style="width: 7rem" for="powerScale">Reads</label>
             <select id="powerScale" class="form-control form-control-sm" style="max-width: 16rem" @bind="Power.Scale" @bind:after="Changed"
@@ -445,6 +461,7 @@
     }
 
     private Task Changed() => OnChanged.InvokeAsync();
+
 
     private Task AddCost()
     {

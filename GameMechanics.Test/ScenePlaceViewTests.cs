@@ -91,7 +91,8 @@ public class ScenePlaceViewTests : TestBase
     }
 
     /// <summary>A place (a region a power drew) of Alia's "Fire Field": a circle of 1 square at (x, y); its id.</summary>
-    private async Task<Guid> PlaceAsync(World w, double x, double y, bool gmOnly = false, bool darkness = false, string? name = null)
+    private async Task<Guid> PlaceAsync(World w, double x, double y, bool gmOnly = false, bool darkness = false, string? name = null,
+        bool visible = true)
     {
         var id = Guid.Empty;
         await ChangeDocumentAsync(w, d =>
@@ -101,7 +102,8 @@ public class ScenePlaceViewTests : TestBase
             region.Darkness = darkness;
             region.Power = new MapRegionPowerDto
             {
-                CasterId = w.AlicePc, CasterName = "Alia", PowerName = "Fire Field", EndsAtSeconds = Start + 60, GmOnly = gmOnly
+                CasterId = w.AlicePc, CasterName = "Alia", PowerName = "Fire Field", EndsAtSeconds = Start + 60, GmOnly = gmOnly,
+                Visible = visible
             };
             region.Triggers.Add(new MapRegionTriggerDto { Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEnters, Automatic = true, Armed = true });
             id = region.Id;
@@ -304,5 +306,44 @@ public class ScenePlaceViewTests : TestBase
         await Portal<SceneRegionEditor>().ExecuteAsync(w.TableId, w.SceneId, fire);
 
         Assert.IsTrue(updates.Any(u => u.Kind == GameMechanics.Messaging.MapUpdateKind.VisionChanged), "players are drawn places, not regions");
+    }
+
+    [TestMethod]
+    public async Task Player_InvisiblePlaceInSight_NotSent()
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, 5.5, 5.5, visible: false, name: "Alia's Silence");
+
+        Assert.AreEqual(0, (await ViewAsync(w, Alice)).Places!.Count, "Rocky 2026-12-16: a silence isn't seen");
+        Assert.AreEqual(1, (await ViewAsync(w)).Places!.Count, "the GM sees it");
+    }
+
+    [TestMethod]
+    public async Task ViewAsPlayer_WholeMapShown_InvisiblePlaceNotSent()
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, 5.5, 5.5, visible: false, name: "Alia's Silence");
+        await Portal<PlayersSeeAllSetter>().ExecuteAsync(w.TableId, true);
+
+        Assert.AreEqual(0, (await ViewAsync(w, Bob)).Places!.Count);
+    }
+
+    [TestMethod]
+    public async Task Player_StandingInAnInvisiblePlace_NotSent()
+    {
+        var w = await SetupAsync();
+        await PlaceAsync(w, 2.5, 5.5, visible: false, name: "Guard's Silence");
+
+        Assert.AreEqual(0, (await ViewAsync(w, Alice)).Places!.Count, "what it does to her is in the log, not on the map");
+    }
+
+    [TestMethod]
+    public async Task Player_InvisiblePlaceMadeDarkness_Sent()
+    {
+        var w = await SetupAsync();
+        // The GM ticked Darkness on a silence's region afterwards: darkness is always seen
+        await PlaceAsync(w, 5.5, 5.5, visible: false, darkness: true, name: "Alia's Silence");
+
+        Assert.AreEqual(1, (await ViewAsync(w, Alice)).Places!.Count);
     }
 }

@@ -234,6 +234,80 @@ public class PowerPlaceTests : TestBase
     }
 
     [TestMethod]
+    public async Task Cast_InvisiblePlace_NotOnPlayersMaps()
+    {
+        // A silence: only an effect on whoever is in it, set not visible (Rocky 2026-12-16: it isn't seen)
+        var (alia, bo, _) = await FieldAsync(p => { p.Outcome.DamageType = null; p.Outcome.BaseDamage = 0; p.Outcome.Visible = false; });
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
+
+        Assert.IsFalse((await PlacesAsync()).Single().Power!.Visible);
+        var doc = (await Scenes.GetSceneAsync(_sceneId)).Document;
+        Assert.AreEqual(0, ScenePlaces.For(doc, gm: false).Count, "never drawn on a player's map, the whole map shown or not");
+        Assert.AreEqual(1, ScenePlaces.For(doc, gm: true).Count, "the GM's map has it");
+        Assert.IsTrue(_effects.Published.Single(m => m.Effect == MapEffectNames.Explosion).GmOnly, "its cast plays on the GM's map only");
+    }
+
+    [TestMethod]
+    public async Task Cast_PlaceWithoutDamage_VisibleByDefault()
+    {
+        // A web: no damage, but seen (visible unless the GM says otherwise)
+        var (alia, bo, _) = await FieldAsync(p => { p.Outcome.DamageType = null; p.Outcome.BaseDamage = 0; });
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
+
+        Assert.AreEqual(1, ScenePlaces.For((await Scenes.GetSceneAsync(_sceneId)).Document, gm: false).Count);
+        Assert.IsFalse(_effects.Published.Single(m => m.Effect == MapEffectNames.Explosion).GmOnly);
+    }
+
+    [TestMethod]
+    public async Task Trigger_InvisiblePlace_PlaysNoEffectAtTheToken()
+    {
+        var (alia, bo, _) = await FieldAsync(p => p.Outcome.Visible = false);
+        await GiveScorchedAMapEffectAsync();
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
+
+        Assert.IsTrue((await Characters.FetchAsync(bo.Id)).Effects.Any(e => e.Name == "Scorched"), "it still acts on Bo");
+        Assert.IsFalse(_effects.Published.Any(m => m.Effect == MapEffectNames.Aura),
+            "nothing at Bo's token gives away where the unseen place starts");
+    }
+
+    [TestMethod]
+    public async Task Trigger_VisiblePlace_PlaysTheEffectAtTheToken()
+    {
+        var (alia, bo, _) = await FieldAsync();
+        await GiveScorchedAMapEffectAsync();
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
+
+        Assert.IsTrue(_effects.Published.Any(m => m.Effect == MapEffectNames.Aura));
+    }
+
+    private async Task GiveScorchedAMapEffectAsync()
+    {
+        var templates = Services!.GetRequiredService<IEffectTemplateDal>();
+        var scorched = await templates.GetTemplateAsync(ScorchedId);
+        scorched!.MapEffect = MapEffectNames.Aura;
+        await templates.SaveTemplateAsync(scorched);
+    }
+
+    [TestMethod]
+    public async Task Cast_DarknessPlaceSetInvisible_StillVisible()
+    {
+        var (alia, bo, _) = await FieldAsync(p => { p.Delivery.PlaceDarkness = true; p.Outcome.Visible = false; });
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
+
+        Assert.IsTrue((await PlacesAsync()).Single().Power!.Visible, "darkness is seen");
+    }
+
+    [TestMethod]
     public async Task Cast_PlaceFails_NothingDrawn()
     {
         var (alia, bo, _) = await FieldAsync();
@@ -375,7 +449,7 @@ public class PowerPlaceTests : TestBase
 
         await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
         Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.VisionChanged), "players' views carry the new place (SceneView.Places)");
-        Assert.AreEqual("Alia's Fire Field", ScenePlaces.For((await Scenes.GetSceneAsync(_sceneId)).Document, null).Single().Label,
+        Assert.AreEqual("Alia's Fire Field", ScenePlaces.For((await Scenes.GetSceneAsync(_sceneId)).Document, gm: false).Single().Label,
             "its region, on the hidden Regions layer, is still a place in play");
         updates.Clear();
 
