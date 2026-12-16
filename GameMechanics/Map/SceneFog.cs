@@ -96,6 +96,119 @@ public sealed record SceneLightGlow(double X, double Y, double BrightRadius, dou
 /// </summary>
 public sealed record SceneFoundRegion(Guid Id, MapRegionShape Shape, IReadOnlyList<MapPointDto> Points, double Radius);
 
+/// <summary>
+/// A power cast on a place, as a viewer is drawn it while it lasts (design/POWERS.md "Built (stage 7)", the follow-up:
+/// <see cref="SceneView.Places"/>): its shape in squares as its region has it, a label that never names a caster the
+/// players don't see, and whether it is magical darkness (drawn as an outline only: its darkness shows through vision).
+/// Nothing of its triggers, notes or the GM's data.
+/// </summary>
+public sealed record ScenePlace(Guid Id, MapRegionShape Shape, IReadOnlyList<MapPointDto> Points, double Radius, string Label,
+    bool Darkness);
+
+/// <summary>What a viewer is drawn of the powers cast on places on a scene (<see cref="ScenePlace"/>).</summary>
+public static class ScenePlaces
+{
+    /// <summary>
+    /// The places on <paramref name="doc"/> (regions a power drew, on a layer in play) a viewer is drawn: every one when
+    /// <paramref name="seenNow"/> is null (the GM, or the whole map shown), else only those of which some part is in
+    /// <paramref name="seenNow"/> (what the viewer's side sees now, as tokens are shown), so nothing in the fog is sent,
+    /// and those one of the viewer's side's tokens stands in (<paramref name="standing"/>, the tokens' middles in
+    /// squares: one inside a cloud of darkness sees nothing of it, but knows it is in it).
+    /// </summary>
+    public static IReadOnlyList<ScenePlace> For(MapDocumentDto doc, FogMask? seenNow, IReadOnlyList<(double X, double Y)>? standing = null) =>
+        MapLayers.RegionsInPlay(doc)
+            .Where(r => r.Power != null && (seenNow == null || Seen(r, seenNow)
+                || standing?.Any(s => RegionTriggers.Inside(doc, r, s.X, s.Y)) == true))
+            .Select(r => new ScenePlace(r.Id, r.Shape, r.Points.Select(p => new MapPointDto { X = p.X, Y = p.Y }).ToList(),
+                r.Radius, LabelOf(r), r.Darkness))
+            .ToList();
+
+    /// <summary>
+    /// What every viewer could be drawn of <paramref name="doc"/>'s places, as one string: a change to a region that changes
+    /// it (the GM moving or deleting a place in the region editor, a layer deleted) must reload players' views
+    /// (<see cref="MapUpdateKind.VisionChanged"/>), as they aren't sent regions.
+    /// </summary>
+    public static string Key(MapDocumentDto doc) =>
+        string.Join("|", For(doc, null).Select(p => string.Create(CultureInfo.InvariantCulture,
+            $"{p.Id}:{p.Shape}:{p.Radius}:{p.Darkness}:{p.Label}:{string.Join(",", p.Points.Select(q => $"{q.X};{q.Y}"))}")));
+
+    /// <summary>
+    /// A place's label: the power's name, and its caster's ("Alia's Wall of Fire", as its region is named) only when the
+    /// players see who cast it (a subtle cast's region is already named for the power alone; a hidden caster's isn't
+    /// named at all).
+    /// </summary>
+    public static string LabelOf(MapRegionDto region) =>
+        region.Power is { GmOnly: true } power ? power.PowerName : region.Name;
+
+    /// <summary>
+    /// How far past a darkness place's edge it counts as seen, in squares: its inside is Dark (no one sees into it) and its
+    /// edge stops sight, so it is seen by its edge, from the squares just outside it.
+    /// </summary>
+    private const double DarknessEdge = 0.5;
+
+    // Whether some cell of the region's shape (a darkness place's with the cells just outside its edge) is one the viewer
+    // sees now
+    private static bool Seen(MapRegionDto region, FogMask seenNow)
+    {
+        var cells = seenNow.Empty();
+        var grow = region.Darkness ? DarknessEdge : 0;
+        switch (region.Shape)
+        {
+            case MapRegionShape.Circle when region.Points.Count > 0:
+                cells.FillCircle(new MapPoint(region.Points[0].X, region.Points[0].Y), region.Radius + grow);
+                // A circle smaller than a cell still has its middle
+                if (!cells.Any)
+                    return seenNow.AtSquares(region.Points[0].X, region.Points[0].Y);
+                break;
+            case MapRegionShape.Rectangle when region.Points.Count > 1:
+                var (a, b) = (region.Points[0], region.Points[1]);
+                var (left, right) = (Math.Min(a.X, b.X) - grow, Math.Max(a.X, b.X) + grow);
+                var (top, bottom) = (Math.Min(a.Y, b.Y) - grow, Math.Max(a.Y, b.Y) + grow);
+                cells.FillPolygon([new MapPoint(left, top), new MapPoint(right, top), new MapPoint(right, bottom), new MapPoint(left, bottom)]);
+                break;
+            case MapRegionShape.Polygon when region.Points.Count > 2:
+                cells.FillPolygon(region.Points.Select(p => new MapPoint(p.X, p.Y)).ToList());
+                // A darkness polygon (a cone or a line): the squares just off each side, on both sides (the inside is
+                // Dark, so the inner ones are never seen)
+                if (grow > 0 && EdgeSeen(region.Points, grow, seenNow))
+                    return true;
+                break;
+            default:
+                return false;
+        }
+        if (!cells.Any)
+        {
+            var (x, y) = RegionTriggers.Middle(region);
+            return seenNow.AtSquares(x, y);
+        }
+        cells.IntersectWith(seenNow);
+        return cells.Any;
+    }
+
+    // Whether a point `off` squares off a side of the polygon, on either side of it, every quarter square along it, is
+    // seen now
+    private static bool EdgeSeen(IReadOnlyList<MapPointDto> points, double off, FogMask seenNow)
+    {
+        for (var i = 0; i < points.Count; i++)
+        {
+            var (a, b) = (points[i], points[(i + 1) % points.Count]);
+            var (dx, dy) = (b.X - a.X, b.Y - a.Y);
+            var length = Math.Sqrt(dx * dx + dy * dy);
+            if (length == 0)
+                continue;
+            var (nx, ny) = (-dy / length * off, dx / length * off);
+            var steps = (int)Math.Ceiling(length / 0.25);
+            for (var s = 0; s <= steps; s++)
+            {
+                var (x, y) = (a.X + dx * s / steps, a.Y + dy * s / steps);
+                if (seenNow.AtSquares(x + nx, y + ny) || seenNow.AtSquares(x - nx, y - ny))
+                    return true;
+            }
+        }
+        return false;
+    }
+}
+
 /// <summary>A player character on the scene, for the GM's view-as and fog brush choices.</summary>
 public sealed record SceneCharacterChoice(int CharacterId, string Name);
 

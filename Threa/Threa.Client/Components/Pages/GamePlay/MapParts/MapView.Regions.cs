@@ -17,7 +17,8 @@ namespace Threa.Client.Components.Pages.GamePlay.MapParts;
 // players are never sent regions) and draws them; the region tools draw, change and delete them
 // (SceneRegionEditor) and fire a trigger by hand (TriggerFirer). Triggers' messages
 // (MapUpdateKind.TriggerMessage) show on every viewer's map they are for. Stage 22: anyone else's view draws the
-// trap regions they found by searching (SceneView.FoundRegions, outlines only).
+// trap regions they found by searching (SceneView.FoundRegions, outlines only). Every view draws the powers cast on
+// places it is sent (SceneView.Places: POWERS.md "Built (stage 7)", the follow-up).
 public partial class MapView
 {
     /// <summary>The GM edits the scene's regions and triggers here (the GM table's panel).</summary>
@@ -34,7 +35,9 @@ public partial class MapView
         ("region-select", "bi-pentagon", "Regions")
     ];
 
-    private bool CanEditRegions => EditRegions && view?.IsGameMaster == true && HasScene;
+    // Not while the GM sees as a player (as walls): the map then shows what that player is drawn (their places and
+    // found trap outlines)
+    private bool CanEditRegions => EditRegions && view?.IsGameMaster == true && HasScene && view.ViewingAs == null;
 
     /// <summary>The tools this viewer gets: everyone's, and the wall, fog, region, layer (stage 6) and light (stage 12) tools for the GM where they edit.</summary>
     private IEnumerable<(string Tool, string Icon, string Label)> ToolList =>
@@ -71,6 +74,18 @@ public partial class MapView
             return;
         try
         {
+            // Powers cast on places (POWERS.md "Built (stage 7)", the follow-up): a viewer is drawn those its view
+            // carries (a player only where their side sees it), shape and label only; the GM where regions are
+            // edited has them already as regions (named, with their triggers), so isn't drawn them twice
+            await map.InvokeVoidAsync("setPlaces", (object)(CanEditRegions ? [] : view?.Places ?? []).Select(p => new
+            {
+                id = p.Id,
+                shape = p.Shape.ToString(),
+                points = p.Points.Select(q => new { x = q.X, y = q.Y }).ToArray(),
+                radius = p.Radius,
+                label = p.Label,
+                darkness = p.Darkness
+            }).ToArray());
             if (!CanEditRegions)
             {
                 regions = [];

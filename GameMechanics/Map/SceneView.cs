@@ -310,6 +310,18 @@ public class SceneView : ReadOnlyBase<SceneView>
         private set => LoadProperty(FoundRegionsProperty, value);
     }
 
+    public static readonly PropertyInfo<IReadOnlyList<ScenePlace>?> PlacesProperty = RegisterProperty<IReadOnlyList<ScenePlace>?>(nameof(Places));
+    /// <summary>
+    /// The powers cast on places on the scene, as the viewer is drawn them while they last (design/POWERS.md "Built (stage
+    /// 7)", the follow-up; <see cref="ScenePlaces.For"/>): the GM's view and the whole map shown every one; a player's
+    /// (or the GM's "See as") only those some part of which their side sees now. Shape and label only.
+    /// </summary>
+    public IReadOnlyList<ScenePlace>? Places
+    {
+        get => GetProperty(PlacesProperty);
+        private set => LoadProperty(PlacesProperty, value);
+    }
+
     public static readonly PropertyInfo<bool> PlayersSeeAllProperty = RegisterProperty<bool>(nameof(PlayersSeeAll));
     /// <summary>
     /// The GM shows players the whole map (stage 23, <see cref="PlayersSeeAllSetter"/>): a player's view (and
@@ -381,6 +393,7 @@ public class SceneView : ReadOnlyBase<SceneView>
         Notes = [];
         MapLights = [];
         FoundRegions = [];
+        Places = [];
         if (scene == null)
         {
             Tokens = tokenPortal.FetchChild(new List<SceneTokenDto>(), seesAll, isGm, false, new MapDocumentDto());
@@ -451,6 +464,7 @@ public class SceneView : ReadOnlyBase<SceneView>
             Walls = wallPortal.FetchChild(scene.Document.Walls, true, scene.Document);
             Fog = SceneFogs.For(vision, vision.Party, tokens, tokens.Select(t => t.Id).ToHashSet(), now, tint: true);
             Lights = SceneFogs.Glows(vision, scene.Document, vision.Party, all: true);
+            Places = ScenePlaces.For(scene.Document, null);
             return;
         }
 
@@ -496,6 +510,7 @@ public class SceneView : ReadOnlyBase<SceneView>
             Fog = null;
             // Only glows that don't give away a token they aren't sent (review of #328, SceneFogs.WholeMapGlows)
             Lights = SceneFogs.WholeMapGlows(vision, scene.Document, through, sent);
+            Places = ScenePlaces.For(scene.Document, null);
             Walls = wallPortal.FetchChild(scene.Document.Walls
                 .Where(w => MapLayers.DoorShownToPlayers(scene.Document, w.LayerId)).ToList(), foundDoors);
             return;
@@ -516,6 +531,14 @@ public class SceneView : ReadOnlyBase<SceneView>
         Fog = SceneFogs.For(vision, through, tokens, visible, now, tint: false);
         Lights = SceneFogs.Glows(vision, scene.Document, through, all: false);
         Beacons = SceneFogs.Beacons(vision, through, Fog);
+        // Powers on places (stage 7's follow-up): those their side sees some part of now, as tokens are shown, and
+        // those their side stands in (one inside a cloud of darkness sees nothing of it)
+        var seesNow = vision.Shape.Empty();
+        foreach (var eye in eyes)
+            seesNow.UnionWith(eye.VisibleNow);
+        var standing = tokens.Where(t => t.CharacterId is { } sid && (through.Contains(sid) || own.Contains(sid)) && SceneVisibility.IsPartyToken(t))
+            .Select(t => (t.X, t.Y)).ToList();
+        Places = ScenePlaces.For(scene.Document, seesNow, standing);
         // Doors where they have looked
         var seen = vision.Shape.Empty();
         foreach (var id in through)

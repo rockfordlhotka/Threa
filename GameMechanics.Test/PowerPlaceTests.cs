@@ -366,6 +366,25 @@ public class PowerPlaceTests : TestBase
     }
 
     [TestMethod]
+    public async Task Place_DrawnAndEnded_EveryViewReloads()
+    {
+        var (alia, bo, _) = await FieldAsync();
+        var updates = new List<MapUpdateMessage>();
+        using var subscription = Services!.GetRequiredService<IMapUpdateService>().Subscribe(_tableId, updates.Add);
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
+        Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.VisionChanged), "players' views carry the new place (SceneView.Places)");
+        Assert.AreEqual("Alia's Fire Field", ScenePlaces.For((await Scenes.GetSceneAsync(_sceneId)).Document, null).Single().Label,
+            "its region, on the hidden Regions layer, is still a place in play");
+        updates.Clear();
+
+        await Clock.AdvanceTimeAsync(_tableId, 3600);
+
+        Assert.IsTrue(updates.Any(u => u.Kind == MapUpdateKind.VisionChanged), "and drop it when it ends");
+    }
+
+    [TestMethod]
     public async Task Place_Sustained_LastsWhileTheConcentrationHolds()
     {
         var (alia, bo, _) = await FieldAsync(p => p.Lasting = new PowerLasting
