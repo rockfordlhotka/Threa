@@ -1,0 +1,174 @@
+using System;
+using System.Collections.Generic;
+
+namespace Threa.Dal.Dto;
+
+/// <summary>What kind of extended action it is (design/POWERS.md decision 25).</summary>
+public enum ExtendedActionKind
+{
+    /// <summary>A ritual: a power whose timing is an extended action (decisions 59-60). Its steps can pour in power.</summary>
+    Ritual,
+
+    /// <summary>Hacking a system (the hack example in design/POWERS.md "Extended actions").</summary>
+    Hack,
+
+    /// <summary>A crafting project, enchanting, an implant installation.</summary>
+    Craft,
+
+    /// <summary>Any other long undertaking.</summary>
+    Other
+}
+
+/// <summary>How an extended action stands.</summary>
+public enum ExtendedActionStatus
+{
+    /// <summary>Running: participants take steps.</summary>
+    Running,
+
+    /// <summary>Completed: the GM completed it; the outcome is SV = running AV - the action's TV (decision 26).</summary>
+    Completed,
+
+    /// <summary>Ruined: a broken concentration (decision 28) or the GM ruined it.</summary>
+    Ruined,
+
+    /// <summary>Abandoned by the GM: nothing else happens.</summary>
+    Abandoned
+}
+
+/// <summary>
+/// An extended action at a game table (design/POWERS.md "Extended actions: rituals, hacking and other long
+/// undertakings", decision 25): rituals, hacking, crafting projects and other long undertakings. Participants
+/// (characters at the table) take steps, each a roll of a skill against the step TV whose SV (good or bad) adds
+/// to the action's running AV; the outcome is SV = running AV - the action's TV (decision 26). Kept as one JSON
+/// row per action (migration 31); the rules are GameMechanics' <c>ExtendedActions</c>/<c>ExtendedActionService</c>.
+/// </summary>
+public class ExtendedAction
+{
+    public int Id { get; set; }
+
+    /// <summary>The table it lives at.</summary>
+    public Guid TableId { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    public ExtendedActionKind Kind { get; set; }
+
+    public ExtendedActionStatus Status { get; set; } = ExtendedActionStatus.Running;
+
+    /// <summary>The skills its steps may roll (names); a participant picks one of them for each step. Empty: any skill the participant has.</summary>
+    public List<string> Skills { get; set; } = [];
+
+    /// <summary>The TV a step is rolled against (default the standard TV 8, GameRules.StandardTV), rising by
+    /// <see cref="StepTVRise"/> after each step taken (opposition, decision 26).</summary>
+    public int StepTV { get; set; } = 8;
+
+    /// <summary>How much the step TV rises after each step taken (0: it doesn't).</summary>
+    public int StepTVRise { get; set; }
+
+    /// <summary>The action's TV: the outcome is SV = running AV - this (decision 26) (default the standard TV 8).</summary>
+    public int TV { get; set; } = 8;
+
+    /// <summary>How long one step takes in game seconds (default 60, a minute).</summary>
+    public int StepSeconds { get; set; } = 60;
+
+    /// <summary>The pool costs of each step (e.g. 1 of <c>"mana:fire"</c>), paid by whoever takes the step from their own pool.</summary>
+    public List<PowerPoolCost> StepCosts { get; set; } = [];
+
+    /// <summary>The components each step uses up, from the stepping character's items (decision 30).</summary>
+    public List<PowerComponent> StepComponents { get; set; } = [];
+
+    /// <summary>How much risk a failed step adds (default 1). What the risk does as it rises is the GM's call (decision 27).</summary>
+    public int RiskPerFailure { get; set; } = 1;
+
+    /// <summary>The risk track: what failed steps have added (decision 27's track, the GM's to decide on).</summary>
+    public int Risk { get; set; }
+
+    /// <summary>Whether the action's TV is hidden from players (the players' view leaves it out).</summary>
+    public bool HideTV { get; set; }
+
+    /// <summary>Whether a broken concentration ruins the action (decision 28; true for a ritual by default).</summary>
+    public bool RuinedByBreak { get; set; }
+
+    /// <summary>The running AV: each step's SV, good or bad, adds to it (decision 26).</summary>
+    public int RunningAV { get; set; }
+
+    /// <summary>The power held: what ritual steps have poured in (decision 59; no cap).</summary>
+    public int PowerHeld { get; set; }
+
+    /// <summary>Who takes part, in joining order.</summary>
+    public List<ExtendedActionParticipant> Participants { get; set; } = [];
+
+    /// <summary>The steps taken, in order.</summary>
+    public List<ExtendedActionStep> Steps { get; set; } = [];
+
+    /// <summary>Whose next step the GM has called for (decision 29); cleared when that character steps.</summary>
+    public int? CalledCharacterId { get; set; }
+
+    /// <summary>The table's game time when the action was set up.</summary>
+    public long StartedAtSeconds { get; set; }
+
+    /// <summary>The table's game time when it ended (ruined, completed or abandoned), if it has.</summary>
+    public long? EndedAtSeconds { get; set; }
+
+    /// <summary>The outcome's SV (running AV - the action's TV), set when it completes.</summary>
+    public int? OutcomeSV { get; set; }
+
+    /// <summary>The GM's note on the outcome, for the record.</summary>
+    public string? EndNote { get; set; }
+}
+
+/// <summary>
+/// A character taking part in an extended action. The character holds the action's concentration
+/// (GameMechanics' <c>ExtendedActions</c> concentration type); a break of it is a break of the action (decision 28).
+/// </summary>
+public class ExtendedActionParticipant
+{
+    public int CharacterId { get; set; }
+
+    /// <summary>The character's name when they joined, for the table's lines.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Their concentration effect's id (the extended action's concentration, held while the action runs).</summary>
+    public Guid ConcentrationId { get; set; }
+
+    /// <summary>The table's game time when they joined.</summary>
+    public long JoinedAtSeconds { get; set; }
+
+    /// <summary>The table's game time of their last step, if they have taken one.</summary>
+    public long? LastStepAtSeconds { get; set; }
+}
+
+/// <summary>One step taken in an extended action: a roll of a skill against the step TV.</summary>
+public class ExtendedActionStep
+{
+    public int CharacterId { get; set; }
+
+    public string CharacterName { get; set; } = string.Empty;
+
+    /// <summary>The skill rolled (as <c>SkillCheckContext.Find</c> resolved it).</summary>
+    public string Skill { get; set; } = string.Empty;
+
+    /// <summary>The step's AS: the skill's, plus the boost and the multiple-action penalty.</summary>
+    public int AbilityScore { get; set; }
+
+    /// <summary>The 4dF+ roll.</summary>
+    public int Roll { get; set; }
+
+    /// <summary>The TV the step was rolled against (the step TV with its rise, plus the skipped components' +1).</summary>
+    public int TV { get; set; }
+
+    /// <summary>AS + roll - TV: added to the action's running AV, good or bad (decision 26).</summary>
+    public int SV { get; set; }
+
+    /// <summary>The table's game time the step was taken at.</summary>
+    public long AtSeconds { get; set; }
+
+    /// <summary>Whether the step's components were skipped for +1 TV (decision 60).</summary>
+    public bool SkippedComponents { get; set; }
+
+    /// <summary>How much power the step poured in (a ritual's, decision 59).</summary>
+    public int PowerAdded { get; set; }
+
+    /// <summary>Whether the GM rolled the step for the character (as a called roll; decision 29).</summary>
+    public bool ByGm { get; set; }
+}

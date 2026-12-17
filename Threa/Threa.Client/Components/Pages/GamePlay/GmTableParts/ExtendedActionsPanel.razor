@@ -1,0 +1,1012 @@
+@* The GM's extended actions at this table (design/POWERS.md "Extended actions: rituals, hacking and other long
+   undertakings", decision 25; stage 8a): setting one up, its running steps, its participants, the GM rolling for a
+   participant (as a called roll; decision 29), completing or abandoning. Every change is the service's
+   (GameMechanics.Powers.ExtendedActionService), which logs the table's lines and publishes the table update
+   itself, so the panel only reads the table again after a change - it publishes and logs nothing itself. *@
+
+@using GameMechanics.Combat
+@using GameMechanics.Items
+@using GameMechanics.GamePlay
+@using GameMechanics.Messaging
+@using GameMechanics.Powers
+@using Threa.Dal.Dto
+@using Threa.Services
+@using Radzen
+@implements IDisposable
+@inject ExtendedActionService ActionService
+@inject IDataPortal<TableEdit> tablePortal
+@inject IDataPortal<GameMechanics.CharacterEdit> characterPortal
+@inject IDataPortal<ItemTemplateCatalog> templateCatalogPortal
+@inject ITimeEventSubscriber TimeEventSubscriber
+@inject DialogService DialogService
+@inject ILogger<ExtendedActionsPanel> Logger
+
+<div class="card mb-3" data-testid="extended-actions-panel">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-hourglass-split me-1"></i>EXTENDED ACTIONS</strong>
+        <div class="d-flex align-items-center gap-2">
+            @if (Running.Count > 0)
+            {
+                <span class="badge bg-primary">@Running.Count running</span>
+            }
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="extended-actions-show-ended" @bind="showEnded"
+                       data-testid="extended-actions-show-ended" />
+                <label class="form-check-label small" for="extended-actions-show-ended">Show ended</label>
+            </div>
+            <button class="btn btn-sm btn-outline-primary" disabled="@busy" @onclick="StartNew"
+                    data-testid="extended-action-new" title="Set up an extended action">
+                <i class="bi bi-plus-lg"></i> New
+            </button>
+        </div>
+    </div>
+    <div class="card-body py-2">
+        @if (error != null)
+        {
+            <div class="alert alert-danger py-1 px-2 small d-flex justify-content-between align-items-center" data-testid="extended-actions-error">
+                <span><i class="bi bi-exclamation-triangle me-1"></i>@error</span>
+                <button type="button" class="btn btn-sm btn-link p-0" @onclick="() => error = null" title="Dismiss"><i class="bi bi-x"></i></button>
+            </div>
+        }
+        @if (info != null)
+        {
+            <div class="alert alert-success py-1 px-2 small d-flex justify-content-between align-items-center" data-testid="extended-actions-info">
+                <span>@info</span>
+                <button type="button" class="btn btn-sm btn-link p-0" @onclick="() => info = null" title="Dismiss"><i class="bi bi-x"></i></button>
+            </div>
+        }
+
+        @if (showForm)
+        {
+            <div class="border rounded p-2 mb-3" style="background: var(--color-bg-tertiary);" data-testid="extended-action-form">
+                <div class="row g-2 small">
+                    <div class="col-md-4">
+                        <label class="form-label mb-0">Name</label>
+                        <input type="text" class="form-control form-control-sm" @bind="formName"
+                               data-testid="extended-action-name" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0">Kind</label>
+                        <select class="form-select form-select-sm" @bind="formKind" @bind:after="() => ApplyKindDefault()"
+                                data-testid="extended-action-kind">
+                            <option value="@ExtendedActionKind.Ritual">Ritual</option>
+                            <option value="@ExtendedActionKind.Hack">Hack</option>
+                            <option value="@ExtendedActionKind.Craft">Craft</option>
+                            <option value="@ExtendedActionKind.Other">Other</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label mb-0">Skills (comma-separated; empty: any skill the participant has)</label>
+                        <input type="text" class="form-control form-control-sm" @bind="formSkills"
+                               data-testid="extended-action-skills" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0">Step TV</label>
+                        <input type="number" class="form-control form-control-sm" min="0" @bind="formStepTV"
+                               data-testid="extended-action-step-tv" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0">TV rise per step</label>
+                        <input type="number" class="form-control form-control-sm" min="0" @bind="formStepTVRise"
+                               data-testid="extended-action-step-tv-rise" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0">The action's TV</label>
+                        <input type="number" class="form-control form-control-sm" min="0" @bind="formTV"
+                               data-testid="extended-action-tv" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label mb-0">Step time</label>
+                        <div class="d-flex gap-1">
+                            <select class="form-select form-select-sm" style="width: 8em" @bind="StepTimePreset"
+                                    data-testid="extended-action-step-time-preset">
+                                <option value="">custom</option>
+                                @foreach (var preset in StepTimePresets)
+                                {
+                                    <option value="@preset.Seconds">@preset.Label</option>
+                                }
+                            </select>
+                            <input type="number" class="form-control form-control-sm" style="width: 6em" min="1" @bind="formStepSeconds"
+                                   data-testid="extended-action-step-seconds" />
+                            <span class="align-self-center">sec</span>
+                        </div>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0">Risk per failed step</label>
+                        <input type="number" class="form-control form-control-sm" min="0" @bind="formRiskPerFailure"
+                               data-testid="extended-action-risk-per-failure" />
+                    </div>
+                    <div class="col-md-3 d-flex align-items-end">
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" id="extended-action-hide-tv" @bind="formHideTV"
+                                   data-testid="extended-action-hide-tv" />
+                            <label class="form-check-label" for="extended-action-hide-tv">Hide the TV from players</label>
+                        </div>
+                    </div>
+                    <div class="col-md-3 d-flex align-items-end">
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" id="extended-action-ruined-by-break" @bind="formRuinedByBreak"
+                                   data-testid="extended-action-ruined-by-break" />
+                            <label class="form-check-label" for="extended-action-ruined-by-break">Ruined by a broken concentration</label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small">
+                    <strong>Step pool costs</strong>
+                    <input type="text" class="form-control form-control-sm" style="width: 10em" placeholder="mana:fire"
+                           @bind="costPool" data-testid="extended-action-cost-pool" title="The pool kind, e.g. mana:fire" />
+                    <input type="number" class="form-control form-control-sm" style="width: 5em" min="1" @bind="costAmount"
+                           data-testid="extended-action-cost-amount" />
+                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@busy" @onclick="AddCost"
+                            data-testid="extended-action-cost-add">Add</button>
+                    @foreach (var (cost, index) in IndexedStepCosts())
+                    {
+                        <span class="badge bg-secondary d-inline-flex align-items-center gap-1">
+                            @cost.Pool × @cost.Amount
+                            <button type="button" class="btn btn-sm p-0 text-white" title="Remove" @onclick="() => RemoveCost(index)"
+                                    data-testid="extended-action-cost-remove"><i class="bi bi-x"></i></button>
+                        </span>
+                    }
+                </div>
+
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small">
+                    <strong>Step components</strong>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@busy" @onclick="PickComponentAsync"
+                            data-testid="extended-action-component-pick">
+                        <i class="bi bi-box-seam"></i> Pick item template
+                    </button>
+                    @foreach (var (component, index) in IndexedStepComponents())
+                    {
+                        <span class="d-inline-flex align-items-center gap-1">
+                            @component.Name ×
+                            <input type="number" class="form-control form-control-sm" style="width: 4.5em" min="1" @bind="component.Quantity"
+                                   data-testid="extended-action-component-quantity" />
+                            <button type="button" class="btn btn-sm p-0 text-danger" title="Remove" @onclick="() => RemoveComponent(index)"
+                                    data-testid="extended-action-component-remove"><i class="bi bi-x"></i></button>
+                        </span>
+                    }
+                </div>
+
+                <div class="d-flex gap-2 mt-2">
+                    <button class="btn btn-sm btn-primary" disabled="@busy" @onclick="SaveSettingsAsync"
+                            data-testid="extended-action-save">
+                        @(editingId == null ? "Set up" : "Save")
+                    </button>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@busy" @onclick="CloseForm"
+                            data-testid="extended-action-cancel">Cancel</button>
+                </div>
+            </div>
+        }
+
+        @foreach (var action in Running)
+        {
+            var called = action.CalledCharacterId;
+            <div @key="action.Id" class="border rounded p-2 mb-2" style="background: var(--color-bg-tertiary);"
+                 data-testid="extended-action" data-action-id="@action.Id">
+                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+                    <div>
+                        <strong class="small" data-testid="extended-action-title">@action.Name</strong>
+                        <span class="badge @KindBadge(action.Kind) ms-1">@KindLabel(action.Kind)</span>
+                        <div class="small text-muted mt-1" data-testid="extended-action-stats">
+                            AV @action.RunningAV · step TV @ExtendedActions.StepTVNow(action)
+                            <span> · TV @action.TV</span>
+                            @if (action.HideTV)
+                            {
+                                <span class="badge bg-dark ms-1" title="The action's TV is hidden from players"><i class="bi bi-eye-slash me-1"></i>hidden from players</span>
+                            }
+                            <span class="badge bg-warning text-dark ms-1" title="The risk track: what it does as it rises is the GM's call">risk @action.Risk</span>
+                            <span class="d-inline-flex align-items-center gap-1 ms-1" title="The risk track is not in the settings form: set it here">
+                                <input type="number" class="form-control form-control-sm" style="width: 4.5em" min="0"
+                                       @bind="riskInputs[action.Id]" data-testid="extended-action-risk-set" />
+                                <button type="button" class="btn btn-sm btn-outline-warning" disabled="@busy"
+                                        @onclick="() => SetRiskAsync(action)" data-testid="extended-action-risk-go">Set</button>
+                            </span>
+                            @if (action.Kind == ExtendedActionKind.Ritual)
+                            {
+                                <span> · @action.PowerHeld power held</span>
+                            }
+                            <span> · @action.Steps.Count steps taken</span>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-1 flex-shrink-0 align-items-center">
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@busy" @onclick="() => StartEdit(action)"
+                                data-testid="extended-action-edit" title="Change the settings">
+                            <i class="bi bi-pencil"></i> Edit
+                        </button>
+                        <button class="btn btn-sm btn-outline-success" disabled="@busy" @onclick="() => CompleteAsync(action)"
+                                data-testid="extended-action-complete" title="Complete: the outcome is SV = AV - the action's TV">
+                            Complete
+                        </button>
+                        @if (confirmAbandon == action.Id)
+                        {
+                            <span class="d-inline-flex align-items-center gap-1 small">
+                                Abandon @action.Name?
+                                <button class="btn btn-sm btn-danger" disabled="@busy" @onclick="() => AbandonAsync(action)"
+                                        data-testid="extended-action-abandon-confirm">Yes</button>
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="() => confirmAbandon = null"
+                                        data-testid="extended-action-abandon-cancel">No</button>
+                            </span>
+                        }
+                        else
+                        {
+                            <button class="btn btn-sm btn-outline-danger" disabled="@busy" @onclick="() => confirmAbandon = action.Id"
+                                    data-testid="extended-action-abandon" title="Abandon: nothing else happens">
+                                Abandon
+                            </button>
+                        }
+                    </div>
+                </div>
+
+                <ul class="list-unstyled mb-0 mt-2">
+                    @foreach (var participant in action.Participants)
+                    {
+                        var nextIn = ExtendedActions.NextStepIn(action, participant, tableNow);
+                        <li @key="participant.CharacterId" class="py-1 border-top" data-testid="extended-action-participant"
+                            data-character-id="@participant.CharacterId">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <div class="small">
+                                    <span class="fw-semibold">@participant.Name</span>
+                                    @if (called == participant.CharacterId)
+                                    {
+                                        <span class="badge bg-warning text-dark ms-1" data-testid="extended-action-participant-called">called</span>
+                                    }
+                                    <span class="text-muted ms-1">@(nextIn > 0 ? $"next step in {ExtendedActions.Wait(nextIn)}" : "can step")</span>
+                                </div>
+                                <div class="d-flex gap-1 flex-wrap">
+                                    <button class="btn btn-sm btn-outline-primary" disabled="@busy" @onclick="() => CallAsync(action, participant)"
+                                            data-testid="extended-action-call" title="Call on them to take their next step">
+                                        Call
+                                    </button>
+                                    <button class="btn btn-sm btn-outline-secondary" disabled="@busy" @onclick="() => OpenRollFormAsync(action, participant)"
+                                            data-testid="extended-action-roll-for" title="Roll their step (as a called roll; a boost only for an NPC)">
+                                        <i class="bi bi-dice-5"></i> Roll for
+                                    </button>
+                                    @if (confirmRemove is { } confirming && confirming.ActionId == action.Id && confirming.CharacterId == participant.CharacterId)
+                                    {
+                                        <span class="d-inline-flex align-items-center gap-1 small">
+                                            @if (ExtendedActions.LeavingRuins(action))
+                                            {
+                                                <span class="text-danger">Removing @participant.Name ruins the @ExtendedActions.KindWord(action.Kind)</span>
+                                            }
+                                            else
+                                            {
+                                                <span>Remove @participant.Name?</span>
+                                            }
+                                            <button class="btn btn-sm btn-danger" disabled="@busy" @onclick="() => LeaveAsync(action, participant)"
+                                                    data-testid="extended-action-remove-confirm">Yes</button>
+                                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => confirmRemove = null"
+                                                    data-testid="extended-action-remove-cancel">No</button>
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn btn-sm btn-outline-danger" disabled="@busy" @onclick="() => RequestRemove(action, participant)"
+                                                data-testid="extended-action-remove" title="Leave: their concentration comes off, with no penalty">
+                                            Remove
+                                        </button>
+                                    }
+                                </div>
+                            </div>
+
+                            @if (rollFor is { } rolling && rolling.ActionId == action.Id && rolling.CharacterId == participant.CharacterId)
+                            {
+                                <div class="border rounded p-2 mt-2 small bg-body" data-testid="extended-action-roll-form">
+                                    <div class="row g-2">
+                                        <div class="col-md-4">
+                                            <label class="form-label mb-0">Skill</label>
+                                            <select class="form-select form-select-sm" @bind="rollSkill"
+                                                    data-testid="extended-action-roll-skill">
+                                                @foreach (var skill in rollSkills)
+                                                {
+                                                    <option value="@skill">@skill</option>
+                                                }
+                                            </select>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label mb-0">Cost</label>
+                                            <ActionCostSelector AP="@rollAP" Fat="@rollFat" OnCostTypeSelected="OnRollCostType" />
+                                        </div>
+                                        @if (rollIsNpc)
+                                        {
+                                            <div class="col-md-4">
+                                                <BoostSelector Value="@rollBoost" AvailableAP="@RollAvailableAP()"
+                                                               AvailableFAT="@RollAvailableFAT()" CostType="@rollCostType"
+                                                               OnBoostChanged="OnRollBoostChanged" />
+                                            </div>
+                                        }
+                                        @if (HasRollComponents)
+                                        {
+                                            <div class="col-12">
+                                                <div class="form-check mb-0">
+                                                    <input class="form-check-input" type="checkbox" id="extended-action-roll-skip"
+                                                           @bind="rollSkipComponents" data-testid="extended-action-roll-skip-components" />
+                                                    <label class="form-check-label" for="extended-action-roll-skip">Skip the components (+@GameRules.PowerOptionTV TV)</label>
+                                                </div>
+                                            </div>
+                                        }
+                                        @if (rollIsRitual)
+                                        {
+                                            <div class="col-md-3">
+                                                <label class="form-label mb-0">Power poured in</label>
+                                                <input type="number" class="form-control form-control-sm" min="0" @bind="rollPower"
+                                                       data-testid="extended-action-roll-power" />
+                                            </div>
+                                            <div class="col-md-3">
+                                                <label class="form-label mb-0">Power paid with</label>
+                                                <select class="form-select form-select-sm" @bind="rollPowerPool"
+                                                        data-testid="extended-action-roll-power-pool">
+                                                    <option value="@FatChoice">FAT</option>
+                                                    @foreach (var pool in rollPools)
+                                                    {
+                                                        <option value="@pool.Kind">@pool.Name (@pool.Current)</option>
+                                                    }
+                                                </select>
+                                            </div>
+                                            <div class="col-md-3">
+                                                <label class="form-label mb-0">Drive VIT if FAT runs short</label>
+                                                <input type="number" class="form-control form-control-sm" min="0" @bind="rollDriveVitality"
+                                                       data-testid="extended-action-roll-drive" />
+                                            </div>
+                                            <div class="col-md-3">
+                                                <label class="form-label mb-0">At most this many Drives</label>
+                                                <input type="number" class="form-control form-control-sm" min="0" @bind="rollMaxDrives"
+                                                       data-testid="extended-action-roll-max-drives" />
+                                            </div>
+                                        }
+                                    </div>
+                                    @if (rollError != null)
+                                    {
+                                        <div class="alert alert-danger py-1 px-2 small mt-2 mb-0" data-testid="extended-action-roll-error">@rollError</div>
+                                    }
+                                    <div class="d-flex gap-2 mt-2">
+                                        <button class="btn btn-sm btn-primary" disabled="@busy" @onclick="RollForParticipantAsync"
+                                                data-testid="extended-action-roll-go">
+                                            <i class="bi bi-dice-5"></i> Roll
+                                        </button>
+                                        <button class="btn btn-sm btn-outline-secondary" disabled="@busy" @onclick="CloseRollForm"
+                                                data-testid="extended-action-roll-cancel">Cancel</button>
+                                    </div>
+                                </div>
+                            }
+                        </li>
+                    }
+                </ul>
+
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small border-top pt-2">
+                    <select class="form-select form-select-sm" style="width: 14em"
+                            value="@joinChoices.GetValueOrDefault(action.Id, 0)"
+                            @onchange="e => joinChoices[action.Id] = ParseInt(e.Value)"
+                            data-testid="extended-action-add-participant-select">
+                        <option value="0">Add a participant…</option>
+                        @foreach (var character in Characters?.Where(c => action.Participants.All(p => p.CharacterId != c.CharacterId)) ?? [])
+                        {
+                            <option value="@character.CharacterId">@character.CharacterName@(character.IsNpc ? " (NPC)" : "")</option>
+                        }
+                    </select>
+                    <button class="btn btn-sm btn-outline-primary" disabled="@(busy || joinChoices.GetValueOrDefault(action.Id, 0) == 0)"
+                            @onclick="() => JoinAsync(action)" data-testid="extended-action-add-participant"
+                            title="Joining ends the character's other concentration">
+                        Join
+                    </button>
+                </div>
+
+                @if (action.Steps.Count > 0)
+                {
+                    <details class="mt-2" data-testid="extended-action-steps">
+                        <summary class="small text-muted">@action.Steps.Count steps taken, newest first</summary>
+                        <ul class="list-unstyled small mb-0 mt-1">
+                            @foreach (var step in action.Steps.OrderByDescending(s => s.AtSeconds))
+                            {
+                                <li class="border-top py-1" data-testid="extended-action-step">
+                                    <span class="fw-semibold">@step.CharacterName</span> — @step.Skill: AS @step.AbilityScore
+                                    @(step.Roll >= 0 ? $"+{step.Roll}" : $"{step.Roll}") = @(step.AbilityScore + step.Roll)
+                                    vs TV @step.TV, SV @ExtendedActions.Signed(step.SV)
+                                    @if (step.SkippedComponents)
+                                    {
+                                        <span class="text-muted"> (components skipped)</span>
+                                    }
+                                    @if (step.PowerAdded > 0)
+                                    {
+                                        <span class="text-muted"> (@step.PowerAdded power poured in)</span>
+                                    }
+                                    @if (step.ByGm)
+                                    {
+                                        <span class="badge bg-secondary ms-1">by GM</span>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    </details>
+                }
+            </div>
+        }
+
+        @if (showEnded && Ended.Count > 0)
+        {
+            <div class="border rounded p-2 mb-2" style="background: var(--color-bg-tertiary);" data-testid="extended-actions-ended">
+                <strong class="small"><i class="bi bi-flag me-1"></i>Ended</strong>
+                @foreach (var action in Ended)
+                {
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-top py-1 small"
+                         data-testid="extended-action-ended" data-action-id="@action.Id">
+                        <div>
+                            <strong>@action.Name</strong>
+                            <span class="badge @KindBadge(action.Kind) ms-1">@KindLabel(action.Kind)</span>
+                            <span class="badge @StatusBadge(action.Status) ms-1">@StatusLabel(action.Status)</span>
+                            @if (action.OutcomeSV is int outcome)
+                            {
+                                <span class="ms-1" data-testid="extended-action-outcome">SV @ExtendedActions.Signed(outcome)</span>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(action.EndNote))
+                            {
+                                <span class="text-muted ms-1">"@action.EndNote"</span>
+                            }
+                        </div>
+                        <span class="text-muted">AV @action.RunningAV vs TV @action.TV
+                            @if (action.HideTV)
+                            {
+                                <span class="badge bg-dark ms-1" title="The action's TV is hidden from players"><i class="bi bi-eye-slash me-1"></i>hidden from players</span>
+                            }
+                        </span>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (!showForm && Running.Count == 0 && error == null && info == null)
+        {
+            <p class="small text-muted mb-0">
+                No extended actions running at this table. Set one up with "New": a ritual, a hack, a crafting project
+                or any other long undertaking - its participants take steps until the GM completes or abandons it.
+            </p>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid TableId { get; set; }
+
+    /// <summary>The table's characters, for adding participants and knowing who is an NPC.</summary>
+    [Parameter] public IEnumerable<TableCharacterInfo>? Characters { get; set; }
+
+    private List<ExtendedAction> actions = [];
+    private IReadOnlyList<ExtendedAction> Running => actions.Where(a => a.Status == ExtendedActionStatus.Running).ToList();
+    private IReadOnlyList<ExtendedAction> Ended => actions.Where(a => a.Status != ExtendedActionStatus.Running).ToList();
+
+    /// <summary>The table's game time in seconds, for the step countdowns.</summary>
+    private long tableNow;
+
+    private bool busy;
+    private bool showEnded;
+    private string? error;
+    private string? info;
+
+    // The settings form (a new action, or one being edited)
+    private bool showForm;
+    private int? editingId;
+    private string formName = "";
+    private ExtendedActionKind formKind = ExtendedActionKind.Ritual;
+    private string formSkills = "";
+    private int formStepTV = GameRules.StandardTV;
+    private int formStepTVRise;
+    private int formTV = GameRules.StandardTV;
+    private int formStepSeconds = GameRules.SecondsPerMinute;
+    private int formRiskPerFailure = 1;
+    private bool formHideTV;
+    private bool formRuinedByBreak = ExtendedActions.RuinedByBreakDefault(ExtendedActionKind.Ritual);
+    private readonly List<PowerPoolCost> formStepCosts = [];
+    private readonly List<ComponentRow> formStepComponents = [];
+    private string costPool = "";
+    private int costAmount = 1;
+
+    /// <summary>A step component in the form: an item template and how many each step uses up.</summary>
+    private sealed class ComponentRow
+    {
+        public int TemplateId { get; init; }
+        public string Name { get; init; } = "";
+        public int Quantity { get; set; } = 1;
+    }
+
+    private static readonly (int Seconds, string Label)[] StepTimePresets =
+    [
+        (GameRules.SecondsPerRound, "a round"),
+        (30, "30 seconds"),
+        (GameRules.SecondsPerMinute, "1 minute"),
+        (300, "5 minutes"),
+        (1800, "30 minutes"),
+        (3600, "1 hour")
+    ];
+
+    /// <summary>The preset the step time stands at, for the select; "" when it is a custom number of seconds.</summary>
+    private string StepTimePreset
+    {
+        get
+        {
+            foreach (var preset in StepTimePresets)
+                if (preset.Seconds == formStepSeconds)
+                    return formStepSeconds.ToString();
+            return "";
+        }
+        set { if (int.TryParse(value, out var seconds) && seconds > 0) formStepSeconds = seconds; }
+    }
+
+    // Adding a participant (per action: the chosen character id, 0: none)
+    private readonly Dictionary<int, int> joinChoices = new();
+
+    // Confirmations and the GM's roll for a participant
+    private (int ActionId, int CharacterId)? confirmRemove;
+    private int? confirmAbandon;
+    private (int ActionId, int CharacterId)? rollFor;
+    private List<string> rollSkills = [];
+    private string rollSkill = "";
+    private ActionCostType rollCostType = ActionCostType.OneAPOneFat;
+    private int rollBoost;
+    private bool rollSkipComponents;
+    private bool rollIsNpc;
+    private bool rollIsRitual;
+    private bool HasRollComponents;
+    private int rollPower;
+    private string rollPowerPool = FatChoice;
+    private int rollDriveVitality;
+    private int rollMaxDrives;
+    private IReadOnlyList<PoolState> rollPools = [];
+    private int rollAP;
+    private int rollFat;
+    private string? rollError;
+    private const string FatChoice = "fat";
+
+    // The participants' characters, for the roll form (skills, pools, AP and FAT): cleared on every read of
+    // the table and fetched fresh whenever the roll form opens, so it never shows a stale character
+    private readonly Dictionary<int, GameMechanics.CharacterEdit> characterCache = new();
+
+    // The risk the GM has typed in each running action's row (the risk track is not in the settings form)
+    private readonly Dictionary<int, int> riskInputs = new();
+
+    // This component's hold on the circuit's shared subscriber; null when not listening
+    private IDisposable? timeEventLease;
+    private bool disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        try
+        {
+            await TimeEventSubscriber.ConnectAsync();
+            if (!disposed)
+            {
+                timeEventLease = await TimeEventSubscriber.SubscribeAsync();
+                TimeEventSubscriber.TableUpdateReceived += OnTableUpdateReceived;
+                TimeEventSubscriber.TimeEventReceived += OnTimeReceived;
+                TimeEventSubscriber.TimeSkipReceived += OnTimeSkipReceived;
+            }
+        }
+        catch (Exception ex)
+        {
+            // The panel still shows what it read; following the table's changes just won't come
+            Logger.LogWarning(ex, "Following table {TableId}'s extended action updates failed", TableId);
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        TimeEventSubscriber.TableUpdateReceived -= OnTableUpdateReceived;
+        TimeEventSubscriber.TimeEventReceived -= OnTimeReceived;
+        TimeEventSubscriber.TimeSkipReceived -= OnTimeSkipReceived;
+        timeEventLease?.Dispose();
+        timeEventLease = null;
+    }
+
+    // The service published the change (and the clock moved): read the table again
+    private void OnTableUpdateReceived(object? sender, TableUpdateMessage e)
+    {
+        if (disposed || e.TableId != TableId || e.UpdateType != ExtendedActions.UpdateType)
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed) return;
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    // The clock moved (a round advanced may ruin an action or let a step); read again so the countdowns are right
+    private void OnTimeReceived(object? sender, TimeEventMessage e) => OnTableClock(e.CampaignId);
+
+    private void OnTimeSkipReceived(object? sender, TimeSkipMessage e) => OnTableClock(e.CampaignId);
+
+    private void OnTableClock(string campaignId)
+    {
+        if (disposed || campaignId != TableId.ToString())
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed) return;
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var table = await tablePortal.FetchAsync(TableId);
+            tableNow = table.CurrentTimeSeconds;
+            actions = await ActionService.GetForTableAsync(TableId, includeEnded: true);
+            characterCache.Clear();
+            error = null;
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+        }
+    }
+
+    #region The settings form
+
+    private void StartNew()
+    {
+        editingId = null;
+        ApplyDefaults(ExtendedActionKind.Ritual);
+        formKind = ExtendedActionKind.Ritual;
+        showForm = true;
+    }
+
+    private async Task StartEdit(ExtendedAction action)
+    {
+        editingId = action.Id;
+        showForm = true;
+        formName = action.Name;
+        formKind = action.Kind;
+        formSkills = string.Join(", ", action.Skills);
+        formStepTV = action.StepTV;
+        formStepTVRise = action.StepTVRise;
+        formTV = action.TV;
+        formStepSeconds = action.StepSeconds;
+        formRiskPerFailure = action.RiskPerFailure;
+        formHideTV = action.HideTV;
+        formRuinedByBreak = action.RuinedByBreak;
+        formStepCosts.Clear();
+        formStepCosts.AddRange(action.StepCosts.Select(c => new PowerPoolCost { Pool = c.Pool, Amount = c.Amount }));
+        formStepComponents.Clear();
+        costPool = "";
+        costAmount = 1;
+        foreach (var component in action.StepComponents)
+        {
+            if (component.ItemTemplateId <= 0 || component.Quantity <= 0)
+                continue;
+            var name = $"item #{component.ItemTemplateId}";
+            try
+            {
+                // Through the catalog business object, as the item screens read templates (no DAL in components)
+                name = (await templateCatalogPortal.FetchAsync(component.ItemTemplateId)).Templates[0].Name;
+            }
+            catch (Exception ex) when (IsTemplateGone(ex))
+            {
+                // The template was deleted since: the id stands in for its name
+            }
+            catch (Exception ex)
+            {
+                error = UserErrors.Describe(ex);
+            }
+            formStepComponents.Add(new ComponentRow { TemplateId = component.ItemTemplateId, Name = name, Quantity = component.Quantity });
+        }
+    }
+
+    private void ApplyDefaults(ExtendedActionKind kind)
+    {
+        var defaults = ExtendedActions.Defaults(kind);
+        formName = "";
+        formSkills = "";
+        formStepTV = defaults.StepTV;
+        formStepTVRise = defaults.StepTVRise;
+        formTV = defaults.TV;
+        formStepSeconds = defaults.StepSeconds;
+        formRiskPerFailure = defaults.RiskPerFailure;
+        formHideTV = false;
+        formRuinedByBreak = defaults.RuinedByBreak ?? ExtendedActions.RuinedByBreakDefault(kind);
+        formStepCosts.Clear();
+        formStepComponents.Clear();
+        costPool = "";
+        costAmount = 1;
+    }
+
+    // Ticking the kind re-applies its default for the ruin-on-break checkbox
+    private void ApplyKindDefault() => formRuinedByBreak = ExtendedActions.RuinedByBreakDefault(formKind);
+
+    private void CloseForm()
+    {
+        showForm = false;
+        editingId = null;
+    }
+
+    private void AddCost()
+    {
+        var pool = costPool.Trim();
+        if (pool.Length == 0 || costAmount <= 0)
+            return;
+        // Two costs on one pool are one cost of the sum (the service merges them too)
+        var existing = formStepCosts.FirstOrDefault(c => c.Pool == pool);
+        if (existing != null)
+            existing.Amount += costAmount;
+        else
+            formStepCosts.Add(new PowerPoolCost { Pool = pool, Amount = costAmount });
+        costPool = "";
+    }
+
+    private void RemoveCost(int index) => formStepCosts.RemoveAt(index);
+
+    private void RemoveComponent(int index) => formStepComponents.RemoveAt(index);
+
+    private List<(PowerPoolCost Cost, int Index)> IndexedStepCosts() =>
+        formStepCosts.Select((cost, index) => (cost, index)).ToList();
+
+    private List<(ComponentRow Component, int Index)> IndexedStepComponents() =>
+        formStepComponents.Select((component, index) => (component, index)).ToList();
+
+    private async Task PickComponentAsync()
+    {
+        try
+        {
+            var template = await DialogService.OpenAsync<ItemTemplatePickerModal>(
+                "Select a step component",
+                null,
+                new DialogOptions { Width = "900px", Height = "600px", CloseDialogOnOverlayClick = true });
+            if (template is ItemTemplateInfo picked && formStepComponents.All(c => c.TemplateId != picked.Id))
+                formStepComponents.Add(new ComponentRow { TemplateId = picked.Id, Name = picked.Name, Quantity = 1 });
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+        }
+    }
+
+    private ExtendedActionSettings BuildSettings() => new()
+    {
+        Name = formName,
+        Kind = formKind,
+        Skills = [.. formSkills.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)],
+        StepTV = formStepTV,
+        StepTVRise = formStepTVRise,
+        TV = formTV,
+        StepSeconds = formStepSeconds,
+        StepCosts = [.. formStepCosts],
+        StepComponents = [.. formStepComponents.Select(c => new PowerComponent { ItemTemplateId = c.TemplateId, Quantity = c.Quantity })],
+        RiskPerFailure = formRiskPerFailure,
+        HideTV = formHideTV,
+        RuinedByBreak = formRuinedByBreak
+    };
+
+    private async Task SaveSettingsAsync()
+    {
+        var settings = BuildSettings();
+        await RunAsync(async () =>
+        {
+            if (editingId is int id)
+                await ActionService.UpdateSettingsAsync(id, settings);
+            else
+                await ActionService.CreateAsync(TableId, settings);
+            CloseForm();
+        });
+    }
+
+    #endregion
+
+    #region Changes at the table
+
+    // One change: the service refuses with an exception (its message is the player's and the GM's to see),
+    // the table is read again after it - whether it went through or was refused, the unit of work may have
+    // settled a broken concentration - and the form's and the roll's open states close
+    private async Task RunAsync(Func<Task> change)
+    {
+        busy = true;
+        error = null;
+        info = null;
+        rollFor = null;
+        rollError = null;
+        confirmRemove = null;
+        confirmAbandon = null;
+        try
+        {
+            await change();
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+        }
+        finally
+        {
+            // The read clears the error when it goes through, so a refusal's message stands over it
+            var failure = error;
+            await LoadAsync();
+            error = failure ?? error;
+            busy = false;
+        }
+    }
+
+    private Task SetRiskAsync(ExtendedAction action) => RunAsync(async () =>
+    {
+        var updated = await ActionService.SetRiskAsync(action.Id, riskInputs.GetValueOrDefault(action.Id));
+        info = $"The risk of {updated.Name} is {updated.Risk}.";
+    });
+
+    private Task CompleteAsync(ExtendedAction action) => RunAsync(async () =>
+    {
+        var completed = await ActionService.CompleteAsync(action.Id);
+        info = ExtendedActions.CompleteLine(completed);
+        showEnded = true;
+    });
+
+    private Task AbandonAsync(ExtendedAction action) => RunAsync(async () =>
+    {
+        var abandoned = await ActionService.AbandonAsync(action.Id);
+        info = ExtendedActions.AbandonLine(abandoned);
+        showEnded = true;
+    });
+
+    private Task CallAsync(ExtendedAction action, ExtendedActionParticipant participant) =>
+        RunAsync(() => ActionService.CallStepAsync(action.Id, participant.CharacterId));
+
+    private Task JoinAsync(ExtendedAction action)
+    {
+        var characterId = joinChoices.GetValueOrDefault(action.Id);
+        if (characterId == 0)
+            return Task.CompletedTask;
+        joinChoices.Remove(action.Id);
+        return RunAsync(() => ActionService.JoinAsync(action.Id, characterId));
+    }
+
+    // Remove: on an action a broken concentration would ruin, the leaving ruins it - confirm that first
+    private Task RequestRemove(ExtendedAction action, ExtendedActionParticipant participant)
+    {
+        if (ExtendedActions.LeavingRuins(action))
+        {
+            confirmRemove = (action.Id, participant.CharacterId);
+            return Task.CompletedTask;
+        }
+        return RunAsync(() => ActionService.LeaveAsync(action.Id, participant.CharacterId));
+    }
+
+    private Task LeaveAsync(ExtendedAction action, ExtendedActionParticipant participant) =>
+        RunAsync(() => ActionService.LeaveAsync(action.Id, participant.CharacterId));
+
+    #endregion
+
+    #region Rolling for a participant
+
+    private async Task OpenRollFormAsync(ExtendedAction action, ExtendedActionParticipant participant)
+    {
+        rollError = null;
+        GameMechanics.CharacterEdit character;
+        try
+        {
+            // Fetched fresh every time the form opens: the character may have changed since the table was read
+            character = await characterPortal.FetchAsync(participant.CharacterId);
+            characterCache[participant.CharacterId] = character;
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+            return;
+        }
+
+        // The action's skills when it lists some, else the character's own and chip-granted ones
+        var own = character.Skills?.Select(s => s.Name) ?? Enumerable.Empty<string>();
+        var skills = action.Skills.Count > 0
+            ? action.Skills
+            : own.Concat(character.GetChipGrantedSkills().Select(g => g.SkillName))
+                 .Distinct(StringComparer.OrdinalIgnoreCase)
+                 .ToList();
+        if (skills.Count == 0)
+        {
+            error = $"{participant.Name} has no skills to roll for {action.Name}.";
+            return;
+        }
+
+        rollFor = (action.Id, participant.CharacterId);
+        rollSkills = skills;
+        rollSkill = skills[0];
+        rollCostType = ActionCostType.OneAPOneFat;
+        rollBoost = 0;
+        rollSkipComponents = false;
+        rollIsNpc = Characters?.FirstOrDefault(c => c.CharacterId == participant.CharacterId)?.IsNpc ?? false;
+        rollIsRitual = action.Kind == ExtendedActionKind.Ritual;
+        HasRollComponents = ExtendedActions.HasComponents(action);
+        rollPower = 0;
+        rollPowerPool = FatChoice;
+        rollDriveVitality = 0;
+        rollMaxDrives = 0;
+        rollPools = [.. character.Pools.Where(p => p.SchoolId != null)];
+        rollAP = character.ActionPoints.Available;
+        rollFat = character.Fatigue.Value;
+    }
+
+    private void CloseRollForm()
+    {
+        rollFor = null;
+        rollError = null;
+    }
+
+    // As any action screen: the boost resets when the cost type changes
+    private void OnRollCostType(ActionCostType costType)
+    {
+        rollCostType = costType;
+        rollBoost = 0;
+    }
+
+    private void OnRollBoostChanged(int boost) => rollBoost = boost;
+
+    private int RollAvailableAP() => Math.Max(0, rollAP - (rollCostType == ActionCostType.TwoAP ? 2 : 1));
+
+    private int RollAvailableFAT() => Math.Max(0, rollFat - (rollCostType == ActionCostType.OneAPOneFat ? 1 : 0));
+
+    private async Task RollForParticipantAsync()
+    {
+        if (rollFor is not { } target)
+            return;
+        await RunAsync(async () =>
+        {
+            var request = new ExtendedActionStepRequest
+            {
+                Skill = rollSkill,
+                CostType = rollCostType,
+                // The GM rolls for a player's character without a boost (decision 29)
+                Boost = rollIsNpc ? rollBoost : 0,
+                SkipComponents = rollSkipComponents,
+                Power = rollIsRitual ? rollPower : 0,
+                PowerPool = rollIsRitual && rollPower > 0 && rollPowerPool != FatChoice ? rollPowerPool : null,
+                DriveVitality = rollIsRitual ? rollDriveVitality : 0,
+                MaxDrives = rollIsRitual ? rollMaxDrives : 0
+            };
+            var result = await ActionService.RollStepForAsync(target.ActionId, target.CharacterId, request);
+            info = result.Message;
+        });
+    }
+
+    #endregion
+
+    private static string KindBadge(ExtendedActionKind kind) => kind switch
+    {
+        ExtendedActionKind.Ritual => "bg-primary",
+        ExtendedActionKind.Hack => "bg-info text-dark",
+        ExtendedActionKind.Craft => "bg-warning text-dark",
+        _ => "bg-secondary"
+    };
+
+    private static string KindLabel(ExtendedActionKind kind) => kind switch
+    {
+        ExtendedActionKind.Ritual => "Ritual",
+        ExtendedActionKind.Hack => "Hack",
+        ExtendedActionKind.Craft => "Craft",
+        _ => "Other"
+    };
+
+    private static string StatusBadge(ExtendedActionStatus status) => status switch
+    {
+        ExtendedActionStatus.Completed => "bg-success",
+        ExtendedActionStatus.Ruined => "bg-danger",
+        _ => "bg-secondary"
+    };
+
+    private static string StatusLabel(ExtendedActionStatus status) => status switch
+    {
+        ExtendedActionStatus.Completed => "Completed",
+        ExtendedActionStatus.Ruined => "Ruined",
+        ExtendedActionStatus.Abandoned => "Abandoned",
+        _ => status.ToString()
+    };
+
+    private static int ParseInt(object? value) => int.TryParse(value?.ToString(), out var n) ? n : 0;
+
+    // Whether the failure is (or wraps) the catalog fetch's "no such template" (the data portal wraps the
+    // fetch's own exception)
+    private static bool IsTemplateGone(Exception ex)
+    {
+        for (var e = ex; e != null; e = e.InnerException)
+            if (e is NotFoundException)
+                return true;
+        return false;
+    }
+}

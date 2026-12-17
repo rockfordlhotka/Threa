@@ -252,8 +252,8 @@ public class TableDal : ITableDal
     {
         try
         {
-            // The table's roster, NPCs, join requests and scenes (with their tokens and image
-            // uses) go with it, all or nothing
+            // The table's roster, NPCs, join requests, extended actions and scenes (with their
+            // tokens and image uses) go with it, all or nothing
             await _db.RunAsync(async () =>
             {
                 using var connection = _db.Open();
@@ -261,6 +261,7 @@ public class TableDal : ITableDal
                     DELETE FROM TableCharacters WHERE TableId = @Id;
                     DELETE FROM TableNpcs WHERE TableId = @Id;
                     DELETE FROM JoinRequests WHERE TableId = @Id;
+                    DELETE FROM ExtendedActions WHERE TableId = @Id;
                     DELETE FROM SceneTokens WHERE SceneId IN (SELECT Id FROM Scenes WHERE TableId = @Id);
                     DELETE FROM SceneExploration WHERE SceneId IN (SELECT Id FROM Scenes WHERE TableId = @Id);
                     DELETE FROM SceneFinds WHERE SceneId IN (SELECT Id FROM Scenes WHERE TableId = @Id);

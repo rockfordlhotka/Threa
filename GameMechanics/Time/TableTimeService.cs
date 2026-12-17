@@ -95,6 +95,7 @@ public class TableTimeService
     private readonly IMapUpdateService? _mapUpdates;
     private readonly Map.SceneTriggers? _sceneTriggers;
     private readonly Powers.PowerPlaces? _powerPlaces;
+    private readonly Powers.ExtendedActionService? _extendedActions;
 
     public TableTimeService(
         IDataPortal<TableEdit> tablePortal,
@@ -107,8 +108,10 @@ public class TableTimeService
         Threa.Dal.ISceneDal sceneDal,
         IMapUpdateService? mapUpdates = null,
         Map.SceneTriggers? sceneTriggers = null,
-        Powers.PowerPlaces? powerPlaces = null)
+        Powers.PowerPlaces? powerPlaces = null,
+        Powers.ExtendedActionService? extendedActions = null)
     {
+        _extendedActions = extendedActions;
         _powerPlaces = powerPlaces;
         _sceneTriggers = sceneTriggers;
         _exchanges = exchanges;
@@ -253,6 +256,8 @@ public class TableTimeService
         await FireRoundEndTriggersAsync(tableId);
         // Powers on a place (stage 7) that have run out, after their round's end triggers fired
         await EndPlacesAsync(tableId);
+        // Extended actions (stage 8a) whose participants' concentrations broke, as the round's processing ran
+        await CheckExtendedActionsAsync(tableId);
 
         await EnsureConnectedAsync();
 
@@ -297,6 +302,7 @@ public class TableTimeService
         var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
         log.AddRange(LogErrors(tableId, advancement, source));
         await EndPlacesAsync(tableId);
+        await CheckExtendedActionsAsync(tableId);
 
         return new TableTimeResult { Table = table, Changed = true, Log = log, Advancement = advancement, Skip = skip };
     }
@@ -342,6 +348,7 @@ public class TableTimeService
         var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
         log.AddRange(LogErrors(tableId, advancement, source));
         await EndPlacesAsync(tableId);
+        await CheckExtendedActionsAsync(tableId);
 
         return new TableTimeResult { Table = table, Changed = true, Log = log, Advancement = advancement, Skip = skip };
     }
@@ -471,6 +478,37 @@ public class TableTimeService
     {
         if (_powerPlaces != null)
             await _powerPlaces.EndAsync(tableId);
+    }
+
+    /// <summary>
+    /// Settles the table's extended actions whose participants' concentrations broke (design/POWERS.md
+    /// "Extended actions", stage 8a), as the clock moves. Never fails the clock:
+    /// <see cref="Powers.ExtendedActionService.CheckBreaksAsync"/> logs a failure. The pages are told when lines
+    /// were logged, so they read the table's extended actions again.
+    /// </summary>
+    private async Task CheckExtendedActionsAsync(Guid tableId)
+    {
+        if (_extendedActions == null)
+            return;
+        var lines = await _extendedActions.CheckBreaksAsync(tableId);
+        if (lines.Count == 0)
+            return;
+        try
+        {
+            await EnsureConnectedAsync();
+            await _publisher.PublishTableUpdateAsync(new TableUpdateMessage
+            {
+                TableId = tableId,
+                UpdateType = Powers.ExtendedActions.UpdateType,
+                Description = "An extended action changed"
+            });
+        }
+        catch
+        {
+            // The clock never fails on the publish, as the doc promises: there's no logger here to warn
+            // with, so the failure is swallowed - the pages read the table's extended actions again on the
+            // next update they do receive
+        }
     }
 
     private async Task PublishTimeSkipAsync(Guid tableId, TimeSkip skip, string source)

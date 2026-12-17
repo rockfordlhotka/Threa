@@ -87,7 +87,9 @@ public class ConcentrationBehavior : IEffectBehavior
     {
         return concentrationType == "SustainedSpell"
             || concentrationType == "SustainedAbility"
-            || concentrationType == "MentalControl";
+            || concentrationType == "MentalControl"
+            // An extended action's concentration (design/POWERS.md "Extended actions", stage 8a): sustained, no drain
+            || concentrationType == Powers.ExtendedActions.ConcentrationType;
     }
 
     /// <summary>
