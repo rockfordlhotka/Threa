@@ -133,7 +133,10 @@ public class PowerReactionTests : TestBase
 
     /// <summary>A warder with Fire Mana 5 and Ward 3.</summary>
     private Task<CharacterEdit> WarderAsync(string name = "Bo", int playerId = 43) =>
-        CharacterAsync(name, playerId, ("Fire Mana", 5), ("Ward", 3), ("Fireball", 3));
+        // By id, not the name "Fireball": the starter spells (migration 32) seed a skill of that name too, and
+        // this fixture adds its own "Fireball" after the migration has run - the migration's name check cannot
+        // see it - so the database holds two skills of that name and only the id picks this one.
+        CharacterAsync(name, playerId, ("Fire Mana", 5), ("Ward", 3), ("fireball", 3));
 
     private static int AS(CharacterEdit character, string skillId) => PowerCasting.Find(character, skillId)!.Skill.AbilityScore;
 
@@ -147,12 +150,12 @@ public class PowerReactionTests : TestBase
         Cost = ActionCost.For(ActionCostType.TwoAP)
     };
 
-    private static TargetingDefenderData WardDefense(string skillId = "ward") => new()
+    private static TargetingDefenderData WardDefense(string skillId = "ward", string? anySchool = null) => new()
     {
         DefenseType = DefenseType.Power,
         DodgeAS = 5,
         DamageClass = 1,
-        Reaction = Cast(skillId)
+        Reaction = Cast(skillId) with { AnySchool = anySchool }
     };
 
     private async Task<Guid> BoltAsync(CharacterEdit alia, int targetId, int total)
@@ -292,6 +295,55 @@ public class PowerReactionTests : TestBase
         Assert.AreEqual(LockInStatus.Refused, locked.Status);
         bo = await Characters.FetchAsync(bo.Id);
         Assert.AreEqual(6, bo.ActionPoints.Available);
+    }
+
+    // ----- the any-one-school mana in a reaction (decision 51, {M}) -----
+
+    [TestMethod]
+    public async Task LockInDefense_InstantWithAnySchoolMana_PaidFromTheChosenSchool()
+    {
+        var alia = await SetUpAsync(w => w.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }]);
+        var bo = await CharacterAsync("Bo", 43, ("Fire Mana", 5), ("Water Mana", 2), ("Ward", 3), ("fireball", 3));
+        var id = await BoltAsync(alia, bo.Id, 12);
+        Total(bo, "ward", 13);
+
+        var locked = await Payments.LockInDefenseAsync(Caller, id, WardDefense(anySchool: "water"));
+
+        Assert.IsTrue(locked.Confirmed, locked.Message);
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.AreEqual(0, bo.Pool(PowerPools.Mana("water"))!.Current, "the 2 came from Water Mana, as the defense's cast chose");
+        Assert.AreEqual(5, bo.Pool(Fire)!.Current, "Fire Mana untouched");
+    }
+
+    [TestMethod]
+    public async Task React_AnySchoolMana_TheOnlySchoolThatCanPayIsChosen()
+    {
+        var alia = await SetUpAsync(w => w.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 3 }]);
+        var bo = await CharacterAsync("Bo", 43, ("Fire Mana", 5), ("Water Mana", 2), ("Ward", 3), ("fireball", 3));
+        Total(bo, "ward", 13);
+
+        var roll = await Casting.ReactAsync(bo, Cast("ward"));
+        // ReactAsync changes the caster in memory; its caller saves it
+        bo = await bo.SaveAsync();
+
+        Assert.IsTrue(roll.Succeeded);
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.AreEqual(2, bo.Pool(Fire)!.Current, "the 3 came from Fire Mana, the only pool that holds it");
+        Assert.AreEqual(2, bo.Pool(PowerPools.Mana("water"))!.Current, "Water Mana untouched");
+    }
+
+    [TestMethod]
+    public async Task React_AnySchoolMana_MoreThanOneSchoolCanPay_RefusedAskingWhich()
+    {
+        var alia = await SetUpAsync(w => w.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }]);
+        var bo = await CharacterAsync("Bo", 43, ("Fire Mana", 5), ("Water Mana", 2), ("Ward", 3), ("fireball", 3));
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.ReactAsync(bo, Cast("ward")));
+
+        StringAssert.Contains(ex.Message, "Ward takes 2 mana of any one school: which school pays it?");
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.AreEqual(5, bo.Pool(Fire)!.Current, "nothing is paid");
+        Assert.AreEqual(6, bo.ActionPoints.Available, "and nothing counted");
     }
 
     [TestMethod]

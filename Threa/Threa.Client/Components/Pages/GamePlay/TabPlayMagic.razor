@@ -423,12 +423,27 @@
                         {
                             <div class="col-sm-4">
                                 <label class="form-label small mb-0">@selected.Power.GenericCost generic, paid with</label>
-                                <select class="form-select form-select-sm" @bind="genericChoice" data-testid="power-generic">
+                                <select class="form-select form-select-sm" @bind="genericChoice" @bind:after="OnGenericChoiceChanged" data-testid="power-generic">
                                     <option value="@GenericAP">2 AP each</option>
                                     <option value="@GenericAPAndFAT">1 AP + 1 FAT each</option>
                                     @foreach (var pool in Character.Pools)
                                     {
                                         <option value="@pool.Kind">@pool.Name (@pool.Current)</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                        @* Decision 51: the any-one-school mana ({M}) is paid from ONE school the caster chooses, on top
+                           of whatever that school's own named cost takes; the list is the schools whose pool can pay it *@
+                        @if (PowerCasting.AnyManaAmount(selected.Power) > 0)
+                        {
+                            <div class="col-sm-4">
+                                <label class="form-label small mb-0">@PowerCasting.AnyManaAmount(selected.Power) any one school, paid from:</label>
+                                <select class="form-select form-select-sm" @bind="anySchool" data-testid="power-any-school">
+                                    <option value="">(the school that can pay)</option>
+                                    @foreach (var pool in AnySchoolChoices)
+                                    {
+                                        <option value="@pool.SchoolId">@pool.Name (@pool.Current)</option>
                                     }
                                 </select>
                             </div>
@@ -582,13 +597,27 @@
                             <div>
                                 <label class="form-label small mb-0" for="counter-skill">Counter with</label>
                                 <select class="form-select form-select-sm" id="counter-skill" data-testid="power-counter-skill"
-                                        @bind="counterSkillId">
+                                        @bind="counterSkillId" @bind:after="OnCounterSkillChanged">
                                     @foreach (var instant in PowerReactions.Instants(Character))
                                     {
                                         <option value="@instant.Skill.Id">@instant.Name</option>
                                     }
                                 </select>
                             </div>
+                            @if (CounterAnySchoolChoices.Count > 0)
+                            {
+                                <div>
+                                    <label class="form-label small mb-0" for="counter-any-school">Any one school:</label>
+                                    <select class="form-select form-select-sm" id="counter-any-school" data-testid="power-counter-any-school"
+                                            @bind="counterAnySchool">
+                                        <option value="">(the school that can pay)</option>
+                                        @foreach (var pool in CounterAnySchoolChoices)
+                                        {
+                                            <option value="@pool.SchoolId">@pool.Name (@pool.Current)</option>
+                                        }
+                                    </select>
+                                </div>
+                            }
                             <div>
                                 <span class="form-label small mb-0 d-block">The action</span>
                                 <label class="me-2 mb-0">
@@ -682,6 +711,8 @@
     private ActionCostType costType = ActionCostType.OneAPOneFat;
     private int boost;
     private string genericChoice = GenericAP;
+    // Decision 51: the school the selected power's any-one-school mana ({M}) is paid from ("" the pool that can)
+    private string anySchool = "";
     private int x;
     private string xPool = FatChoice;
     private int pump;
@@ -700,6 +731,8 @@
     private IReadOnlyList<CounterableCast> counterable = [];
     private string? counterError;
     private string? counterSkillId;
+    // Decision 51: the school the counter's instant pays its any-one-school mana from ("" the pool that can)
+    private string counterAnySchool = "";
     private ActionCostType counterCostType = ActionCostType.OneAPOneFat;
     private int counterDefaultsForId = -1;
 
@@ -740,8 +773,17 @@
                 counterDefaultsForId = Character.Id;
                 counterSkillId = PowerReactions.Instants(Character).FirstOrDefault()?.Skill.Id;
                 counterCostType = ActionCost.DefaultType(Character.ActionPoints.Available, Character.Fatigue.Value);
+                PreselectCounterSchool();
+            }
+            else
+            {
+                // Decision 51: the pools may have moved since (the character reloaded): settle the counter's choice
+                SettleCounterSchool();
             }
         }
+
+        // Decision 51: the pools may have moved since (the character reloaded): settle the cast form's choice
+        SettleAnySchool();
     }
 
     private async Task LoadCounterablesAsync()
@@ -776,7 +818,8 @@
             if (!await Owner.ChangeAndReloadAsync(async () =>
                 {
                     outcome = await counterService.CounterAsync(characterId, c.Kind, c.Id,
-                        new CastRequest { SkillId = counterSkillId!, Cost = ActionCost.For(counterCostType) });
+                        new CastRequest { SkillId = counterSkillId!, Cost = ActionCost.For(counterCostType),
+                            AnySchool = string.IsNullOrEmpty(counterAnySchool) ? null : counterAnySchool });
                 }))
                 return;
             message = outcome?.Message;
@@ -820,6 +863,13 @@
         costType = ActionCost.DefaultType(Character?.ActionPoints.Available ?? 0, Character?.Fatigue.Value ?? 0);
         boost = 0;
         genericChoice = GenericAP;
+        // Decision 51: preselect the one school that can pay the power's any-one-school mana, when there is one
+        anySchool = "";
+        var anyPools = Character != null
+            ? PowerCasting.AnySchoolPools(Character, AnySchoolPayment.For(power.Power, Request()))
+            : [];
+        if (anyPools.Count == 1)
+            anySchool = anyPools[0].SchoolId ?? "";
         x = 0;
         xPool = FatChoice;
         pump = 0;
@@ -894,6 +944,80 @@
     private string ChainTargetName(int characterId) =>
         targets.FirstOrDefault(t => t.CharacterId == characterId)?.CharacterName ?? "?";
 
+    // Decision 51: the schools whose pool can pay the selected power's any-one-school mana now, for the cast screen.
+    // A getter never changes the choice while rendering: SettleAnySchool settles it with the form instead
+    private IReadOnlyList<GameMechanics.PoolState> AnySchoolChoices
+    {
+        get
+        {
+            if (selected == null || Character == null)
+                return [];
+            // No {M} cost: no any-one-school choice to offer
+            if (PowerCasting.AnyManaAmount(selected.Power) == 0)
+                return [];
+            return PowerCasting.AnySchoolPools(Character, AnySchoolPayment.For(selected.Power, Request()));
+        }
+    }
+
+    // Decision 51: settle the cast form's any-one-school choice when what's chosen or the pools changed (the
+    // character reloaded, the generic payment moved onto another school's mana): a school chosen that is no
+    // longer in the list is cleared, and the single-choice preselect runs again
+    private void SettleAnySchool()
+    {
+        if (selected == null || Character == null)
+            return;
+        var pools = AnySchoolChoices;
+        if (!string.IsNullOrEmpty(anySchool) && !pools.Any(p => p.SchoolId == anySchool))
+            anySchool = "";
+        if (anySchool.Length == 0 && pools.Count == 1)
+            anySchool = pools[0].SchoolId ?? "";
+    }
+
+    // Paying the generic points with a school's mana changes what that school would pay in total: settle the
+    // any-one-school choice with the new total
+    private void OnGenericChoiceChanged() => SettleAnySchool();
+
+    // The counter's instant's any-one-school choice list. A getter never changes the choice while rendering:
+    // SettleCounterSchool settles it with the form instead. The counter's cast pays no generic points, so only
+    // the instant's own named cost adds to a school's total
+    private IReadOnlyList<GameMechanics.PoolState> CounterAnySchoolChoices
+    {
+        get
+        {
+            if (Character == null || counterSkillId == null)
+                return [];
+            var instant = PowerReactions.Instants(Character).FirstOrDefault(i => i.Skill.Id == counterSkillId);
+            if (instant == null)
+                return [];
+            // No {M} cost: no any-one-school choice to offer
+            if (PowerCasting.AnyManaAmount(instant.Power) == 0)
+                return [];
+            return PowerCasting.AnySchoolPools(Character, AnySchoolPayment.For(instant.Power,
+                new CastRequest { SkillId = counterSkillId, Cost = ActionCost.For(counterCostType) }));
+        }
+    }
+
+    private void OnCounterSkillChanged() => PreselectCounterSchool();
+
+    private void PreselectCounterSchool()
+    {
+        var pools = CounterAnySchoolChoices;
+        counterAnySchool = pools.Count == 1 ? pools[0].SchoolId ?? "" : "";
+    }
+
+    // Decision 51: settle the counter's any-one-school choice when the pools moved (the character reloaded): a
+    // school chosen that is no longer in the list is cleared, and the single-choice preselect runs again
+    private void SettleCounterSchool()
+    {
+        if (Character == null || counterSkillId == null)
+            return;
+        var pools = CounterAnySchoolChoices;
+        if (!string.IsNullOrEmpty(counterAnySchool) && !pools.Any(p => p.SchoolId == counterAnySchool))
+            counterAnySchool = "";
+        if (string.IsNullOrEmpty(counterAnySchool) && pools.Count == 1)
+            counterAnySchool = pools[0].SchoolId ?? "";
+    }
+
     private CastRequest Request()
     {
         var kind = selected?.Power.Delivery.Kind;
@@ -913,6 +1037,7 @@
                 _ => GenericPayment.Mana
             },
             GenericPool = genericChoice is GenericAP or GenericAPAndFAT ? null : genericChoice,
+            AnySchool = string.IsNullOrEmpty(anySchool) ? null : anySchool,
             X = x,
             XPool = xPool == FatChoice ? null : xPool,
             Pump = pump,

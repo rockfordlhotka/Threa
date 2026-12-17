@@ -12,6 +12,17 @@ public static class PowerPools
 {
     public const string ManaPrefix = "mana:";
 
+    /// <summary>The pool kind of mana of any one school (decision 51, `{M}`): the caster chooses ONE school to pay
+    /// all of a power's any-school points from (<see cref="PowerCasting.AnySchoolRefusal"/>).</summary>
+    public const string AnySchoolId = "any";
+
+    /// <summary>The any-one-school pool kind: <c>"mana:any"</c>, mana of any one school (decision 51).</summary>
+    public const string AnyMana = ManaPrefix + AnySchoolId;
+
+    /// <summary>Whether a pool kind is the any-one-school mana (decision 51, <see cref="AnyMana"/>): paid from one
+    /// school's pool, the caster's choice.</summary>
+    public static bool IsAnyMana(string pool) => string.Equals(pool, AnyMana, StringComparison.Ordinal);
+
     /// <summary>The pool kind of a school's mana.</summary>
     public static string Mana(string schoolId) => ManaPrefix + schoolId;
 
@@ -46,9 +57,10 @@ public static class PowerPools
             ? pool[ItemPrefix.Length..]
             : null;
 
-    /// <summary>A pool kind in words, for messages ("fire mana", "battery"), when no skill names it.</summary>
+    /// <summary>A pool kind in words, for messages ("fire mana", "battery", "any one school's mana"), when no skill names it.</summary>
     public static string Describe(string pool) =>
-        SchoolOf(pool) is { } school ? $"{school} mana"
+        IsAnyMana(pool) ? "any one school's mana"
+        : SchoolOf(pool) is { } school ? $"{school} mana"
         : SourceOf(pool) is { } source ? source
         : ItemPoolOf(pool) is { } item ? ItemPoolKinds.Describe(item).ToLowerInvariant()
         : pool;

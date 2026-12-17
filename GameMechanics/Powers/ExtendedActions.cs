@@ -91,19 +91,35 @@ public static class ExtendedActions
         return merged;
     }
 
+    /// <summary>The step's any-one-school mana (decision 51): its <c>mana:any</c> costs' total, 0 without.</summary>
+    public static int AnyManaAmount(ExtendedAction action) => PowerCasting.AnyManaAmount(MergeStepCosts(action.StepCosts));
+
+    /// <summary>What the step costs ask of the one school that pays their any-one-school mana (decision 51): the
+    /// <c>mana:any</c> points plus what that school would pay on top of them, its own named cost among them
+    /// (<see cref="AnySchoolPayment"/>).</summary>
+    public static AnySchoolPayment Payment(ExtendedAction action) =>
+        AnySchoolPayment.ForSteps(MergeStepCosts(action.StepCosts));
+
     /// <summary>
     /// What a step's payment draws on, by pool kind (stage 8b): the step's pool costs - a school's mana and an
     /// outside source together, two costs on one pool one cost of the sum (MergeStepCosts) - plus the power poured
     /// in from an outside source (all or nothing; FAT and mana power is paid by <see cref="PowerPaying.Pay"/>,
-    /// never here). The one plan for it is <see cref="PowerPoolPayment.PlanAsync"/>'s; an item pool in a cost is
+    /// never here). The any-one-school mana (decision 51) comes from <see cref="PowerCasting.AnySchoolOf"/>'s school -
+    /// the one <paramref name="request"/> names, or the one of the character's pools that can pay it - merged into
+    /// that school's cost. The one plan for it is <see cref="PowerPoolPayment.PlanAsync"/>'s; an item pool in a cost is
     /// left in, as the plan refuses it (a participant's step can't spend an item pool). Empty when the step draws
     /// on nothing.
     /// </summary>
-    public static Dictionary<string, int> StepSpends(ExtendedAction action, ExtendedActionStepRequest request)
+    public static Dictionary<string, int> StepSpends(ExtendedAction action, ExtendedActionStepRequest request,
+        GameMechanics.CharacterEdit character)
     {
         var spends = new Dictionary<string, int>(StringComparer.Ordinal);
+        var anySchool = PowerCasting.AnySchoolOf(character, Payment(action), request.AnySchool);
         foreach (var cost in MergeStepCosts(action.StepCosts))
-            spends[cost.Pool] = spends.GetValueOrDefault(cost.Pool) + cost.Amount;
+        {
+            var pool = anySchool != null && PowerPools.IsAnyMana(cost.Pool) ? PowerPools.Mana(anySchool) : cost.Pool;
+            spends[pool] = spends.GetValueOrDefault(pool) + cost.Amount;
+        }
         if (request.Power > 0 && PowerPools.SourceOf(request.PowerPool ?? string.Empty) is { })
         {
             var pool = request.PowerPool!;
@@ -204,7 +220,10 @@ public static class ExtendedActions
             return $"{character.Name} can't check {skill}.";
         // The step's payment: its pool costs (two on one pool are one cost of the sum, MergeStepCosts) and the
         // power poured in from an outside source, planned the one way (PowerPoolPayment) and checked as one,
-        // before anything is paid (as a cast's pools are)
+        // before anything is paid (as a cast's pools are); the any-one-school mana (decision 51) is settled first,
+        // as a cast's is
+        if (PowerCasting.AnySchoolRefusal(character, action.Name, Payment(action), request.AnySchool) is { } anySchool)
+            return anySchool;
         if (stepPayment?.Refusal() is { } poolRefusal)
             return poolRefusal;
         if (request.Power > 0)

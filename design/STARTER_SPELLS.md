@@ -1,6 +1,6 @@
 # Starter Spells
 
-**Status: reviewed (Rocky 2026-12-13), not seeded; stage 10 seeds it.** The starter set [POWERS.md](POWERS.md)
+**Status: reviewed (Rocky 2026-12-13); seeded by migration 32 (stage 10, [POWERS.md](POWERS.md) "Built (stage 10)").** The starter set [POWERS.md](POWERS.md)
 decision 16 asks for: **Rocky's own spells**, his 2023 list, the spells only his 2021 list has (marked "(2021)"), and
 the 2021 list's any-color spells (decision 51), **rebalanced to the powers model** (Rocky 2026-12-13: "I am not
 married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117 spells: 47 cantrips, 61 standard,
@@ -190,3 +190,63 @@ married to the old spreadsheet - I'd rather rebalance it to meet my goals"). 117
 | X shield | `{M}{M}{X}` | 12 A (8) | Sorc, 1 rd | touch; area 4 (16 m across) | - | One damage type to everyone in the area -(RVs + 3 + power) SV | 1 SV of protection a point | 1 min per level | 6 |
 | Alter attribute | `{M}{M}{X}` | 9 S (10) | Sorc, 1 rd | 3 (9 m) | Res Focus | One attribute +/- RVe | 10 min of duration a point | 10 min per power | 6 |
 | Wall | `{M}{M}` | 9 S (9) | Sorc, 1 rd | 4 (16 m); area power | - | A wall of the color's element (basic damage) (area: a range value a point of power) | - | 1 min per level | 4 |
+## As seeded
+
+Migration 32 (`SchemaInitializer.AddStarterSpells`) seeds this set from `Threa.Dal.SqlLite/Seed/StarterSpells.json`,
+an embedded resource (data, not code): one entry per spell in this document's order, holding the skill definition
+with its `Power` settings, plus the effect templates the spells need. Each spell skill is inserted only if its id is
+missing and each effect template only if a template of that name is missing (the GM's own are kept); a re-run changes
+nothing. Every spell is a `SkillCategory.Spell` skill, magic, tagged magical, with gestures and vocals and no
+components, its band's difficulty (C 3/6, S 6/9, A 9/12, M 12/15) and the school it is cast with's mana attribute as
+its primary. What the app's powers model cannot carry is marked below — each with what was done instead — and the
+**(default)** rules are Claude's proposals for Rocky to confirm, not his own decisions. The per-spell table is in the
+stage's report (`freehand-report.md`).
+
+- **`{M}` — the any-one-school cost (decision 51) — is stored as the pool `mana:any` and is paid**
+  ([POWERS.md](POWERS.md) "Built (stage 10b)"): the caster names one school for all of the power's `{M}` points, on
+  top of that school's own named cost. **(default)** No choice and exactly one school can pay: that one; none can, or
+  more than one without a naming: refused. The fail penalty counts each `{M}` point as colored.
+- **The casting-time limit (not yet built)**: the document gives most of the set's attacks, areas and chains a full
+  round or longer to cast, and the app refuses to cast an attack, an area or a chain that takes a full round or
+  longer unless it is cast a step down the casting-time ladder (+1 TV a step, decision 37;
+  [POWERS.md](POWERS.md) "Built (stage 10)"). 36 of the set's 44 attacks, areas and chains touch it — 22 areas and
+  14 attacks; 31 take a full round (one step faster casts them) and 5 take longer (Water spout 2 rounds; Freeze,
+  Melt, Lightning and Disguise 3 rounds). Until full-round power attacks are built, the caster casts them one step
+  faster (+1 TV); the seed and the rule are unchanged.
+- **(default) A spell skill's primary attribute.** A single-school spell takes its school's mana attribute; a
+  multi-school spell takes its first-listed school's; an any-color spell takes the app's default (WIL). The document
+  names no attribute for a spell skill.
+- **(default) Damage types are the app's.** Fire, light, dark, ice, steam and the any-color spells are Energy; the
+  desert twister and the water spout Bashing; thorns and the arrows Piercing; the shadow blades Cutting.
+- **The fail column matches the app.** The app derives the fail penalty — 2 a colored point (an any-one-school point
+  counts as colored) plus the generic plus 2 for an X (decision 50, [POWERS.md](POWERS.md) "Built (stage 10b)"): the
+  column equals the app's formula for every spell, the 31 X spells' included.
+- **Durations.** "Per RVe" works through the roll (`Outcome.Scale` RVe times the template's duration). "Per level"
+  has no app mechanic: a template or a place is stored at its base number of rounds/minutes/seconds and the GM
+  extends it per level. "Per power" works where the spell puts on an effect (the duration buy adds a duration unit a
+  point); where it puts on none (a reported effect), the buy is inert and the GM applies the duration.
+- **Areas.** "Area power" and "area RVe" are stored as a fixed small area (the app's minimum, 0.5 m radius, or a 2 m
+  diameter); the range buy (where the spell has one) extends a power's reach, not its area's size. A cone is the
+  app's 60° (the document says 45°), its length the spell's range in meters. "Half on a successful save": the app's
+  save avoids rather than reduces — noted for the GM.
+- **The fixed "damage SV n"** (Fixed damage, Blades of shadow) is stored as base damage n on the attack: an attack's
+  damage is the hit's SV plus the power's base, so the GM reads "SV n" as fixed.
+- **Lights** use the app's convention (bright 3 m, dim 6 m); the document gives no meters. The **Darkvision** spell
+  resolves the system template of that name, which already exists and is Permanent — its "3 rd per RVe" is not
+  applied (the RVe is reported for the GM).
+- **Gate**: "power rd" casting is stored as a full round; "range 2 a point" is the range buy (+1 range value a
+  point); "casting 1 rd a point" has no buy and is noted for the GM. **X boost**: "Sorc, -" casting is stored as one
+  action.
+- **Reported for the GM** (no effect-system mechanic; the document's effect text is in the skill's description and
+  the reading is reported — `PowerScales.ReportedText`): transformations (Body of Air, Become shadow, Stone form,
+  Flame form), teleports (Shadow walk), a disguise, immunities and damage reductions (Shield of Flame, Ice Sheath,
+  Aura of Light, Light into Dark, Living Barrier, the shields, Blur, Walk on coals, Immunity to fire), sensing
+  (Seek water, Sense magic, Whispering wind), object work (Mend, Arcane mark, Continual light/darkness attached to an
+  object), weapon and missile enchants (Flame sword, Frost sword, Ice sword, Temp enchant dmg, Temp ranged enchant),
+  wound healing and its trade (Heal wound), reflection (Eye for an Eye, Reverse damage), knockback (Air burst),
+  weather and terrain (Rain shield, Freeze, Melt, Fog, Web, Wall of Wind, Wall of stone, Path of ice), shape-at-will
+  (Shape fire/water/ice), flight and walking surfaces (Flying, Walk on Air, Water walk), breathing (Water breathing,
+  Breath air), fire/water/ice creation and transformation (Essential flame, Call fire, Essential water, Create water,
+  Destroy water, Purify water, Fire to ice, Ice to fire), a portal's destination (Gate), mesmerize and cower (Holy
+  day, Terror — narrative condition effects), AV bonuses (Speeding Arrow), and the amounts 2^RVe/2^power (Purify
+  water and friends, reported RVx).

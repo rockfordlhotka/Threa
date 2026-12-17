@@ -61,7 +61,7 @@ public class PowerCastingTests : TestBase
     /// <paramref name="power"/>, and the caster Alia (player 42) at the table with Fire Mana 5 (a full pool) and Ward 3.
     /// </summary>
     private async Task<CharacterEdit> CasterAsync(Action<PowerSettings>? power = null, ActionTakes takes = ActionTakes.OneAction,
-        int takesRounds = 0, int postUseRounds = 0)
+        int takesRounds = 0, int postUseRounds = 0, IReadOnlyList<(string Skill, int Level)>? moreSkills = null)
     {
         InitServices();
         var template = await Services!.GetRequiredService<IEffectTemplateDal>().SaveTemplateAsync(new EffectTemplateDto
@@ -95,7 +95,10 @@ public class PowerCastingTests : TestBase
         table = await Tables.SaveTableAsync(table);
         _tableId = table.Id;
 
-        var caster = await CharacterAsync("Alia", 42, ("Fire Mana", 5), ("Ward", 3));
+        var skills = new List<(string Skill, int Level)> { ("Fire Mana", 5), ("Ward", 3) };
+        if (moreSkills != null)
+            skills.AddRange(moreSkills);
+        var caster = await CharacterAsync("Alia", 42, [.. skills]);
         return caster;
     }
 
@@ -130,14 +133,38 @@ public class PowerCastingTests : TestBase
     // ----- the rules -----
 
     [TestMethod]
-    public void FailPenaltyRounds_TwoPerNamedPointOnePerGeneric()
+    public void FailPenaltyRounds_TwoPerNamedPointOnePerGenericTwoForAnX()
     {
         var power = new PowerSettings
         {
             PoolCosts = [new PowerPoolCost { Pool = Fire, Amount = 2 }, new PowerPoolCost { Pool = PowerPools.Source("solara"), Amount = 1 }],
             GenericCost = 3
         };
-        Assert.AreEqual(2 * 3 + 3, PowerCasting.FailPenaltyRounds(power));
+        Assert.AreEqual(2 * 3 + 3, PowerCasting.FailPenaltyRounds(power), "no X: 2 a named point plus the generic");
+
+        power.VariableCost = true;
+        Assert.AreEqual(2 * 3 + 3 + 2, PowerCasting.FailPenaltyRounds(power), "an X adds 2 (POWER_PRICING.md's fail line)");
+
+        // The any-one-school mana (decision 51) counts as colored: 2 a point
+        power.VariableCost = false;
+        power.GenericCost = 0;
+        power.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }];
+        Assert.AreEqual(4, PowerCasting.FailPenaltyRounds(power));
+    }
+
+    [TestMethod]
+    public void AnyManaAmount_TheAnySchoolCostsOnly()
+    {
+        var power = new PowerSettings
+        {
+            PoolCosts =
+            [
+                new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 },
+                new PowerPoolCost { Pool = Fire, Amount = 1 },
+                new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 0 }
+            ]
+        };
+        Assert.AreEqual(2, PowerCasting.AnyManaAmount(power));
     }
 
     [TestMethod]
@@ -264,6 +291,141 @@ public class PowerCastingTests : TestBase
             Casting.CastAsync(alia.Id, Ward() with { GenericPayment = GenericPayment.Mana }));
 
         StringAssert.Contains(ex.Message, "Pick the mana pool");
+    }
+
+    // ----- the any-one-school mana (decision 51, {M}: PowerPools.AnyMana) -----
+
+    // The power asks 2 mana of any one school instead of a school's own
+    private static void AnySchoolCost(PowerSettings power) =>
+        power.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }];
+
+    [TestMethod]
+    public async Task Cast_AnySchoolMana_TheOnlySchoolThatCanPayItIsChosen()
+    {
+        // Fire Mana 5, Water Mana 1: only Fire can pay the 2, so it is the one chosen without a naming
+        var alia = await CasterAsync(AnySchoolCost, moreSkills: [("Water Mana", 1)]);
+        RollFor(alia, sv: 0);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+
+        Assert.IsTrue(outcome.Succeeded);
+        var after = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(3, after.Pool(Fire)!.Current, "the 2 came from Fire Mana");
+        Assert.AreEqual(1, after.Pool(PowerPools.Mana("water"))!.Current, "Water Mana untouched");
+    }
+
+    [TestMethod]
+    public async Task Cast_AnySchoolMana_TheChosenSchoolPaysIt()
+    {
+        var alia = await CasterAsync(AnySchoolCost, moreSkills: [("Water Mana", 5)]);
+        RollFor(alia, sv: 0);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward() with { AnySchool = "water" });
+
+        Assert.IsTrue(outcome.Succeeded);
+        var after = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(3, after.Pool(PowerPools.Mana("water"))!.Current, "the 2 came from Water Mana, as chosen");
+        Assert.AreEqual(5, after.Pool(Fire)!.Current, "Fire Mana untouched");
+    }
+
+    [TestMethod]
+    public async Task Cast_AnySchoolMana_MoreThanOneSchoolCanPayAndNoneChosen_RefusedAskingWhich()
+    {
+        var alia = await CasterAsync(AnySchoolCost, moreSkills: [("Water Mana", 5)]);
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
+
+        StringAssert.Contains(ex.Message, "Ward takes 2 mana of any one school: which school pays it?");
+        StringAssert.Contains(ex.Message, "Fire Mana and Water Mana");
+        var after = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(5, after.Pool(Fire)!.Current, "nothing is paid");
+        Assert.AreEqual(6, after.ActionPoints.Available, "and nothing counted");
+    }
+
+    [TestMethod]
+    public async Task Cast_AnySchoolMana_NoneCanPay_Refused()
+    {
+        var alia = await CasterAsync(AnySchoolCost, moreSkills: [("Water Mana", 1)]);
+        alia = await Characters.FetchAsync(alia.Id);
+        alia.SpendFromPool(Fire, 4);
+        alia = await alia.SaveAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
+
+        StringAssert.Contains(ex.Message, "Ward takes 2 mana of any one school: none of your pools holds 2.");
+        var after = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(1, after.Pool(Fire)!.Current, "nothing is paid");
+        Assert.AreEqual(6, after.ActionPoints.Available);
+    }
+
+    [TestMethod]
+    public async Task Cast_AnySchoolMana_TakesAFullRound_PaidWithTheChoiceWhenItStarts()
+    {
+        var alia = await CasterAsync(AnySchoolCost, takes: ActionTakes.FullRound, moreSkills: [("Water Mana", 5)]);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward() with { AnySchool = "water" });
+
+        Assert.IsTrue(outcome.Started);
+        var after = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(3, after.Pool(PowerPools.Mana("water"))!.Current, "the 2 came from Water Mana, as chosen, when it started");
+        Assert.AreEqual(5, after.Pool(Fire)!.Current, "Fire Mana untouched");
+
+        // It completes with nothing more paid from the named pools (the cast resolver rolls and lands it)
+        var action = FullRoundActions.Current(after)!;
+        RollFor(after, sv: 2);
+        var done = await Services!.GetRequiredService<FullRoundActionCompleter>()
+            .CompleteAsync(after, action.Payload, null);
+        StringAssert.Contains(done, "Alia's casting of Ward completes");
+    }
+
+    [TestMethod]
+    public async Task Cast_AnySchoolMana_OnTopOfTheSameSchoolsOwnNamedCost()
+    {
+        // 1 Fire mana + {M} 2, paid from Fire as chosen: the one pool gives the 3
+        var alia = await CasterAsync(p =>
+        {
+            p.PoolCosts = [new PowerPoolCost { Pool = Fire, Amount = 1 }, new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }];
+        }, moreSkills: [("Water Mana", 5)]);
+        RollFor(alia, sv: 0);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward() with { AnySchool = "fire" });
+
+        Assert.IsTrue(outcome.Succeeded);
+        var after = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(2, after.Pool(Fire)!.Current, "the named 1 and the any 2 both came from Fire Mana");
+        Assert.AreEqual(5, after.Pool(PowerPools.Mana("water"))!.Current, "Water Mana untouched");
+    }
+
+    [TestMethod]
+    public async Task Cast_AnySchoolMana_TheSchoolsOfferedByWhatTheyWouldPayInTotal()
+    {
+        // 1 Fire mana + {M} 2, and the caster has Fire 2 and Water 2: Fire would pay 3 in all (its named 1 and
+        // the 2), more than it holds, so only Water can pay the 2 - and it is the one chosen without a naming
+        var alia = await CasterAsync(p => p.PoolCosts =
+            [
+                new PowerPoolCost { Pool = Fire, Amount = 1 },
+                new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }
+            ], moreSkills: [("Water Mana", 2)]);
+        alia = await Characters.FetchAsync(alia.Id);
+        alia.SpendFromPool(Fire, 3);
+        alia = await alia.SaveAsync();
+
+        // The cast screen's choice offers only Water (its pool holds what it would pay in total), and the one
+        // school that can pay is chosen without a naming
+        var stored = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("ward");
+        var payment = AnySchoolPayment.For(stored!.Power!, Ward());
+        var offered = PowerCasting.AnySchoolPools(alia, payment);
+        CollectionAssert.AreEqual(new[] { PowerPools.Mana("water") }, offered.Select(p => p.Kind).ToArray(),
+            "only Water's pool holds what it would pay in total");
+        Assert.AreEqual("water", PowerCasting.AnySchoolOf(alia, payment, null), "Water is chosen without a naming");
+
+        // And the cast goes through with no choice: Water pays the 2, Fire its named 1
+        RollFor(alia, sv: 0);
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+        Assert.IsTrue(outcome.Succeeded, outcome.Message);
+        var after = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(1, after.Pool(Fire)!.Current, "the named 1 came from Fire Mana");
+        Assert.AreEqual(0, after.Pool(PowerPools.Mana("water"))!.Current, "the 2 any-one-school mana came from Water Mana");
     }
 
     [TestMethod]

@@ -523,6 +523,8 @@ public class ItemPowerTests : TestBase
         generic.GenericCost = 1;
         StringAssert.Contains(ItemPowers.SettingsRefusal(generic, pools, true), "generic points");
         Assert.IsNull(ItemPowers.SettingsRefusal(Costs(PowerPools.Mana("fire"), 1), pools, false));
+        // Decision 51: the any-one-school mana is a cast's choice, not an item's - an item names its pools
+        StringAssert.Contains(ItemPowers.SettingsRefusal(Costs(PowerPools.AnyMana, 1), pools, true), "names its pools");
     }
 
     [TestMethod]

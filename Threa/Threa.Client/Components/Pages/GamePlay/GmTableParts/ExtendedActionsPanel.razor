@@ -354,6 +354,22 @@
                                                 </div>
                                             </div>
                                         }
+                                        @* Decision 51: the step costs' any-one-school mana ({M}) is paid from ONE school
+                                           the participant chooses; the list is the schools whose pool can pay it *@
+                                        @if (rollAnyMana > 0)
+                                        {
+                                            <div class="col-md-4">
+                                                <label class="form-label mb-0">Any one school:</label>
+                                                <select class="form-select form-select-sm" @bind="rollAnySchool"
+                                                        data-testid="extended-action-roll-any-school">
+                                                    <option value="">(the school that can pay)</option>
+                                                    @foreach (var pool in rollPools.Where(p => p.Current >= (rollAnyPayment?.TotalFor(p.SchoolId) ?? rollAnyMana)))
+                                                    {
+                                                        <option value="@pool.SchoolId">@pool.Name (@pool.Current)</option>
+                                                    }
+                                                </select>
+                                            </div>
+                                        }
                                         @if (rollIsRitual)
                                         {
                                             <div class="col-md-3">
@@ -582,6 +598,11 @@
     private bool HasRollComponents;
     private int rollPower;
     private string rollPowerPool = FatChoice;
+    // Decision 51: the school the step costs' any-one-school mana is paid from ("" the pool that can), and its amount
+    private string rollAnySchool = "";
+    private int rollAnyMana;
+    // What a school would pay in total if it paid the step's any-one-school mana (its own named cost among it)
+    private AnySchoolPayment? rollAnyPayment;
     private int rollDriveVitality;
     private int rollMaxDrives;
     private IReadOnlyList<PoolState> rollPools = [];
@@ -970,6 +991,13 @@
         rollDriveVitality = 0;
         rollMaxDrives = 0;
         rollPools = [.. character.Pools.Where(p => p.SchoolId != null)];
+        // Decision 51: preselect the one school that can pay the action's any-one-school step mana, when there is one
+        rollAnyMana = ExtendedActions.AnyManaAmount(action);
+        rollAnyPayment = rollAnyMana > 0 ? ExtendedActions.Payment(action) : null;
+        rollAnySchool = "";
+        var rollAnyPools = rollAnyPayment != null ? PowerCasting.AnySchoolPools(character, rollAnyPayment) : [];
+        if (rollAnyPools.Count == 1)
+            rollAnySchool = rollAnyPools[0].SchoolId ?? "";
         rollSourceChoices = SourceChoices(character);
         rollAP = character.ActionPoints.Available;
         rollFat = character.Fatigue.Value;
@@ -1026,6 +1054,7 @@
                 // The GM rolls for a player's character without a boost (decision 29)
                 Boost = rollIsNpc ? rollBoost : 0,
                 SkipComponents = rollSkipComponents,
+                AnySchool = string.IsNullOrEmpty(rollAnySchool) ? null : rollAnySchool,
                 Power = rollIsRitual ? rollPower : 0,
                 PowerPool = rollIsRitual && rollPower > 0 && rollPowerPool != FatChoice ? rollPowerPool : null,
                 DriveVitality = rollIsRitual ? rollDriveVitality : 0,

@@ -29,6 +29,9 @@
             <div class="d-flex gap-2 align-items-center mb-1" data-testid="power-cost">
                 <select class="form-control form-control-sm" style="max-width: 12rem" @bind="cost.School" @bind:after="Changed">
                     <option value="">(school)</option>
+                    @* Decision 51's {M}: the cost is mana of any one school the caster names (PowerPools.AnyMana);
+                       a seeded spell stores it, so it shows here too and a GM can give a new spell one *@
+                    <option value="@PowerPools.AnySchoolId">Any one school ({M})</option>
                     @foreach (var school in schools)
                     {
                         <option value="@school.Id">@school.Name</option>

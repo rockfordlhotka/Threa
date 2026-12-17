@@ -36,7 +36,8 @@ public static class ItemPowers
 
     /// <summary>
     /// Why <paramref name="power"/> can't be an item effect's power settings on a template with <paramref name="templatePools"/> (null: not known), or null: its pools
-    /// name a school's mana, an outside source or one of the item's own pools (battery, charges: one the item has); its
+    /// name a school's mana, an outside source or one of the item's own pools (battery, charges: one the item has) -
+    /// **(default)** never the any-one-school mana (decision 51): an item names its pools; its
     /// generic points, X and pump are a cast's, not an item's, and so is its roll unless it names the wielder's skill
     /// (<see cref="PowerCheck.Skill"/>, stage 5e: then a fixed-TV check against a TV of 1 or more); a drain needs one of
     /// the item's pools, an amount and how often; triggers only for a switchable effect, and low health at 1 or more.
@@ -49,6 +50,8 @@ public static class ItemPowers
                 return "Each cost needs a pool.";
             if (cost.Amount < 1)
                 return "Each cost takes 1 or more.";
+            if (PowerPools.IsAnyMana(cost.Pool))
+                return "An item's power names its pools: a cost is a school's mana, an outside source or the item's own, not mana of any one school.";
             if (PowerPools.ItemPoolOf(cost.Pool) is { } kind && ItemPoolMissing(templatePools, kind) is { } missing)
                 return missing;
             if (PowerPools.ItemPoolOf(cost.Pool) == null && PowerPools.SchoolOf(cost.Pool) == null && PowerPools.SourceOf(cost.Pool) == null)

@@ -123,12 +123,25 @@
                                 @if (defenseType == DefenseType.Power && !IsReadOnly)
                                 {
                                     <select class="form-select form-select-sm" data-testid="defense-power-pick"
-                                            @bind="reactionSkillId" @bind:after="OnDataChanged">
-                                        @foreach (var (skillId, name) in Options.Reactions)
+                                            @bind="reactionSkillId" @bind:after="OnReactionChanged">
+                                        @foreach (var reaction in Options.Reactions)
                                         {
-                                            <option value="@skillId">@name</option>
+                                            <option value="@reaction.SkillId">@reaction.Name</option>
                                         }
                                     </select>
+                                    @* Decision 51: the instant's any-one-school mana ({M}) is paid from ONE school the
+                                       defender chooses; the list is the schools whose pool can pay it *@
+                                    @if (ReactionAnyMana > 0)
+                                    {
+                                        <select class="form-select form-select-sm mt-1" data-testid="defense-power-any-school"
+                                                @bind="reactionAnySchool" @bind:after="OnDataChanged">
+                                            <option value="">(the school that can pay)</option>
+                                            @foreach (var pool in ReactionAnySchoolPools)
+                                            {
+                                                <option value="@pool.SchoolId">@pool.Name (@pool.Current)</option>
+                                            }
+                                        </select>
+                                    }
                                 }
                                 @if (IsReadOnly && InitialData?.ReactionCast is { } cast)
                                 {
@@ -429,8 +442,10 @@
     private ActionCostType defenseCostType = ActionCostType.OneAPOneFat;
     // Stage 5e: the instant cast as the defense (DefenseType.Power), by skill id
     private string? reactionSkillId;
+    // Decision 51: the school the instant pays its any-one-school mana from ("" the pool that can)
+    private string? reactionAnySchool;
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
         if (InitialData != null)
         {
@@ -446,6 +461,7 @@
             fatBoost = InitialData.FATBoost;
             defenseCostType = InitialData.DefenseCostType;
             reactionSkillId = InitialData.Reaction?.SkillId ?? reactionSkillId;
+            reactionAnySchool = InitialData.Reaction?.AnySchool ?? reactionAnySchool;
         }
         else
         {
@@ -476,6 +492,11 @@
         // included, stays
         if (!defenseChosen && defenseType == DefenseType.Passive && Options.PreferredDefense(ActionType) is { } preferred)
             defenseType = preferred;
+
+        // Decision 51: the pools may have moved since the last render (the character reloaded): settle the
+        // instant's any-one-school choice and tell the parent, so its DefenderData matches what the select shows
+        if (SettleReactionSchool())
+            await OnDataChanged();
     }
 
     // Whether the defender has picked a defense themselves
@@ -527,6 +548,8 @@
         // Stage 5e: the instant to cast as the defense starts at the first one
         if (type == DefenseType.Power && string.IsNullOrEmpty(reactionSkillId) && Options.Reactions.Count > 0)
             reactionSkillId = Options.Reactions[0].SkillId;
+        if (type == DefenseType.Power)
+            PreselectReactionSchool();
         // Reset boost when switching defense types
         if (type == DefenseType.Passive)
         {
@@ -577,6 +600,61 @@
         await OnConfirmChanged.InvokeAsync(!IsConfirmed);
     }
 
+    // Decision 51: the mana the chosen instant asks of any one school, and what the school that pays it would pay
+    // in total (the instant's own named cost among it)
+    private DefenseOptions.ReactionOption? ReactionOption => reactionSkillId is { } id
+        ? Options.Reactions.FirstOrDefault(r => r.SkillId == id)
+        : null;
+
+    private int ReactionAnyMana => ReactionOption?.AnyMana ?? 0;
+
+    // The schools whose pool can pay the chosen instant's any-one-school mana. A getter never changes the
+    // choice while rendering: SettleReactionSchool settles it with the panel instead
+    private IReadOnlyList<GameMechanics.PoolState> ReactionAnySchoolPools
+    {
+        get
+        {
+            if (ReactionAnyMana <= 0)
+                return [];
+            return Options.ReactionPools
+                .Where(p => p.SchoolId != null
+                        && p.Current >= (ReactionOption?.Payment?.TotalFor(p.SchoolId) ?? ReactionAnyMana))
+                .ToList();
+        }
+    }
+
+    // Decision 51: settle the any-one-school choice when what's chosen or the pools changed: a school chosen
+    // that is no longer in the list is cleared, and the single-choice preselect runs again. True when the
+    // choice changed, so the parent is told and its DefenderData's AnySchool matches
+    private bool SettleReactionSchool()
+    {
+        var pools = ReactionAnySchoolPools;
+        var changed = false;
+        if (!string.IsNullOrEmpty(reactionAnySchool) && !pools.Any(p => p.SchoolId == reactionAnySchool))
+        {
+            reactionAnySchool = "";
+            changed = true;
+        }
+        if (string.IsNullOrEmpty(reactionAnySchool) && pools.Count == 1)
+        {
+            reactionAnySchool = pools[0].SchoolId;
+            changed = true;
+        }
+        return changed;
+    }
+
+    private void PreselectReactionSchool()
+    {
+        var pools = ReactionAnySchoolPools;
+        reactionAnySchool = pools.Count == 1 ? pools[0].SchoolId : "";
+    }
+
+    private async Task OnReactionChanged()
+    {
+        PreselectReactionSchool();
+        await OnDataChanged();
+    }
+
     private TargetingDefenderData BuildDefenderData() =>
         // Same builder NPC agents use
         Options.Build(new DefenseChoices
@@ -599,7 +677,9 @@
                 {
                     SkillId = reactionSkillId ?? "",
                     Cost = ActionCost.For(defenseCostType, apBoost, fatBoost),
-                    Boost = defenseTVBoost
+                    Boost = defenseTVBoost,
+                    // Decision 51: the school the instant's any-one-school mana is paid from (null: the one that can)
+                    AnySchool = string.IsNullOrEmpty(reactionAnySchool) ? null : reactionAnySchool
                 }
                 : null
         });

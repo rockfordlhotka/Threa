@@ -80,6 +80,11 @@ public sealed record ExtendedActionStepRequest
     /// <summary>Skip this step's components for +1 TV (decision 60).</summary>
     public bool SkipComponents { get; init; } = false;
 
+    /// <summary>The school (its id) the step costs' any-one-school mana (<c>mana:any</c>, decision 51) is paid from:
+    /// the participant chooses ONE school for all of it, as a cast's <see cref="CastRequest.AnySchool"/>. Null: the one
+    /// school that can pay it is chosen (refused asking which when none can or more than one can and none was named).</summary>
+    public string? AnySchool { get; init; } = null;
+
     /// <summary>The power poured into the step (a ritual's; decision 59). Goes to the action's power held.</summary>
     public int Power { get; init; } = 0;
 
@@ -1018,7 +1023,7 @@ public class ExtendedActionService
             // outside source (all or nothing; FAT and mana power is paid by PowerPaying below). Its refusal is the
             // step's, checked before the roll and before anything is paid (as a cast's pools are)
             PoolPayment? payment = null;
-            var spends = ExtendedActions.StepSpends(action, request);
+            var spends = ExtendedActions.StepSpends(action, request, character);
             if (spends.Count > 0)
             {
                 try

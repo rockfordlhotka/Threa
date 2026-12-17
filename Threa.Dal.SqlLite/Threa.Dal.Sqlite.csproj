@@ -20,4 +20,9 @@
     <ProjectReference Include="..\Threa.Dal\Threa.Dal.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The starter spells (design/STARTER_SPELLS.md): data the schema's migration 32 reads and seeds. -->
+    <EmbeddedResource Include="Seed\StarterSpells.json" />
+  </ItemGroup>
+
 </Project>
