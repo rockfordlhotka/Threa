@@ -8,7 +8,7 @@ mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on it
 stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)),
 stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)), stage 3c, a cast's
 action options ([Built (stage 3c)](#built-stage-3c-action-options)), stage 3d, items' powers
-([Built (stage 3d)](#built-stage-3d-items-powers)), stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)), stages 5a-5e, power attacks to reactions (their Built sections), stage 6, areas and chains ([Built (stage 6)](#built-stage-6-areas-and-chains)), stage 7, powers on a place ([Built (stage 7)](#built-stage-7-powers-on-a-place)), and stage 8, extended actions and rituals ([Built (stage 8a)](#built-stage-8a-extended-actions), [Built (stage 8b)](#built-stage-8b-rituals-as-powers)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+([Built (stage 3d)](#built-stage-3d-items-powers)), stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)), stages 5a-5e, power attacks to reactions (their Built sections), stage 6, areas and chains ([Built (stage 6)](#built-stage-6-areas-and-chains)), stage 7, powers on a place ([Built (stage 7)](#built-stage-7-powers-on-a-place)), stage 8, extended actions and rituals ([Built (stage 8a)](#built-stage-8a-extended-actions), [Built (stage 8b)](#built-stage-8b-rituals-as-powers)), stage 9, enchanting ([Built (stage 9)](#built-stage-9-enchanting)), and stage 10, starter spells ([Built (stage 10)](#built-stage-10-starter-spells)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -1443,6 +1443,43 @@ to confirm: the **(default)** rules below are Claude's proposals for Rocky to co
 - **Not yet:** attacks, areas and places bound into items; a roll with the wielder's skill for an enchantment (stage
   5e's path); recharge by a power; the NPC agent beginning an enchanting or a gem move, or its tools for either.
 
+## Built (stage 10): starter spells
+
+The reviewed starter set ([STARTER_SPELLS.md](STARTER_SPELLS.md), Rocky 2026-12-13): all 117 spells — his own, his
+2023 list, the 2021-only spells and the any-color spells (decision 51) — rebalanced to the powers model, seeded per
+school. Migration 32 (`SchemaInitializer.AddStarterSpells`) reads the set from `Seed/StarterSpells.json`, an embedded
+resource in `Threa.Dal.SqlLite` (data, not code): one entry per spell in the document's order, holding the skill
+definition with its `Power` settings, plus the effect templates the spells need. Each spell skill is inserted only if
+its id is missing and each effect template only if a template of that name is missing (the GM's own are kept); a
+re-run changes nothing, and each spell's outcome resolves its template by name to the stored id.
+
+- **Each spell is a spell skill** (`SkillCategory.Spell`, magic, tagged magical — the document's tags line): its
+  band's difficulty (C 3/6, S 6/9, A 9/12, M 12/15, [SKILL_PROGRESSION.md](SKILL_PROGRESSION.md)), the school it is
+  cast with's mana attribute as its primary, gestures and vocals (decision 36) and no components, and its casting TV
+  and speed as the document gives them ("1 phase" an instant — one action, decision 37 — anything else a sorcery with
+  its casting time in rounds).
+- **Its cost as the document gives it**: colored mana as named pools (`PowerPools.Mana(school)`), `{n}` generic,
+  `{X}` the power (decision 40, `VariableCost`); every X spell says what a point of power buys (`Pump.Buys`, the GM's
+  words as its description). **(default)** `{M}` — the any-one-school cost (decision 51) — is stored as the pool
+  `mana:any`: no activation code pays an any-school pool yet (the Cost row's "the activation stage adds any-one-school
+  and X"), so those points are data awaiting that stage. **(default)** A multi-school spell's skill takes its
+  first-listed school's mana attribute as its primary, and an any-color spell's takes the app's default (WIL): the
+  document names no attribute for a spell skill.
+- **Its effect as the document gives it**: damage as `Outcome.DamageType` plus `BaseDamage` with its scale (RVs, or the
+  hit's SV for the fixed "damage SV n"); healing by the roll (`PowerHealing.AtOnceBySV`, RVe); amounts and sizes RVe
+  (decision 45) or RVx; buffs, debuffs, the poison and the lights as effect templates (18 of them, the system's own
+  Darkvision kept by name). **(default)** Damage types are the app's: fire, light, dark, ice, steam and the any-color
+  spells are Energy, the twister and the spout Bashing, thorns and the arrows Piercing, the shadow blades Cutting.
+  Anything the effect system cannot carry — a transformation, a teleport, a disguise, an immunity, a weapon's
+  enchant, a wound healed — is reported for the GM (its scale reading, `PowerScales.ReportedText`) with the document's
+  effect text in the skill's description.
+- **What the app cannot carry is marked, not faked**: the durations ("per level", "per power" without an effect), the
+  cone's 45° (the app's is 60°, its length the spell's range in meters), "area power" and "area RVe" (a fixed small
+  area), "half on a successful save" (the app's save avoids rather than reduces) and the fail column (the app derives
+  the fail penalty — 2 a colored point plus the generic, decision 50 — with no X term, while the document's column
+  adds +2 for an X) are listed, each with what was done instead, in [STARTER_SPELLS.md](STARTER_SPELLS.md) "As seeded"
+  and in the stage's report; the **(default)** rules above are marked there too, for Rocky to confirm.
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
@@ -1478,7 +1515,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    powers activated this way. Two PRs, both built: **8a the mechanic** ("Built (stage 8a)"), **8b rituals as powers** ("Built (stage 8b)").
 9. **Enchanting (built)** ("Built (stage 9)"). A ritual that binds a power and its pool into an item or a gem;
    moving a gem as its own extended action.
-10. **Starter spells.** The reviewed set, seeded per school.
+10. **Starter spells (built)** ("Built (stage 10)"). The reviewed set, seeded per school.
 11. **Suppression by tag.** Anti-magic, null fields, EMP; a source cut off; dispel. (Conditions that block a
     requirement come with stage 3.)
 12. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items), `recover_pool`, and

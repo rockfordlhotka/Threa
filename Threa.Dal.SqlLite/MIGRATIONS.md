@@ -51,6 +51,24 @@ The full, ordered list is `SchemaInitializer.Migrations` (each with its descript
 else by category: Combat uses sight, Crafting and Medical fine visual work, the rest not affected). A setting
 already there (the GM's) is kept. Characters' copies of their skills aren't changed: checks read the definition.
 
+#### Migration 32: Starter spells
+
+**Applied to:** the `Skills` and `EffectTemplates` tables (powers stage 10, design/POWERS.md "Built (stage 10)",
+design/STARTER_SPELLS.md)
+
+**Purpose:** The reviewed starter set, seeded per school: every spell of design/STARTER_SPELLS.md (all 117, in its
+order) as a spell skill (`SkillCategory.Spell`, magic, tagged magical) with its `Power` settings — its cost (colored
+mana as named pools, `{M}` the any-one-school pool, `{n}` generic, `{X}` the power), its casting TV and speed, its
+delivery and range, its effect (damage, healing, an effect template, or a reading reported for the GM), what a point
+of power buys and how long it lasts — plus the effect templates the spells need. The data is
+`Seed/StarterSpells.json`, an embedded resource this migration reads (data, not code).
+
+**Changes:**
+- Each effect template is inserted only if a template of that name is missing (the GM's own is kept); each spell's
+  outcome resolves its template by name to the stored id.
+- Each spell skill is inserted only if its id is missing (`INSERT OR IGNORE` by id; the GM's own skill of that id is
+  kept). Re-running changes nothing.
+
 ## Adding New Migrations
 
 To add a new migration to a DAL class:

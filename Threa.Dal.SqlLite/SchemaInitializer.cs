@@ -54,6 +54,7 @@ internal static class SchemaInitializer
         new(29, "Powers: the library of outside sources (a plane, a deity, a power grid)", CreatePowerSources),
         new(30, "Powers: a Skillwire's chip slots become its chip sockets", MoveChipSlotsToSockets),
         new(31, "Powers: extended actions (rituals, hacks, crafting) at a table", CreateExtendedActions),
+        new(32, "Powers: the starter spells (the reviewed set, seeded per school)", AddStarterSpells),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -1018,6 +1019,87 @@ internal static class SchemaInitializer
             );
             CREATE INDEX IF NOT EXISTS IX_ExtendedActions_TableId ON ExtendedActions(TableId);");
     }
+
+    // Stage 10 (design/POWERS.md "Starter spells"; design/STARTER_SPELLS.md): the reviewed starter set, seeded
+    // per school. The data lives in Seed/StarterSpells.json (an embedded resource: one entry per spell of the
+    // reviewed set in its order, holding the skill definition with its Power settings, plus the effect
+    // templates the spells need); this migration only reads it. Each spell skill is inserted only if its id
+    // is missing (a GM's own skill of that id is kept) and each effect template only if a template of that
+    // name is missing (the GM's own is kept); each spell's outcome resolves its template by name to the id stored.
+    private static void AddStarterSpells(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var seed = LoadStarterSpells()
+            ?? throw new InvalidOperationException("The starter spells seed (Seed/StarterSpells.json) is not embedded in this build.");
+
+        // The templates the spells name: those already stored (kept, as the GM's own are) and the seed's own.
+        var templateIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        using (var existing = connection.CreateCommand())
+        {
+            existing.Transaction = transaction;
+            existing.CommandText = "SELECT Name, Id FROM EffectTemplates";
+            using var reader = existing.ExecuteReader();
+            while (reader.Read())
+                templateIds[reader.GetString(0)] = reader.GetInt32(1);
+        }
+        foreach (var template in seed.EffectTemplates)
+        {
+            if (templateIds.ContainsKey(template.Name))
+                continue;
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            EffectTemplateDal.PrepareInsert(insert, new EffectTemplateDto
+            {
+                Name = template.Name,
+                EffectType = template.EffectType,
+                Description = template.Description,
+                IconName = template.IconName,
+                Color = template.Color,
+                DefaultDurationValue = template.DefaultDurationValue,
+                DurationType = template.DurationType,
+                StateJson = template.StateJson,
+                Tags = template.Tags,
+                IsSystem = true,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow,
+            }, withId: false);
+            templateIds[template.Name] = Convert.ToInt32(insert.ExecuteScalar());
+        }
+
+        // Every spell skill, only if its id is missing, its outcome's template resolved by name to the id stored.
+        foreach (var spell in seed.Spells)
+        {
+            var skill = spell.Skill;
+            if (spell.EffectTemplate is { } templateName
+                    && skill.Power?.Outcome is { } outcome
+                    && templateIds.TryGetValue(templateName, out var templateId))
+                outcome.EffectTemplateId = templateId;
+            skill.Sight = Migration19Sight(skill.Id, skill.Category);
+            InsertNamedJson(connection, transaction, "Skills", skill.Id, skill.Name, JsonSerializer.Serialize(skill));
+        }
+    }
+
+    private static StarterSpellsSeed? LoadStarterSpells()
+    {
+        var assembly = typeof(SchemaInitializer).Assembly;
+        var resource = assembly.GetManifestResourceNames()
+            .FirstOrDefault(name => name.EndsWith("StarterSpells.json", StringComparison.OrdinalIgnoreCase));
+        if (resource is null)
+            return null;
+        using var stream = assembly.GetManifestResourceStream(resource);
+        return stream is null ? null : JsonSerializer.Deserialize<StarterSpellsSeed>(stream);
+    }
+
+    // The seed document (Seed/StarterSpells.json): the spells of the reviewed set in its order, and the effect
+    // templates they need. Each spell's skill is the skill definition as stored (its Power settings included),
+    // and the template its outcome names is resolved by name to the id stored.
+    private sealed record StarterSpellsSeed(List<StarterSpellSeed> Spells, List<StarterEffectTemplateSeed> EffectTemplates);
+
+    private sealed record StarterSpellSeed(string Id, string Name, string Group, string? School, string Band,
+        int CastingTv, string? EffectTemplate, Skill Skill);
+
+    private sealed record StarterEffectTemplateSeed(string Name, EffectType EffectType, string? Description,
+        string? IconName, string? Color, int? DefaultDurationValue, DurationType DurationType, string? StateJson,
+        string? Tags);
 
     private static void InsertNamedJson(SqliteConnection connection, SqliteTransaction transaction, string table, string id, string name, string json)
     {

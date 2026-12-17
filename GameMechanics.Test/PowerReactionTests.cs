@@ -133,7 +133,8 @@ public class PowerReactionTests : TestBase
 
     /// <summary>A warder with Fire Mana 5 and Ward 3.</summary>
     private Task<CharacterEdit> WarderAsync(string name = "Bo", int playerId = 43) =>
-        CharacterAsync(name, playerId, ("Fire Mana", 5), ("Ward", 3), ("Fireball", 3));
+        // By id, not the name "Fireball": the starter spells (migration 32) seed a skill of that name too.
+        CharacterAsync(name, playerId, ("Fire Mana", 5), ("Ward", 3), ("fireball", 3));
 
     private static int AS(CharacterEdit character, string skillId) => PowerCasting.Find(character, skillId)!.Skill.AbilityScore;
 
