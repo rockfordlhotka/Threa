@@ -439,13 +439,15 @@ public class ExtendedActionService
     /// Begins a ritual power as an extended action (design/POWERS.md decision 59; stage 8b): the character's
     /// player or the table's GM. The caster must be at a table, able to act and have the power, and the power must
     /// be a ritual (<see cref="PowerCasting.IsRitual"/>). A Self ritual's target is the caster; an Other ritual's
-    /// target must be at the table and alive. Creates the action from the power - its name, its skill, its step
-    /// settings from <see cref="PowerRitual"/>, its check TV, its pool costs and components as each step's - and
-    /// the caster joins it at once, holding its concentration. Nothing else is paid to begin.
+    /// target must be at the table, alive, and (for a player) one the players see, as a cast refuses it. Creates
+    /// the action from the power - its name, its skill, its step settings from <see cref="PowerRitual"/>, its
+    /// check TV, its pool costs and components as each step's - and the caster joins it at once, holding its
+    /// concentration. Nothing else is paid to begin. Every join check runs before the action is saved, and a
+    /// refusal of the join itself rolls the begin back: a failed begin leaves no action behind.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">Neither the table's GM nor the caster's player.</exception>
     /// <exception cref="InvalidOperationException">The begin is refused (no table to begin at, the caster can't
-    /// act, doesn't have the power or it isn't a ritual, or the target isn't one).</exception>
+    /// act, doesn't have the power or it isn't a ritual, the target isn't one, or the join refuses).</exception>
     public async Task<ExtendedAction> BeginRitualAsync(int casterId, string skillId, int? targetId)
     {
         var table = await _tables.GetTableForCharacterAsync(casterId)
@@ -489,9 +491,23 @@ public class ExtendedActionService
                 }
                 else
                 {
+                    // As a cast refuses a target (PowerCastingService): one not at the table, an unknown id and a
+                    // hidden NPC (unless the caller is staff) are one refusal, so a player learns no names, and
+                    // dead is checked only after them
+                    var notHere = $"That character isn't at {caster.Name}'s table.";
                     if (!(await _tables.GetTableCharactersAsync(table.Id)).Any(tc => tc.CharacterId == chosen))
-                        return ChangeOutcome.Refuse($"{power.Name} can't be begun for someone who isn't at the table.");
-                    var row = await _characters.GetCharacterAsync(chosen);
+                        return ChangeOutcome.Refuse(notHere);
+                    Character row;
+                    try
+                    {
+                        row = await _characters.GetCharacterAsync(chosen);
+                    }
+                    catch (NotFoundException)
+                    {
+                        return ChangeOutcome.Refuse(notHere);
+                    }
+                    if (row.IsNpc && !row.VisibleToPlayers && !ThreaPrincipal.IsStaff(_applicationContext.User))
+                        return ChangeOutcome.Refuse(notHere);
                     if (row.DiedAtGameTime != null)
                         return ChangeOutcome.Refuse($"{row.Name} is dead: {power.Name} can't be begun for them.");
                     targetCharacterId = row.Id;
@@ -501,6 +517,19 @@ public class ExtendedActionService
 
             var ritual = power.Power.Ritual!;
             var now = CharacterChronicle.TableTime(table);
+            // The caster's clock up to the table's first, as every join does before it reads the character
+            if (caster.CurrentGameTimeSeconds < now)
+                caster.CurrentGameTimeSeconds = now;
+            // Every join check before the action is saved, so a refusal leaves no saved action with no
+            // participant in it: the caster can act and isn't taking part in another extended action (refused
+            // above), and the concentration effect can be added - the join ends the caster's other
+            // concentration first (as any action's does), and it is a concentration effect standing in the way
+            // that refuses the addition (ConcentrationBehavior.OnAdding), so the ending runs here and the way
+            // is checked: a character the ending can't clear is refused before any action is saved
+            CombatService.EndConcentrationForAction(caster, $"Joined {power.Name}");
+            if (caster.Effects.Any(e => e.EffectType == EffectType.Concentration))
+                return ChangeOutcome.Refuse($"{caster.Name} can't hold {power.Name}'s concentration.");
+
             var action = new ExtendedAction
             {
                 TableId = table.Id,
@@ -528,7 +557,9 @@ public class ExtendedActionService
             var lines = new List<LogLine>();
             var joined = await JoinCoreAsync(action, caster, now, lines);
             if (joined.Refusal != null)
-                return ChangeOutcome.Refuse(joined.Refusal!, lines);
+                // The join still refuses (its own checks, or the concentration's addition): throw inside the
+                // unit of work so it rolls back - no action is left saved with no participant in it
+                throw new InvalidOperationException(joined.Refusal);
             lines.Add(new LogLine(ExtendedActions.BeginLine(action, caster.Name), GmSource,
                 ActivityLogVisibility.HiddenFromPlayers(caster)));
             return ChangeOutcome.Done(lines.ToArray());
@@ -872,13 +903,22 @@ public class ExtendedActionService
             // sustained power's fresh concentration can go on the leader. A ritual begun from a power (stage 8b,
             // rule 5) then delivers its outcome as the cast's; any other action just reports (stage 8a)
             await RemoveConcentrationsAsync(action, now);
+            List<string>? what = null;
+            var completionGmOnly = action.HideTV;
+            if (action.PowerSkillId is { Length: > 0 })
+            {
+                var delivery = await DeliverRitualOutcomeAsync(action, now);
+                what = delivery.Parts;
+                // A hidden NPC target's completion is the GM's line only, as its offer is
+                completionGmOnly = completionGmOnly || delivery.GmOnly;
+            }
             var line = action.PowerSkillId is { Length: > 0 }
-                ? ExtendedActions.RitualCompleteLine(action, await DeliverRitualOutcomeAsync(action, now))
+                ? ExtendedActions.RitualCompleteLine(action, what)
                 : ExtendedActions.CompleteLine(action);
 
             await _actions.UpdateAsync(action);
             // A hidden TV's completion is the GM's line only (the players never see the TV)
-            lines.Add(new LogLine(line, GmSource, action.HideTV));
+            lines.Add(new LogLine(line, GmSource, completionGmOnly));
             return ChangeOutcome.Done(lines.ToArray());
         });
         await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
@@ -905,12 +945,16 @@ public class ExtendedActionService
         return "the leader";
     }
 
+    // What a ritual's completion delivers (stage 8b, rule 5): the parts of the completion line, or null when the
+    // outcome is reported for the GM (rule 3: an attack, area, chain or place delivery, or a check against the
+    // target's defense or resistance; or the leader, the power or the target gone, dead or off the table), and
+    // whether the completion line is the GM's only (a hidden NPC target's is, as its offer is)
+    private sealed record RitualDelivery(List<string>? Parts, bool GmOnly);
+
     // A ritual begun from a power (stage 8b, rule 5): the outcome is the cast's roll stand-in - SV = running AV -
     // TV - and the power poured in is the action's power held. The leader (the caster, as stored) is loaded here
     // and the power found with it; gone or without the power, the outcome is reported for the GM as stage 8a does.
-    // Returns the parts of the completion line, or null when the outcome is reported for the GM (rule 3: an
-    // attack, area, chain or place delivery, or a check against the target's defense or resistance).
-    private async Task<List<string>?> DeliverRitualOutcomeAsync(ExtendedAction action, long now)
+    private async Task<RitualDelivery> DeliverRitualOutcomeAsync(ExtendedAction action, long now)
     {
         CharacterEdit leader;
         try
@@ -919,33 +963,39 @@ public class ExtendedActionService
         }
         catch (Exception ex) when (IsGone(ex))
         {
-            return null; // the leader is gone: the GM applies the outcome, as stage 8a reports
+            return new RitualDelivery(null, false); // the leader is gone: the GM applies the outcome, as stage 8a reports
         }
         var power = PowerCasting.Find(leader, action.PowerSkillId!);
         if (power == null)
-            return null; // the leader no longer has the power: the GM applies the outcome
+            return new RitualDelivery(null, false); // the leader no longer has the power: the GM applies the outcome
 
         var settings = power.Power;
         if (!PowerCasting.RitualDelivers(settings))
-            return null; // rule 3: an attack, area, chain or place, or a check against the target's defense
+            return new RitualDelivery(null, false); // rule 3: an attack, area, chain or place, or a check against the target's defense
 
         // Whom it's for: a Self ritual's (or one begun for its own leader) is the leader; someone else's target
         // must still be at the table and alive, or the outcome is reported for the GM
         var targetId = action.TargetId ?? leader.Id;
         var self = targetId == leader.Id;
         Character? targetRow = null;
+        // A hidden NPC's lines are the GM's only, whether it was hidden at the begin or became one since
+        var targetHidden = self && ActivityLogVisibility.HiddenFromPlayers(leader);
         if (!self)
         {
+            // The target left the table since the begin: the GM applies the outcome, as for a gone one
+            if (!(await _tables.GetTableCharactersAsync(action.TableId)).Any(tc => tc.CharacterId == targetId))
+                return new RitualDelivery(null, false);
             try
             {
                 targetRow = await _characters.GetCharacterAsync(targetId);
             }
             catch (NotFoundException)
             {
-                return null; // the target is gone: the GM applies the outcome
+                return new RitualDelivery(null, false); // the target is gone: the GM applies the outcome
             }
             if (targetRow.DiedAtGameTime != null)
-                return null; // the target died since: the GM applies the outcome
+                return new RitualDelivery(null, false); // the target died since: the GM applies the outcome
+            targetHidden = targetRow.IsNpc && !targetRow.VisibleToPlayers;
         }
 
         var sv = ExtendedActions.OutcomeSV(action);
@@ -981,7 +1031,7 @@ public class ExtendedActionService
                 string? effectName = settings.Outcome.EffectTemplateId is int templateId
                     ? (await _templateDal.GetTemplateAsync(templateId))?.Name
                     : null;
-                var gmOnly = ActivityLogVisibility.GmOnly(leader) || (targetRow!.IsNpc && !targetRow.VisibleToPlayers);
+                var gmOnly = ActivityLogVisibility.GmOnly(leader) || targetHidden;
                 var offer = PowerOffers.Make(action.TableId, leader, targetRow!, power, roll, sustainId, now, points,
                     0, false, effectName, gmOnly);
                 _unitOfWork.AfterCommit(() => _offers.Add(offer));
@@ -994,7 +1044,7 @@ public class ExtendedActionService
         }
 
         leader = await leader.SaveAsync();
-        return parts;
+        return new RitualDelivery(parts, targetHidden);
     }
 
     /// <summary>

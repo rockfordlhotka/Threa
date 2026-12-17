@@ -129,6 +129,22 @@ public class RitualTests : TestBase
         return log;
     }
 
+    /// <summary>A character at the table, an NPC or not (the roster's line, as <see cref="CharacterAsync"/> adds it).</summary>
+    private async Task<int> NpcAtTableAsync(string name, bool visible)
+    {
+        var npc = Characters.Create(42);
+        npc.Name = name;
+        npc.IsNpc = true;
+        npc.IsTemplate = false;
+        npc.VisibleToPlayers = visible;
+        npc = await npc.SaveAsync();
+        await Tables.AddCharacterToTableAsync(new TableCharacter
+        {
+            TableId = _tableId, CharacterId = npc.Id, PlayerId = 42, CharacterName = name
+        });
+        return npc.Id;
+    }
+
     private static string Broken(Csla.Core.BusinessBase target) => target.BrokenRulesCollection.ToString();
 
     // ----- the settings (rule 1, 2): a ritual's TV and reach are uncapped; it takes no generic cost, no X -----
@@ -281,13 +297,13 @@ public class RitualTests : TestBase
             () => Extended.BeginRitualAsync(alia.Id, "ward", null));
         StringAssert.Contains(ex.Message, "pick who it is begun for");
 
-        // Someone not at the table: refused
+        // Someone not at the table: refused, as a cast refuses it - the same line, so a player learns no names
         var loner = Characters.Create(45);
         loner.Name = "Loner";
         loner = await loner.SaveAsync();
         ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
             () => Extended.BeginRitualAsync(alia.Id, "ward", loner.Id));
-        StringAssert.Contains(ex.Message, "isn't at the table");
+        StringAssert.Contains(ex.Message, "isn't at Alia's table");
     }
 
     [TestMethod]
@@ -387,5 +403,182 @@ public class RitualTests : TestBase
         alia = await Characters.FetchAsync(alia.Id);
         Assert.IsFalse(alia.Effects.Any(e => e.Name == "Warded"), "nothing is delivered: the GM applies the outcome");
         Assert.IsTrue(log.Any(m => m.Message.Contains("reported for the GM to apply")), "the line says so");
+    }
+    // ----- the review findings (task E) -----
+
+    [TestMethod]
+    public async Task Settings_RitualSaysWhatAPointOfPowerBuys()
+    {
+        // Finding 1: a ritual's power poured in buys what the pump buys (decision 59), so the ritual says what a
+        // point buys, and its settings keep it - not dropped as an ordinary power that doesn't pump's is
+        InitServices(seedData: false);
+        var skill = await SkillDefs.CreateAsync();
+        skill.Id = "ritual-buys";
+        skill.Name = "Ritual Buys";
+        skill.PrimaryAttribute = "INT";
+        skill.Category = SkillCategory.Spell;
+        var power = skill.Power;
+        power.CheckKind = PowerCheckKind.FixedTV;
+        power.CheckTV = 8;
+        power.Delivery = PowerDeliveryKind.Self;
+        power.IsRitual = true;
+        power.PumpBuys = PowerPumpBuys.Duration;
+        power.PumpDescription = "a round each";
+        Assert.IsTrue(power.IsValid, Broken(power));
+        _ = await skill.SaveAsync();
+
+        var stored = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("ritual-buys");
+        Assert.AreEqual(PowerPumpBuys.Duration, stored!.Power!.Pump!.Buys,
+            "the ritual's Buys are kept, as a pumped power's or an X's are");
+        Assert.AreEqual("a round each", stored.Power!.Pump!.Description);
+
+        // An ordinary power that neither pumps nor takes an X says nothing, and its unasked-for Buys drop
+        var plain = await SkillDefs.CreateAsync();
+        plain.Id = "plain-buys";
+        plain.Name = "Plain";
+        plain.PrimaryAttribute = "INT";
+        plain.Category = SkillCategory.Spell;
+        plain.Power.CheckKind = PowerCheckKind.FixedTV;
+        plain.Power.CheckTV = 8;
+        plain.Power.Delivery = PowerDeliveryKind.Self;
+        plain.Power.PumpBuys = PowerPumpBuys.Duration;
+        _ = await plain.SaveAsync();
+        var storedPlain = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("plain-buys");
+        Assert.AreEqual(PowerPumpBuys.None, storedPlain!.Power!.Pump!.Buys,
+            "an ordinary power that doesn't pump takes no X says nothing, and its Buys drop");
+    }
+
+    [TestMethod]
+    public async Task BeginRitual_HiddenNpcTargetIsRefusedForAPlayerAndItsLinesAreGmOnly()
+    {
+        // Finding 2: a hidden NPC target is refused for a player as a cast refuses it (the same "isn't at" line,
+        // so no name is learned; dead is checked only after), unless the caller is staff - and a hidden NPC
+        // target's completion and offer lines are the GM's only
+        var alia = await RitualTableAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Other, Range = 3 });
+        var shade = await NpcAtTableAsync("Shade", visible: false);
+        var deadShade = await NpcAtTableAsync("Dead Shade", visible: false);
+        var deadRow = await Characters.FetchAsync(deadShade);
+        deadRow.DiedAtGameTime = Start;
+        deadRow = await deadRow.SaveAsync();
+        // A player character of their own to begin the ritual with (the table's GM, Alia, is staff); the
+        // Fire Mana skill, as Alia has, so the step can pay the ritual's pool cost
+        var caster = await CharacterAsync("Caster", 45, ("Fire Mana", 5), ("Ward", 3));
+
+        SignIn(45, GameMechanics.Player.Roles.Player);
+
+        // A hidden NPC at the table is refused for a player, as one not at the table is
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.BeginRitualAsync(caster.Id, "ward", shade));
+        StringAssert.Contains(ex.Message, "isn't at");
+        Assert.IsFalse((await Actions.GetForTableAsync(_tableId)).Any(), "no action is left behind");
+
+        // An unknown id is the same refusal
+        ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.BeginRitualAsync(caster.Id, "ward", 999_999));
+        StringAssert.Contains(ex.Message, "isn't at");
+
+        // Dead is checked only after: a dead hidden NPC is still "isn't at" for a player, not "is dead"
+        ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.BeginRitualAsync(caster.Id, "ward", deadShade));
+        StringAssert.Contains(ex.Message, "isn't at");
+
+        // The table's GM is staff: it may begin for the hidden NPC, and the completion and offer are the GM's only
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster,
+            GameMechanics.Player.Roles.Player);
+        var log = LoggedFrom(_tableId);
+        var action = await Extended.BeginRitualAsync(caster.Id, "ward", shade);
+
+        RollStep(caster.Id, "Ward", sv: 8, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, caster.Id, new ExtendedActionStepRequest { Skill = "Ward" });
+        await Extended.CompleteAsLeaderAsync(action.Id, caster.Id);
+
+        var completion = log.Single(m => m.Message.Contains("is complete"));
+        Assert.IsTrue(completion.GmOnly, "a hidden NPC target's completion line is the GM's only");
+        var offer = OfferTracker.ForTable(_tableId).Single(o => o.TargetId == shade);
+        Assert.IsTrue(offer.GmOnly, "and its offer is the GM's only");
+    }
+
+    [TestMethod]
+    public async Task BeginRitual_AFailingBeginLeavesNoActionBehind()
+    {
+        // Finding 3: a failed begin leaves no saved action with no participant in it
+        var alia = await RitualTableAsync();
+
+        // The caster can't act: the begin is refused, and no action is left behind
+        alia = await Characters.FetchAsync(alia.Id);
+        alia.IsPassedOut = true;
+        alia = await alia.SaveAsync();
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.BeginRitualAsync(alia.Id, "ward", null));
+        StringAssert.Contains(ex.Message, "can't begin");
+        Assert.IsFalse((await Actions.GetForTableAsync(_tableId)).Any(), "no action is left behind");
+
+        // The caster can act again but is already in its first ritual: the second begin is refused, and again no
+        // second action is left behind
+        alia = await Characters.FetchAsync(alia.Id);
+        alia.IsPassedOut = false;
+        alia = await alia.SaveAsync();
+        await Extended.BeginRitualAsync(alia.Id, "ward", null);
+        ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.BeginRitualAsync(alia.Id, "ward", null));
+        StringAssert.Contains(ex.Message, "already taking part");
+        Assert.AreEqual(1, (await Actions.GetForTableAsync(_tableId)).Count, "no second action is left behind");
+    }
+
+    [TestMethod]
+    public async Task Settings_RitualStepCostsAreTheParticipantsOwnPools()
+    {
+        // Finding 4: a ritual's pool costs are each step's, and a step pays only the stepping character's own
+        // pools, so an outside source's or an item's pool is refused
+        var skill = await NewSpellAsync();
+        var power = skill.Power;
+        power.CheckKind = PowerCheckKind.FixedTV;
+        power.CheckTV = 8;
+        power.Delivery = PowerDeliveryKind.Self;
+        power.IsRitual = true;
+        var costs = Services!.GetRequiredService<IChildDataPortal<PowerCostEdit>>();
+
+        // A school's mana is a participant's own pool: a ritual's step cost may be one
+        power.PoolCosts.AddCost(PowerPools.Mana("fire"), 2, costs);
+        Assert.IsTrue(power.IsValid, Broken(power));
+
+        // An outside source's pool can't be paid at a step
+        var sourceCost = power.PoolCosts.AddCost(PowerPools.Source("leyline"), 2, costs);
+        StringAssert.Contains(Broken(power), "own pools");
+        power.PoolCosts.Remove(sourceCost);
+        Assert.IsTrue(power.IsValid, Broken(power));
+
+        // Nor an item's pool
+        var itemCost = power.PoolCosts.AddCost(PowerPools.Item("battery"), 2, costs);
+        StringAssert.Contains(Broken(power), "own pools");
+        power.PoolCosts.Remove(itemCost);
+        Assert.IsTrue(power.IsValid, Broken(power));
+
+        // An ordinary power may take them (its activation pays outside sources and items itself)
+        power.IsRitual = false;
+        Assert.IsTrue(power.IsValid, Broken(power));
+    }
+
+    [TestMethod]
+    public async Task CompleteOtherRitual_TargetLeftTheTable_ReportsForTheGm()
+    {
+        // Finding 5: the Other target left the table since the begin: the outcome is reported for the GM, not offered
+        var alia = await RitualTableAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Other, Range = 3 });
+        var bo = await CharacterAsync("Bo", 43);
+        var action = await Extended.BeginRitualAsync(alia.Id, "ward", bo.Id);
+
+        // A good step so the outcome would succeed
+        RollStep(alia.Id, "Ward", sv: 8, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Ward" });
+
+        // Bo leaves the table before the completion
+        await Tables.RemoveCharacterFromTableAsync(_tableId, bo.Id);
+        var log = LoggedFrom(_tableId);
+
+        await Extended.CompleteAsLeaderAsync(action.Id, alia.Id);
+
+        Assert.IsFalse(OfferTracker.ForTable(_tableId).Any(o => o.TargetId == bo.Id), "no offer is made");
+        Assert.IsTrue(log.Any(m => m.Message.Contains("reported for the GM to apply")),
+            "the outcome is reported for the GM to apply");
     }
 }

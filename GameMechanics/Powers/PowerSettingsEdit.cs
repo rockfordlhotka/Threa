@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Linq;
 using Csla;
 using Threa.Dal.Dto;
@@ -595,9 +596,11 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
 
     /// <summary>
     /// A ritual (design/POWERS.md decision 59) takes no generic cost and no X: its power is gathered over its
-    /// steps, and its steps' costs are its named pools and components. Its own four numbers are the extended
-    /// action's step settings, so they can't be negative and a step takes at least a second (as
-    /// <c>ExtendedActions.SettingsRefusal</c> asks of the GM's settings).
+    /// steps, and its steps' costs are its named pools and components - its pool costs are each step's, paid by
+    /// whoever takes the step, so they must be pools a step can pay: the stepping character's own (a school's
+    /// mana), never an outside source's or an item's. Its own four numbers are the extended action's step
+    /// settings, so they can't be negative and a step takes at least a second (as <c>ExtendedActions.SettingsRefusal</c>
+    /// asks of the GM's settings).
     /// </summary>
     private sealed class RitualRule : Csla.Rules.BusinessRule
     {
@@ -606,6 +609,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             InputProperties.Add(IsRitualProperty);
             InputProperties.Add(GenericCostProperty);
             InputProperties.Add(VariableCostProperty);
+            InputProperties.Add(PoolCostsProperty);
             InputProperties.Add(RitualStepTVProperty);
             InputProperties.Add(RitualStepTVRiseProperty);
             InputProperties.Add(RitualStepSecondsProperty);
@@ -614,6 +618,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             // ResistWith is)
             AffectedProperties.Add(GenericCostProperty);
             AffectedProperties.Add(VariableCostProperty);
+            AffectedProperties.Add(PoolCostsProperty);
             AffectedProperties.Add(RitualStepTVProperty);
             AffectedProperties.Add(RitualStepTVRiseProperty);
             AffectedProperties.Add(RitualStepSecondsProperty);
@@ -630,6 +635,13 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             if ((bool)context.InputPropertyValues[VariableCostProperty]!)
                 context.AddErrorResult(VariableCostProperty,
                     "A ritual takes no X: its power is gathered over its steps.");
+            // A ritual's pool costs are each step's, paid by whoever takes the step (decision 28): a step pays
+            // only the stepping character's own pools, so an outside source's or an item's pool can't be one
+            if (context.InputPropertyValues[PoolCostsProperty] is PowerCostEditList costs)
+                foreach (var cost in costs)
+                    if (PowerPools.SourceOf(cost.Pool) != null || PowerPools.ItemPoolOf(cost.Pool) != null)
+                        context.AddErrorResult(PoolCostsProperty,
+                            $"A ritual's step costs are the participants' own pools: {PowerPools.Describe(cost.Pool)} isn't one.");
             if ((int)context.InputPropertyValues[RitualStepTVProperty]! < 0)
                 context.AddErrorResult(RitualStepTVProperty, "A step TV can't be negative.");
             if ((int)context.InputPropertyValues[RitualStepTVRiseProperty]! < 0)
@@ -722,6 +734,10 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             SustainTier = settings.Lasting?.SustainTier ?? PowerSustainTier.Minor;
             LoadProperty(TagsTextProperty, JoinTags(settings.Tags ?? []));
         }
+        // A ritual's step costs are checked against its pool costs (RitualRule), but adding or removing a cost
+        // doesn't change the PoolCosts property itself, so the rule engine isn't told by the list: the list's
+        // own change event re-runs the rules, as the editor shows the refusal while the costs are set
+        ((INotifyCollectionChanged)PoolCosts).CollectionChanged += (_, _) => BusinessRules.CheckRules(PoolCostsProperty);
     }
 
     /// <summary>The settings as stored.</summary>
@@ -762,9 +778,11 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         },
         Pump = new PowerPump
         {
+            // A ritual says what a point of power held buys too (its power poured in buys at completion),
+            // so its Buys and description are kept, as a pumped power's or an X's are
             Fatigue = PumpFatigue,
-            Buys = PumpFatigue || VariableCost ? PumpBuys : PowerPumpBuys.None,
-            Description = (PumpFatigue || VariableCost) && !string.IsNullOrWhiteSpace(PumpDescription) ? PumpDescription : null
+            Buys = PumpFatigue || VariableCost || IsRitual ? PumpBuys : PowerPumpBuys.None,
+            Description = (PumpFatigue || VariableCost || IsRitual) && !string.IsNullOrWhiteSpace(PumpDescription) ? PumpDescription : null
         },
         Ritual = IsRitual ? new PowerRitual
         {

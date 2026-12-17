@@ -116,9 +116,14 @@
                             </select>
                         </div>
                     }
-                    else
+                    else if (beginning.Power.Delivery.Kind == PowerDeliveryKind.Self)
                     {
                         <div class="mb-2 small">For @Character.Name (yourself)</div>
+                    }
+                    else
+                    {
+                        @* An attack, an area, a chain or a place: the power's outcome is not delivered itself (stage 8b, rule 3) *@
+                        <div class="mb-2 small">Its outcome is reported for the GM to apply.</div>
                     }
                     <button class="btn btn-primary" disabled="@busy" @onclick="BeginRitualAsync" data-testid="power-begin-ritual-go">Begin</button>
                     <button class="btn btn-secondary" disabled="@busy" @onclick="() => beginning = null">Cancel</button>
@@ -658,6 +663,8 @@
 
     private async Task Select(CastablePower power)
     {
+        // One form at a time: the begin screen closes when a power is picked to cast
+        beginning = null;
         // The table's characters as they are now (someone may have joined, died or been hidden since)
         targetsTableId = null;
         await OnParametersSetAsync();
@@ -799,6 +806,8 @@
     // characters as they are now, then show the begin screen with its target choice.
     private async Task BeginSelect(CastablePower power)
     {
+        // One form at a time: the cast screen closes when a ritual is picked to begin
+        selected = null;
         targetsTableId = null;
         await OnParametersSetAsync();
         beginning = power;
