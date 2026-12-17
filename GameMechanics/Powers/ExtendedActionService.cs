@@ -1,0 +1,923 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Combat;
+using GameMechanics.Effects.Behaviors;
+using GameMechanics.Items;
+using GameMechanics.Messaging;
+using GameMechanics.Security;
+using Microsoft.Extensions.Logging;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Powers;
+
+/// <summary>
+/// The fields the GM sets for an extended action (design/POWERS.md "Extended actions", decision 25). The defaults
+/// a new action starts with are <see cref="ExtendedActions.Defaults"/>.
+/// </summary>
+public sealed record ExtendedActionSettings
+{
+    public string Name { get; init; } = string.Empty;
+
+    public ExtendedActionKind Kind { get; init; }
+
+    /// <summary>The skills its steps may roll (names); empty: any skill the participant has.</summary>
+    public List<string> Skills { get; init; } = [];
+
+    /// <summary>The TV a step is rolled against (default <see cref="GameRules.StandardTV"/>).</summary>
+    public int StepTV { get; init; } = GameRules.StandardTV;
+
+    /// <summary>How much the step TV rises after each step taken (opposition; default 0).</summary>
+    public int StepTVRise { get; init; } = 0;
+
+    /// <summary>The action's TV: the outcome is SV = running AV - this (default <see cref="GameRules.StandardTV"/>).</summary>
+    public int TV { get; init; } = GameRules.StandardTV;
+
+    /// <summary>How long one step takes in game seconds (default 60, a minute).</summary>
+    public int StepSeconds { get; init; } = GameRules.SecondsPerMinute;
+
+    /// <summary>The pool costs of each step, paid by whoever takes it.</summary>
+    public List<PowerPoolCost> StepCosts { get; init; } = [];
+
+    /// <summary>The components each step uses up, from the stepping character's items.</summary>
+    public List<PowerComponent> StepComponents { get; init; } = [];
+
+    /// <summary>How much risk a failed step adds (default 1).</summary>
+    public int RiskPerFailure { get; init; } = 1;
+
+    /// <summary>Whether the action's TV is hidden from players (default false).</summary>
+    public bool HideTV { get; init; } = false;
+
+    /// <summary>Whether a broken concentration ruins it; null: the kind's default (true for a ritual, false for
+    /// the other kinds, <see cref="ExtendedActions.RuinedByBreakDefault"/>).</summary>
+    public bool? RuinedByBreak { get; init; } = null;
+
+    /// <summary>The risk track as it stands (what <see cref="ExtendedActionService.UpdateSettingsAsync"/> sets).</summary>
+    public int Risk { get; init; } = 0;
+}
+
+/// <summary>
+/// What a step is taken with: the skill rolled, the action's cost type and boost, the casting option that skips
+/// the step's components for +1 TV (decision 60), and the power poured in (a ritual's, decision 59: an amount paid
+/// with <see cref="PowerPaying.Pay"/>, pool null = FAT, Driving when FAT runs short).
+/// </summary>
+public sealed record ExtendedActionStepRequest
+{
+    /// <summary>The skill's name or id (one of the action's skills when it lists some).</summary>
+    public string Skill { get; init; } = string.Empty;
+
+    /// <summary>The step's action cost: 1 AP + 1 FAT, or 2 AP.</summary>
+    public ActionCostType CostType { get; init; } = ActionCostType.OneAPOneFat;
+
+    /// <summary>The boost: +1 AS per point, paid with the action's cost (as AP).</summary>
+    public int Boost { get; init; } = 0;
+
+    /// <summary>Skip this step's components for +1 TV (decision 60).</summary>
+    public bool SkipComponents { get; init; } = false;
+
+    /// <summary>The power poured into the step (a ritual's; decision 59). Goes to the action's power held.</summary>
+    public int Power { get; init; } = 0;
+
+    /// <summary>The pool the power is paid from (a school's mana, <c>"mana:fire"</c>); null: FAT.</summary>
+    public string? PowerPool { get; init; } = null;
+
+    /// <summary>How much VIT one Drive converts to FAT when FAT runs short (0: no Driving).</summary>
+    public int DriveVitality { get; init; } = 0;
+
+    /// <summary>At most how many Drive rolls the step makes in all.</summary>
+    public int MaxDrives { get; init; } = 0;
+}
+
+/// <summary>What taking a step did: the table's log line, the step's SV and the action's running AV after it.</summary>
+public sealed record ExtendedActionStepResult(string Message, int SuccessValue, int RunningAV);
+
+/// <summary>
+/// Extended actions at a game table (design/POWERS.md "Extended actions: rituals, hacking and other long
+/// undertakings", decision 25; stage 8a): the GM sets one up, characters at the table join it (holding its
+/// concentration), and participants take steps - each a roll of a skill against the step TV whose SV adds to the
+/// action's running AV - until the GM completes it (the outcome is SV = running AV - the action's TV, decision 26)
+/// or abandons it, or a broken concentration ruins it (decision 28). Every change runs in one unit of work on the
+/// stored characters and the action; the table's clock (<see cref="Time.TableTimeService"/>) settles broken
+/// concentrations through <see cref="CheckBreaksAsync"/>.
+/// </summary>
+public class ExtendedActionService
+{
+    /// <summary>Who the GM's actions are logged under.</summary>
+    public const string GmSource = "GM";
+
+    private readonly IExtendedActionDal _actions;
+    private readonly ITableDal _tables;
+    private readonly ICharacterDal _characters;
+    private readonly IDataPortal<CharacterEdit> _characterPortal;
+    private readonly ICharacterItemDal _itemDal;
+    private readonly IItemTemplateDal _itemTemplateDal;
+    private readonly ItemManagementService _items;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly IActivityLogService _activityLog;
+    private readonly ITimeEventPublisher _publisher;
+    private readonly ApplicationContext _applicationContext;
+    private readonly IDiceRoller _dice;
+    private readonly IChildDataPortal<EffectRecord> _effectPortal;
+    private readonly ILogger<ExtendedActionService> _logger;
+
+    public ExtendedActionService(IExtendedActionDal actions, ITableDal tables, ICharacterDal characters,
+        IDataPortal<CharacterEdit> characterPortal, ICharacterItemDal itemDal, IItemTemplateDal itemTemplateDal,
+        ItemManagementService items, IUnitOfWork unitOfWork, IActivityLogService activityLog,
+        ITimeEventPublisher publisher, ApplicationContext applicationContext, IDiceRoller dice,
+        IChildDataPortal<EffectRecord> effectPortal, ILogger<ExtendedActionService> logger)
+    {
+        _actions = actions;
+        _tables = tables;
+        _characters = characters;
+        _characterPortal = characterPortal;
+        _itemDal = itemDal;
+        _itemTemplateDal = itemTemplateDal;
+        _items = items;
+        _unitOfWork = unitOfWork;
+        _activityLog = activityLog;
+        _publisher = publisher;
+        _applicationContext = applicationContext;
+        _dice = dice;
+        _effectPortal = effectPortal;
+        _logger = logger;
+    }
+
+    #region A line for the table's log
+
+    /// <summary>A line for the table's activity log, with its source and whether it's the GM's only (a hidden
+    /// NPC's is; <see cref="ActivityLogVisibility"/>).</summary>
+    private sealed record LogLine(string Message, string Source, bool GmOnly,
+        ActivityCategory Category = ActivityCategory.General);
+
+    // One change's unit of work: the lines for the log, or why nothing was changed. The unit still commits what
+    // the break check settled, so the lines are logged and then the refusal thrown
+    private sealed record ChangeOutcome(List<LogLine>? Lines, string? Refusal)
+    {
+        public static ChangeOutcome Done(params LogLine[] lines) => new([.. lines], null);
+        public static ChangeOutcome Refuse(string refusal, List<LogLine>? lines = null) => new(lines, refusal);
+    }
+
+    private sealed record StepOutcome(ExtendedActionStepResult? Result, List<LogLine>? Lines, string? Refusal)
+    {
+        public static StepOutcome Done(ExtendedActionStepResult result, List<LogLine> lines) => new(result, lines, null);
+        public static StepOutcome Refuse(string refusal, List<LogLine>? lines = null) => new(null, lines, refusal);
+    }
+
+    #endregion
+
+    #region Setting up and reading
+
+    /// <summary>
+    /// GM: sets up an extended action at the table (the rules are <see cref="ExtendedActions"/>). Returns the stored
+    /// action with its id.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="ExtendedActions.SettingsRefusal"/> refuses it.</exception>
+    public async Task<ExtendedAction> CreateAsync(Guid tableId, ExtendedActionSettings settings)
+    {
+        if (!await IsGmAsync(tableId))
+            throw new UnauthorizedAccessException("Only the table's GM can set up an extended action.");
+        if (ExtendedActions.SettingsRefusal(settings) is { } refusal)
+            throw new InvalidOperationException(refusal);
+
+        var table = await _tables.GetTableAsync(tableId);
+        var action = new ExtendedAction
+        {
+            TableId = tableId,
+            Name = settings.Name.Trim(),
+            Kind = settings.Kind,
+            Status = ExtendedActionStatus.Running,
+            Skills = [.. settings.Skills.Select(s => s.Trim()).Where(s => s.Length > 0)],
+            StepTV = settings.StepTV,
+            StepTVRise = settings.StepTVRise,
+            TV = settings.TV,
+            StepSeconds = settings.StepSeconds,
+            StepCosts = [.. settings.StepCosts],
+            StepComponents = [.. settings.StepComponents],
+            Risk = settings.Risk,
+            RiskPerFailure = settings.RiskPerFailure,
+            HideTV = settings.HideTV,
+            RuinedByBreak = settings.RuinedByBreak ?? ExtendedActions.RuinedByBreakDefault(settings.Kind),
+            StartedAtSeconds = CharacterChronicle.TableTime(table)
+        };
+        action = await _actions.AddAsync(action);
+        Log(tableId, new LogLine($"{action.Name} is set up: a {ExtendedActions.KindWord(action.Kind)}.", GmSource, false));
+        await PublishAsync(tableId);
+        return action;
+    }
+
+    /// <summary>
+    /// GM: changes the action's settings (and its risk). Returns the stored action.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
+    /// <exception cref="InvalidOperationException">The settings are refused, or the action isn't running.</exception>
+    public async Task<ExtendedAction> UpdateSettingsAsync(int actionId, ExtendedActionSettings settings)
+    {
+        var existing = await _actions.GetAsync(actionId);
+        if (!await IsGmAsync(existing.TableId))
+            throw new UnauthorizedAccessException("Only the table's GM can change an extended action.");
+        if (ExtendedActions.SettingsRefusal(settings) is { } refusal)
+            throw new InvalidOperationException(refusal);
+
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var action = await _actions.GetAsync(actionId);
+            var table = await _tables.GetTableAsync(action.TableId);
+            var now = CharacterChronicle.TableTime(table);
+            var lines = await HandleBreaksAsync(action, now);
+            if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
+                return ChangeOutcome.Refuse(notRunning, lines);
+
+            action.Name = settings.Name.Trim();
+            action.Kind = settings.Kind;
+            action.Skills = [.. settings.Skills.Select(s => s.Trim()).Where(s => s.Length > 0)];
+            action.StepTV = settings.StepTV;
+            action.StepTVRise = settings.StepTVRise;
+            action.TV = settings.TV;
+            action.StepSeconds = settings.StepSeconds;
+            action.StepCosts = [.. settings.StepCosts];
+            action.StepComponents = [.. settings.StepComponents];
+            action.RiskPerFailure = settings.RiskPerFailure;
+            action.Risk = settings.Risk;
+            action.HideTV = settings.HideTV;
+            action.RuinedByBreak = settings.RuinedByBreak ?? ExtendedActions.RuinedByBreakDefault(settings.Kind);
+            await _actions.UpdateAsync(action);
+            return ChangeOutcome.Done(lines.ToArray());
+        });
+        LogAll(existing.TableId, outcome.Lines ?? []);
+        if (outcome.Refusal != null)
+            throw new InvalidOperationException(outcome.Refusal);
+        await PublishAsync(existing.TableId);
+        return await _actions.GetAsync(actionId);
+    }
+
+    /// <summary>
+    /// GM: the table's extended actions, newest first, with everything (ended ones only with
+    /// <paramref name="includeEnded"/>).
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
+    public async Task<List<ExtendedAction>> GetForTableAsync(Guid tableId, bool includeEnded = false)
+    {
+        if (!await IsGmAsync(tableId))
+            throw new UnauthorizedAccessException("Only the table's GM can see an extended action's details.");
+        return await _actions.GetForTableAsync(tableId, includeEnded);
+    }
+
+    /// <summary>
+    /// The table's running actions as the players see them: a copy with the action's TV left out when it's hidden
+    /// and the risk (and its per-failure amount) zeroed. Never saved.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller may not read the table.</exception>
+    public async Task<List<ExtendedAction>> GetForPlayersAsync(Guid tableId)
+    {
+        if (!await AccessChecks.CanReadTableAsync(_applicationContext, tableId))
+            throw new UnauthorizedAccessException("Only those at the table can see its extended actions.");
+        var running = await _actions.GetForTableAsync(tableId);
+        return [.. running.Select(ForPlayers)];
+    }
+
+    // A copy for the players' view: the TV out when hidden, the risk zeroed (the GM decides on it, decision 27)
+    private static ExtendedAction ForPlayers(ExtendedAction action)
+    {
+        var copy = DtoCopy.Clone(action);
+        if (action.HideTV)
+            copy.TV = 0;
+        copy.Risk = 0;
+        copy.RiskPerFailure = 0;
+        return copy;
+    }
+
+    #endregion
+
+    #region Joining and leaving
+
+    /// <summary>
+    /// A character at the table joins the action: the player for their own character, the GM for anyone at it.
+    /// Joining ends the character's other concentration (as any action's does) and puts on them the action's
+    /// sustained concentration (no drain); a character can be in only one running extended action at a time.
+    /// Returns the stored action.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">Neither the table's GM nor the character's player.</exception>
+    /// <exception cref="InvalidOperationException">The join is refused (the action isn't running, the character
+    /// is already in it or in another extended action, can't act, or isn't at the table).</exception>
+    public async Task<ExtendedAction> JoinAsync(int actionId, int characterId)
+    {
+        var existing = await _actions.GetAsync(actionId);
+        await RequireMayActAsync(existing.TableId, characterId, "join");
+
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var action = await _actions.GetAsync(actionId);
+            var table = await _tables.GetTableAsync(action.TableId);
+            var now = CharacterChronicle.TableTime(table);
+            var lines = await HandleBreaksAsync(action, now);
+            if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
+                return ChangeOutcome.Refuse(notRunning, lines);
+            if (action.Participants.FirstOrDefault(p => p.CharacterId == characterId) is { } already)
+                return ChangeOutcome.Refuse($"{already.Name} is already working on {action.Name}.", lines);
+
+            var character = await _characterPortal.FetchAsync(characterId);
+            if (!(await _tables.GetTableCharactersAsync(action.TableId)).Any(tc => tc.CharacterId == characterId))
+                return ChangeOutcome.Refuse($"{character.Name} isn't at the table.", lines);
+            if (character.CurrentGameTimeSeconds < now)
+                character.CurrentGameTimeSeconds = now;
+            if (character.CannotActReason is { } cannotAct)
+                return ChangeOutcome.Refuse($"{cannotAct}: {character.Name} can't join {action.Name}.", lines);
+            if (character.GetConcentrationType() == ExtendedActions.ConcentrationType)
+                return ChangeOutcome.Refuse($"{character.Name} is already taking part in another extended action.", lines);
+
+            // Joining is an action's start: it ends the character's other concentration (the usual break of it)
+            CombatService.EndConcentrationForAction(character, $"Joined {action.Name}");
+            var state = new ConcentrationState
+            {
+                ConcentrationType = ExtendedActions.ConcentrationType,
+                DeferredActionType = ExtendedActions.ConcentrationType,
+                // The action's id, for the pages and the NPC agent to read back
+                DeferredActionPayload = action.Id.ToString(CultureInfo.InvariantCulture),
+                SpellName = ExtendedActions.ConcentrationName(action)
+            };
+            var effect = _effectPortal.CreateChild(EffectType.Concentration, ExtendedActions.ConcentrationName(action),
+                null, (int?)null, state.Serialize());
+            if (!character.Effects.AddEffect(effect))
+                return ChangeOutcome.Refuse($"{character.Name} can't hold {action.Name}'s concentration.", lines);
+            character = await character.SaveAsync();
+
+            action.Participants.Add(new ExtendedActionParticipant
+            {
+                CharacterId = characterId,
+                Name = character.Name,
+                ConcentrationId = effect.Id,
+                JoinedAtSeconds = now
+            });
+            await _actions.UpdateAsync(action);
+            lines.Add(new LogLine($"{character.Name} joins {action.Name}.", GmSource,
+                ActivityLogVisibility.HiddenFromPlayers(character)));
+            return ChangeOutcome.Done(lines.ToArray());
+        });
+        LogAll(existing.TableId, outcome.Lines ?? []);
+        if (outcome.Refusal != null)
+            throw new InvalidOperationException(outcome.Refusal);
+        await PublishAsync(existing.TableId);
+        return await _actions.GetAsync(actionId);
+    }
+
+    /// <summary>
+    /// A participant leaves: their concentration comes off, with no interruption penalty. On an action a broken
+    /// concentration would ruin (decision 28), leaving before it ends ruins it (<see cref="ExtendedActions.LeavingRuins"/>
+    /// says so, for the leaving screen's warning); otherwise they just leave. Returns the stored action.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">Neither the table's GM nor the character's player.</exception>
+    /// <exception cref="InvalidOperationException">The leave is refused (the action isn't running, or the character
+    /// isn't in it).</exception>
+    public async Task<ExtendedAction> LeaveAsync(int actionId, int characterId)
+    {
+        var existing = await _actions.GetAsync(actionId);
+        await RequireMayActAsync(existing.TableId, characterId, "leave");
+
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var action = await _actions.GetAsync(actionId);
+            var table = await _tables.GetTableAsync(action.TableId);
+            var now = CharacterChronicle.TableTime(table);
+            var lines = await HandleBreaksAsync(action, now);
+            if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
+                return ChangeOutcome.Refuse(notRunning, lines);
+
+            CharacterEdit character;
+            try
+            {
+                character = await _characterPortal.FetchAsync(characterId);
+            }
+            catch (Exception ex) when (IsGone(ex))
+            {
+                return ChangeOutcome.Refuse($"There's no character {characterId}.", lines);
+            }
+            var participant = action.Participants.FirstOrDefault(p => p.CharacterId == characterId);
+            if (participant == null)
+                return ChangeOutcome.Refuse($"{character.Name} isn't working on {action.Name}.", lines);
+
+            if (character.CurrentGameTimeSeconds < now)
+                character.CurrentGameTimeSeconds = now;
+            // The action ending isn't an interruption: the concentration comes off with no penalty
+            character.Effects.RemoveEffect(participant.ConcentrationId, interruptionPenalty: false);
+            character.LastConcentrationResult = null;
+            character = await character.SaveAsync();
+            action.Participants.Remove(participant);
+
+            var hidden = ActivityLogVisibility.HiddenFromPlayers(character);
+            if (action.RuinedByBreak)
+            {
+                action.Status = ExtendedActionStatus.Ruined;
+                action.EndedAtSeconds = now;
+                lines.Add(new LogLine(ExtendedActions.RuinLine(action, $"{participant.Name} left"), GmSource, hidden));
+                if (ExtendedActions.BacklashLine(action) is { } backlash)
+                    lines.Add(new LogLine(backlash, GmSource, true));
+                await RemoveConcentrationsAsync(action, now);
+            }
+            else
+            {
+                lines.Add(new LogLine($"{participant.Name} leaves {action.Name}.", GmSource, hidden));
+            }
+            await _actions.UpdateAsync(action);
+            return ChangeOutcome.Done(lines.ToArray());
+        });
+        LogAll(existing.TableId, outcome.Lines ?? []);
+        if (outcome.Refusal != null)
+            throw new InvalidOperationException(outcome.Refusal);
+        await PublishAsync(existing.TableId);
+        return await _actions.GetAsync(actionId);
+    }
+
+    #endregion
+
+    #region Steps
+
+    /// <summary>
+    /// A participant takes a step, from the Play page: the player of the character (or its table's agent, or staff).
+    /// The GM rolls for a character with <see cref="RollStepForAsync"/>.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller may not change the character.</exception>
+    /// <exception cref="InvalidOperationException">The step is refused (<see cref="ExtendedActions.StepRefusal"/>,
+    /// the components not to hand, or the action isn't running).</exception>
+    public async Task<ExtendedActionStepResult> TakeStepAsync(int actionId, int characterId, ExtendedActionStepRequest request)
+    {
+        var existing = await _actions.GetAsync(actionId);
+        if (!await AccessChecks.CanAccessCharacterAsync(_applicationContext, characterId, write: true))
+            throw new UnauthorizedAccessException("Only the character's player or the table's GM can take a step.");
+        return await RunStepAsync(actionId, characterId, request, byGm: false, existing.TableId);
+    }
+
+    /// <summary>
+    /// GM: rolls a step for a participant (as a called roll's GM roller, decision 29): without a boost for a
+    /// player's character, with one for an NPC.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
+    /// <exception cref="InvalidOperationException">The step is refused, as <see cref="TakeStepAsync"/> refuses it.</exception>
+    public async Task<ExtendedActionStepResult> RollStepForAsync(int actionId, int characterId, ExtendedActionStepRequest request)
+    {
+        var existing = await _actions.GetAsync(actionId);
+        if (!await IsGmAsync(existing.TableId))
+            throw new UnauthorizedAccessException("Only the table's GM can roll a step for a character.");
+        return await RunStepAsync(actionId, characterId, request, byGm: true, existing.TableId);
+    }
+
+    private async Task<ExtendedActionStepResult> RunStepAsync(int actionId, int characterId,
+        ExtendedActionStepRequest request, bool byGm, Guid tableId)
+    {
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var action = await _actions.GetAsync(actionId);
+            var table = await _tables.GetTableAsync(action.TableId);
+            var now = CharacterChronicle.TableTime(table);
+            var lines = await HandleBreaksAsync(action, now);
+            if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
+                return StepOutcome.Refuse(notRunning, lines);
+
+            CharacterEdit character;
+            try
+            {
+                character = await _characterPortal.FetchAsync(characterId);
+            }
+            catch (Exception ex) when (IsGone(ex))
+            {
+                return StepOutcome.Refuse($"There's no character {characterId}.", lines);
+            }
+            var participant = action.Participants.FirstOrDefault(p => p.CharacterId == characterId);
+            if (participant == null)
+                return StepOutcome.Refuse($"{character.Name} isn't working on {action.Name}.", lines);
+            // As a called roll's GM roller: the GM rolls for a player's character without a boost
+            if (byGm && !character.IsNpc && request.Boost > 0)
+                return StepOutcome.Refuse("The GM rolls for a player's character without a boost.", lines);
+            if (ExtendedActions.StepRefusal(action, participant, character, request, now) is { } refusal)
+                return StepOutcome.Refuse(refusal, lines);
+
+            // At a table everything is timed from the table's clock (a character's can lag it)
+            if (character.CurrentGameTimeSeconds < now)
+                character.CurrentGameTimeSeconds = now;
+
+            var skill = SkillCheckContext.Find(character, request.Skill.Trim())!;
+            var skipped = request.SkipComponents && ExtendedActions.HasComponents(action);
+            var tv = ExtendedActions.StepTVNow(action, skipped);
+            // The multiple-action penalty is read before the action is paid, as any action reads it
+            var penalty = ActionAbilityScore.MultipleActionPenalty(character);
+            var abilityScore = skill.AbilityScore + request.Boost + penalty;
+
+            // The components, found and checked before anything is paid (the refusal offers the skip, +1 TV)
+            var components = skipped ? new Dictionary<int, int>() : ExtendedActions.Components(action);
+            var componentItems = new List<CharacterItem>();
+            if (components.Count > 0)
+            {
+                var owned = await _itemDal.GetCharacterItemsAsync(character.Id);
+                // In use: equipped, or socketed in something (a gem in a sword is never a component), as a cast's are
+                var inUse = ItemSockets.InUse(owned).Select(i => i.Id).ToHashSet();
+                foreach (var item in owned
+                             .Where(i => !inUse.Contains(i.Id) && ItemSockets.HostOf(i, owned) == null
+                                         && components.ContainsKey(i.ItemTemplateId) && i.StackSize > 0))
+                    // A component that holds other items isn't used up (its contents would be left nowhere)
+                    if ((await _itemDal.GetContainerContentsAsync(item.Id)).Count == 0)
+                        componentItems.Add(item);
+                var onHand = componentItems.GroupBy(i => i.ItemTemplateId).ToDictionary(g => g.Key, g => g.Sum(i => i.StackSize));
+                var missing = new List<string>();
+                foreach (var c in components.Where(c => onHand.GetValueOrDefault(c.Key) < c.Value))
+                    missing.Add($"{c.Value} {await TemplateNameAsync(c.Key)}");
+                if (missing.Count > 0)
+                    return StepOutcome.Refuse($"{character.Name} doesn't have {string.Join(", ", missing)} to hand: " +
+                                              $"skip the components (+{GameRules.PowerOptionTV} TV).", lines);
+            }
+
+            // Paid whatever the roll (decision 3): the action's cost and boost (an action, as any action's - but it
+            // does not end the participant's own extended action concentration), then the power poured in (a
+            // ritual's, decision 59), then the step's pool costs and components
+            CombatService.Charge(character, ActionCost.For(request.CostType, request.Boost));
+            PowerPaid paid = new(0, 0, []);
+            if (request.Power > 0)
+                paid = PowerPaying.Pay(character, request.Power, request.PowerPool, request.DriveVitality,
+                    request.MaxDrives, drivesBefore: 0, _dice, _effectPortal);
+            foreach (var cost in action.StepCosts)
+                if (cost.Amount > 0)
+                    character.SpendFromPool(cost.Pool, cost.Amount);
+            foreach (var (templateId, needed) in components)
+            {
+                var left = needed;
+                foreach (var item in componentItems.Where(i => i.ItemTemplateId == templateId))
+                {
+                    if (left <= 0)
+                        break;
+                    var take = Math.Min(left, item.StackSize);
+                    item.StackSize -= take;
+                    left -= take;
+                    var used = await _items.UpdateItemAsync(character.Id, item);
+                    if (!used.Success)
+                        // Not a refusal once paying has begun: it fails the unit of work, so nothing paid stays
+                        throw new InvalidOperationException(used.ErrorMessage ?? $"{action.Name}'s components couldn't be used up.");
+                }
+            }
+
+            // The roll: AS + 4dF+ vs the step's TV; the SV, good or bad, joins the running AV (decision 26)
+            var roll = _dice.Roll4dFPlus();
+            var sv = abilityScore + roll - tv;
+            action.Steps.Add(new ExtendedActionStep
+            {
+                CharacterId = characterId,
+                CharacterName = character.Name,
+                Skill = skill.Name,
+                AbilityScore = abilityScore,
+                Roll = roll,
+                TV = tv,
+                SV = sv,
+                AtSeconds = now,
+                SkippedComponents = skipped,
+                PowerAdded = paid.Amount,
+                ByGm = byGm
+            });
+            action.RunningAV += sv;
+            action.PowerHeld += paid.Amount;
+            if (sv < 0)
+                action.Risk += action.RiskPerFailure;
+            participant.LastStepAtSeconds = now;
+            if (action.CalledCharacterId == characterId)
+                action.CalledCharacterId = null;
+
+            character = await character.SaveAsync();
+            await _actions.UpdateAsync(action);
+
+            // The step TV is always shown (only the action's final TV can be hidden); the risk is the GM's (decision 27)
+            var message = ExtendedActions.StepLine(action, character.Name, skill.Name, abilityScore, roll, tv, sv,
+                paid.Amount, skipped, action.RunningAV);
+            lines.Add(new LogLine(message, byGm ? GmSource : character.Name,
+                ActivityLogVisibility.HiddenFromPlayers(character), ActivityCategory.Action));
+            if (sv < 0 && action.Risk > 0)
+                lines.Add(new LogLine($"The risk of {action.Name} is {action.Risk}.", GmSource, true, ActivityCategory.Action));
+            return StepOutcome.Done(new ExtendedActionStepResult(message, sv, action.RunningAV), lines);
+        });
+        LogAll(tableId, outcome.Lines ?? []);
+        if (outcome.Refusal != null)
+            throw new InvalidOperationException(outcome.Refusal);
+        await PublishAsync(tableId);
+        return outcome.Result!;
+    }
+
+    /// <summary>
+    /// GM: calls on a participant to take their next step (decision 29): the action records whose step it is,
+    /// cleared when that character steps. A null <paramref name="characterId"/> clears the call.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
+    /// <exception cref="InvalidOperationException">The action isn't running, or the character isn't in it.</exception>
+    public async Task<ExtendedAction> CallStepAsync(int actionId, int? characterId)
+    {
+        var existing = await _actions.GetAsync(actionId);
+        if (!await IsGmAsync(existing.TableId))
+            throw new UnauthorizedAccessException("Only the table's GM can call for a step.");
+
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var action = await _actions.GetAsync(actionId);
+            var table = await _tables.GetTableAsync(action.TableId);
+            var now = CharacterChronicle.TableTime(table);
+            var lines = await HandleBreaksAsync(action, now);
+            if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
+                return ChangeOutcome.Refuse(notRunning, lines);
+
+            if (characterId is int id)
+            {
+                var participant = action.Participants.FirstOrDefault(p => p.CharacterId == id);
+                if (participant == null)
+                    return ChangeOutcome.Refuse($"Character {id} isn't working on {action.Name}.", lines);
+                action.CalledCharacterId = id;
+                lines.Add(new LogLine($"The GM calls for {participant.Name}'s step in {action.Name}.", GmSource,
+                    await HiddenAsync(id)));
+            }
+            else
+            {
+                action.CalledCharacterId = null;
+            }
+            await _actions.UpdateAsync(action);
+            return ChangeOutcome.Done(lines.ToArray());
+        });
+        LogAll(existing.TableId, outcome.Lines ?? []);
+        if (outcome.Refusal != null)
+            throw new InvalidOperationException(outcome.Refusal);
+        await PublishAsync(existing.TableId);
+        return await _actions.GetAsync(actionId);
+    }
+
+    #endregion
+
+    #region Ending
+
+    /// <summary>
+    /// GM: completes the running action. The outcome is SV = running AV - the action's TV (decision 26); the
+    /// participants' concentrations come off (no penalty). The outcome is reported for the GM to apply (stage 8b
+    /// delivers a ritual's power). Returns the stored action.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
+    /// <exception cref="InvalidOperationException">The action isn't running.</exception>
+    public async Task<ExtendedAction> CompleteAsync(int actionId)
+    {
+        var existing = await _actions.GetAsync(actionId);
+        if (!await IsGmAsync(existing.TableId))
+            throw new UnauthorizedAccessException("Only the table's GM can complete an extended action.");
+
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var action = await _actions.GetAsync(actionId);
+            var table = await _tables.GetTableAsync(action.TableId);
+            var now = CharacterChronicle.TableTime(table);
+            var lines = await HandleBreaksAsync(action, now);
+            if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
+                return ChangeOutcome.Refuse(notRunning, lines);
+
+            action.Status = ExtendedActionStatus.Completed;
+            action.EndedAtSeconds = now;
+            action.OutcomeSV = ExtendedActions.OutcomeSV(action);
+            await RemoveConcentrationsAsync(action, now);
+            await _actions.UpdateAsync(action);
+            // A hidden TV's completion is the GM's line only (the players never see the TV)
+            lines.Add(new LogLine(ExtendedActions.CompleteLine(action), GmSource, action.HideTV));
+            return ChangeOutcome.Done(lines.ToArray());
+        });
+        LogAll(existing.TableId, outcome.Lines ?? []);
+        if (outcome.Refusal != null)
+            throw new InvalidOperationException(outcome.Refusal);
+        await PublishAsync(existing.TableId);
+        return await _actions.GetAsync(actionId);
+    }
+
+    /// <summary>
+    /// GM: abandons the running action: nothing else happens (the participants' concentrations come off). Returns
+    /// the stored action.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
+    /// <exception cref="InvalidOperationException">The action isn't running.</exception>
+    public async Task<ExtendedAction> AbandonAsync(int actionId)
+    {
+        var existing = await _actions.GetAsync(actionId);
+        if (!await IsGmAsync(existing.TableId))
+            throw new UnauthorizedAccessException("Only the table's GM can abandon an extended action.");
+
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var action = await _actions.GetAsync(actionId);
+            var table = await _tables.GetTableAsync(action.TableId);
+            var now = CharacterChronicle.TableTime(table);
+            var lines = await HandleBreaksAsync(action, now);
+            if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
+                return ChangeOutcome.Refuse(notRunning, lines);
+
+            action.Status = ExtendedActionStatus.Abandoned;
+            action.EndedAtSeconds = now;
+            await RemoveConcentrationsAsync(action, now);
+            await _actions.UpdateAsync(action);
+            lines.Add(new LogLine(ExtendedActions.AbandonLine(action), GmSource, false));
+            return ChangeOutcome.Done(lines.ToArray());
+        });
+        LogAll(existing.TableId, outcome.Lines ?? []);
+        if (outcome.Refusal != null)
+            throw new InvalidOperationException(outcome.Refusal);
+        await PublishAsync(existing.TableId);
+        return await _actions.GetAsync(actionId);
+    }
+
+    #endregion
+
+    #region The table's clock
+
+    /// <summary>
+    /// Settles every running action at the table whose participants' concentrations broke (design/POWERS.md
+    /// "Extended actions", decision 28): each participant is checked (their concentration effect by id, the
+    /// character dead or gone). A ruin-on-break action becomes Ruined (the GM's line adds the power held and the
+    /// risk, decision 27); otherwise the participant is simply dropped. An action that ends has every remaining
+    /// participant's concentration taken off, with no interruption penalty. Called by <see cref="Time.TableTimeService"/>
+    /// as the clock moves; never throws (a failure is logged, like <see cref="PowerPlaces.EndAsync"/>). Returns the
+    /// lines logged.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> CheckBreaksAsync(Guid tableId)
+    {
+        var lines = new List<string>();
+        try
+        {
+            var table = await _tables.GetTableAsync(tableId);
+            if (table == null)
+                return lines;
+            var now = CharacterChronicle.TableTime(table);
+            foreach (var listed in await _actions.GetForTableAsync(tableId))
+            {
+                var settled = await _unitOfWork.RunAsync(async () =>
+                {
+                    var action = await _actions.GetAsync(listed.Id);
+                    return await HandleBreaksAsync(action, now);
+                });
+                if (settled.Count == 0)
+                    continue;
+                LogAll(tableId, settled);
+                lines.AddRange(settled.Select(l => l.Message));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The extended actions at table {TableId} weren't checked for broken concentrations", tableId);
+        }
+        return lines;
+    }
+
+    // Checks every participant of the running action: their concentration effect (by id) gone, the character dead
+    // or no longer exists. A ruin-on-break action becomes Ruined and ends (every remaining participant's
+    // concentration comes off); otherwise each broken participant is dropped. Saves the action when it changed.
+    private async Task<List<LogLine>> HandleBreaksAsync(ExtendedAction action, long now)
+    {
+        var lines = new List<LogLine>();
+        if (action.Status != ExtendedActionStatus.Running)
+            return lines;
+
+        var broken = new List<(ExtendedActionParticipant Participant, string Reason, string Cause, bool GmOnly)>();
+        foreach (var participant in action.Participants)
+        {
+            Character row;
+            try
+            {
+                row = await _characters.GetCharacterAsync(participant.CharacterId);
+            }
+            catch (NotFoundException)
+            {
+                broken.Add((participant, $"{participant.Name} is gone", "gone", false));
+                continue;
+            }
+            if (row.DiedAtGameTime != null)
+                broken.Add((participant, $"{participant.Name} died", "died", row.IsNpc && !row.VisibleToPlayers));
+            else if (!row.Effects.Any(e => e.Id == participant.ConcentrationId))
+                broken.Add((participant, $"{participant.Name}'s concentration broke", "broke", row.IsNpc && !row.VisibleToPlayers));
+        }
+        if (broken.Count == 0)
+            return lines;
+
+        if (action.RuinedByBreak)
+        {
+            action.Status = ExtendedActionStatus.Ruined;
+            action.EndedAtSeconds = now;
+            var (first, reason, _, gmOnly) = broken[0];
+            lines.Add(new LogLine(ExtendedActions.RuinLine(action, reason), GmSource, gmOnly));
+            if (ExtendedActions.BacklashLine(action) is { } backlash)
+                lines.Add(new LogLine(backlash, GmSource, true));
+            await RemoveConcentrationsAsync(action, now);
+        }
+        else
+        {
+            foreach (var (participant, _, cause, gmOnly) in broken)
+            {
+                action.Participants.Remove(participant);
+                lines.Add(new LogLine($"{participant.Name} is out of {action.Name} ({cause}).", GmSource, gmOnly));
+            }
+        }
+        await _actions.UpdateAsync(action);
+        return lines;
+    }
+
+    // When an action ends (ruined, completed, abandoned), every remaining participant's concentration comes off,
+    // with no interruption penalty (the action ending isn't an interruption)
+    private async Task RemoveConcentrationsAsync(ExtendedAction action, long now)
+    {
+        foreach (var participant in action.Participants)
+        {
+            CharacterEdit character;
+            try
+            {
+                character = await _characterPortal.FetchAsync(participant.CharacterId);
+            }
+            catch (Exception ex) when (IsGone(ex))
+            {
+                continue; // the character is gone; there's nothing to take off
+            }
+            if (character.CurrentGameTimeSeconds < now)
+                character.CurrentGameTimeSeconds = now;
+            if (!character.Effects.RemoveEffect(participant.ConcentrationId, interruptionPenalty: false))
+                continue;
+            character.LastConcentrationResult = null;
+            character = await character.SaveAsync();
+        }
+    }
+
+    #endregion
+
+    #region Helpers
+
+    private Task<bool> IsGmAsync(Guid tableId) => AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId);
+
+    // A player may act for their own character; the table's GM for anyone at it (as a called roll's GM roller)
+    private async Task RequireMayActAsync(Guid tableId, int characterId, string what)
+    {
+        if (await IsGmAsync(tableId)
+            || await AccessChecks.CanAccessCharacterAsync(_applicationContext, characterId, write: true))
+            return;
+        throw new UnauthorizedAccessException($"Only the table's GM or the character's player can {what}.");
+    }
+
+    // Whether the exception is (or wraps) a <see cref="NotFoundException"/>: the data portal wraps a fetch's
+    // failures (DataPortalException, then CallMethodException, then the fetch's own), so a gone character
+    // reaches the service as the NotFoundException under them
+    private static bool IsGone(Exception ex)
+    {
+        for (var e = ex; e != null; e = e.InnerException)
+            if (e is NotFoundException)
+                return true;
+        return false;
+    }
+
+    // Whether a line about the character is the GM's only (a hidden NPC's is; <see cref="ActivityLogVisibility"/>)
+    private async Task<bool> HiddenAsync(int characterId)
+    {
+        try
+        {
+            var row = await _characters.GetCharacterAsync(characterId);
+            return row.IsNpc && !row.VisibleToPlayers;
+        }
+        catch (NotFoundException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<string> TemplateNameAsync(int itemTemplateId) =>
+        (await _itemTemplateDal.GetTemplateAsync(itemTemplateId))?.Name ?? $"item #{itemTemplateId}";
+
+    private void Log(Guid tableId, LogLine line) =>
+        _activityLog.Publish(new ActivityLogMessage
+        {
+            TableId = tableId,
+            Message = line.Message,
+            Source = line.Source,
+            Category = line.Category,
+            GmOnly = line.GmOnly
+        });
+
+    private void LogAll(Guid tableId, IEnumerable<LogLine> lines)
+    {
+        foreach (var line in lines)
+            Log(tableId, line);
+    }
+
+    // Tells the pages showing the table to read its extended actions again (a failure only logs)
+    private async Task PublishAsync(Guid tableId)
+    {
+        try
+        {
+            if (!_publisher.IsConnected)
+                await _publisher.ConnectAsync();
+            await _publisher.PublishTableUpdateAsync(new TableUpdateMessage
+            {
+                TableId = tableId,
+                UpdateType = ExtendedActions.UpdateType,
+                Description = "An extended action changed"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The table update for an extended action change at table {TableId} wasn't published", tableId);
+        }
+    }
+
+    #endregion
+}

@@ -53,6 +53,7 @@ internal static class SchemaInitializer
         new(28, "Powers: a light's burn time becomes its item's fuel pool (templates and items)", MoveBurnTimeToFuelPools),
         new(29, "Powers: the library of outside sources (a plane, a deity, a power grid)", CreatePowerSources),
         new(30, "Powers: a Skillwire's chip slots become its chip sockets", MoveChipSlotsToSockets),
+        new(31, "Powers: extended actions (rituals, hacks, crafting) at a table", CreateExtendedActions),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -1002,6 +1003,20 @@ internal static class SchemaInitializer
                 Name TEXT NOT NULL,
                 Json TEXT NOT NULL
             );");
+    }
+
+    // design/POWERS.md "Extended actions: rituals, hacking and other long undertakings" (decision 25, stage 8a):
+    // the table's extended actions, one JSON row each, its status a column so a table's running actions are one query
+    private static void CreateExtendedActions(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            CREATE TABLE IF NOT EXISTS ExtendedActions (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                TableId TEXT NOT NULL,
+                Status INTEGER NOT NULL,
+                Json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_ExtendedActions_TableId ON ExtendedActions(TableId);");
     }
 
     private static void InsertNamedJson(SqliteConnection connection, SqliteTransaction transaction, string table, string id, string name, string json)

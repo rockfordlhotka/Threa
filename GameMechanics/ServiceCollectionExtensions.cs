@@ -71,6 +71,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Powers.PowerCastResolver>();
         services.AddScoped<Powers.PowerCastingService>();
         services.AddScoped<Powers.PowerPlaces>();
+        // Extended actions at a table (design/POWERS.md "Extended actions", stage 8a)
+        services.AddScoped<Powers.ExtendedActionService>();
         services.AddSingleton<Powers.PowerOfferTracker>();
         services.AddScoped<Powers.PowerOfferService>();
         services.AddScoped<Powers.PowerCounterService>();
