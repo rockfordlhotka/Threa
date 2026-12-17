@@ -92,11 +92,13 @@ internal static class CharacterItemCopier
         }
 
         // Each item's template is its effective one (design/POWERS.md "Built (stage 9)"): an enchanted copy
-        // plays as its enchantment says, its effect and pool among them
+        // plays as its enchantment says, its effect and pool among them. The item's own Template is already
+        // the effective one (the DAL applied the enchantment when it saved the copy), and the dictionary
+        // holds the raw templates: the enchantment is applied to the raw template only - applying it to the
+        // effective one would append its effect a second time ("X (enchanted)")
         foreach (var item in items)
         {
-            var template = item.Template
-                ?? (templates.TryGetValue(item.ItemTemplateId, out var known) ? known : null);
+            var template = templates.TryGetValue(item.ItemTemplateId, out var known) ? known : item.Template;
             item.Template = template == null ? null : Items.ItemEnchantments.Apply(item, template);
         }
 

@@ -491,9 +491,12 @@ public class ItemPoolSetter : CommandBase<ItemPoolSetter>
 
 /// <summary>
 /// The game master takes an enchantment off one of a character's items (design/POWERS.md decision 24, "Built
-/// (stage 9)"): its effect comes off the character if it is on, its charges level is removed, and the item
-/// is no longer enchanted (<see cref="Items.ItemManagementService.RemoveEnchantmentAsync"/>). An enchanted
-/// item then enchants again, or moves through the sockets as any item does.
+/// (stage 9)"): its effect comes off the character if it is on, its charges level is removed when the
+/// enchantment held one, and the item is no longer enchanted. The command's loaded character goes to
+/// <see cref="Items.ItemManagementService.RemoveEnchantmentAsync(CharacterEdit, Guid)"/>, changed in memory
+/// and saved by the command (as <see cref="ItemPoolSetter"/> passes its character to
+/// <see cref="Items.ItemManagementService.SetPoolAsync"/>), not fetched and saved a second time inside it.
+/// An enchanted item then enchants again, or moves through the sockets as any item does.
 /// </summary>
 [Serializable]
 public class ItemEnchantmentRemover : CommandBase<ItemEnchantmentRemover>
@@ -513,7 +516,7 @@ public class ItemEnchantmentRemover : CommandBase<ItemEnchantmentRemover>
         [Inject] Items.ItemManagementService items) =>
         GmCharacterChange.RunAsync(tableId, characterId, async character =>
         {
-            var result = await items.RemoveEnchantmentAsync(character.Id, itemId);
+            var result = await items.RemoveEnchantmentAsync(character, itemId);
             if (!result.Success)
                 throw new InvalidOperationException(result.ErrorMessage);
         }, characterPortal, tableDal, unitOfWork, syncClock: true);

@@ -85,10 +85,15 @@ public static class ItemEnchantmentTemplates
     /// isn't enchanted, else a clone with the enchantment's effect and pool appended. Never mutates the
     /// template (the DAL shares one between items); a pool whose kind the template already has is left out
     /// (an enchanting refuses a charged one on an item whose template already holds charges of its own).
+    /// Safe to call twice (a path that holds an already-effective template - an item the DAL loaded - and
+    /// applies it again): a template that already holds the enchantment's effect comes back unchanged, so
+    /// the effect is appended once, never a second time.
     /// </summary>
     public static ItemTemplate? Apply(CharacterItem? item, ItemTemplate? template)
     {
         if (item?.Enchantment is not { } enchantment || template == null)
+            return template;
+        if (template.Effects.Any(e => e.Id == EffectId))
             return template;
         var clone = Clone(template);
         var effect = Clone(enchantment.Effect);

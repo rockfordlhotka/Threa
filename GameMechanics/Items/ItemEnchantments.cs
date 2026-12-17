@@ -132,14 +132,16 @@ public static class ItemEnchantments
     };
 
     /// <summary>
-    /// The enchantment's effect's name on an item's template (clashing with one of the template's effects,
-    /// it takes the " (enchanted)" suffix, as <see cref="ItemEnchantmentTemplates.Apply"/> gives it), for
-    /// the screens and the GM's removal.
+    /// The name the item's effective template gives the enchantment's effect (clashing with one of the
+    /// template's own effects, it takes the " (enchanted)" suffix, as <see
+    /// cref="ItemEnchantmentTemplates.Apply"/> gives it), for the screens and the GM's removal. Give it
+    /// the item's RAW template (loaded by id, not the effective one the load sets): the enchantment
+    /// effect's own entry is never taken for a clash, so the effective template answers the same.
     /// </summary>
     public static string EffectName(ItemEnchantment enchantment, ItemTemplate? template)
     {
         var name = enchantment.Effect.Name;
-        return template?.Effects.Any(e => e.Name == name) == true
+        return template?.Effects.Any(e => e.Id != ItemEnchantmentTemplates.EffectId && e.Name == name) == true
             ? name + ItemEnchantmentTemplates.EnchantedSuffix
             : name;
     }

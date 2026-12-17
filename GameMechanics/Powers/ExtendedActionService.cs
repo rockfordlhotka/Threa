@@ -811,8 +811,9 @@ public class ExtendedActionService
                 if (ItemSockets.Refusal(host, hostTemplate, gem, gemTemplate, socketed) is { } noFit)
                     return ChangeOutcome.Refuse(noFit);
             }
-            else if (gem.ContainerItemId == null)
-                return ChangeOutcome.Refuse($"{gemName} isn't in a socket to take out of.");
+            else if (fromHost == null)
+                // Not in a socket to take out of: loose, equipped, or in a container that isn't a host (a bag)
+                return ChangeOutcome.Refuse($"{gemName} isn't set in anything.");
             // Neither the gem nor the new host in use (the stage's default: unequip first)
             if (ItemSockets.IsInUse(gem, owned))
                 return ChangeOutcome.Refuse($"{gemName} is in use: unequip it (or what holds it) first.");
@@ -1537,10 +1538,12 @@ public class ExtendedActionService
 
     // A gem move's completion (stage 9): SV >= 0 moves the gem with its enchantment whole, if it still can
     // (the fit and the ownership checked again then; if it no longer fits, nothing moves and the line says
-    // why). SV < 0: the gem still moves but its enchantment is lost (Enchantment set to null; its charges
-    // level removed). The move costs no action of its own - the steps were the work - and goes through the
-    // one socket path (ItemManagementService.MoveToContainerAsync, as EquipmentService's is), which checks
-    // the fit, the ownership and the host's while-equipped effects.
+    // why). SV < 0: the gem still moves but its enchantment is lost - through the one removal the GM's is
+    // (ItemManagementService.TakeEnchantmentOffAsync): its effect off the leader if the move's in-use effects
+    // put it on (the gem set into a host in use comes into use with it), Enchantment set to null, and its
+    // charges level removed only when the enchantment held one. The move costs no action of its own - the
+    // steps were the work - and goes through the one socket path (ItemManagementService.MoveToContainerAsync,
+    // as EquipmentService's is), which checks the fit, the ownership and the host's while-equipped effects.
     private async Task<Stage9Delivery> CompleteGemMoveAsync(ExtendedAction action, long now)
     {
         var move = action.GemMove!;
@@ -1563,17 +1566,18 @@ public class ExtendedActionService
         var result = await _items.MoveToContainerAsync(leader, move.GemId, move.ToHostId, throughGemMove: true);
         if (!result.Success)
             return new Stage9Delivery($"{action.Name} is complete: nothing moves: {result.ErrorMessage}", leaderHidden);
-        if (leader.IsDirty)
-            leader = await leader.SaveAsync();
 
         if (sv < 0)
         {
-            // The enchantment is lost with the move: off the item, and its charges level with it
+            // The enchantment is lost with the move: the one removal the GM's is - its effect off the leader
+            // if the move put it on, off the item, and its charges level with it only when the enchantment
+            // held one. Before the leader's save below, so the effect's removal is saved with it
             var gem = await _itemDal.GetItemAsync(move.GemId);
-            gem.Enchantment = null;
-            gem.Pools.Remove(ItemPoolKinds.Charges);
-            await _itemDal.UpdateItemAsync(gem);
+            if (gem.Enchantment is { } lost)
+                await _items.TakeEnchantmentOffAsync(leader, gem, lost);
         }
+        if (leader.IsDirty)
+            leader = await leader.SaveAsync();
 
         var where = move.ToHostId.HasValue
             ? $"to {move.ToHostName ?? "its new socket"}"

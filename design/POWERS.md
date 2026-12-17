@@ -1345,7 +1345,8 @@ action, risking the enchantment. Both are built on stage 8's extended actions (`
 `ExtendedActionService`) with no second step/AV/risk/concentration mechanic. The rules are `ItemEnchantments`
 (`GameMechanics/Items/ItemEnchantments.cs`) and `ExtendedActionService`; the enchantment on the item is
 `ItemEnchantment` (`Threa.Dal/Dto/ItemEnchantment.cs`), kept on `CharacterItem.Enchantment` (the item row is JSON, so
-no migration).
+no migration). Where decision 24 leaves a rule open, the simplest reading is taken and marked **(default)** for Rocky
+to confirm: the **(default)** rules below are Claude's proposals for Rocky to confirm, not his own decisions.
 
 - **The enchantment on an item instance** (`ItemEnchantment`): the power bound, by its skill (`SkillId`, `Name`); the
   **effect**, a snapshot of the power's effect template at binding time made into an inline `ItemEffectDefinition` (its
@@ -1355,8 +1356,10 @@ no migration).
   `charges`) or the outside source it draws on (`SourceId`); the enchanter and when (`EnchanterId`/`EnchanterName`,
   `BoundAtSeconds`) and the ritual's outcome SV (`OutcomeSV`).
 - **(default) One enchantment per item.** An enchanted item can't be enchanted again (the GM takes the old one off
-  first: `ItemManagementService.RemoveEnchantmentAsync` — its effect off the character if it is on, its charges level
-  removed — and the GM's `ItemEnchantmentRemover` command beside `ItemPoolSetter`; the GM's `SetPoolAsync`/
+  first: `ItemManagementService.RemoveEnchantmentAsync` — its effect off the character if it is on, and only the
+  enchantment's own (the name the effective template gave it, never a template effect of the same name), its charges
+  level removed only when the enchantment held one — and the GM's `ItemEnchantmentRemover` command beside
+  `ItemPoolSetter`, which passes its loaded character to the removal and saves it itself; the GM's `SetPoolAsync`/
   `ItemPoolSetter` work on an enchantment's charges through the effective template).
 - **The item's effective template** (`ItemEnchantments.Apply`, the mechanics in `ItemEnchantmentTemplates.Apply`): an
   enchanted item plays as if its template had the enchantment's effect and pool — a **clone** of the template (the DAL
@@ -1416,13 +1419,16 @@ no migration).
   (by name; the GM can edit the skills to let someone else do it), step TV 8, rise 0, a minute a step, risk 1 per failed
   step, TV 8, ruined by a broken concentration, no power; the character joins at once and leads (completes) it, as a
   ritual's leader does. Refusals: not the character's gem or host; not enchanted; in a permanent socket; it doesn't fit
-  (`ItemSockets.Refusal` for the new host); same place it is now; the gem or the new host in use **(default)** (unequip
+  (`ItemSockets.Refusal` for the new host); same place it is now; taking it out when it isn't in a socket ("X isn't set
+  in anything." - a bag isn't a socket); the gem or the new host in use **(default)** (unequip
   first); the character already in a running action; a running move of that gem already. Completing: **(default)** SV >=
   0 moves the gem (fit and ownership re-checked then; if it no longer fits, nothing moves and the line says why) with its
-  enchantment whole; SV < 0 moves it too but **its enchantment is lost** (`Enchantment` set to null; its charges level
-  removed); ruined or abandoned, nothing moves and the enchantment is whole (the GM decides any backlash). The move
-  costs no action of its own (the steps were the work) and goes through the one socket path (`EquipmentService`'s inner
-  move, `MoveToContainerAsync` with the checks still needed: the fit, the ownership, the host's while-equipped effects).
+  enchantment whole; SV < 0 moves it too but **its enchantment is lost** - through the one removal the GM's is: its
+  effect off the leader if the move's in-use effects put it on, `Enchantment` set to null, and its charges level removed
+  only when the enchantment held one; ruined or abandoned, nothing moves and the enchantment is whole (the GM decides
+  any backlash). The move costs no action of its own (the steps were the work) and goes through the one socket path
+  (`ItemManagementService.MoveToContainerAsync` - the same move `EquipmentService`'s inner move makes - with the checks
+  still needed: the fit, the ownership, the host's while-equipped effects).
 - **Where:** the Play page's Magic tab (an **Enchant...** button beside each power that can be bound - one that
   can't shows why in its title - and its screen, as the Begin ritual one: the item, the feed (charges by default,
   or an outside source), the charges' recharge (never by default), the use, preselected from the power), the Play

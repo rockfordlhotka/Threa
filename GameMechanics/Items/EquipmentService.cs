@@ -388,8 +388,9 @@ public class EquipmentService
     /// The socket move through the one path (design/POWERS.md "Sockets"): into a host's socket or out of one,
     /// with <see cref="ItemManagementService.MoveToContainerAsync"/>'s checks - the fit, the ownership, the
     /// curses and the host's while-equipped effects. The Play page's socketing and taking out pay a combat
-    /// action around it; the gem move's completion (stage 9) calls it with no cost of its own - its steps
-    /// were the work.
+    /// action around it. The gem move's completion (stage 9) does not come through here: it calls
+    /// <see cref="ItemManagementService.MoveToContainerAsync"/> itself - the gem move is the process, so its
+    /// own socket-change refusal doesn't stand in the way - with no cost of its own, its steps being the work.
     /// </summary>
     internal async Task MoveInSocketAsync(CharacterEdit character, Guid itemId, Guid? toHostId)
     {

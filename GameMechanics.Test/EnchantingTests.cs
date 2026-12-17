@@ -161,10 +161,14 @@ public class EnchantingTests : TestBase
 
     /// <summary>
     /// Sets an enchantment on the item directly (the begin refusals and the full ritual are tested apart):
-    /// the power's effect as an inline item effect, with its charges or its source's feed.
+    /// the power's effect as an inline item effect, with its charges or its source's feed. The effect's
+    /// shape: <paramref name="switchable"/> a switchable one (WhileEquipped, toggleable - it needs an
+    /// activation to go on), anything else an On Use one; <paramref name="whileEquipped"/> a WhileEquipped
+    /// one that goes on with the equip (not switchable), for the tests that need it on without an
+    /// activation (the copier and the gem move's in-use effects).
     /// </summary>
     private async Task<CharacterItem> EnchantAsync(int ownerId, CharacterItem item, string? sourceId = null,
-        int charges = 5, bool switchable = false)
+        int charges = 5, bool switchable = false, bool whileEquipped = false)
     {
         // Fresh from the row: what the item holds now (its equip, its socket) is the row's, not the caller's copy
         item = await Items.GetItemAsync(item.Id);
@@ -177,7 +181,7 @@ public class EnchantingTests : TestBase
                 Id = ItemEnchantmentTemplates.EffectId,
                 Name = "Flame blade",
                 EffectType = EffectType.Buff,
-                Trigger = switchable ? ItemEffectTrigger.WhileEquipped : ItemEffectTrigger.OnUse,
+                Trigger = switchable || whileEquipped ? ItemEffectTrigger.WhileEquipped : ItemEffectTrigger.OnUse,
                 IsToggleable = switchable,
                 ToggleApCost = switchable ? 1 : 0,
                 IsActive = true,
@@ -767,5 +771,286 @@ public class EnchantingTests : TestBase
         var result = await Management.RemoveEnchantmentAsync(alia.Id, ring.Id);
         Assert.IsFalse(result.Success);
         StringAssert.Contains(result.ErrorMessage!, "isn't enchanted");
+    }
+
+    // ----- the code review's findings (1-6): the GM's removal, the copier, the lost enchantment -----
+
+    /// <summary>
+    /// Finding 1: the GM's removal runs inside <c>GmCharacterChange.RunAsync</c>, which has already fetched
+    /// the character (and synced its clock to the table's, making it dirty); the removal changes that same
+    /// copy in memory and the command's one save stands - not a second fetch and save inside it, which the
+    /// command's own save would then refuse with a concurrency error.
+    /// </summary>
+    [TestMethod]
+    public async Task ItemEnchantmentRemover_CharacterClockLagsTheTables_RemovesIt()
+    {
+        var alia = await EnchantTableAsync();
+        var ring = await EnchantAsync(alia.Id, await GiveAsync(alia.Id, RingTemplate(), EquipmentSlot.FingerLeft1),
+            switchable: true);
+
+        // The enchantment's effect on the character (switching it on): the removal has work to do on it
+        await Activation.ChangeAsync(alia.Id, new ActivationRequest(ActivationKind.Activate, ring.Id));
+
+        // The character's clock lags the table's: the command brings it up first (its character comes
+        // back from that dirty), and the removal runs on that same copy
+        var table = await Tables.GetTableAsync(_tableId);
+        table.CurrentRound += 10;
+        await Tables.SaveTableAsync(table);
+
+        var remover = Services!.GetRequiredService<IDataPortal<GameMechanics.GamePlay.ItemEnchantmentRemover>>();
+        await remover.ExecuteAsync(_tableId, alia.Id, ring.Id);
+
+        var item = await Items.GetItemAsync(ring.Id);
+        Assert.IsNull(item.Enchantment, "the enchantment is off");
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsFalse(alia.Effects.Any(e => e.SourceItemId == ring.Id), "its effect is off the character");
+        Assert.AreEqual(Start + 30, alia.CurrentGameTimeSeconds, "the command synced the character's clock to the table's");
+    }
+
+    /// <summary>
+    /// Finding 2: <see cref="ItemEnchantmentTemplates.Apply"/> is safe to call twice - a template that
+    /// already holds the enchantment's effect comes back unchanged, so the effect is appended once.
+    /// </summary>
+    [TestMethod]
+    public void Apply_AppliedTwice_AppendsTheEnchantmentEffectOnce()
+    {
+        var template = new ItemTemplate
+        {
+            Name = "Silver ring",
+            Effects = [new ItemEffectDefinition { Id = 3, Name = "Ring glow", EffectType = EffectType.Buff, IsActive = true }]
+        };
+        var item = new CharacterItem
+        {
+            Id = Guid.NewGuid(),
+            ItemTemplateId = 1,
+            Enchantment = new ItemEnchantment
+            {
+                SkillId = "flame-blade",
+                Name = "Flame blade",
+                Effect = new ItemEffectDefinition { Id = ItemEnchantmentTemplates.EffectId, Name = "Flame blade", EffectType = EffectType.Buff, IsActive = true },
+                Pool = new ItemPoolDefinition { Kind = ItemPoolKinds.Charges, Max = 5 }
+            }
+        };
+
+        var once = ItemEnchantmentTemplates.Apply(item, template);
+        var twice = ItemEnchantmentTemplates.Apply(item, once!);
+
+        Assert.AreEqual(2, once!.Effects.Count, "the enchantment's effect is appended");
+        Assert.AreEqual(1, once.Pools.Count, "its charges pool is appended");
+        Assert.AreEqual(2, twice!.Effects.Count, "applying it to the effective template again appends nothing");
+        Assert.AreEqual(1, twice.Effects.Count(e => e.Id == ItemEnchantmentTemplates.EffectId),
+            "the enchantment's effect is there once, not twice");
+        Assert.AreEqual(1, twice.Pools.Count, "the charges pool is there once");
+        Assert.AreEqual(1, template.Effects.Count, "the raw template is untouched");
+    }
+
+    /// <summary>
+    /// Finding 2: a copied character (the GM's NPC template and its spawns, through
+    /// <c>CharacterItemCopier</c>) gets an enchanted item's effect the add/equip actions would give it -
+    /// once, not twice: the copy's template is already the effective one when the effects are applied, so
+    /// the enchantment is applied to the raw template only.
+    /// </summary>
+    [TestMethod]
+    public async Task CopiedCharacter_EnchantedItem_EffectOnceNotTwice()
+    {
+        var alia = await EnchantTableAsync();
+        // An enchanted, equipped item whose effect goes on with the equip (while equipped, not switchable)
+        var ring = await GiveAsync(alia.Id, RingTemplate(), EquipmentSlot.FingerLeft1);
+        await EnchantAsync(alia.Id, ring, whileEquipped: true);
+
+        var creatorPortal = Services!.GetRequiredService<IDataPortal<NpcTemplateCreator>>();
+        var creator = creatorPortal.Create();
+        creator.SourceCharacterId = alia.Id;
+        creator.TemplateName = "Ring Template";
+        creator = await creatorPortal.ExecuteAsync(creator);
+        Assert.IsTrue(creator.Success, creator.ErrorMessage);
+
+        var spawnerPortal = Services!.GetRequiredService<IDataPortal<NpcSpawner>>();
+        var spawner = spawnerPortal.Create();
+        spawner.TemplateId = creator.CreatedTemplateId;
+        spawner.TableId = _tableId;
+        spawner.Name = "Ring Bearer";
+        spawner = await spawnerPortal.ExecuteAsync(spawner);
+        Assert.IsTrue(spawner.Success, spawner.ErrorMessage);
+
+        var copies = await Items.GetCharacterItemsAsync(spawner.SpawnedCharacterId);
+        var ringCopy = copies.Single(i => i.ItemTemplateId == ring.ItemTemplateId);
+        Assert.IsNotNull(ringCopy.Enchantment, "the copy is enchanted too");
+        Assert.IsTrue(ringCopy.IsEquipped, "the copy keeps the equip");
+
+        var npc = await Characters.FetchAsync(spawner.SpawnedCharacterId);
+        var effects = npc.Effects.Where(e => e.SourceItemId == ringCopy.Id).ToList();
+        Assert.AreEqual(1, effects.Count,
+            "the enchanted item's effect goes on once, not twice: " + string.Join(", ", effects.Select(e => e.Name)));
+        Assert.AreEqual("Flame blade", effects[0].Name);
+    }
+
+    /// <summary>
+    /// Finding 3: a source-fed enchantment on an item whose template has its own charges pool - removing
+    /// the enchantment keeps the stored charges level (only a charged enchantment's own charges level
+    /// comes off).
+    /// </summary>
+    [TestMethod]
+    public async Task RemoveEnchantment_SourceFedOnAnItemsOwnCharges_KeepsTheChargesLevel()
+    {
+        var alia = await EnchantTableAsync();
+        var ring = await GiveAsync(alia.Id, new ItemTemplate
+        {
+            Name = "Charged ring", ItemType = ItemType.Jewelry,
+            Pools = [new ItemPoolDefinition { Kind = ItemPoolKinds.Charges, Max = 3 }]
+        });
+        await Items.SetPoolLevelAsync(ring.Id, ItemPoolKinds.Charges, ItemPools.Level(2, Start));
+        await EnchantAsync(alia.Id, ring, sourceId: "plane-of-fire");
+
+        var result = await Management.RemoveEnchantmentAsync(alia.Id, ring.Id);
+        Assert.IsTrue(result.Success, result.ErrorMessage);
+
+        var item = await Items.GetItemAsync(ring.Id);
+        Assert.IsNull(item.Enchantment, "the enchantment is off");
+        Assert.AreEqual(2, item.Pools[ItemPoolKinds.Charges].Current, "the item's own charges level stays");
+    }
+
+    /// <summary>
+    /// Finding 3: the same for a gem move's lost enchantment (SV &lt; 0): a source-fed enchantment on a gem
+    /// whose template has its own charges pool - the charges level stays.
+    /// </summary>
+    [TestMethod]
+    public async Task GemMove_FailureOnASourceFedEnchantment_KeepsTheItemsOwnChargesLevel()
+    {
+        var alia = await EnchantTableAsync();
+        var host = await GiveAsync(alia.Id, HostTemplate());
+        var gem = await GiveAsync(alia.Id, new ItemTemplate
+        {
+            Name = "Topaz", ItemType = ItemType.Miscellaneous, SocketKind = SocketKinds.Gem,
+            Pools = [new ItemPoolDefinition { Kind = ItemPoolKinds.Charges, Max = 3 }]
+        });
+        await Equipment.SocketAsync(alia.Id, gem.Id, host.Id, inCombat: false);
+        await Items.SetPoolLevelAsync(gem.Id, ItemPoolKinds.Charges, ItemPools.Level(2, Start));
+        await EnchantAsync(alia.Id, gem, sourceId: "plane-of-fire");
+        var newHost = await GiveAsync(alia.Id, new ItemTemplate
+        {
+            Name = "Runesword", ItemType = ItemType.Weapon, EquipmentSlot = EquipmentSlot.MainHand,
+            Sockets = [new ItemSocketDefinition { Count = 1, Kinds = [SocketKinds.Gem] }]
+        });
+
+        var action = await Extended.BeginGemMoveAsync(alia.Id, gem.Id, newHost.Id);
+        RollStep(alia.Id, "Flame blade", sv: -1, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Flame blade" });
+        await Extended.CompleteAsLeaderAsync(action.Id, alia.Id);
+
+        var moved = await Items.GetItemAsync(gem.Id);
+        Assert.AreEqual(newHost.Id, moved.ContainerItemId, "the gem moved");
+        Assert.IsNull(moved.Enchantment, "its enchantment is lost");
+        Assert.AreEqual(2, moved.Pools[ItemPoolKinds.Charges].Current, "the item's own charges level stays");
+    }
+
+    /// <summary>
+    /// Finding 4: a template with its own effect enchanted with a power of the same name - the removal takes
+    /// off only the name the effective template gave the enchantment's effect ("Flame blade (enchanted)"),
+    /// leaving the template's own same-named effect on the character.
+    /// </summary>
+    [TestMethod]
+    public async Task RemoveEnchantment_TemplateOwnEffectSameName_LeavesIt()
+    {
+        var alia = await EnchantTableAsync();
+        var ring = await GiveAsync(alia.Id, new ItemTemplate
+        {
+            Name = "Silver ring", ItemType = ItemType.Jewelry, EquipmentSlot = EquipmentSlot.FingerLeft1,
+            Effects = [new ItemEffectDefinition
+            {
+                Id = 1, Name = "Flame blade", EffectType = EffectType.Buff,
+                Trigger = ItemEffectTrigger.WhileEquipped, IsActive = true,
+                // A buff of its own (buffs don't stack by their state's name, and the enchantment's
+                // effect is a buff too)
+                BehaviorState = new GameMechanics.Effects.Behaviors.SpellBuffState { BuffName = "The ring's own flame" }.Serialize()
+            }]
+        });
+        // The template's own effect goes on with the equip
+        var equip = await Management.EquipItemAsync(alia, ring.Id);
+        Assert.IsTrue(equip.Success, equip.ErrorMessage);
+        alia = await alia.SaveAsync();
+        Assert.IsTrue(alia.Effects.Any(e => e.SourceItemId == ring.Id && e.Name == "Flame blade"),
+            "the template's own effect is on");
+
+        await EnchantAsync(alia.Id, ring, switchable: true);
+        // The enchantment's effect goes on with an activation: "Flame blade (enchanted)"
+        await Activation.ChangeAsync(alia.Id, new ActivationRequest(ActivationKind.Activate, ring.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsTrue(alia.Effects.Any(e => e.SourceItemId == ring.Id && e.Name == "Flame blade (enchanted)"));
+
+        var result = await Management.RemoveEnchantmentAsync(alia.Id, ring.Id);
+        Assert.IsTrue(result.Success, result.ErrorMessage);
+
+        var item = await Items.GetItemAsync(ring.Id);
+        Assert.IsNull(item.Enchantment, "the item is no longer enchanted");
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsFalse(alia.Effects.Any(e => e.SourceItemId == ring.Id && e.Name == "Flame blade (enchanted)"),
+            "the enchantment's effect is off");
+        Assert.IsTrue(alia.Effects.Any(e => e.SourceItemId == ring.Id && e.Name == "Flame blade"),
+            "the template's own same-named effect stays");
+    }
+
+    /// <summary>
+    /// Finding 5: a failed gem move (SV &lt; 0) into a host equipped while the move runs - the gem comes
+    /// into use with it and the move's while-equipped effects would put the enchantment's effect on the
+    /// leader; the lost enchantment's removal takes it off again (the one removal the GM's is).
+    /// </summary>
+    [TestMethod]
+    public async Task GemMove_FailureIntoAnEquippedHost_TheLostEnchantmentsEffectComesOffToo()
+    {
+        var alia = await EnchantTableAsync();
+        var (host, gem) = await SocketedGemAsync(alia.Id);
+        // An enchantment whose effect goes on with the equip (while equipped, not switchable)
+        await EnchantAsync(alia.Id, gem, whileEquipped: true);
+        var newHost = await GiveAsync(alia.Id, new ItemTemplate
+        {
+            Name = "Runesword", ItemType = ItemType.Weapon, EquipmentSlot = EquipmentSlot.MainHand,
+            Sockets = [new ItemSocketDefinition { Count = 1, Kinds = [SocketKinds.Gem] }]
+        });
+
+        var action = await Extended.BeginGemMoveAsync(alia.Id, gem.Id, newHost.Id);
+        // The new host is equipped while the move runs: the gem comes into use with it
+        await Items.EquipItemAsync(newHost.Id, [EquipmentSlot.MainHand]);
+        RollStep(alia.Id, "Flame blade", sv: -1, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Flame blade" });
+        await Extended.CompleteAsLeaderAsync(action.Id, alia.Id);
+
+        var moved = await Items.GetItemAsync(gem.Id);
+        Assert.AreEqual(newHost.Id, moved.ContainerItemId, "the gem moved into the equipped host");
+        Assert.IsNull(moved.Enchantment, "its enchantment is lost");
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsFalse(alia.Effects.Any(e => e.SourceItemId == gem.Id),
+            "the lost enchantment's effect is not left on the character");
+    }
+
+    /// <summary>
+    /// Finding 6: "Take it out" is refused for a gem in an ordinary bag - it isn't set in anything (a bag
+    /// isn't a socket), not only when it is in no container at all. Moving it out of the bag into a host's
+    /// socket is still the process (setting it in), unchanged.
+    /// </summary>
+    [TestMethod]
+    public async Task GemMove_GemInABag_TakeOutRefused_SettingItInIsStillTheProcess()
+    {
+        var alia = await EnchantTableAsync();
+        var bag = await GiveAsync(alia.Id, new ItemTemplate { Name = "Bag", ItemType = ItemType.Container });
+        var gem = await GiveAsync(alia.Id, GemTemplate());
+        await EnchantAsync(alia.Id, gem);
+        var stowed = await Management.MoveToContainerAsync(alia, gem.Id, bag.Id);
+        Assert.IsTrue(stowed.Success, stowed.ErrorMessage);
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.BeginGemMoveAsync(alia.Id, gem.Id, null));
+        StringAssert.Contains(ex.Message, "isn't set in anything");
+
+        // Moving it out of the bag into a host's socket is still the process (setting it in)
+        var host = await GiveAsync(alia.Id, HostTemplate());
+        var action = await Extended.BeginGemMoveAsync(alia.Id, gem.Id, host.Id);
+        RollStep(alia.Id, "Flame blade", sv: 8, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Flame blade" });
+        await Extended.CompleteAsLeaderAsync(action.Id, alia.Id);
+
+        var moved = await Items.GetItemAsync(gem.Id);
+        Assert.AreEqual(host.Id, moved.ContainerItemId, "the gem is set in the host's socket");
+        Assert.IsNotNull(moved.Enchantment, "its enchantment is whole");
     }
 }

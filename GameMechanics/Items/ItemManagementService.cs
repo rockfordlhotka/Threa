@@ -312,42 +312,28 @@ public class ItemManagementService
   }
 
   /// <summary>
-  /// Takes the enchantment off item <paramref name="itemId"/> of character <paramref name="characterId"/>
+  /// Takes the enchantment off item <paramref name="itemId"/> of character <paramref name="character"/>
   /// (design/POWERS.md "Built (stage 9)"; the GM's <see cref="GamePlay.ItemEnchantmentRemover"/>): the
-  /// enchantment's effect comes off the character if it is on, its charges level is removed, and the item
-  /// is no longer enchanted. The character is the item's owner; it is loaded and saved here (in the same
-  /// unit of work, as its own effects change), as <see cref="SetPoolAsync"/>'s access checks the caller.
+  /// enchantment's effect comes off the character if it is on, and the item is no longer enchanted - its
+  /// charges level removed only when the enchantment held one. <paramref name="character"/> is the item's
+  /// owner, loaded by the caller, who saves it afterwards when it changed (in the same unit of work, as
+  /// its own effects change): the character is changed in memory here, never saved - as
+  /// <see cref="GamePlay.ItemPoolSetter"/> passes its loaded character to <see cref="SetPoolAsync"/>, so
+  /// the command's one save stands between this and a stale second copy.
   /// </summary>
-  public async Task<ItemOperationResult> RemoveEnchantmentAsync(int characterId, Guid itemId)
+  public async Task<ItemOperationResult> RemoveEnchantmentAsync(CharacterEdit character, Guid itemId)
   {
     try
     {
       return await _unitOfWork.RunAsync(async () =>
       {
         var item = await _itemDal.GetItemAsync(itemId);
-        if (await RefusalAsync(characterId, item) is { } refusal)
+        if (await RefusalAsync(character.Id, item) is { } refusal)
           return ItemOperationResult.Failed(refusal);
         if (item.Enchantment is not { } enchantment)
           return ItemOperationResult.Failed($"{ItemEnchantments.NameOf(item, item.Template)} isn't enchanted.");
 
-        // The effect off the character if it is on: its name, or the " (enchanted)" suffix the effective
-        // template gave it when it clashed with one of the template's
-        var character = await _characterPortal.FetchAsync(characterId);
-        var names = new[]
-        {
-          enchantment.Effect.Name,
-          enchantment.Effect.Name + ItemEnchantmentTemplates.EnchantedSuffix
-        };
-        foreach (var effect in character.Effects
-                     .Where(e => e.SourceItemId == item.Id && names.Contains(e.Name))
-                     .ToList())
-          character.Effects.RemoveEffect(effect.Id, interruptionPenalty: false);
-        if (character.IsDirty)
-          character = await character.SaveAsync();
-
-        item.Enchantment = null;
-        item.Pools.Remove(ItemPoolKinds.Charges);
-        await _itemDal.UpdateItemAsync(item);
+        await TakeEnchantmentOffAsync(character, item, enchantment);
         return ItemOperationResult.Succeeded(item);
       });
     }
@@ -359,6 +345,70 @@ public class ItemManagementService
     {
       return ItemOperationResult.Failed("Failed to remove the enchantment.");
     }
+  }
+
+  /// <summary>
+  /// Takes the enchantment off item <paramref name="itemId"/> of character <paramref name="characterId"/>,
+  /// loading the character and saving it here when it changed (in the same unit of work): for a caller that
+  /// has no loaded character of its own; a command that already loaded one passes it to
+  /// <see cref="RemoveEnchantmentAsync(CharacterEdit, Guid)"/> instead, so its one save stands.
+  /// </summary>
+  public async Task<ItemOperationResult> RemoveEnchantmentAsync(int characterId, Guid itemId)
+  {
+    try
+    {
+      return await _unitOfWork.RunAsync(async () =>
+      {
+        var character = await _characterPortal.FetchAsync(characterId);
+        var result = await RemoveEnchantmentAsync(character, itemId);
+        if (result.Success && character.IsDirty)
+          character = await character.SaveAsync();
+        return result;
+      });
+    }
+    catch (NotFoundException)
+    {
+      return ItemOperationResult.Failed("That item no longer exists.");
+    }
+    catch (Exception)
+    {
+      return ItemOperationResult.Failed("Failed to remove the enchantment.");
+    }
+  }
+
+  /// <summary>
+  /// The one enchantment removal (design/POWERS.md "Built (stage 9)"): <paramref name="enchantment"/> comes
+  /// off <paramref name="item"/> - the GM's <see cref="RemoveEnchantmentAsync(CharacterEdit, Guid)"/> and a
+  /// failed gem move's lost enchantment both go through it. The enchantment's effect comes off
+  /// <paramref name="character"/> if it is on, and only by the name the item's effective template gave it:
+  /// the clash the " (enchanted)" suffix came from is one of the template's own effects
+  /// (<see cref="ItemEnchantments.EffectName"/> against the item's RAW template, loaded by id), so a
+  /// template effect of the same name stays on. The item's charges level comes off only when the
+  /// enchantment held one (a source-fed enchantment leaves the item's own charges alone). The character is
+  /// changed in memory - the caller saves it, in the same unit of work; the item row is updated here.
+  /// </summary>
+  internal async Task TakeEnchantmentOffAsync(CharacterEdit character, CharacterItem item, ItemEnchantment enchantment)
+  {
+    // The item's RAW template (not the effective one the load gave it): the clash check the suffix came from
+    ItemTemplate? raw = null;
+    try
+    {
+      raw = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
+    }
+    catch (NotFoundException)
+    {
+      // The template is gone: no effect of the template's to clash with
+    }
+    var name = ItemEnchantments.EffectName(enchantment, raw);
+    foreach (var effect in character.Effects
+                 .Where(e => e.SourceItemId == item.Id && e.Name == name)
+                 .ToList())
+      character.Effects.RemoveEffect(effect.Id, interruptionPenalty: false);
+
+    item.Enchantment = null;
+    if (enchantment.Pool != null)
+      item.Pools.Remove(ItemPoolKinds.Charges);
+    await _itemDal.UpdateItemAsync(item);
   }
 
   /// <summary>
