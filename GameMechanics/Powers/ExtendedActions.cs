@@ -66,6 +66,8 @@ public static class ExtendedActions
             return "One step takes at least a second of game time.";
         if (settings.RiskPerFailure < 0)
             return "The risk can't be negative.";
+        if (settings.PowerPerRisk < 0)
+            return "The risk can't be negative.";
         return null;
     }
 
@@ -87,6 +89,27 @@ public static class ExtendedActions
                 existing.Amount += cost.Amount;
         }
         return merged;
+    }
+
+    /// <summary>
+    /// What a step's payment draws on, by pool kind (stage 8b): the step's pool costs - a school's mana and an
+    /// outside source together, two costs on one pool one cost of the sum (MergeStepCosts) - plus the power poured
+    /// in from an outside source (all or nothing; FAT and mana power is paid by <see cref="PowerPaying.Pay"/>,
+    /// never here). The one plan for it is <see cref="PowerPoolPayment.PlanAsync"/>'s; an item pool in a cost is
+    /// left in, as the plan refuses it (a participant's step can't spend an item pool). Empty when the step draws
+    /// on nothing.
+    /// </summary>
+    public static Dictionary<string, int> StepSpends(ExtendedAction action, ExtendedActionStepRequest request)
+    {
+        var spends = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var cost in MergeStepCosts(action.StepCosts))
+            spends[cost.Pool] = spends.GetValueOrDefault(cost.Pool) + cost.Amount;
+        if (request.Power > 0 && PowerPools.SourceOf(request.PowerPool ?? string.Empty) is { })
+        {
+            var pool = request.PowerPool!;
+            spends[pool] = spends.GetValueOrDefault(pool) + request.Power;
+        }
+        return spends;
     }
 
     /// <summary>The components a step uses up, quantity by item template (decision 30).</summary>
@@ -118,6 +141,24 @@ public static class ExtendedActions
     /// <summary>The outcome's SV: the running AV against the action's TV (decision 26).</summary>
     public static int OutcomeSV(ExtendedAction action) => action.RunningAV - action.TV;
 
+    /// <summary>The power the risk is read from (decisions 27 and 60): the power held plus the power from outside
+    /// sources, which counts twice - once in the power held, once more here (tapping another dimension is wilder
+    /// than your own mana).</summary>
+    public static int RiskPower(int powerHeld, int sourcePowerHeld) => powerHeld + sourcePowerHeld;
+
+    /// <summary>How much risk the power held adds on a step (decisions 27 and 60): every time the power the risk
+    /// reads (<see cref="RiskPower"/>) passes another multiple of <paramref name="powerPerRisk"/>, the risk rises
+    /// by 1 - the rise from what the action held before to what it holds after the step. 0 or less: the power adds
+    /// no risk.</summary>
+    public static int PowerRiskRise(int oldPowerHeld, int oldSourcePowerHeld, int newPowerHeld, int newSourcePowerHeld,
+        int powerPerRisk)
+    {
+        if (powerPerRisk <= 0)
+            return 0;
+        return RiskPower(newPowerHeld, newSourcePowerHeld) / powerPerRisk
+             - RiskPower(oldPowerHeld, oldSourcePowerHeld) / powerPerRisk;
+    }
+
     /// <summary>Whether leaving the action before it ends ruins it (decision 28): a ruin-on-break action's leaving
     /// is a break of it. The leaving screen warns with this.</summary>
     public static bool LeavingRuins(ExtendedAction action) =>
@@ -136,11 +177,14 @@ public static class ExtendedActions
     /// <summary>
     /// Why <paramref name="character"/> can't take a step in <paramref name="action"/> now, or null: they can't act,
     /// their last step was less than the step time ago, the skill isn't one of the action's (when it lists some) or
-    /// they can't check it, a pool cost can't be paid, power is poured into a non-ritual (decision 59), or the
-    /// action's cost and boost can't be paid. The components on hand are checked by the service (it reads the items).
+    /// they can't check it, the step's payment can't be paid (<paramref name="stepPayment"/>: its pool costs - mana
+    /// and outside sources together - and the power poured in from a source, planned the one way,
+    /// <see cref="PowerPoolPayment"/>), power is poured into a non-ritual (decision 59) or from a pool power isn't
+    /// paid in, or the action's cost and boost can't be paid. The components on hand are checked by the service (it
+    /// reads the items).
     /// </summary>
     public static string? StepRefusal(ExtendedAction action, ExtendedActionParticipant participant, CharacterEdit character,
-        ExtendedActionStepRequest request, long now)
+        ExtendedActionStepRequest request, long now, PoolPayment? stepPayment = null)
     {
         if (request.Boost < 0)
             return "A boost can't be negative.";
@@ -158,16 +202,20 @@ public static class ExtendedActions
             return $"{skill} isn't one of {action.Name}'s skills.";
         if (SkillCheckContext.Find(character, skill) == null)
             return $"{character.Name} can't check {skill}.";
-        // Two costs on one pool are one cost of the sum (MergeStepCosts), checked as one
-        foreach (var cost in MergeStepCosts(action.StepCosts))
-            if (character.PoolSpendRefusal(cost.Pool, cost.Amount) is { } refusal)
-                return refusal;
+        // The step's payment: its pool costs (two on one pool are one cost of the sum, MergeStepCosts) and the
+        // power poured in from an outside source, planned the one way (PowerPoolPayment) and checked as one,
+        // before anything is paid (as a cast's pools are)
+        if (stepPayment?.Refusal() is { } poolRefusal)
+            return poolRefusal;
         if (request.Power > 0)
         {
             if (action.Kind != ExtendedActionKind.Ritual)
                 return "Only a ritual can gather power in its steps.";
-            if (PowerPaying.PoolRefusal(request.PowerPool) is { } poolRefusal)
-                return poolRefusal;
+            // A ritual's step may also draw its power from an outside source (stage 8b, Rocky 2026-12-17), paid through
+            // the step's payment above; a cast's X and pump stay mana or FAT (PowerPaying.PoolRefusal)
+            if (PowerPools.SourceOf(request.PowerPool ?? "") == null
+                && PowerPaying.PoolRefusal(request.PowerPool) != null)
+                return "Power is paid in mana, an outside source or FAT.";
         }
         var actionCost = Combat.ActionCost.For(request.CostType, request.Boost);
         if (!character.ActionPoints.CanPay(actionCost))
@@ -176,16 +224,17 @@ public static class ExtendedActions
     }
 
     /// <summary>The step's line at the table: "Alia takes a step in Ward of the Keep: Ritual Magic 12 + 2 = 14 vs
-    /// TV 9, SV +5; AV 11." (the step TV is always shown; the power poured in and the skipped components read after
-    /// the SV).</summary>
+    /// TV 9, SV +5; AV 11." (the step TV is always shown; the power poured in - "7 power from the Plane of Fire"
+    /// when it came from an outside source, <paramref name="powerSourceName"/> - and the skipped components read
+    /// after the SV).</summary>
     public static string StepLine(ExtendedAction action, string characterName, string skillName, int abilityScore,
-        int roll, int tv, int sv, int powerAdded, bool skippedComponents, int runningAV)
+        int roll, int tv, int sv, int powerAdded, bool skippedComponents, int runningAV, string? powerSourceName = null)
     {
         var roll_ = $"{characterName} takes a step in {action.Name}: {skillName} {abilityScore} " +
                     $"{(roll < 0 ? "-" : "+")} {Math.Abs(roll)} = {abilityScore + roll} vs TV {tv}, SV {Signed(sv)}";
         var notes = new List<string>();
         if (powerAdded > 0)
-            notes.Add($"{powerAdded} power poured in");
+            notes.Add(powerSourceName != null ? $"{powerAdded} power from the {powerSourceName}" : $"{powerAdded} power poured in");
         if (skippedComponents && HasComponents(action))
             notes.Add($"components skipped (+{GameRules.PowerOptionTV} TV)");
         return notes.Count == 0
@@ -198,11 +247,34 @@ public static class ExtendedActions
         $"The {KindWord(action.Kind)} {action.Name} is ruined: {reason}.";
 
     /// <summary>The GM's line for a ruined action (decision 27): the power held and the risk, the backlash the
-    /// GM's to decide; null when there's neither.</summary>
-    public static string? BacklashLine(ExtendedAction action) =>
-        action.PowerHeld > 0 || action.Risk > 0
-            ? $"{action.Name} holds {action.PowerHeld} power, risk {action.Risk}: the backlash is the GM's to decide."
-            : null;
+    /// GM's to decide; null when there's neither. Power from outside sources is named when some came from them:
+    /// "Ward of the Keep holds 12 power (4 from the Plane of Fire), risk 5: the backlash is the GM's to decide."</summary>
+    public static string? BacklashLine(ExtendedAction action)
+    {
+        if (action.PowerHeld <= 0 && action.Risk <= 0)
+            return null;
+        var held = $"{action.PowerHeld} power";
+        if (action.SourcePowerHeld > 0 && SourcePowerBreakdown(action) is { } from)
+            held += $" ({from})";
+        return $"{action.Name} holds {held}, risk {action.Risk}: the backlash is the GM's to decide.";
+    }
+
+    // Where the power from outside sources came from, by source in first-poured order: "4 from the Plane of
+    // Fire", and two sources "2 from the Plane of Fire, 2 from the Void"
+    private static string? SourcePowerBreakdown(ExtendedAction action)
+    {
+        var amounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var order = new List<string>();
+        foreach (var step in action.Steps)
+        {
+            if (step.PowerSourceName is not { } name || step.PowerAdded <= 0)
+                continue;
+            if (!amounts.ContainsKey(name))
+                order.Add(name);
+            amounts[name] = amounts.GetValueOrDefault(name) + step.PowerAdded;
+        }
+        return order.Count == 0 ? null : string.Join(", ", order.Select(name => $"{amounts[name]} from the {name}"));
+    }
 
     /// <summary>The completion line: "Ward of the Keep is complete: AV 23 vs TV 15, SV +8.", plus a ritual's power
     /// held (" 7 power held.").</summary>

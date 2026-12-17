@@ -262,6 +262,7 @@ public class RitualTests : TestBase
         Assert.AreEqual(0, stored.StepTVRise);
         Assert.AreEqual(60, stored.StepSeconds);
         Assert.AreEqual(1, stored.RiskPerFailure);
+        Assert.AreEqual(5, stored.PowerPerRisk, "the ritual's PowerPerRisk default");
         Assert.AreEqual(8, stored.TV, "the power's check TV is the ritual's TV");
         Assert.AreEqual("ward", stored.PowerSkillId);
         Assert.AreEqual(alia.Id, stored.LeaderId);
@@ -272,6 +273,15 @@ public class RitualTests : TestBase
         Assert.AreEqual(2, stored.StepCosts.Single(c => c.Pool == Fire).Amount, "the power's pool cost is each step's");
         Assert.IsTrue(stored.Participants.Any(p => p.CharacterId == alia.Id), "the caster joins at once");
         Assert.IsTrue(log.Any(m => m.Message == "Alia begins the ritual Ward."), "the begin line");
+    }
+
+    [TestMethod]
+    public async Task BeginRitual_TakesTheRitualsPowerPerRisk()
+    {
+        // Stage 8b (decisions 27, 60): the ritual's PowerPerRisk is the action it begins
+        var alia = await RitualTableAsync(p => p.Ritual = new PowerRitual { PowerPerRisk = 3 });
+        var action = await Extended.BeginRitualAsync(alia.Id, "ward", null);
+        Assert.AreEqual(3, (await Actions.GetAsync(action.Id)).PowerPerRisk);
     }
 
     [TestMethod]
@@ -526,10 +536,11 @@ public class RitualTests : TestBase
     }
 
     [TestMethod]
-    public async Task Settings_RitualStepCostsAreTheParticipantsOwnPools()
+    public async Task Settings_RitualStepCostsAreOwnPoolsOrSources_NotItems()
     {
-        // Finding 4: a ritual's pool costs are each step's, and a step pays only the stepping character's own
-        // pools, so an outside source's or an item's pool is refused
+        // Finding 4 (task E), lifted for stage 8b: a ritual's pool costs are each step's, and a step pays the
+        // stepping character's own pools (a school's mana) and the table's outside sources (drawn on through
+        // PowerPoolPayment); an item's pool is still not one - a participant's step can't spend it
         var skill = await NewSpellAsync();
         var power = skill.Power;
         power.CheckKind = PowerCheckKind.FixedTV;
@@ -542,13 +553,12 @@ public class RitualTests : TestBase
         power.PoolCosts.AddCost(PowerPools.Mana("fire"), 2, costs);
         Assert.IsTrue(power.IsValid, Broken(power));
 
-        // An outside source's pool can't be paid at a step
+        // An outside source's pool may be one too (stage 8b: the step draws on the table's state)
         var sourceCost = power.PoolCosts.AddCost(PowerPools.Source("leyline"), 2, costs);
-        StringAssert.Contains(Broken(power), "own pools");
-        power.PoolCosts.Remove(sourceCost);
         Assert.IsTrue(power.IsValid, Broken(power));
+        power.PoolCosts.Remove(sourceCost);
 
-        // Nor an item's pool
+        // But not an item's pool
         var itemCost = power.PoolCosts.AddCost(PowerPools.Item("battery"), 2, costs);
         StringAssert.Contains(Broken(power), "own pools");
         power.PoolCosts.Remove(itemCost);
@@ -557,6 +567,31 @@ public class RitualTests : TestBase
         // An ordinary power may take them (its activation pays outside sources and items itself)
         power.IsRitual = false;
         Assert.IsTrue(power.IsValid, Broken(power));
+    }
+
+    [TestMethod]
+    public async Task Settings_RitualsPowerPerRisk_IsTheExtendedActions()
+    {
+        // Stage 8b (decisions 27, 60): a ritual's PowerPerRisk is the action's - the risk rises by 1 at every
+        // multiple of the power held (outside-source power counted twice), 0 adding none
+        var skill = await NewSpellAsync();
+        var power = skill.Power;
+        power.CheckKind = PowerCheckKind.FixedTV;
+        power.CheckTV = 8;
+        power.Delivery = PowerDeliveryKind.Self;
+        power.IsRitual = true;
+        Assert.AreEqual(5, power.RitualPowerPerRisk, "the default");
+        Assert.IsTrue(power.IsValid, Broken(power));
+
+        power.RitualPowerPerRisk = 3;
+        Assert.IsTrue(power.IsValid, Broken(power));
+        _ = await skill.SaveAsync();
+        var stored = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync(skill.Id);
+        Assert.AreEqual(3, stored!.Power!.Ritual!.PowerPerRisk, "stored");
+
+        // The begin carries it to the action it creates
+        power.RitualPowerPerRisk = -1;
+        Assert.IsFalse(power.IsValid, "it can't be negative");
     }
 
     [TestMethod]

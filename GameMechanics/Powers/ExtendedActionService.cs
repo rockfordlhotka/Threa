@@ -49,6 +49,10 @@ public sealed record ExtendedActionSettings
     /// <summary>How much risk a failed step adds (default 1).</summary>
     public int RiskPerFailure { get; init; } = 1;
 
+    /// <summary>How much risk each multiple of the power held adds (decisions 27 and 60; default 5, 0: the power
+    /// adds no risk). A ritual begun from a power takes it from its <see cref="PowerRitual"/>.</summary>
+    public int PowerPerRisk { get; init; } = 5;
+
     /// <summary>Whether the action's TV is hidden from players (default false).</summary>
     public bool HideTV { get; init; } = false;
 
@@ -79,7 +83,8 @@ public sealed record ExtendedActionStepRequest
     /// <summary>The power poured into the step (a ritual's; decision 59). Goes to the action's power held.</summary>
     public int Power { get; init; } = 0;
 
-    /// <summary>The pool the power is paid from (a school's mana, <c>"mana:fire"</c>); null: FAT.</summary>
+    /// <summary>The pool the power is paid from (a school's mana, <c>"mana:fire"</c>, or an outside source,
+    /// <c>"source:&lt;id&gt;"</c> - stage 8b, all or nothing, never Driven); null: FAT.</summary>
     public string? PowerPool { get; init; } = null;
 
     /// <summary>How much VIT one Drive converts to FAT when FAT runs short (0: no Driving).</summary>
@@ -122,6 +127,7 @@ public class ExtendedActionService
     private readonly PowerCastResolver _castResolver;
     private readonly PowerOfferTracker _offers;
     private readonly IEffectTemplateDal _templateDal;
+    private readonly PowerPoolPayment _pools;
     private readonly ILogger<ExtendedActionService> _logger;
 
     public ExtendedActionService(IExtendedActionDal actions, ITableDal tables, ICharacterDal characters,
@@ -129,7 +135,7 @@ public class ExtendedActionService
         ItemManagementService items, IUnitOfWork unitOfWork, IActivityLogService activityLog,
         ITimeEventPublisher publisher, ApplicationContext applicationContext, IDiceRoller dice,
         IChildDataPortal<EffectRecord> effectPortal, PowerCastResolver castResolver, PowerOfferTracker offers,
-        IEffectTemplateDal templateDal, ILogger<ExtendedActionService> logger)
+        IEffectTemplateDal templateDal, PowerPoolPayment pools, ILogger<ExtendedActionService> logger)
     {
         _actions = actions;
         _tables = tables;
@@ -147,6 +153,7 @@ public class ExtendedActionService
         _castResolver = castResolver;
         _offers = offers;
         _templateDal = templateDal;
+        _pools = pools;
         _logger = logger;
     }
 
@@ -165,9 +172,11 @@ public class ExtendedActionService
         public static ChangeOutcome Refuse(string refusal, List<LogLine>? lines = null) => new(lines, refusal);
     }
 
-    private sealed record StepOutcome(ExtendedActionStepResult? Result, List<LogLine>? Lines, string? Refusal)
+    private sealed record StepOutcome(ExtendedActionStepResult? Result, List<LogLine>? Lines, string? Refusal,
+        IReadOnlyList<string>? SourcesChanged = null)
     {
-        public static StepOutcome Done(ExtendedActionStepResult result, List<LogLine> lines) => new(result, lines, null);
+        public static StepOutcome Done(ExtendedActionStepResult result, List<LogLine> lines,
+            IReadOnlyList<string>? sourcesChanged = null) => new(result, lines, null, sourcesChanged);
         public static StepOutcome Refuse(string refusal, List<LogLine>? lines = null) => new(null, lines, refusal);
     }
 
@@ -203,6 +212,7 @@ public class ExtendedActionService
             StepCosts = ExtendedActions.MergeStepCosts(settings.StepCosts),
             StepComponents = [.. settings.StepComponents],
             RiskPerFailure = settings.RiskPerFailure,
+            PowerPerRisk = settings.PowerPerRisk,
             HideTV = settings.HideTV,
             RuinedByBreak = settings.RuinedByBreak ?? ExtendedActions.RuinedByBreakDefault(settings.Kind),
             StartedAtSeconds = CharacterChronicle.TableTime(table)
@@ -246,6 +256,7 @@ public class ExtendedActionService
             action.StepCosts = ExtendedActions.MergeStepCosts(settings.StepCosts);
             action.StepComponents = [.. settings.StepComponents];
             action.RiskPerFailure = settings.RiskPerFailure;
+            action.PowerPerRisk = settings.PowerPerRisk;
             action.HideTV = settings.HideTV;
             action.RuinedByBreak = settings.RuinedByBreak ?? ExtendedActions.RuinedByBreakDefault(settings.Kind);
             await _actions.UpdateAsync(action);
@@ -544,6 +555,7 @@ public class ExtendedActionService
                 StepCosts = ExtendedActions.MergeStepCosts(power.Power.PoolCosts),
                 StepComponents = [.. power.Power.Requirements.Components],
                 RiskPerFailure = ritual.RiskPerFailure,
+                PowerPerRisk = ritual.PowerPerRisk,
                 HideTV = false,
                 RuinedByBreak = true,
                 StartedAtSeconds = now,
@@ -692,12 +704,31 @@ public class ExtendedActionService
             // As a called roll's GM roller: the GM rolls for a player's character without a boost
             if (byGm && !character.IsNpc && request.Boost > 0)
                 return StepOutcome.Refuse("The GM rolls for a player's character without a boost.", lines);
-            if (ExtendedActions.StepRefusal(action, participant, character, request, now) is { } refusal)
-                return StepOutcome.Refuse(refusal, lines);
 
             // At a table everything is timed from the table's clock (a character's can lag it)
             if (character.CurrentGameTimeSeconds < now)
                 character.CurrentGameTimeSeconds = now;
+
+            // The step's payment, planned the one way (PowerPoolPayment): its pool costs - a school's mana and an
+            // outside source together, two on one pool one cost of the sum - and the power poured in from an
+            // outside source (all or nothing; FAT and mana power is paid by PowerPaying below). Its refusal is the
+            // step's, checked before the roll and before anything is paid (as a cast's pools are)
+            PoolPayment? payment = null;
+            var spends = ExtendedActions.StepSpends(action, request);
+            if (spends.Count > 0)
+            {
+                try
+                {
+                    payment = await _pools.PlanAsync(character, table, now, spends, action.Name);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // A source the step draws on no longer exists (the GM deleted it): the step is refused, as a cast's is
+                    return StepOutcome.Refuse(ex.Message, lines);
+                }
+            }
+            if (ExtendedActions.StepRefusal(action, participant, character, request, now, payment) is { } refusal)
+                return StepOutcome.Refuse(refusal, lines);
 
             var skill = SkillCheckContext.Find(character, request.Skill.Trim())!;
             var skipped = request.SkipComponents && ExtendedActions.HasComponents(action);
@@ -730,17 +761,22 @@ public class ExtendedActionService
             }
 
             // Paid whatever the roll (decision 3): the action's cost and boost (an action, as any action's - but it
-            // does not end the participant's own extended action concentration), then the power poured in (a
-            // ritual's, decision 59), then the step's pool costs and components
+            // does not end the participant's own extended action concentration), then the step's payment (its pool
+            // costs and the power poured in from an outside source, as planned above), then the power paid in mana
+            // or FAT, then the components
             CombatService.Charge(character, ActionCost.For(request.CostType, request.Boost));
-            // The step's own pool costs before the power: power from the same pool takes only what is left.
-            // Two costs on one pool are one cost of the sum (MergeStepCosts), checked and paid as one
-            foreach (var cost in ExtendedActions.MergeStepCosts(action.StepCosts))
-                character.SpendFromPool(cost.Pool, cost.Amount);
+            IReadOnlyList<string> sourcesChanged = [];
+            if (payment != null)
+                sourcesChanged = await payment.PayAsync();
+            // Power from an outside source is all or nothing (the plan's Refusal checked it; no Drive: Drive only
+            // turns VIT into FAT); mana and FAT power goes through PowerPaying as before
+            var fromSource = request.Power > 0 && PowerPools.SourceOf(request.PowerPool ?? string.Empty) != null;
             PowerPaid paid = new(0, 0, []);
-            if (request.Power > 0)
+            if (request.Power > 0 && !fromSource)
                 paid = PowerPaying.Pay(character, request.Power, request.PowerPool, request.DriveVitality,
                     request.MaxDrives, drivesBefore: 0, _dice, _effectPortal);
+            var powerAdded = paid.Amount + (fromSource ? request.Power : 0);
+            var powerSourceName = fromSource ? payment!.SourceNameOf(request.PowerPool!) : null;
             foreach (var (templateId, needed) in components)
             {
                 var left = needed;
@@ -772,11 +808,21 @@ public class ExtendedActionService
                 SV = sv,
                 AtSeconds = now,
                 SkippedComponents = skipped,
-                PowerAdded = paid.Amount,
+                PowerAdded = powerAdded,
+                PowerSourceName = powerSourceName,
                 ByGm = byGm
             });
             action.RunningAV += sv;
-            action.PowerHeld += paid.Amount;
+            var oldPowerHeld = action.PowerHeld;
+            var oldSourcePowerHeld = action.SourcePowerHeld;
+            action.PowerHeld += powerAdded;
+            action.SourcePowerHeld += fromSource ? request.Power : 0;
+            // The risk the power held adds (decisions 27 and 60): every time it passes another multiple of
+            // PowerPerRisk (outside-source power counted twice), as well as the failed step's RiskPerFailure
+            var powerRiskRise = ExtendedActions.PowerRiskRise(oldPowerHeld, oldSourcePowerHeld,
+                action.PowerHeld, action.SourcePowerHeld, action.PowerPerRisk);
+            if (powerRiskRise > 0)
+                action.Risk += powerRiskRise;
             if (sv < 0)
                 action.Risk += action.RiskPerFailure;
             participant.LastStepAtSeconds = now;
@@ -788,14 +834,20 @@ public class ExtendedActionService
 
             // The step TV is always shown (only the action's final TV can be hidden); the risk is the GM's (decision 27)
             var message = ExtendedActions.StepLine(action, character.Name, skill.Name, abilityScore, roll, tv, sv,
-                paid.Amount, skipped, action.RunningAV);
+                powerAdded, skipped, action.RunningAV, powerSourceName);
             lines.Add(new LogLine(message, byGm ? GmSource : character.Name,
                 ActivityLogVisibility.HiddenFromPlayers(character), ActivityCategory.Action));
+            if (powerRiskRise > 0)
+                lines.Add(new LogLine($"The risk of {action.Name} is {action.Risk} (power held {ExtendedActions.RiskPower(action.PowerHeld, action.SourcePowerHeld)}).",
+                    GmSource, true, ActivityCategory.Action));
             if (sv < 0 && action.Risk > 0)
                 lines.Add(new LogLine($"The risk of {action.Name} is {action.Risk}.", GmSource, true, ActivityCategory.Action));
-            return StepOutcome.Done(new ExtendedActionStepResult(message, sv, action.RunningAV), lines);
+            return StepOutcome.Done(new ExtendedActionStepResult(message, sv, action.RunningAV), lines, sourcesChanged);
         });
         await FinishChangeAsync(tableId, outcome.Lines, outcome.Refusal);
+        // A limited source's amount went down: the pages follow its amount, as they do a cast's
+        if (outcome.SourcesChanged is { Count: > 0 })
+            await PublishSourceChangesAsync(tableId);
         return outcome.Result!;
     }
 
@@ -1288,6 +1340,27 @@ public class ExtendedActionService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "The table update for an extended action change at table {TableId} wasn't published", tableId);
+        }
+    }
+
+    // Tells the pages showing the table to read the outside sources again (a step drew on one: a limited source's
+    // card follows its amount, as a cast's does); a failure only logs
+    private async Task PublishSourceChangesAsync(Guid tableId)
+    {
+        try
+        {
+            if (!_publisher.IsConnected)
+                await _publisher.ConnectAsync();
+            await _publisher.PublishTableUpdateAsync(new TableUpdateMessage
+            {
+                TableId = tableId,
+                UpdateType = GameMechanics.GamePlay.PowerSourceChanges.UpdateType,
+                Description = "An outside source was drawn on"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The table update for an outside source change at table {TableId} wasn't published", tableId);
         }
     }
 

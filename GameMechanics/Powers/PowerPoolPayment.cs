@@ -95,6 +95,11 @@ public sealed class PoolPayment
     public string? SourceRefusal(string sourceId, int amount) =>
         PowerSources.SpendRefusal(_sources[sourceId].Name, StateOf(sourceId), _character.SourceCutOffs(sourceId), amount, _tableNow);
 
+    /// <summary>The outside source a pool kind draws on's name, for the lines (null: the pool isn't an outside
+    /// source's, or the plan doesn't draw on it).</summary>
+    public string? SourceNameOf(string pool) =>
+        PowerPools.SourceOf(pool) is { } sourceId && _sources.TryGetValue(sourceId, out var source) ? source.Name : null;
+
     /// <summary>Why it can't be paid now (a pool or source short, cut off, or not there), or null.</summary>
     public string? Refusal()
     {

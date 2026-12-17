@@ -293,6 +293,15 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         set => SetProperty(RitualRiskPerFailureProperty, value);
     }
 
+    public static readonly PropertyInfo<int> RitualPowerPerRiskProperty = RegisterProperty<int>(nameof(RitualPowerPerRisk));
+    /// <summary>A ritual's risk per multiple of the power held (default 5, 0: the power adds no risk; decisions
+    /// 27 and 60): every time the power the steps hold passes another multiple of it, the risk rises by 1.</summary>
+    public int RitualPowerPerRisk
+    {
+        get => GetProperty(RitualPowerPerRiskProperty);
+        set => SetProperty(RitualPowerPerRiskProperty, value);
+    }
+
     public static readonly PropertyInfo<PowerLastingKind> LastingProperty = RegisterProperty<PowerLastingKind>(nameof(Lasting));
     public PowerLastingKind Lasting
     {
@@ -369,6 +378,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         RitualStepTVRise = 0;
         RitualStepSeconds = GameRules.SecondsPerMinute;
         RitualRiskPerFailure = 1;
+        RitualPowerPerRisk = 5;
         Lasting = PowerLastingKind.Instant;
         SustainTier = PowerSustainTier.Minor;
         TagsText = string.Empty;
@@ -598,9 +608,9 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
     /// A ritual (design/POWERS.md decision 59) takes no generic cost and no X: its power is gathered over its
     /// steps, and its steps' costs are its named pools and components - its pool costs are each step's, paid by
     /// whoever takes the step, so they must be pools a step can pay: the stepping character's own (a school's
-    /// mana), never an outside source's or an item's. Its own four numbers are the extended action's step
-    /// settings, so they can't be negative and a step takes at least a second (as <c>ExtendedActions.SettingsRefusal</c>
-    /// asks of the GM's settings).
+    /// mana) or the table's outside sources (stage 8b, drawn on through <c>PowerPoolPayment</c>), never an item's.
+    /// Its own numbers are the extended action's step settings, so they can't be negative and a step takes at
+    /// least a second (as <c>ExtendedActions.SettingsRefusal</c> asks of the GM's settings).
     /// </summary>
     private sealed class RitualRule : Csla.Rules.BusinessRule
     {
@@ -614,6 +624,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             InputProperties.Add(RitualStepTVRiseProperty);
             InputProperties.Add(RitualStepSecondsProperty);
             InputProperties.Add(RitualRiskPerFailureProperty);
+            InputProperties.Add(RitualPowerPerRiskProperty);
             // The rule puts its errors on these (as they are read), so they are affected too (as CheckRule's
             // ResistWith is)
             AffectedProperties.Add(GenericCostProperty);
@@ -623,6 +634,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             AffectedProperties.Add(RitualStepTVRiseProperty);
             AffectedProperties.Add(RitualStepSecondsProperty);
             AffectedProperties.Add(RitualRiskPerFailureProperty);
+            AffectedProperties.Add(RitualPowerPerRiskProperty);
         }
 
         protected override void Execute(Csla.Rules.IRuleContext context)
@@ -635,11 +647,12 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             if ((bool)context.InputPropertyValues[VariableCostProperty]!)
                 context.AddErrorResult(VariableCostProperty,
                     "A ritual takes no X: its power is gathered over its steps.");
-            // A ritual's pool costs are each step's, paid by whoever takes the step (decision 28): a step pays
-            // only the stepping character's own pools, so an outside source's or an item's pool can't be one
+            // A ritual's pool costs are each step's, paid by whoever takes the step (decision 28): a step pays the
+            // stepping character's own pools (a school's mana) and the table's outside sources (stage 8b, drawn on
+            // through PowerPoolPayment), but never an item's pool - a participant's step can't spend one
             if (context.InputPropertyValues[PoolCostsProperty] is PowerCostEditList costs)
                 foreach (var cost in costs)
-                    if (PowerPools.SourceOf(cost.Pool) != null || PowerPools.ItemPoolOf(cost.Pool) != null)
+                    if (PowerPools.ItemPoolOf(cost.Pool) != null)
                         context.AddErrorResult(PoolCostsProperty,
                             $"A ritual's step costs are the participants' own pools: {PowerPools.Describe(cost.Pool)} isn't one.");
             if ((int)context.InputPropertyValues[RitualStepTVProperty]! < 0)
@@ -650,6 +663,8 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
                 context.AddErrorResult(RitualStepSecondsProperty, "One step takes at least a second of game time.");
             if ((int)context.InputPropertyValues[RitualRiskPerFailureProperty]! < 0)
                 context.AddErrorResult(RitualRiskPerFailureProperty, "The risk can't be negative.");
+            if ((int)context.InputPropertyValues[RitualPowerPerRiskProperty]! < 0)
+                context.AddErrorResult(RitualPowerPerRiskProperty, "The risk can't be negative.");
         }
     }
 
@@ -730,6 +745,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             RitualStepTVRise = settings.Ritual?.StepTVRise ?? 0;
             RitualStepSeconds = settings.Ritual?.StepSeconds ?? GameRules.SecondsPerMinute;
             RitualRiskPerFailure = settings.Ritual?.RiskPerFailure ?? 1;
+            RitualPowerPerRisk = settings.Ritual?.PowerPerRisk ?? 5;
             Lasting = settings.Lasting?.Kind ?? PowerLastingKind.Instant;
             SustainTier = settings.Lasting?.SustainTier ?? PowerSustainTier.Minor;
             LoadProperty(TagsTextProperty, JoinTags(settings.Tags ?? []));
@@ -789,7 +805,8 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             StepTV = RitualStepTV,
             StepTVRise = RitualStepTVRise,
             StepSeconds = RitualStepSeconds,
-            RiskPerFailure = RitualRiskPerFailure
+            RiskPerFailure = RitualRiskPerFailure,
+            PowerPerRisk = RitualPowerPerRisk
         } : null,
         Lasting = new PowerLasting { Kind = Lasting, SustainTier = SustainTier },
         Tags = Tags.ToList()

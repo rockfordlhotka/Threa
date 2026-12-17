@@ -13,6 +13,7 @@
 @using Threa.Services
 @implements IDisposable
 @inject ExtendedActionService ActionService
+@inject IDataPortal<PowerSourceList> SourceListPortal
 @inject ITimeEventSubscriber TimeEventSubscriber
 @inject ILogger<ExtendedActionsCard> Logger
 
@@ -149,6 +150,10 @@
                                         {
                                             <option value="@pool.Kind">@pool.Name (@pool.Current)</option>
                                         }
+                                        @foreach (var (pool, label) in SourceChoices())
+                                        {
+                                            <option value="@pool">@label</option>
+                                        }
                                     </select>
                                 </div>
                                 <div class="col-md-3">
@@ -162,8 +167,9 @@
                                            data-testid="extended-action-max-drives" />
                                 </div>
                                 <div class="col-12 small text-muted">
-                                    The power poured in joins the action's power held, paid in mana or FAT, one for one;
-                                    FAT goes into your pending FAT damage, up to the @PowerDrive.FatigueLeft(Character) FAT you have left.
+                                    The power poured in joins the action's power held, paid in mana, an outside source or FAT, one for one;
+                                    an outside source's is all or nothing (no Drive), and FAT goes into your pending FAT damage,
+                                    up to the @PowerDrive.FatigueLeft(Character) FAT you have left.
                                 </div>
                             }
                         </div>
@@ -230,6 +236,9 @@
 @code {
     [Parameter] public GameMechanics.CharacterEdit? Character { get; set; }
 
+    /// <summary>The library of outside sources (design/POWERS.md "Built (stage 2d)"), for the power pool choice.</summary>
+    private PowerSourceList? sources;
+
     [Parameter] public GameMechanics.GamePlay.TableEdit? Table { get; set; }
 
     /// <summary>The Play page's owner: the service changes the stored character, so the change runs through
@@ -266,6 +275,16 @@
 
     protected override async Task OnInitializedAsync()
     {
+        // The library of outside sources, for the power pool choice (a failure leaves it empty: the FAT and mana
+        // options stay, and the GM's panel still lists them)
+        try
+        {
+            sources = await SourceListPortal.FetchAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Reading the outside sources for the step's power pool failed");
+        }
         try
         {
             await TimeEventSubscriber.ConnectAsync();
@@ -375,6 +394,24 @@
             stepError = null;
             stepErrorActionId = null;
         }
+    }
+
+    /// <summary>The outside sources the character can draw on now (design/POWERS.md "Built (stage 8b)"): connected
+    /// for it (not cut off at the table or for it alone), with how much a limited one holds left.</summary>
+    private List<(string Pool, string Label)> SourceChoices()
+    {
+        if (Character == null || sources == null)
+            return [];
+        var choices = new List<(string Pool, string Label)>();
+        foreach (var source in sources)
+        {
+            if (Character.IsCutOffFrom(source.Id))
+                continue;
+            var left = PowerSources.Current(Character.TableSource(source.Id), Character.CurrentGameTimeSeconds);
+            choices.Add((PowerPools.Source(source.Id),
+                left is { } amount ? $"{source.Name} ({amount} left)" : $"{source.Name} (unlimited)"));
+        }
+        return choices;
     }
 
     /// <summary>The skills a step may roll: the action's when it lists some, else the character's own and

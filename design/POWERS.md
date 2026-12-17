@@ -1321,8 +1321,20 @@ steps, its TV priced as any casting but uncapped.
 - **(default) What delivers itself in this stage:** Self and Other powers with a fixed-TV check (`PowerCasting.RitualDelivers`).
   A ritual that is an attack, an area, a chain or a place, or rolled against its target's defense or resistance, can be
   begun all the same, and its outcome is reported for the GM to apply, the line saying so.
+- **Outside sources** (Rocky 2026-12-17: "some rituals will make use of external sources. Like tapping into another
+  dimension to pull power might be a step in the ritual"): a ritual step's power can be drawn from an outside source
+  (decision 23; `source:<id>`) as well as mana or FAT, and any extended action's step costs can name one. A step's pool
+  costs and its source power are planned and paid as one through `PowerPoolPayment` (the table's limit and amount left,
+  a cut-off for the table or the character), refused before anything is paid; **(default)** a source's power is all or
+  nothing (no Drive: Drive only turns VIT into FAT). A cast's X and pump stay mana or FAT. An item pool can't be a step's
+  cost.
+- **Risk grows with power** (Rocky 2026-12-17: "As power builds in the ritual the risk and rebound should grow";
+  decisions 27, 60): **(default)** each time the power held passes another multiple of `PowerPerRisk` (5; 0 for none; on
+  the ritual's settings and the action), the risk rises by 1, besides a failed step's. **(default)** Power drawn from an
+  outside source counts double toward it (`SourcePowerHeld`; `ExtendedActions.PowerRiskRise`): tapping another dimension
+  is wilder than your own mana. The GM's ruin line says how much of the power held came from sources.
 - **Not yet:** a ritual's outcome delivered as an attack, an area, a chain or a place (reported for the GM); aiming a
-  ritual on the battle map; outside sources and generic mana in a step's cost; the NPC agent beginning one (stage 12).
+  ritual on the battle map; generic mana in a step's cost; the NPC agent beginning one (stage 12).
 
 ## Stages (one PR each)
 

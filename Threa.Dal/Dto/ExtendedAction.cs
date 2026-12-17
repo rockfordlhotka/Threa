@@ -80,6 +80,12 @@ public class ExtendedAction
     /// <summary>How much risk a failed step adds (default 1). What the risk does as it rises is the GM's call (decision 27).</summary>
     public int RiskPerFailure { get; set; } = 1;
 
+    /// <summary>How much risk each multiple of the power held adds (decisions 27 and 60): every time the power
+    /// the risk reads (<see cref="SourcePowerHeld"/> counted twice with <see cref="PowerHeld"/>) passes another
+    /// multiple of <see cref="PowerPerRisk"/>, the risk rises by 1. 0: the power adds no risk. Default 5; a row
+    /// stored before this setting reads 5 (a property initializer with System.Text.Json).</summary>
+    public int PowerPerRisk { get; set; } = 5;
+
     /// <summary>The risk track: what failed steps have added (decision 27's track, the GM's to decide on).</summary>
     public int Risk { get; set; }
 
@@ -92,8 +98,13 @@ public class ExtendedAction
     /// <summary>The running AV: each step's SV, good or bad, adds to it (decision 26).</summary>
     public int RunningAV { get; set; }
 
-    /// <summary>The power held: what ritual steps have poured in (decision 59; no cap).</summary>
+    /// <summary>The power held: what ritual steps have poured in (decision 59; no cap). Power from outside
+    /// sources counts toward it like any other (and once more toward the risk, <see cref="PowerPerRisk"/>).</summary>
     public int PowerHeld { get; set; }
+
+    /// <summary>How much of the power held came from outside sources (power drawn on them by the steps):
+    /// counted twice toward the risk - once in <see cref="PowerHeld"/>, once more here (decisions 27 and 60).</summary>
+    public int SourcePowerHeld { get; set; }
 
     /// <summary>The power skill a ritual was begun from (design/POWERS.md "Built (stage 8b)"), or null: a ritual
     /// the GM set up (stage 8a), whose outcome is reported for the GM to apply.</summary>
@@ -182,6 +193,10 @@ public class ExtendedActionStep
 
     /// <summary>How much power the step poured in (a ritual's, decision 59).</summary>
     public int PowerAdded { get; set; }
+
+    /// <summary>The outside source the step's power came from, by name (null: the power came from the
+    /// character's own mana or FAT), for the step's line and a ruin's backlash line.</summary>
+    public string? PowerSourceName { get; set; }
 
     /// <summary>Whether the GM rolled the step for the character (as a called roll; decision 29).</summary>
     public bool ByGm { get; set; }

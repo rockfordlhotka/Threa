@@ -343,7 +343,7 @@ public class PowerPump
 /// <summary>
 /// A ritual's settings (design/POWERS.md decisions 59-60): a ritual is a power whose timing is an extended action;
 /// its steps roll against the step TV, and the outcome is the running AV against the ritual's TV (the power's own
-/// check TV). The four numbers are the extended action's step settings; <see cref="PowerRitual"/> null on
+/// check TV). The numbers are the extended action's step settings; <see cref="PowerRitual"/> null on
 /// <see cref="PowerSettings.Ritual"/>: the power is not a ritual.
 /// </summary>
 public class PowerRitual
@@ -359,6 +359,12 @@ public class PowerRitual
 
     /// <summary>How much risk a failed step adds (default 1; decision 27's track).</summary>
     public int RiskPerFailure { get; set; } = 1;
+
+    /// <summary>How much risk each multiple of the power held adds (decisions 27 and 60): every time the power
+    /// the risk reads passes another multiple of it, the risk rises by 1 (outside-source power counted twice).
+    /// 0: the power adds no risk. Default 5; a setting stored before this field reads 5 (a property initializer
+    /// with System.Text.Json).</summary>
+    public int PowerPerRisk { get; set; } = 5;
 }
 
 /// <summary>How long what a power does lasts.</summary>
