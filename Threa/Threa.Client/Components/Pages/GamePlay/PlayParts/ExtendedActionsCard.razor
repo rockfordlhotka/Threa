@@ -208,13 +208,13 @@
                             }
                             @if (action.LeaderId == Character.Id)
                             {
-                                @if (confirmComplete)
+                                @if (confirmCompleteActionId == action.Id)
                                 {
                                     <span class="d-inline-flex align-items-center gap-1" data-testid="extended-action-complete-confirm">
                                         <span>Complete the ritual now: AV @action.RunningAV vs TV @action.TV</span>
                                         <button class="btn btn-sm btn-success" disabled="@busy" @onclick="() => CompleteAsLeaderAsync(action)"
                                                 data-testid="extended-action-complete-yes">Yes</button>
-                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => confirmComplete = false"
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => confirmCompleteActionId = null"
                                                 data-testid="extended-action-complete-no">No</button>
                                     </span>
                                 }
@@ -264,7 +264,9 @@
     private int stepDriveVitality;
     private int stepMaxDrives;
     private bool confirmLeave;
-    private bool confirmComplete;
+    /// <summary>The action whose Complete confirmation is up (one at a time, as the step's messages are),
+    /// null: none.</summary>
+    private int? confirmCompleteActionId;
     private const string FatChoice = "fat";
 
     // This component's hold on the circuit's shared subscriber; null when not listening
@@ -376,6 +378,7 @@
         {
             formActionId = null;
             confirmLeave = false;
+            confirmCompleteActionId = null;
         }
         else if (formActionId != mine.Id)
         {
@@ -389,6 +392,7 @@
             stepDriveVitality = 0;
             stepMaxDrives = 0;
             confirmLeave = false;
+            confirmCompleteActionId = null;
             stepResult = null;
             stepResultActionId = null;
             stepError = null;
@@ -400,14 +404,15 @@
     /// for it (not cut off at the table or for it alone), with how much a limited one holds left.</summary>
     private List<(string Pool, string Label)> SourceChoices()
     {
-        if (Character == null || sources == null)
+        if (Character == null || sources == null || Table == null)
             return [];
         var choices = new List<(string Pool, string Label)>();
         foreach (var source in sources)
         {
             if (Character.IsCutOffFrom(source.Id))
                 continue;
-            var left = PowerSources.Current(Character.TableSource(source.Id), Character.CurrentGameTimeSeconds);
+            // The limited source's amount at the table's time, not the character's clock (it can lag the table's)
+            var left = PowerSources.Current(Character.TableSource(source.Id), Table.CurrentTimeSeconds);
             choices.Add((PowerPools.Source(source.Id),
                 left is { } amount ? $"{source.Name} ({amount} left)" : $"{source.Name} (unlimited)"));
         }
@@ -571,7 +576,7 @@
     // service delivers it as the power's and publishes the table update.
     private Task RequestComplete(ExtendedAction action)
     {
-        confirmComplete = true;
+        confirmCompleteActionId = action.Id;
         return Task.CompletedTask;
     }
 
@@ -594,7 +599,7 @@
                 }
                 return;
             }
-            confirmComplete = false;
+            confirmCompleteActionId = null;
         }
         catch (Exception ex)
         {

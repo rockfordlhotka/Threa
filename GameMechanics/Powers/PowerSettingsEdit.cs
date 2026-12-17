@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 using System.Linq;
 using Csla;
 using Threa.Dal.Dto;
@@ -405,6 +404,20 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             owner.PowerSpeedChanged();
     }
 
+    /// <summary>
+    /// The pool costs list or one of its costs changed (a cost added, removed or edited, its pool or amount
+    /// changed): the ritual rule is re-run - RitualRule reads the list's costs, but the list changing doesn't
+    /// change the PoolCosts property itself, so the rule engine isn't told by it. It was a lambda on the list's
+    /// CollectionChanged, which CSLA's clone on save loses and which never fires when an existing cost's pool
+    /// changes; the child change is the re-check.
+    /// </summary>
+    protected override void OnChildChanged(Csla.Core.ChildChangedEventArgs e)
+    {
+        base.OnChildChanged(e);
+        if (e.ChildObject is PowerCostEditList or PowerCostEdit)
+            BusinessRules.CheckRules(PoolCostsProperty);
+    }
+
     protected override void AddBusinessRules()
     {
         base.AddBusinessRules();
@@ -664,7 +677,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             if ((int)context.InputPropertyValues[RitualRiskPerFailureProperty]! < 0)
                 context.AddErrorResult(RitualRiskPerFailureProperty, "The risk can't be negative.");
             if ((int)context.InputPropertyValues[RitualPowerPerRiskProperty]! < 0)
-                context.AddErrorResult(RitualPowerPerRiskProperty, "The risk can't be negative.");
+                context.AddErrorResult(RitualPowerPerRiskProperty, "The risk per power held can't be negative.");
         }
     }
 
@@ -750,10 +763,6 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             SustainTier = settings.Lasting?.SustainTier ?? PowerSustainTier.Minor;
             LoadProperty(TagsTextProperty, JoinTags(settings.Tags ?? []));
         }
-        // A ritual's step costs are checked against its pool costs (RitualRule), but adding or removing a cost
-        // doesn't change the PoolCosts property itself, so the rule engine isn't told by the list: the list's
-        // own change event re-runs the rules, as the editor shows the refusal while the costs are set
-        ((INotifyCollectionChanged)PoolCosts).CollectionChanged += (_, _) => BusinessRules.CheckRules(PoolCostsProperty);
     }
 
     /// <summary>The settings as stored.</summary>

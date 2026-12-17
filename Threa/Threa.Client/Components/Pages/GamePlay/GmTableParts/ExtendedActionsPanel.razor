@@ -968,7 +968,8 @@
         {
             if (character.IsCutOffFrom(source.Id))
                 continue;
-            var left = PowerSources.Current(character.TableSource(source.Id), character.CurrentGameTimeSeconds);
+            // The limited source's amount at the table's time, not the character's clock (it can lag the table's)
+            var left = PowerSources.Current(character.TableSource(source.Id), tableNow);
             choices.Add((PowerPools.Source(source.Id),
                 left is { } amount ? $"{source.Name} ({amount} left)" : $"{source.Name} (unlimited)"));
         }

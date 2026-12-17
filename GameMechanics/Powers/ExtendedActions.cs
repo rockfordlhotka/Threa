@@ -67,7 +67,7 @@ public static class ExtendedActions
         if (settings.RiskPerFailure < 0)
             return "The risk can't be negative.";
         if (settings.PowerPerRisk < 0)
-            return "The risk can't be negative.";
+            return "The risk per power held can't be negative.";
         return null;
     }
 

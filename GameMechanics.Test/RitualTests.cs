@@ -145,6 +145,29 @@ public class RitualTests : TestBase
         return npc.Id;
     }
 
+    /// <summary>A hidden NPC at the table with the skills and levels, as <see cref="CharacterAsync"/> adds one.</summary>
+    private async Task<int> HiddenNpcAsync(string name, params (string Skill, int Level)[] skills)
+    {
+        var npc = Characters.Create(42);
+        npc.Name = name;
+        npc.IsNpc = true;
+        npc.IsTemplate = false;
+        npc.VisibleToPlayers = false;
+        foreach (var (skillName, level) in skills)
+        {
+            var skill = await npc.Skills.AddSkillAsync(skillName,
+                Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+                Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+            skill.Level = level;
+        }
+        npc = await npc.SaveAsync();
+        await Tables.AddCharacterToTableAsync(new TableCharacter
+            { TableId = _tableId, CharacterId = npc.Id, PlayerId = 42, CharacterName = name });
+        npc = await Characters.FetchAsync(npc.Id);
+        npc.ActionPoints.Available = 6;
+        return (await npc.SaveAsync()).Id;
+    }
+
     private static string Broken(Csla.Core.BusinessBase target) => target.BrokenRulesCollection.ToString();
 
     // ----- the settings (rule 1, 2): a ritual's TV and reach are uncapped; it takes no generic cost, no X -----
@@ -615,5 +638,119 @@ public class RitualTests : TestBase
         Assert.IsFalse(OfferTracker.ForTable(_tableId).Any(o => o.TargetId == bo.Id), "no offer is made");
         Assert.IsTrue(log.Any(m => m.Message.Contains("reported for the GM to apply")),
             "the outcome is reported for the GM to apply");
+    }
+
+    // ----- the review findings (task G) -----
+
+    [TestMethod]
+    public async Task Complete_HiddenNpcLeadersCompletionIsGmOnly()
+    {
+        // Finding 1: a hidden NPC leader's completion line is the GM's only on every path - the offer (a hidden
+        // leader for a target the players see) and the reported-for-the-GM one (an attack ritual)
+        var alia = await RitualTableAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Other, Range = 3 });
+        // An attack ritual for the reported-for-the-GM path
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
+        {
+            Id = "blast", Name = "Blast", Category = SkillCategory.Spell, PrimaryAttribute = "WIL", IsMagic = true,
+            Untrained = 7, Trained = 4,
+            Power = new PowerSettings
+            {
+                Ritual = new PowerRitual(),
+                PoolCosts = [new PowerPoolCost { Pool = Fire, Amount = 2 }],
+                Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 },
+                Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Attack, Range = 3 },
+                Outcome = new PowerOutcome { EffectTemplateId = _templateId },
+                Lasting = new PowerLasting { Kind = PowerLastingKind.Instant },
+                Tags = [PowerTags.Magical]
+            }
+        });
+        var shade = await HiddenNpcAsync("Shade", ("Fire Mana", 5), ("Ward", 3), ("Blast", 3));
+        var bo = await CharacterAsync("Bo", 43);
+        var log = LoggedFrom(_tableId);
+
+        // The hidden NPC leads an Other ritual for a target the players see: the offer waits for Bo, and the
+        // completion line is the GM's only - the target being visible says nothing about the leader
+        var action = await Extended.BeginRitualAsync(shade, "ward", bo.Id);
+        RollStep(shade, "Ward", sv: 8, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, shade, new ExtendedActionStepRequest { Skill = "Ward" });
+        await Extended.CompleteAsLeaderAsync(action.Id, shade);
+
+        var completion = log.Single(m => m.Message.Contains("is complete"));
+        Assert.IsTrue(completion.GmOnly, "a hidden NPC leader's completion line is the GM's only");
+        Assert.IsTrue(OfferTracker.ForTable(_tableId).Any(o => o.TargetId == bo.Id), "the offer waits for Bo");
+
+        // An attack ritual's outcome is reported for the GM: the completion line is still the GM's only
+        var attack = await Extended.BeginRitualAsync(shade, "blast", null);
+        RollStep(shade, "Blast", sv: 8, stepTv: 8);
+        await Extended.TakeStepAsync(attack.Id, shade, new ExtendedActionStepRequest { Skill = "Blast" });
+        await Extended.CompleteAsLeaderAsync(attack.Id, shade);
+
+        var reported = log.Where(m => m.Message.Contains("is complete")).Last();
+        StringAssert.Contains(reported.Message, "reported for the GM to apply", "the attack ritual's outcome is reported");
+        Assert.IsTrue(reported.GmOnly, "a hidden NPC leader's reported line is the GM's only too");
+    }
+
+    [TestMethod]
+    public async Task Settings_ChangingACostsPoolReRunsTheRitualRule()
+    {
+        // Finding 2: the ritual rule re-runs when an existing cost row's pool changes - the CollectionChanged
+        // re-check was lost on CSLA's clone on save and never fired for a row's own change
+        var skill = await NewSpellAsync();
+        var power = skill.Power;
+        power.CheckKind = PowerCheckKind.FixedTV;
+        power.CheckTV = 8;
+        power.Delivery = PowerDeliveryKind.Self;
+        power.IsRitual = true;
+        var costs = Services!.GetRequiredService<IChildDataPortal<PowerCostEdit>>();
+        var cost = power.PoolCosts.AddCost(PowerPools.Mana("fire"), 2, costs);
+        Assert.IsTrue(power.IsValid, Broken(power));
+
+        // The row's pool becomes an item's: the rule re-runs on the child change, and the settings are invalid
+        cost.Pool = PowerPools.Item("battery");
+        Assert.IsFalse(power.IsValid, "changing a cost row's pool re-runs the ritual rule");
+        StringAssert.Contains(Broken(power), "own pools");
+
+        // Back to a school's mana, and it is valid again
+        cost.Pool = PowerPools.Mana("fire");
+        Assert.IsTrue(power.IsValid, Broken(power));
+    }
+
+    [TestMethod]
+    public async Task CompleteAsLeader_LeaderNoLongerTakingPartIsRefused()
+    {
+        // Finding 4: a leader who left the action can't complete it any more; the GM still can
+        var alia = await RitualTableAsync();
+        var action = await Extended.BeginRitualAsync(alia.Id, "ward", null);
+
+        // The GM takes the ruin-on-break off, so leaving doesn't ruin the action
+        var stored = await Actions.GetAsync(action.Id);
+        await Extended.UpdateSettingsAsync(action.Id, new ExtendedActionSettings
+        {
+            Name = stored.Name,
+            Kind = stored.Kind,
+            Skills = [.. stored.Skills],
+            StepTV = stored.StepTV,
+            StepTVRise = stored.StepTVRise,
+            TV = stored.TV,
+            StepSeconds = stored.StepSeconds,
+            StepCosts = [.. stored.StepCosts],
+            StepComponents = [.. stored.StepComponents],
+            RiskPerFailure = stored.RiskPerFailure,
+            PowerPerRisk = stored.PowerPerRisk,
+            HideTV = stored.HideTV,
+            RuinedByBreak = false
+        });
+
+        // Alia leaves: the action goes on without her
+        await Extended.LeaveAsync(action.Id, alia.Id);
+
+        // She can't complete it any more
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.CompleteAsLeaderAsync(action.Id, alia.Id));
+        StringAssert.Contains(ex.Message, "Alia is no longer taking part in Ward");
+
+        // The GM still can
+        var completed = await Extended.CompleteAsync(action.Id);
+        Assert.AreEqual(ExtendedActionStatus.Completed, completed.Status);
     }
 }

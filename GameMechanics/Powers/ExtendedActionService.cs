@@ -837,10 +837,12 @@ public class ExtendedActionService
                 powerAdded, skipped, action.RunningAV, powerSourceName);
             lines.Add(new LogLine(message, byGm ? GmSource : character.Name,
                 ActivityLogVisibility.HiddenFromPlayers(character), ActivityCategory.Action));
+            // One risk line: a failed step and the power held raising the risk together is the one line, the
+            // power's ("The risk of X is N (power held P).")
             if (powerRiskRise > 0)
                 lines.Add(new LogLine($"The risk of {action.Name} is {action.Risk} (power held {ExtendedActions.RiskPower(action.PowerHeld, action.SourcePowerHeld)}).",
                     GmSource, true, ActivityCategory.Action));
-            if (sv < 0 && action.Risk > 0)
+            else if (sv < 0 && action.Risk > 0)
                 lines.Add(new LogLine($"The risk of {action.Name} is {action.Risk}.", GmSource, true, ActivityCategory.Action));
             return StepOutcome.Done(new ExtendedActionStepResult(message, sv, action.RunningAV), lines, sourcesChanged);
         });
@@ -916,10 +918,10 @@ public class ExtendedActionService
     /// outcome is the cast's, delivered as the GM's completion delivers it. Returns the stored action.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">The caller can't act for the character.</exception>
-    /// <exception cref="InvalidOperationException">The action isn't running, or the character isn't its leader.</exception>
+    /// <exception cref="InvalidOperationException">The action isn't running, the character isn't its leader,
+    /// or it is no longer taking part in it.</exception>
     public async Task<ExtendedAction> CompleteAsLeaderAsync(int actionId, int characterId)
     {
-        var existing = await _actions.GetAsync(actionId);
         if (!await AccessChecks.CanAccessCharacterAsync(_applicationContext, characterId, write: true))
             throw new UnauthorizedAccessException("Only the ritual's leader can complete it.");
         return await CompleteCoreAsync(actionId, characterId);
@@ -945,6 +947,9 @@ public class ExtendedActionService
                     return ChangeOutcome.Refuse($"{action.Name} has no leader: only the GM can complete it.", lines);
                 if (action.LeaderId != leaderId)
                     return ChangeOutcome.Refuse($"Only {await LeaderNameAsync(action)} can complete {action.Name}.", lines);
+                // A leader who left the action, or whose concentration dropped them from it, can't complete it
+                if (!action.Participants.Any(p => p.CharacterId == leaderId))
+                    return ChangeOutcome.Refuse($"{await LeaderNameAsync(action)} is no longer taking part in {action.Name}.", lines);
             }
 
             action.Status = ExtendedActionStatus.Completed;
@@ -961,7 +966,7 @@ public class ExtendedActionService
             {
                 var delivery = await DeliverRitualOutcomeAsync(action, now);
                 what = delivery.Parts;
-                // A hidden NPC target's completion is the GM's line only, as its offer is
+                // A hidden NPC leader's or target's completion is the GM's line only, as its offer is
                 completionGmOnly = completionGmOnly || delivery.GmOnly;
             }
             var line = action.PowerSkillId is { Length: > 0 }
@@ -1000,30 +1005,37 @@ public class ExtendedActionService
     // What a ritual's completion delivers (stage 8b, rule 5): the parts of the completion line, or null when the
     // outcome is reported for the GM (rule 3: an attack, area, chain or place delivery, or a check against the
     // target's defense or resistance; or the leader, the power or the target gone, dead or off the table), and
-    // whether the completion line is the GM's only (a hidden NPC target's is, as its offer is)
+    // whether the completion line is the GM's only (a hidden NPC leader's or target's is, as its offer is)
     private sealed record RitualDelivery(List<string>? Parts, bool GmOnly);
 
     // A ritual begun from a power (stage 8b, rule 5): the outcome is the cast's roll stand-in - SV = running AV -
     // TV - and the power poured in is the action's power held. The leader (the caster, as stored) is loaded here
     // and the power found with it; gone or without the power, the outcome is reported for the GM as stage 8a does.
+    // A hidden NPC leader's completion line is the GM's only on every path - landed, offered, failed and reported
+    // for the GM - as its target's is (the stored row's IsNpc and VisibleToPlayers when the leader couldn't be
+    // loaded, ActivityLogVisibility.HiddenFromPlayers when it could).
     private async Task<RitualDelivery> DeliverRitualOutcomeAsync(ExtendedAction action, long now)
     {
         CharacterEdit leader;
+        bool leaderHidden;
         try
         {
             leader = await _characterPortal.FetchAsync(action.LeaderId!.Value);
+            leaderHidden = ActivityLogVisibility.HiddenFromPlayers(leader);
         }
         catch (Exception ex) when (IsGone(ex))
         {
-            return new RitualDelivery(null, false); // the leader is gone: the GM applies the outcome, as stage 8a reports
+            // the leader is gone: the GM applies the outcome, as stage 8a reports - the stored row says whether
+            // the players could see it
+            return new RitualDelivery(null, await HiddenAsync(action.LeaderId!.Value));
         }
         var power = PowerCasting.Find(leader, action.PowerSkillId!);
         if (power == null)
-            return new RitualDelivery(null, false); // the leader no longer has the power: the GM applies the outcome
+            return new RitualDelivery(null, leaderHidden); // the leader no longer has the power: the GM applies the outcome
 
         var settings = power.Power;
         if (!PowerCasting.RitualDelivers(settings))
-            return new RitualDelivery(null, false); // rule 3: an attack, area, chain or place, or a check against the target's defense
+            return new RitualDelivery(null, leaderHidden); // rule 3: an attack, area, chain or place, or a check against the target's defense
 
         // Whom it's for: a Self ritual's (or one begun for its own leader) is the leader; someone else's target
         // must still be at the table and alive, or the outcome is reported for the GM
@@ -1031,22 +1043,22 @@ public class ExtendedActionService
         var self = targetId == leader.Id;
         Character? targetRow = null;
         // A hidden NPC's lines are the GM's only, whether it was hidden at the begin or became one since
-        var targetHidden = self && ActivityLogVisibility.HiddenFromPlayers(leader);
+        var targetHidden = self && leaderHidden;
         if (!self)
         {
             // The target left the table since the begin: the GM applies the outcome, as for a gone one
             if (!(await _tables.GetTableCharactersAsync(action.TableId)).Any(tc => tc.CharacterId == targetId))
-                return new RitualDelivery(null, false);
+                return new RitualDelivery(null, leaderHidden);
             try
             {
                 targetRow = await _characters.GetCharacterAsync(targetId);
             }
             catch (NotFoundException)
             {
-                return new RitualDelivery(null, false); // the target is gone: the GM applies the outcome
+                return new RitualDelivery(null, leaderHidden); // the target is gone: the GM applies the outcome
             }
             if (targetRow.DiedAtGameTime != null)
-                return new RitualDelivery(null, false); // the target died since: the GM applies the outcome
+                return new RitualDelivery(null, leaderHidden); // the target died since: the GM applies the outcome
             targetHidden = targetRow.IsNpc && !targetRow.VisibleToPlayers;
         }
 
@@ -1096,7 +1108,7 @@ public class ExtendedActionService
         }
 
         leader = await leader.SaveAsync();
-        return new RitualDelivery(parts, targetHidden);
+        return new RitualDelivery(parts, targetHidden || leaderHidden);
     }
 
     /// <summary>
