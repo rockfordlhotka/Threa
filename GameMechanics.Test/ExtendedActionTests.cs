@@ -203,8 +203,24 @@ public class ExtendedActionTests : TestBase
         Assert.IsNotNull(ExtendedActions.SettingsRefusal(new ExtendedActionSettings { Name = "Ward", StepTV = -1 }));
         Assert.IsNotNull(ExtendedActions.SettingsRefusal(new ExtendedActionSettings { Name = "Ward", StepTVRise = -1 }));
         Assert.IsNotNull(ExtendedActions.SettingsRefusal(new ExtendedActionSettings { Name = "Ward", StepSeconds = 0 }));
-        Assert.IsNotNull(ExtendedActions.SettingsRefusal(new ExtendedActionSettings { Name = "Ward", Risk = -1 }));
+        Assert.IsNotNull(ExtendedActions.SettingsRefusal(new ExtendedActionSettings { Name = "Ward", RiskPerFailure = -1 }));
         Assert.IsNull(ExtendedActions.SettingsRefusal(new ExtendedActionSettings { Name = "Ward of the Keep" }));
+    }
+
+    [TestMethod]
+    public void MergeStepCosts_TwoOnOnePool_AreOneCostOfTheSum()
+    {
+        var merged = ExtendedActions.MergeStepCosts(
+        [
+            new PowerPoolCost { Pool = Fire, Amount = 2 },
+            new PowerPoolCost { Pool = "mana:water", Amount = 1 },
+            new PowerPoolCost { Pool = Fire, Amount = 3 },
+            new PowerPoolCost { Pool = Fire, Amount = 0 }
+        ]);
+        Assert.AreEqual(2, merged.Count, "one cost per pool, the zero dropped");
+        Assert.AreEqual(Fire, merged[0].Pool, "first-seen order");
+        Assert.AreEqual(5, merged[0].Amount);
+        Assert.AreEqual("mana:water", merged[1].Pool);
     }
 
     [TestMethod]
@@ -325,7 +341,7 @@ public class ExtendedActionTests : TestBase
     }
 
     [TestMethod]
-    public async Task UpdateSettings_GmOnly_SetsRiskAndTheTv()
+    public async Task UpdateSettings_GmOnly_SetsTheTv_AndKeepsTheRiskTrack()
     {
         await InitAsync();
         var (action, _) = await RitualWithAliaAsync();
@@ -335,16 +351,20 @@ public class ExtendedActionTests : TestBase
             () => Extended.UpdateSettingsAsync(action.Id, new ExtendedActionSettings { Name = "Ward", Kind = ExtendedActionKind.Ritual }));
 
         SignIn(42, GameMechanics.Player.Roles.GameMaster, GameMechanics.Player.Roles.Player);
+        // A risk a step added stands while the GM edits the settings: the settings don't carry the risk track
+        await Extended.SetRiskAsync(action.Id, 3);
+
         var updated = await Extended.UpdateSettingsAsync(action.Id, new ExtendedActionSettings
         {
             Name = "Ward of the Keep", Kind = ExtendedActionKind.Ritual, StepTV = 10, StepTVRise = 2, TV = 12,
-            StepSeconds = 120, RiskPerFailure = 2, Risk = 3, HideTV = true, RuinedByBreak = true
+            StepSeconds = 120, RiskPerFailure = 2, HideTV = true, RuinedByBreak = true
         });
         Assert.AreEqual(10, updated.StepTV);
         Assert.AreEqual(2, updated.StepTVRise);
         Assert.AreEqual(12, updated.TV);
         Assert.AreEqual(120, updated.StepSeconds);
-        Assert.AreEqual(3, updated.Risk);
+        Assert.AreEqual(2, updated.RiskPerFailure);
+        Assert.AreEqual(3, updated.Risk, "the edit leaves the risk track alone");
         Assert.IsTrue(updated.HideTV);
 
         // A change on an ended action is refused
@@ -352,6 +372,27 @@ public class ExtendedActionTests : TestBase
         var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
             () => Extended.UpdateSettingsAsync(action.Id, new ExtendedActionSettings { Name = "Ward", Kind = ExtendedActionKind.Ritual }));
         StringAssert.Contains(ex.Message, "abandoned");
+    }
+
+    [TestMethod]
+    public async Task SetRisk_GmOnly_RefusesNegative_LogsTheGmLine()
+    {
+        await InitAsync();
+        var log = LoggedFrom(_tableId);
+        var (action, _) = await RitualWithAliaAsync();
+
+        SignIn(43, GameMechanics.Player.Roles.Player);
+        await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => Extended.SetRiskAsync(action.Id, 2));
+
+        SignIn(42, GameMechanics.Player.Roles.GameMaster, GameMechanics.Player.Roles.Player);
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Extended.SetRiskAsync(action.Id, -1));
+        StringAssert.Contains(ex.Message, "negative");
+
+        var updated = await Extended.SetRiskAsync(action.Id, 3);
+        Assert.AreEqual(3, updated.Risk);
+        Assert.AreEqual(3, (await Actions.GetAsync(action.Id)).Risk, "stored");
+        Assert.IsTrue(log.Any(m => m.GmOnly && m.Message == "The GM sets the risk of Ward of the Keep to 3."),
+            "the GM's line is the GM's only");
     }
 
     // ----- joining and leaving -----
@@ -569,6 +610,36 @@ public class ExtendedActionTests : TestBase
     }
 
     [TestMethod]
+    public async Task StepCosts_TwoOnOnePool_AreOneCostOfTheSum()
+    {
+        await InitAsync();
+        var (action, alia) = await RitualWithAliaAsync(s => s with
+        {
+            StepCosts = [new PowerPoolCost { Pool = Fire, Amount = 2 }, new PowerPoolCost { Pool = Fire, Amount = 1 }]
+        });
+
+        // Stored merged: one cost of the sum
+        var stored = await Actions.GetAsync(action.Id);
+        Assert.HasCount(1, stored.StepCosts);
+        var cost = stored.StepCosts[0];
+        Assert.AreEqual(Fire, cost.Pool);
+        Assert.AreEqual(3, cost.Amount);
+
+        // Checked and paid as the sum
+        RollFor(alia.Id, sv: 0, tv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Warding" });
+        var character = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(2, character.Pools.Single(p => p.Kind == Fire).Current, "3 of the 5 spent whatever the roll");
+
+        // A character with less in the pool is refused the sum
+        var poor = await CharacterAsync("Bo", 42, false, ("Warding", 1), ("Fire Mana", 2));
+        await Extended.JoinAsync(action.Id, poor.Id);
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.TakeStepAsync(action.Id, poor.Id, new ExtendedActionStepRequest { Skill = "Warding" }));
+        StringAssert.Contains(ex.Message, "only 2 in Fire Mana (3 needed)");
+    }
+
+    [TestMethod]
     public async Task Step_PowerPouredIntoARitual_JoinsThePowerHeld()
     {
         await InitAsync();
@@ -769,6 +840,29 @@ public class ExtendedActionTests : TestBase
     }
 
     [TestMethod]
+    public async Task Change_RefusedAfterSettledBreaks_StillPublishes()
+    {
+        await InitAsync();
+        var subscriber = Services!.GetRequiredService<ITimeEventSubscriber>();
+        await subscriber.ConnectAsync();
+        await subscriber.SubscribeAsync();
+        var updates = new List<TableUpdateMessage>();
+        subscriber.TableUpdateReceived += (_, m) => updates.Add(m);
+
+        var (action, alia) = await RitualWithAliaAsync();
+        // Alia's concentration breaks: settling it ruins the ritual, so completing is refused - but the
+        // settled break is a change the pages must read again, and it is published before the refusal
+        var aliaRow = await Characters.FetchAsync(alia.Id);
+        aliaRow.Effects.RemoveEffect(action.Participants[0].ConcentrationId);
+        aliaRow = await aliaRow.SaveAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Extended.CompleteAsync(action.Id));
+        StringAssert.Contains(ex.Message, "is ruined");
+        Assert.IsTrue(updates.Any(m => m.TableId == _tableId && m.UpdateType == ExtendedActions.UpdateType),
+            "the settled break is published even though the change is refused");
+    }
+
+    [TestMethod]
     public async Task CheckBreaks_NeverThrows()
     {
         await InitAsync();
@@ -836,7 +930,8 @@ public class ExtendedActionTests : TestBase
     public async Task PlayersView_HidesTheTvAndTheRisk()
     {
         await InitAsync();
-        var (action, _) = await RitualWithAliaAsync(s => s with { HideTV = true, Risk = 3, TV = 15 });
+        var (action, _) = await RitualWithAliaAsync(s => s with { HideTV = true, TV = 15 });
+        await Extended.SetRiskAsync(action.Id, 3);
         await Extended.CreateAsync(_tableId, new ExtendedActionSettings { Name = "The Guild's Ledger", Kind = ExtendedActionKind.Hack });
 
         var players = await Extended.GetForPlayersAsync(_tableId);
@@ -854,5 +949,44 @@ public class ExtendedActionTests : TestBase
         // Only the table's GM sees the details
         SignIn(43, GameMechanics.Player.Roles.Player);
         await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => Extended.GetForTableAsync(_tableId));
+    }
+
+    [TestMethod]
+    public async Task PlayersView_LeavesOutTheHiddenNpc()
+    {
+        await InitAsync();
+        var alia = await AliaAsync();
+        var guard = await CharacterAsync("Guard", 42, isNpc: true, ("Warding", 3));
+        var ghost = await CharacterAsync("Ghost", 42, false, ("Warding", 3));
+
+        // The guard is hidden from the players (as the GM's visibility setter leaves an NPC)
+        var guardRow = await Characters.FetchAsync(guard.Id);
+        guardRow.VisibleToPlayers = false;
+        guard = await guardRow.SaveAsync();
+
+        var action = await Extended.CreateAsync(_tableId, new ExtendedActionSettings { Name = "Ward of the Keep", Kind = ExtendedActionKind.Ritual });
+        action = await Extended.JoinAsync(action.Id, alia.Id);
+        action = await Extended.JoinAsync(action.Id, guard.Id);
+        action = await Extended.JoinAsync(action.Id, ghost.Id);
+
+        // The hidden NPC steps, and the GM calls on them (the call stands when the players read)
+        RollFor(guard.Id, sv: 1, tv: 8);
+        await Extended.RollStepForAsync(action.Id, guard.Id, new ExtendedActionStepRequest { Skill = "Warding" });
+        await Extended.CallStepAsync(action.Id, guard.Id);
+
+        // The ghost is deleted since they joined: a gone character's entries are kept, by name
+        await Services!.GetRequiredService<ICharacterDal>().DeleteCharacterAsync(ghost.Id);
+
+        var players = await Extended.GetForPlayersAsync(_tableId);
+        var ward = players.Single(a => a.Id == action.Id);
+        Assert.IsFalse(ward.Participants.Any(p => p.CharacterId == guard.Id), "the hidden NPC is out of the participants");
+        Assert.IsFalse(ward.Steps.Any(s => s.CharacterId == guard.Id), "the hidden NPC's steps are out");
+        Assert.IsTrue(ward.Participants.Any(p => p.CharacterId == alia.Id), "the player's character stays");
+        Assert.IsTrue(ward.Participants.Any(p => p.CharacterId == ghost.Id), "a gone character's entry is kept");
+        Assert.IsNull(ward.CalledCharacterId, "the call on the hidden NPC is out of the copy");
+
+        var stored = await Actions.GetAsync(action.Id);
+        Assert.AreEqual(guard.Id, stored.CalledCharacterId, "the stored action keeps the call");
+        Assert.IsTrue(stored.Participants.Any(p => p.CharacterId == guard.Id), "the stored action keeps the hidden NPC");
     }
 }

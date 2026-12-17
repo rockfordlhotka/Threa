@@ -1280,7 +1280,9 @@ marked **(default)** for Rocky to confirm.
   for your step" until they step. **(default)** A mark, not a called roll (`RollCallService` refuses skills with
   concentration, and a step has its own costs).
 - **Risk** (decision 27): **(default)** the GM's only: shown on the GM's panel, never sent to players
-  (`ExtendedActionService.GetForPlayersAsync` zeroes it), and its rises are GM-only log lines. The GM sets it by hand too.
+  (`ExtendedActionService.GetForPlayersAsync` zeroes it), and its rises are GM-only log lines. The GM sets it by hand too
+  (`SetRiskAsync`, apart from the settings so an edit never undoes risk added meanwhile). A hidden NPC's part (its
+  participation, its steps, the GM's call for it) isn't sent to players either.
 - **A broken concentration** is found whenever the action is changed and whenever the table's clock moves (round
   advances, time skips, time set: `TableTimeService`, beside stage 7's places): a participant whose concentration effect is
   gone, or who died or was deleted, broke off. A ruin-on-break action (a ritual) is **Ruined** at once, the table told

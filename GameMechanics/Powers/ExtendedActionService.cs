@@ -55,9 +55,6 @@ public sealed record ExtendedActionSettings
     /// <summary>Whether a broken concentration ruins it; null: the kind's default (true for a ritual, false for
     /// the other kinds, <see cref="ExtendedActions.RuinedByBreakDefault"/>).</summary>
     public bool? RuinedByBreak { get; init; } = null;
-
-    /// <summary>The risk track as it stands (what <see cref="ExtendedActionService.UpdateSettingsAsync"/> sets).</summary>
-    public int Risk { get; init; } = 0;
 }
 
 /// <summary>
@@ -196,9 +193,8 @@ public class ExtendedActionService
             StepTVRise = settings.StepTVRise,
             TV = settings.TV,
             StepSeconds = settings.StepSeconds,
-            StepCosts = [.. settings.StepCosts],
+            StepCosts = ExtendedActions.MergeStepCosts(settings.StepCosts),
             StepComponents = [.. settings.StepComponents],
-            Risk = settings.Risk,
             RiskPerFailure = settings.RiskPerFailure,
             HideTV = settings.HideTV,
             RuinedByBreak = settings.RuinedByBreak ?? ExtendedActions.RuinedByBreakDefault(settings.Kind),
@@ -211,7 +207,8 @@ public class ExtendedActionService
     }
 
     /// <summary>
-    /// GM: changes the action's settings (and its risk). Returns the stored action.
+    /// GM: changes the action's settings. The risk track is not one of them: what the steps added stands until
+    /// the GM sets it with <see cref="SetRiskAsync"/>. Returns the stored action.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
     /// <exception cref="InvalidOperationException">The settings are refused, or the action isn't running.</exception>
@@ -239,18 +236,39 @@ public class ExtendedActionService
             action.StepTVRise = settings.StepTVRise;
             action.TV = settings.TV;
             action.StepSeconds = settings.StepSeconds;
-            action.StepCosts = [.. settings.StepCosts];
+            action.StepCosts = ExtendedActions.MergeStepCosts(settings.StepCosts);
             action.StepComponents = [.. settings.StepComponents];
             action.RiskPerFailure = settings.RiskPerFailure;
-            action.Risk = settings.Risk;
             action.HideTV = settings.HideTV;
             action.RuinedByBreak = settings.RuinedByBreak ?? ExtendedActions.RuinedByBreakDefault(settings.Kind);
             await _actions.UpdateAsync(action);
             return ChangeOutcome.Done(lines.ToArray());
         });
-        LogAll(existing.TableId, outcome.Lines ?? []);
-        if (outcome.Refusal != null)
-            throw new InvalidOperationException(outcome.Refusal);
+        await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
+        return await _actions.GetAsync(actionId);
+    }
+
+    /// <summary>
+    /// GM: sets the action's risk track (decision 27): the settings don't carry it, so what the failed steps added
+    /// stands until the GM sets it here. Refuses a negative amount. Returns the stored action.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
+    /// <exception cref="InvalidOperationException">The risk is negative.</exception>
+    public async Task<ExtendedAction> SetRiskAsync(int actionId, int risk)
+    {
+        var existing = await _actions.GetAsync(actionId);
+        if (!await IsGmAsync(existing.TableId))
+            throw new UnauthorizedAccessException("Only the table's GM can set an extended action's risk.");
+        if (risk < 0)
+            throw new InvalidOperationException("The risk can't be negative.");
+
+        await _unitOfWork.RunAsync(async () =>
+        {
+            var action = await _actions.GetAsync(actionId);
+            action.Risk = risk;
+            await _actions.UpdateAsync(action);
+        });
+        Log(existing.TableId, new LogLine($"The GM sets the risk of {existing.Name} to {risk}.", GmSource, true));
         await PublishAsync(existing.TableId);
         return await _actions.GetAsync(actionId);
     }
@@ -268,8 +286,9 @@ public class ExtendedActionService
     }
 
     /// <summary>
-    /// The table's running actions as the players see them: a copy with the action's TV left out when it's hidden
-    /// and the risk (and its per-failure amount) zeroed. Never saved.
+    /// The table's running actions as the players see them: a copy with the action's TV left out when it's hidden,
+    /// the risk (and its per-failure amount) zeroed, and the participants and steps of the NPCs the players can't
+    /// see out of it. Never saved.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">The caller may not read the table.</exception>
     public async Task<List<ExtendedAction>> GetForPlayersAsync(Guid tableId)
@@ -277,17 +296,52 @@ public class ExtendedActionService
         if (!await AccessChecks.CanReadTableAsync(_applicationContext, tableId))
             throw new UnauthorizedAccessException("Only those at the table can see its extended actions.");
         var running = await _actions.GetForTableAsync(tableId);
-        return [.. running.Select(ForPlayers)];
+
+        // A hidden NPC's work is the GM's to show, so their participants and steps are out of the players' copy
+        // too. Every character the actions name is read once (the answer cached for this call); a gone
+        // character's entries are kept, as they are (nothing says they were hidden)
+        var named = new List<int>();
+        foreach (var action in running)
+        {
+            named.AddRange(action.Participants.Select(p => p.CharacterId));
+            named.AddRange(action.Steps.Select(s => s.CharacterId));
+            if (action.CalledCharacterId is int called)
+                named.Add(called);
+        }
+        var hidden = new HashSet<int>();
+        foreach (var characterId in named.Distinct())
+        {
+            try
+            {
+                var row = await _characters.GetCharacterAsync(characterId);
+                if (row.IsNpc && !row.VisibleToPlayers)
+                    hidden.Add(characterId);
+            }
+            catch (NotFoundException)
+            {
+                // The character is gone: its entries stay, by name as they are
+            }
+        }
+
+        return [.. running.Select(a => ForPlayers(a, hidden))];
     }
 
-    // A copy for the players' view: the TV out when hidden, the risk zeroed (the GM decides on it, decision 27)
-    private static ExtendedAction ForPlayers(ExtendedAction action)
+    // A copy for the players' view: the TV out when hidden, the risk zeroed (the GM decides on it, decision 27),
+    // and the participants and steps of the characters in <paramref name="hidden"/> out
+    private static ExtendedAction ForPlayers(ExtendedAction action, HashSet<int> hidden)
     {
         var copy = DtoCopy.Clone(action);
         if (action.HideTV)
             copy.TV = 0;
         copy.Risk = 0;
         copy.RiskPerFailure = 0;
+        copy.Participants = [.. copy.Participants.Where(p => !hidden.Contains(p.CharacterId))];
+        copy.Steps = [.. copy.Steps.Where(s => !hidden.Contains(s.CharacterId))];
+        // The step TV now still counts the steps taken out (it rises with every step), so ExtendedActions.StepTVNow
+        // reads the same on the players' copy
+        copy.StepTV += copy.StepTVRise * (action.Steps.Count - copy.Steps.Count);
+        if (copy.CalledCharacterId is int called && hidden.Contains(called))
+            copy.CalledCharacterId = null;
         return copy;
     }
 
@@ -358,10 +412,7 @@ public class ExtendedActionService
                 ActivityLogVisibility.HiddenFromPlayers(character)));
             return ChangeOutcome.Done(lines.ToArray());
         });
-        LogAll(existing.TableId, outcome.Lines ?? []);
-        if (outcome.Refusal != null)
-            throw new InvalidOperationException(outcome.Refusal);
-        await PublishAsync(existing.TableId);
+        await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
         return await _actions.GetAsync(actionId);
     }
 
@@ -425,10 +476,7 @@ public class ExtendedActionService
             await _actions.UpdateAsync(action);
             return ChangeOutcome.Done(lines.ToArray());
         });
-        LogAll(existing.TableId, outcome.Lines ?? []);
-        if (outcome.Refusal != null)
-            throw new InvalidOperationException(outcome.Refusal);
-        await PublishAsync(existing.TableId);
+        await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
         return await _actions.GetAsync(actionId);
     }
 
@@ -533,10 +581,10 @@ public class ExtendedActionService
             // does not end the participant's own extended action concentration), then the power poured in (a
             // ritual's, decision 59), then the step's pool costs and components
             CombatService.Charge(character, ActionCost.For(request.CostType, request.Boost));
-            // The step's own pool costs before the power: power from the same pool takes only what is left
-            foreach (var cost in action.StepCosts)
-                if (cost.Amount > 0)
-                    character.SpendFromPool(cost.Pool, cost.Amount);
+            // The step's own pool costs before the power: power from the same pool takes only what is left.
+            // Two costs on one pool are one cost of the sum (MergeStepCosts), checked and paid as one
+            foreach (var cost in ExtendedActions.MergeStepCosts(action.StepCosts))
+                character.SpendFromPool(cost.Pool, cost.Amount);
             PowerPaid paid = new(0, 0, []);
             if (request.Power > 0)
                 paid = PowerPaying.Pay(character, request.Power, request.PowerPool, request.DriveVitality,
@@ -595,10 +643,7 @@ public class ExtendedActionService
                 lines.Add(new LogLine($"The risk of {action.Name} is {action.Risk}.", GmSource, true, ActivityCategory.Action));
             return StepOutcome.Done(new ExtendedActionStepResult(message, sv, action.RunningAV), lines);
         });
-        LogAll(tableId, outcome.Lines ?? []);
-        if (outcome.Refusal != null)
-            throw new InvalidOperationException(outcome.Refusal);
-        await PublishAsync(tableId);
+        await FinishChangeAsync(tableId, outcome.Lines, outcome.Refusal);
         return outcome.Result!;
     }
 
@@ -639,10 +684,7 @@ public class ExtendedActionService
             await _actions.UpdateAsync(action);
             return ChangeOutcome.Done(lines.ToArray());
         });
-        LogAll(existing.TableId, outcome.Lines ?? []);
-        if (outcome.Refusal != null)
-            throw new InvalidOperationException(outcome.Refusal);
-        await PublishAsync(existing.TableId);
+        await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
         return await _actions.GetAsync(actionId);
     }
 
@@ -681,10 +723,7 @@ public class ExtendedActionService
             lines.Add(new LogLine(ExtendedActions.CompleteLine(action), GmSource, action.HideTV));
             return ChangeOutcome.Done(lines.ToArray());
         });
-        LogAll(existing.TableId, outcome.Lines ?? []);
-        if (outcome.Refusal != null)
-            throw new InvalidOperationException(outcome.Refusal);
-        await PublishAsync(existing.TableId);
+        await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
         return await _actions.GetAsync(actionId);
     }
 
@@ -716,10 +755,7 @@ public class ExtendedActionService
             lines.Add(new LogLine(ExtendedActions.AbandonLine(action), GmSource, false));
             return ChangeOutcome.Done(lines.ToArray());
         });
-        LogAll(existing.TableId, outcome.Lines ?? []);
-        if (outcome.Refusal != null)
-            throw new InvalidOperationException(outcome.Refusal);
-        await PublishAsync(existing.TableId);
+        await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
         return await _actions.GetAsync(actionId);
     }
 
@@ -898,6 +934,21 @@ public class ExtendedActionService
     {
         foreach (var line in lines)
             Log(tableId, line);
+    }
+
+    // The end of a change: the unit of work's lines are logged, then the refusal is thrown when there is one -
+    // published first when it settled break lines, so the pages read the settled state too. With no refusal the
+    // table update is published as usual
+    private async Task FinishChangeAsync(Guid tableId, List<LogLine>? lines, string? refusal)
+    {
+        LogAll(tableId, lines ?? []);
+        if (refusal != null)
+        {
+            if (lines is { Count: > 0 })
+                await PublishAsync(tableId);
+            throw new InvalidOperationException(refusal);
+        }
+        await PublishAsync(tableId);
     }
 
     // Tells the pages showing the table to read its extended actions again (a failure only logs)

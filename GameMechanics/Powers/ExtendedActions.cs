@@ -64,9 +64,29 @@ public static class ExtendedActions
             return "The step TV doesn't fall with each step.";
         if (settings.StepSeconds < 1)
             return "One step takes at least a second of game time.";
-        if (settings.RiskPerFailure < 0 || settings.Risk < 0)
+        if (settings.RiskPerFailure < 0)
             return "The risk can't be negative.";
         return null;
+    }
+
+    /// <summary>
+    /// The step's pool costs merged by pool: two costs on one pool are one cost of the sum, checked and paid as
+    /// one, in first-seen order. Costs of 0 or less drop out.
+    /// </summary>
+    public static List<PowerPoolCost> MergeStepCosts(IEnumerable<PowerPoolCost> costs)
+    {
+        var merged = new List<PowerPoolCost>();
+        foreach (var cost in costs)
+        {
+            if (cost.Amount <= 0)
+                continue;
+            var existing = merged.FirstOrDefault(c => c.Pool == cost.Pool);
+            if (existing == null)
+                merged.Add(new PowerPoolCost { Pool = cost.Pool, Amount = cost.Amount });
+            else
+                existing.Amount += cost.Amount;
+        }
+        return merged;
     }
 
     /// <summary>The components a step uses up, quantity by item template (decision 30).</summary>
@@ -138,8 +158,9 @@ public static class ExtendedActions
             return $"{skill} isn't one of {action.Name}'s skills.";
         if (SkillCheckContext.Find(character, skill) == null)
             return $"{character.Name} can't check {skill}.";
-        foreach (var cost in action.StepCosts)
-            if (cost.Amount > 0 && character.PoolSpendRefusal(cost.Pool, cost.Amount) is { } refusal)
+        // Two costs on one pool are one cost of the sum (MergeStepCosts), checked as one
+        foreach (var cost in MergeStepCosts(action.StepCosts))
+            if (character.PoolSpendRefusal(cost.Pool, cost.Amount) is { } refusal)
                 return refusal;
         if (request.Power > 0)
         {

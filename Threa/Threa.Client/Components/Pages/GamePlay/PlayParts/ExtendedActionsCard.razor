@@ -1,8 +1,9 @@
 @* The table's extended actions as the player sees them (design/POWERS.md "Extended actions", decision 25; stage
    8a): the running actions at the table, the character's place in them and their step. The data is the service's
-   players' view (GetForPlayersAsync: the action's TV left out when hidden, the risk out); every change runs
-   through the service on the stored character, then through the page's owner (ICharacterOwner), which reloads
-   the character. The service publishes the table update itself, so the card only reads again after a change. *@
+   players' view (GetForPlayersAsync: the action's TV left out when hidden, the risk out, the NPCs the players
+   can't see out); every change runs through the service on the stored character, then through the page's owner
+   (ICharacterOwner), which reloads the character. The service publishes the table update itself, so the card
+   only reads again after a change - or after a refused one, whose unit of work may have settled a break. *@
 
 @using GameMechanics.Combat
 @using GameMechanics.GamePlay
@@ -439,16 +440,11 @@
         {
             var characterId = Character.Id;
             var (success, changeError) = await ChangeAsync(() => ActionService.JoinAsync(action.Id, characterId));
-            if (!success)
+            if (!success && changeError != null)
             {
-                if (changeError != null)
-                {
-                    stepError = changeError;
-                    stepErrorActionId = action.Id;
-                }
-                return;
+                stepError = changeError;
+                stepErrorActionId = action.Id;
             }
-            await LoadAsync();
         }
         catch (Exception ex)
         {
@@ -457,6 +453,9 @@
         }
         finally
         {
+            // Read again whether the join went through or was refused: the unit of work may have settled a
+            // broken concentration, and the service publishes that change too
+            await LoadAsync();
             busy = false;
         }
     }
@@ -492,7 +491,6 @@
                 return;
             }
             confirmLeave = false;
-            await LoadAsync();
         }
         catch (Exception ex)
         {
@@ -501,6 +499,9 @@
         }
         finally
         {
+            // Read again whether the leave went through or was refused: the unit of work may have settled a
+            // broken concentration, and the service publishes that change too
+            await LoadAsync();
             busy = false;
         }
     }
@@ -544,7 +545,6 @@
             }
             stepResult = result.Message;
             stepResultActionId = action.Id;
-            await LoadAsync();
         }
         catch (Exception ex)
         {
@@ -553,6 +553,9 @@
         }
         finally
         {
+            // Read again whether the step went through or was refused: the unit of work may have settled a
+            // broken concentration, and the service publishes that change too
+            await LoadAsync();
             busy = false;
         }
     }

@@ -493,13 +493,22 @@ public class TableTimeService
         var lines = await _extendedActions.CheckBreaksAsync(tableId);
         if (lines.Count == 0)
             return;
-        await EnsureConnectedAsync();
-        await _publisher.PublishTableUpdateAsync(new TableUpdateMessage
+        try
         {
-            TableId = tableId,
-            UpdateType = Powers.ExtendedActions.UpdateType,
-            Description = "An extended action changed"
-        });
+            await EnsureConnectedAsync();
+            await _publisher.PublishTableUpdateAsync(new TableUpdateMessage
+            {
+                TableId = tableId,
+                UpdateType = Powers.ExtendedActions.UpdateType,
+                Description = "An extended action changed"
+            });
+        }
+        catch
+        {
+            // The clock never fails on the publish, as the doc promises: there's no logger here to warn
+            // with, so the failure is swallowed - the pages read the table's extended actions again on the
+            // next update they do receive
+        }
     }
 
     private async Task PublishTimeSkipAsync(Guid tableId, TimeSkip skip, string source)
