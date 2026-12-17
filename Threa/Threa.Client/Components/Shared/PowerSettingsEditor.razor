@@ -47,7 +47,7 @@
                    @bind="Power.GenericCost" @bind:event="onchange" @bind:after="Changed" />
             <span class="small text-muted">each point: any school's mana, or 2 AP, or 1 AP + 1 FAT</span>
         </div>
-        <span class="text-danger small">@Error(PowerSettingsEdit.GenericCostProperty)</span>
+        <span class="text-danger small">@Error(PowerSettingsEdit.GenericCostProperty) @Error(PowerSettingsEdit.PoolCostsProperty)</span>
         <label class="mb-0 d-block mt-1"><input type="checkbox" @bind="Power.VariableCost" @bind:after="Changed" data-testid="power-variable-cost" />
             Variable X: power the caster chooses and pays before the roll (colorless mana or FAT)</label>
         <div class="small text-muted">Casting is an ordinary action (1 AP + 1 FAT or 2 AP) plus this mana.</div>
@@ -307,9 +307,11 @@
     <td>Pump</td>
     <td>
         <label class="mb-0"><input type="checkbox" @bind="Power.PumpFatigue" @bind:after="Changed" /> Takes straight FAT after a success</label>
-        @if (Power.PumpFatigue || Power.VariableCost)
+        @if (Power.PumpFatigue || Power.VariableCost || Power.IsRitual)
         {
-            <div class="small mt-1">Each point of power (X, pumped FAT) buys:</div>
+            <div class="small mt-1">@(Power.IsRitual
+                ? "What each point of power held buys (the ritual's power poured in buys it at completion):"
+                : "Each point of power (X, pumped FAT) buys:")</div>
             <div class="d-flex gap-3 mt-1">
                 @foreach (var buys in PumpChoices)
                 {
@@ -325,6 +327,39 @@
             <div class="small text-muted">Damage +1 (½ for an area), duration +1 of its effect's unit, range +1 (X only), healing +1 FAT and VIT. Drive rolls can turn VIT into FAT to keep powering.</div>
         }
         <div class="small text-muted">The roll can always be boosted like any action.</div>
+    </td>
+</tr>
+
+<tr>
+    <td>Ritual</td>
+    <td>
+        <label class="mb-0"><input type="checkbox" @bind="Power.IsRitual" @bind:after="Changed" data-testid="power-ritual" />
+            Ritual (an extended action): its power is gathered over the steps, its TV priced as any casting but uncapped (decision 59)</label>
+        @if (Power.IsRitual)
+        {
+            <div class="d-flex gap-3 flex-wrap align-items-center mt-1">
+                <label class="small mb-0" for="powerRitualStepTv">Step TV</label>
+                <input id="powerRitualStepTv" type="number" min="0" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.RitualStepTV" @bind:event="onchange" @bind:after="Changed" />
+                <label class="small mb-0" for="powerRitualStepRise">Step TV rise</label>
+                <input id="powerRitualStepRise" type="number" min="0" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.RitualStepTVRise" @bind:event="onchange" @bind:after="Changed" />
+                <label class="small mb-0" for="powerRitualStepSeconds">Step seconds</label>
+                <input id="powerRitualStepSeconds" type="number" min="1" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.RitualStepSeconds" @bind:event="onchange" @bind:after="Changed" />
+                <label class="small mb-0" for="powerRitualRisk">Risk per failure</label>
+                <input id="powerRitualRisk" type="number" min="0" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.RitualRiskPerFailure" @bind:event="onchange" @bind:after="Changed" />
+                <label class="small mb-0" for="powerRitualPowerPerRisk">Risk +1 per N power held (0: none)</label>
+                <input id="powerRitualPowerPerRisk" type="number" min="0" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.RitualPowerPerRisk" @bind:event="onchange" @bind:after="Changed" />
+            </div>
+            <span class="text-danger small">@Error(PowerSettingsEdit.RitualStepTVProperty) @Error(PowerSettingsEdit.RitualStepTVRiseProperty)
+                @Error(PowerSettingsEdit.RitualStepSecondsProperty) @Error(PowerSettingsEdit.RitualRiskPerFailureProperty)
+                @Error(PowerSettingsEdit.RitualPowerPerRiskProperty)
+                @Error(PowerSettingsEdit.VariableCostProperty)</span>
+            <div class="small text-muted">Its check TV is the ritual's TV; the mana costs and components above are each step's. A ritual takes no generic cost and no X.</div>
+        }
     </td>
 </tr>
 

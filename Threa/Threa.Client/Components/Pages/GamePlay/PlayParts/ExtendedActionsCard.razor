@@ -13,6 +13,7 @@
 @using Threa.Services
 @implements IDisposable
 @inject ExtendedActionService ActionService
+@inject IDataPortal<PowerSourceList> SourceListPortal
 @inject ITimeEventSubscriber TimeEventSubscriber
 @inject ILogger<ExtendedActionsCard> Logger
 
@@ -52,6 +53,10 @@
                     <div class="text-muted mt-1" data-testid="extended-action-participants">
                         Participants: @string.Join(", ", action.Participants.Select(p => p.Name))
                     </div>
+                }
+                @if (!string.IsNullOrEmpty(action.TargetName))
+                {
+                    <div class="text-muted mt-1" data-testid="extended-action-target">For @action.TargetName</div>
                 }
                 @if (action.CalledCharacterId == Character.Id)
                 {
@@ -145,6 +150,10 @@
                                         {
                                             <option value="@pool.Kind">@pool.Name (@pool.Current)</option>
                                         }
+                                        @foreach (var (pool, label) in SourceChoices())
+                                        {
+                                            <option value="@pool">@label</option>
+                                        }
                                     </select>
                                 </div>
                                 <div class="col-md-3">
@@ -158,8 +167,9 @@
                                            data-testid="extended-action-max-drives" />
                                 </div>
                                 <div class="col-12 small text-muted">
-                                    The power poured in joins the action's power held, paid in mana or FAT, one for one;
-                                    FAT goes into your pending FAT damage, up to the @PowerDrive.FatigueLeft(Character) FAT you have left.
+                                    The power poured in joins the action's power held, paid in mana, an outside source or FAT, one for one;
+                                    an outside source's is all or nothing (no Drive), and FAT goes into your pending FAT damage,
+                                    up to the @PowerDrive.FatigueLeft(Character) FAT you have left.
                                 </div>
                             }
                         </div>
@@ -196,6 +206,25 @@
                                     Leave
                                 </button>
                             }
+                            @if (action.LeaderId == Character.Id)
+                            {
+                                @if (confirmCompleteActionId == action.Id)
+                                {
+                                    <span class="d-inline-flex align-items-center gap-1" data-testid="extended-action-complete-confirm">
+                                        <span>Complete the ritual now: AV @action.RunningAV vs TV @action.TV</span>
+                                        <button class="btn btn-sm btn-success" disabled="@busy" @onclick="() => CompleteAsLeaderAsync(action)"
+                                                data-testid="extended-action-complete-yes">Yes</button>
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => confirmCompleteActionId = null"
+                                                data-testid="extended-action-complete-no">No</button>
+                                    </span>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-sm btn-success" disabled="@busy" @onclick="() => RequestComplete(action)"
+                                            data-testid="extended-action-complete"
+                                            title="Complete the ritual: its outcome is the cast's">Complete</button>
+                                }
+                            }
                         </div>
                     </div>
                 }
@@ -206,6 +235,9 @@
 
 @code {
     [Parameter] public GameMechanics.CharacterEdit? Character { get; set; }
+
+    /// <summary>The library of outside sources (design/POWERS.md "Built (stage 2d)"), for the power pool choice.</summary>
+    private PowerSourceList? sources;
 
     [Parameter] public GameMechanics.GamePlay.TableEdit? Table { get; set; }
 
@@ -232,6 +264,9 @@
     private int stepDriveVitality;
     private int stepMaxDrives;
     private bool confirmLeave;
+    /// <summary>The action whose Complete confirmation is up (one at a time, as the step's messages are),
+    /// null: none.</summary>
+    private int? confirmCompleteActionId;
     private const string FatChoice = "fat";
 
     // This component's hold on the circuit's shared subscriber; null when not listening
@@ -242,6 +277,16 @@
 
     protected override async Task OnInitializedAsync()
     {
+        // The library of outside sources, for the power pool choice (a failure leaves it empty: the FAT and mana
+        // options stay, and the GM's panel still lists them)
+        try
+        {
+            sources = await SourceListPortal.FetchAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Reading the outside sources for the step's power pool failed");
+        }
         try
         {
             await TimeEventSubscriber.ConnectAsync();
@@ -333,6 +378,7 @@
         {
             formActionId = null;
             confirmLeave = false;
+            confirmCompleteActionId = null;
         }
         else if (formActionId != mine.Id)
         {
@@ -346,11 +392,31 @@
             stepDriveVitality = 0;
             stepMaxDrives = 0;
             confirmLeave = false;
+            confirmCompleteActionId = null;
             stepResult = null;
             stepResultActionId = null;
             stepError = null;
             stepErrorActionId = null;
         }
+    }
+
+    /// <summary>The outside sources the character can draw on now (design/POWERS.md "Built (stage 8b)"): connected
+    /// for it (not cut off at the table or for it alone), with how much a limited one holds left.</summary>
+    private List<(string Pool, string Label)> SourceChoices()
+    {
+        if (Character == null || sources == null || Table == null)
+            return [];
+        var choices = new List<(string Pool, string Label)>();
+        foreach (var source in sources)
+        {
+            if (Character.IsCutOffFrom(source.Id))
+                continue;
+            // The limited source's amount at the table's time, not the character's clock (it can lag the table's)
+            var left = PowerSources.Current(Character.TableSource(source.Id), Table.CurrentTimeSeconds);
+            choices.Add((PowerPools.Source(source.Id),
+                left is { } amount ? $"{source.Name} ({amount} left)" : $"{source.Name} (unlimited)"));
+        }
+        return choices;
     }
 
     /// <summary>The skills a step may roll: the action's when it lists some, else the character's own and
@@ -501,6 +567,48 @@
         {
             // Read again whether the leave went through or was refused: the unit of work may have settled a
             // broken concentration, and the service publishes that change too
+            await LoadAsync();
+            busy = false;
+        }
+    }
+
+    // Stage 8b (rule 5): the ritual's leader completes it. Confirm first (the outcome is the cast's), then the
+    // service delivers it as the power's and publishes the table update.
+    private Task RequestComplete(ExtendedAction action)
+    {
+        confirmCompleteActionId = action.Id;
+        return Task.CompletedTask;
+    }
+
+    private async Task CompleteAsLeaderAsync(ExtendedAction action)
+    {
+        if (Character == null || busy)
+            return;
+        busy = true;
+        ClearMessages();
+        try
+        {
+            var characterId = Character.Id;
+            var (success, changeError) = await ChangeAsync(() => ActionService.CompleteAsLeaderAsync(action.Id, characterId));
+            if (!success)
+            {
+                if (changeError != null)
+                {
+                    stepError = changeError;
+                    stepErrorActionId = action.Id;
+                }
+                return;
+            }
+            confirmCompleteActionId = null;
+        }
+        catch (Exception ex)
+        {
+            stepError = UserErrors.Describe(ex);
+            stepErrorActionId = action.Id;
+        }
+        finally
+        {
+            // Read again whether it completed or was refused: the service publishes the change too
             await LoadAsync();
             busy = false;
         }

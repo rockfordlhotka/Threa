@@ -36,7 +36,9 @@ public static class PowerReactions
     /// </summary>
     public static bool IsReaction(PowerSettings power) =>
         power.Speed == PowerSpeed.Instant && power.Check.Kind != PowerCheckKind.None && !PowerCasting.IsMultiTarget(power)
-        && !PowerCasting.IsPlace(power);
+        && !PowerCasting.IsPlace(power)
+        // A ritual is an extended action (design/POWERS.md decision 59): never cast, so never a reaction either
+        && !PowerCasting.IsRitual(power);
 
     /// <summary>The powers <paramref name="character"/> can cast as a reaction (whether it can pay for one now aside).</summary>
     public static IReadOnlyList<CastablePower> Instants(CharacterEdit character) =>

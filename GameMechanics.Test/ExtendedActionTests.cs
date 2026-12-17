@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Effects.Behaviors;
@@ -666,6 +667,269 @@ public class ExtendedActionTests : TestBase
         var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
             () => Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Warding", Power = 2 }));
         StringAssert.Contains(ex.Message, "Only a ritual can gather power");
+    }
+
+    // ----- stage 8b: outside sources and the risk the power held adds -----
+
+    private const string PlaneOfFire = "plane-of-fire";
+
+    /// <summary>The "Plane of Fire" source at the table, holding <paramref name="current"/> of its limit
+    /// <paramref name="max"/> (no recharge), at the table's clock.</summary>
+    private async Task SourceAtTableAsync(int max, int current, List<SourceOutage>? outages = null)
+    {
+        await Services!.GetRequiredService<IPowerSourceDal>().SaveSourceAsync(new PowerSource
+        {
+            Id = PlaneOfFire, Name = "Plane of Fire", Tag = PowerTags.Magical
+        });
+        await Tables.SetPowerSourceStateAsync(_tableId, PlaneOfFire,
+            new PowerSourceState { Max = max, Current = current, AsOfSeconds = Start, Outages = outages ?? [] });
+    }
+
+    [TestMethod]
+    public async Task Step_SourcePower_PaidFromTheTablesSource_ItsAmountGoesDown()
+    {
+        await InitAsync();
+        await SourceAtTableAsync(max: 10, current: 7);
+        var (action, alia) = await RitualWithAliaAsync();
+
+        RollFor(alia.Id, sv: 0, tv: 8);
+        var result = await Extended.TakeStepAsync(action.Id, alia.Id,
+            new ExtendedActionStepRequest { Skill = "Warding", Power = 3, PowerPool = PowerPools.Source(PlaneOfFire) });
+
+        var stored = await Actions.GetAsync(action.Id);
+        Assert.AreEqual(3, stored.PowerHeld, "source power counts toward the power held like any other");
+        Assert.AreEqual(3, stored.SourcePowerHeld);
+        Assert.AreEqual(3, stored.Steps[0].PowerAdded);
+        Assert.AreEqual("Plane of Fire", stored.Steps[0].PowerSourceName, "the step records the source by name");
+        StringAssert.Contains(result.Message, "3 power from the Plane of Fire", "the step's line names it");
+
+        var table = await Tables.GetTableAsync(_tableId);
+        Assert.AreEqual(4, PowerSources.Current(table.Sources[PlaneOfFire], TableClock()),
+            "the limited source's amount went down");
+    }
+
+    [TestMethod]
+    public async Task Step_SourcePower_RefusedWhenCutOffOrShort()
+    {
+        await InitAsync();
+        await SourceAtTableAsync(max: 10, current: 7);
+        var (action, alia) = await RitualWithAliaAsync();
+        var source = PowerPools.Source(PlaneOfFire);
+
+        // A limited source with too little left: refused before anything is paid
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.TakeStepAsync(action.Id, alia.Id,
+                new ExtendedActionStepRequest { Skill = "Warding", Power = 8, PowerPool = source }));
+        StringAssert.Contains(ex.Message, "Plane of Fire has only 7 left (8 needed)");
+
+        // Cut off for the table: refused
+        await SourceAtTableAsync(max: 10, current: 7, outages: [new SourceOutage { From = Start - 10 }]);
+        ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.TakeStepAsync(action.Id, alia.Id,
+                new ExtendedActionStepRequest { Skill = "Warding", Power = 3, PowerPool = source }));
+        StringAssert.Contains(ex.Message, "Plane of Fire is cut off here");
+
+        // Cut off for the character alone (the table's restored): refused
+        await SourceAtTableAsync(max: 10, current: 7);
+        alia = await Characters.FetchAsync(alia.Id);
+        alia.CutOffFromSource(PlaneOfFire, null);
+        alia = await alia.SaveAsync();
+        ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.TakeStepAsync(action.Id, alia.Id,
+                new ExtendedActionStepRequest { Skill = "Warding", Power = 3, PowerPool = source }));
+        StringAssert.Contains(ex.Message, "cut off from this character");
+
+        // The refusals paid nothing
+        var table = await Tables.GetTableAsync(_tableId);
+        Assert.AreEqual(7, PowerSources.Current(table.Sources[PlaneOfFire], TableClock()));
+        Assert.AreEqual(0, (await Actions.GetAsync(action.Id)).PowerHeld);
+    }
+
+    [TestMethod]
+    public async Task Step_CostNamingASource_PaidFromIt_RefusedWhenShort()
+    {
+        await InitAsync();
+        await SourceAtTableAsync(max: 10, current: 6);
+        var (action, alia) = await RitualWithAliaAsync(s => s with
+        {
+            StepCosts = [new PowerPoolCost { Pool = PowerPools.Source(PlaneOfFire), Amount = 2 }]
+        });
+
+        // The cost is paid from the source whatever the roll
+        RollFor(alia.Id, sv: 0, tv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Warding" });
+        Assert.AreEqual(4, PowerSources.Current((await Tables.GetTableAsync(_tableId)).Sources[PlaneOfFire], TableClock()));
+
+        // The cost and the power poured in from the same source are one payment: 2 + 1 of the 4 left
+        AdvanceClock(60);
+        RollFor(alia.Id, sv: 0, tv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id,
+            new ExtendedActionStepRequest { Skill = "Warding", Power = 1, PowerPool = PowerPools.Source(PlaneOfFire) });
+        Assert.AreEqual(1, PowerSources.Current((await Tables.GetTableAsync(_tableId)).Sources[PlaneOfFire], TableClock()));
+
+        // Too little left for the cost: the step is refused, nothing paid
+        AdvanceClock(60);
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Warding" }));
+        StringAssert.Contains(ex.Message, "Plane of Fire has only 1 left (2 needed)");
+        Assert.AreEqual(1, PowerSources.Current((await Tables.GetTableAsync(_tableId)).Sources[PlaneOfFire], TableClock()));
+    }
+
+    [TestMethod]
+    public async Task Step_RiskRisesWithThePowerHeld_AtEachMultipleOfPowerPerRisk()
+    {
+        await InitAsync();
+        // PowerPerRisk 3: the risk rises by 1 at every 3 power held (decisions 27 and 60)
+        var (action, alia) = await RitualWithAliaAsync(s => s with { PowerPerRisk = 3 });
+        var log = LoggedFrom(_tableId);
+
+        RollFor(alia.Id, sv: 0, tv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Warding", Power = 3 });
+        var stored = await Actions.GetAsync(action.Id);
+        Assert.AreEqual(3, stored.PowerHeld);
+        Assert.AreEqual(1, stored.Risk, "the risk rose by 1 at the first multiple");
+        Assert.IsTrue(log.Any(m => m.GmOnly && m.Message == "The risk of Ward of the Keep is 1 (power held 3)."),
+            "the risk the power adds is logged GM-only");
+
+        // 2 more (5 held): no new multiple, the risk stands
+        AdvanceClock(60);
+        RollFor(alia.Id, sv: 0, tv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Warding", Power = 2 });
+        stored = await Actions.GetAsync(action.Id);
+        Assert.AreEqual(5, stored.PowerHeld);
+        Assert.AreEqual(1, stored.Risk);
+
+        // 1 more (6 held): the second multiple
+        AdvanceClock(60);
+        RollFor(alia.Id, sv: 0, tv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Warding", Power = 1 });
+        stored = await Actions.GetAsync(action.Id);
+        Assert.AreEqual(6, stored.PowerHeld);
+        Assert.AreEqual(2, stored.Risk, "the risk rose again at the second multiple");
+
+        // A failed step adds its risk per failure as well
+        AdvanceClock(60);
+        RollFor(alia.Id, sv: -2, tv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Warding" });
+        stored = await Actions.GetAsync(action.Id);
+        Assert.AreEqual(3, stored.Risk, "the failed step's RiskPerFailure on top");
+    }
+
+    [TestMethod]
+    public async Task Step_SourcePowerCountsDouble_TowardTheRisk()
+    {
+        await InitAsync();
+        await SourceAtTableAsync(max: 100, current: 100);
+        // PowerPerRisk 4: 4 power from a source counts as 8 toward the risk, so it rises by 2 at once
+        var (action, alia) = await RitualWithAliaAsync(s => s with { PowerPerRisk = 4 });
+
+        RollFor(alia.Id, sv: 0, tv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id,
+            new ExtendedActionStepRequest { Skill = "Warding", Power = 4, PowerPool = PowerPools.Source(PlaneOfFire) });
+
+        var stored = await Actions.GetAsync(action.Id);
+        Assert.AreEqual(4, stored.PowerHeld, "it counts toward the power held once");
+        Assert.AreEqual(4, stored.SourcePowerHeld, "and is kept apart, to count twice toward the risk");
+        Assert.AreEqual(2, stored.Risk, "source power counted twice: 8 at PowerPerRisk 4 is two multiples");
+    }
+
+    [TestMethod]
+    public async Task Step_PowerPerRiskZero_AddsNoRisk()
+    {
+        await InitAsync();
+        await SourceAtTableAsync(max: 100, current: 100);
+        var (action, alia) = await RitualWithAliaAsync(s => s with { PowerPerRisk = 0 });
+
+        RollFor(alia.Id, sv: 0, tv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id,
+            new ExtendedActionStepRequest { Skill = "Warding", Power = 10, PowerPool = PowerPools.Source(PlaneOfFire) });
+
+        var stored = await Actions.GetAsync(action.Id);
+        Assert.AreEqual(10, stored.PowerHeld);
+        Assert.AreEqual(0, stored.Risk, "0: the power adds no risk");
+    }
+
+    [TestMethod]
+    public async Task Dal_PowerPerRiskAndSourcePowerHeld_RoundTrip()
+    {
+        await InitAsync();
+        var action = await Actions.AddAsync(new ExtendedAction
+        {
+            TableId = _tableId,
+            Name = "Ward of the Keep",
+            Kind = ExtendedActionKind.Ritual,
+            PowerPerRisk = 3,
+            SourcePowerHeld = 4,
+            Steps = [new ExtendedActionStep { CharacterId = 1, CharacterName = "Alia", Skill = "Warding", PowerAdded = 4, PowerSourceName = "Plane of Fire" }]
+        });
+
+        var read = await Actions.GetAsync(action.Id);
+        Assert.AreEqual(3, read.PowerPerRisk);
+        Assert.AreEqual(4, read.SourcePowerHeld);
+        Assert.AreEqual("Plane of Fire", read.Steps[0].PowerSourceName);
+    }
+
+    [TestMethod]
+    public void StoredRow_WithoutPowerPerRisk_ReadsTheDefaultFive()
+    {
+        // A row stored before the setting (stage 8b): the JSON names no PowerPerRisk, and the property
+        // initializer gives it 5 (System.Text.Json leaves what the JSON doesn't name alone)
+        var action = JsonSerializer.Deserialize<ExtendedAction>(
+            """{"Name": "Ward of the Keep", "Kind": 0, "Status": 0, "RiskPerFailure": 1, "PowerHeld": 7}""");
+        Assert.AreEqual(5, action!.PowerPerRisk);
+        Assert.AreEqual(0, action.SourcePowerHeld);
+
+        var ritual = JsonSerializer.Deserialize<PowerRitual>("""{"StepTV": 8, "RiskPerFailure": 1}""");
+        Assert.AreEqual(5, ritual!.PowerPerRisk);
+    }
+
+    [TestMethod]
+    public void PowerRiskRise_EveryMultiple_SourcePowerCountsDouble()
+    {
+        Assert.AreEqual(0, ExtendedActions.PowerRiskRise(0, 0, 4, 0, 5), "under the first multiple");
+        Assert.AreEqual(1, ExtendedActions.PowerRiskRise(0, 0, 5, 0, 5), "the first multiple");
+        Assert.AreEqual(2, ExtendedActions.PowerRiskRise(5, 0, 15, 0, 5), "two more multiples");
+        Assert.AreEqual(2, ExtendedActions.PowerRiskRise(0, 0, 5, 5, 5), "source power counts twice: 10 at PowerPerRisk 5");
+        Assert.AreEqual(2, ExtendedActions.PowerRiskRise(0, 0, 4, 4, 4), "4 from a source at PowerPerRisk 4 counts as 8");
+        Assert.AreEqual(0, ExtendedActions.PowerRiskRise(0, 0, 20, 0, 0), "0: the power adds no risk");
+        Assert.AreEqual(16, ExtendedActions.RiskPower(12, 4), "the power held plus the source power counted twice");
+    }
+
+    [TestMethod]
+    public void BacklashLine_NamesTheSourcesThePowerCameFrom()
+    {
+        var action = new ExtendedAction
+        {
+            Name = "Ward of the Keep",
+            PowerHeld = 12,
+            SourcePowerHeld = 4,
+            Risk = 5,
+            Steps =
+            [
+                new ExtendedActionStep { CharacterName = "Alia", PowerAdded = 4, PowerSourceName = "Plane of Fire" },
+                new ExtendedActionStep { CharacterName = "Alia", PowerAdded = 3 }
+            ]
+        };
+        Assert.AreEqual("Ward of the Keep holds 12 power (4 from the Plane of Fire), risk 5: the backlash is the GM's to decide.",
+            ExtendedActions.BacklashLine(action));
+
+        // No source power: the line as it was
+        action.SourcePowerHeld = 0;
+        action.Steps[0].PowerSourceName = null;
+        Assert.AreEqual("Ward of the Keep holds 12 power, risk 5: the backlash is the GM's to decide.",
+            ExtendedActions.BacklashLine(action));
+    }
+
+    [TestMethod]
+    public void StepLine_NamesTheSourceThePowerCameFrom()
+    {
+        var action = new ExtendedAction { Name = "Ward of the Keep" };
+        Assert.AreEqual(
+            "Alia takes a step in Ward of the Keep: Warding 12 + 2 = 14 vs TV 9, SV +5, 7 power from the Plane of Fire; AV 11.",
+            ExtendedActions.StepLine(action, "Alia", "Warding", 12, 2, 9, 5, 7, false, 11, "Plane of Fire"));
+        // Without a source, as before
+        Assert.Contains("7 power poured in",
+            ExtendedActions.StepLine(action, "Alia", "Warding", 12, 2, 9, 5, 7, false, 11));
     }
 
     [TestMethod]

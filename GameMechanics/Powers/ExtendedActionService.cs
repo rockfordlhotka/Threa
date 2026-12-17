@@ -49,6 +49,10 @@ public sealed record ExtendedActionSettings
     /// <summary>How much risk a failed step adds (default 1).</summary>
     public int RiskPerFailure { get; init; } = 1;
 
+    /// <summary>How much risk each multiple of the power held adds (decisions 27 and 60; default 5, 0: the power
+    /// adds no risk). A ritual begun from a power takes it from its <see cref="PowerRitual"/>.</summary>
+    public int PowerPerRisk { get; init; } = 5;
+
     /// <summary>Whether the action's TV is hidden from players (default false).</summary>
     public bool HideTV { get; init; } = false;
 
@@ -79,7 +83,8 @@ public sealed record ExtendedActionStepRequest
     /// <summary>The power poured into the step (a ritual's; decision 59). Goes to the action's power held.</summary>
     public int Power { get; init; } = 0;
 
-    /// <summary>The pool the power is paid from (a school's mana, <c>"mana:fire"</c>); null: FAT.</summary>
+    /// <summary>The pool the power is paid from (a school's mana, <c>"mana:fire"</c>, or an outside source,
+    /// <c>"source:&lt;id&gt;"</c> - stage 8b, all or nothing, never Driven); null: FAT.</summary>
     public string? PowerPool { get; init; } = null;
 
     /// <summary>How much VIT one Drive converts to FAT when FAT runs short (0: no Driving).</summary>
@@ -119,13 +124,18 @@ public class ExtendedActionService
     private readonly ApplicationContext _applicationContext;
     private readonly IDiceRoller _dice;
     private readonly IChildDataPortal<EffectRecord> _effectPortal;
+    private readonly PowerCastResolver _castResolver;
+    private readonly PowerOfferTracker _offers;
+    private readonly IEffectTemplateDal _templateDal;
+    private readonly PowerPoolPayment _pools;
     private readonly ILogger<ExtendedActionService> _logger;
 
     public ExtendedActionService(IExtendedActionDal actions, ITableDal tables, ICharacterDal characters,
         IDataPortal<CharacterEdit> characterPortal, ICharacterItemDal itemDal, IItemTemplateDal itemTemplateDal,
         ItemManagementService items, IUnitOfWork unitOfWork, IActivityLogService activityLog,
         ITimeEventPublisher publisher, ApplicationContext applicationContext, IDiceRoller dice,
-        IChildDataPortal<EffectRecord> effectPortal, ILogger<ExtendedActionService> logger)
+        IChildDataPortal<EffectRecord> effectPortal, PowerCastResolver castResolver, PowerOfferTracker offers,
+        IEffectTemplateDal templateDal, PowerPoolPayment pools, ILogger<ExtendedActionService> logger)
     {
         _actions = actions;
         _tables = tables;
@@ -140,6 +150,10 @@ public class ExtendedActionService
         _applicationContext = applicationContext;
         _dice = dice;
         _effectPortal = effectPortal;
+        _castResolver = castResolver;
+        _offers = offers;
+        _templateDal = templateDal;
+        _pools = pools;
         _logger = logger;
     }
 
@@ -158,9 +172,11 @@ public class ExtendedActionService
         public static ChangeOutcome Refuse(string refusal, List<LogLine>? lines = null) => new(lines, refusal);
     }
 
-    private sealed record StepOutcome(ExtendedActionStepResult? Result, List<LogLine>? Lines, string? Refusal)
+    private sealed record StepOutcome(ExtendedActionStepResult? Result, List<LogLine>? Lines, string? Refusal,
+        IReadOnlyList<string>? SourcesChanged = null)
     {
-        public static StepOutcome Done(ExtendedActionStepResult result, List<LogLine> lines) => new(result, lines, null);
+        public static StepOutcome Done(ExtendedActionStepResult result, List<LogLine> lines,
+            IReadOnlyList<string>? sourcesChanged = null) => new(result, lines, null, sourcesChanged);
         public static StepOutcome Refuse(string refusal, List<LogLine>? lines = null) => new(null, lines, refusal);
     }
 
@@ -196,6 +212,7 @@ public class ExtendedActionService
             StepCosts = ExtendedActions.MergeStepCosts(settings.StepCosts),
             StepComponents = [.. settings.StepComponents],
             RiskPerFailure = settings.RiskPerFailure,
+            PowerPerRisk = settings.PowerPerRisk,
             HideTV = settings.HideTV,
             RuinedByBreak = settings.RuinedByBreak ?? ExtendedActions.RuinedByBreakDefault(settings.Kind),
             StartedAtSeconds = CharacterChronicle.TableTime(table)
@@ -239,6 +256,7 @@ public class ExtendedActionService
             action.StepCosts = ExtendedActions.MergeStepCosts(settings.StepCosts);
             action.StepComponents = [.. settings.StepComponents];
             action.RiskPerFailure = settings.RiskPerFailure;
+            action.PowerPerRisk = settings.PowerPerRisk;
             action.HideTV = settings.HideTV;
             action.RuinedByBreak = settings.RuinedByBreak ?? ExtendedActions.RuinedByBreakDefault(settings.Kind);
             await _actions.UpdateAsync(action);
@@ -377,42 +395,188 @@ public class ExtendedActionService
             var character = await _characterPortal.FetchAsync(characterId);
             if (!(await _tables.GetTableCharactersAsync(action.TableId)).Any(tc => tc.CharacterId == characterId))
                 return ChangeOutcome.Refuse($"{character.Name} isn't at the table.", lines);
-            if (character.CurrentGameTimeSeconds < now)
-                character.CurrentGameTimeSeconds = now;
-            if (character.CannotActReason is { } cannotAct)
-                return ChangeOutcome.Refuse($"{cannotAct}: {character.Name} can't join {action.Name}.", lines);
-            if (character.GetConcentrationType() == ExtendedActions.ConcentrationType)
-                return ChangeOutcome.Refuse($"{character.Name} is already taking part in another extended action.", lines);
-
-            // Joining is an action's start: it ends the character's other concentration (the usual break of it)
-            CombatService.EndConcentrationForAction(character, $"Joined {action.Name}");
-            var state = new ConcentrationState
-            {
-                ConcentrationType = ExtendedActions.ConcentrationType,
-                DeferredActionType = ExtendedActions.ConcentrationType,
-                // The action's id, for the pages and the NPC agent to read back
-                DeferredActionPayload = action.Id.ToString(CultureInfo.InvariantCulture),
-                SpellName = ExtendedActions.ConcentrationName(action)
-            };
-            var effect = _effectPortal.CreateChild(EffectType.Concentration, ExtendedActions.ConcentrationName(action),
-                null, (int?)null, state.Serialize());
-            if (!character.Effects.AddEffect(effect))
-                return ChangeOutcome.Refuse($"{character.Name} can't hold {action.Name}'s concentration.", lines);
-            character = await character.SaveAsync();
-
-            action.Participants.Add(new ExtendedActionParticipant
-            {
-                CharacterId = characterId,
-                Name = character.Name,
-                ConcentrationId = effect.Id,
-                JoinedAtSeconds = now
-            });
-            await _actions.UpdateAsync(action);
+            var joined = await JoinCoreAsync(action, character, now, lines);
+            if (joined.Refusal != null)
+                return ChangeOutcome.Refuse(joined.Refusal!, lines);
             lines.Add(new LogLine($"{character.Name} joins {action.Name}.", GmSource,
                 ActivityLogVisibility.HiddenFromPlayers(character)));
             return ChangeOutcome.Done(lines.ToArray());
         });
         await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
+        return await _actions.GetAsync(actionId);
+    }
+
+    // The join itself, shared with BeginRitualAsync (stage 8b), inside the caller's unit of work on the stored
+    // action and the fetched character: the checks, the concentration (the character's other one ends, the
+    // action's goes on) and the participation. No line is logged here; the caller adds its own.
+    private async Task<ChangeOutcome> JoinCoreAsync(ExtendedAction action, CharacterEdit character, long now,
+        List<LogLine> lines)
+    {
+        if (character.CurrentGameTimeSeconds < now)
+            character.CurrentGameTimeSeconds = now;
+        if (character.CannotActReason is { } cannotAct)
+            return ChangeOutcome.Refuse($"{cannotAct}: {character.Name} can't join {action.Name}.", lines);
+        if (character.GetConcentrationType() == ExtendedActions.ConcentrationType)
+            return ChangeOutcome.Refuse($"{character.Name} is already taking part in another extended action.", lines);
+
+        // Joining is an action's start: it ends the character's other concentration (the usual break of it)
+        CombatService.EndConcentrationForAction(character, $"Joined {action.Name}");
+        var state = new ConcentrationState
+        {
+            ConcentrationType = ExtendedActions.ConcentrationType,
+            DeferredActionType = ExtendedActions.ConcentrationType,
+            // The action's id, for the pages and the NPC agent to read back
+            DeferredActionPayload = action.Id.ToString(CultureInfo.InvariantCulture),
+            SpellName = ExtendedActions.ConcentrationName(action)
+        };
+        var effect = _effectPortal.CreateChild(EffectType.Concentration, ExtendedActions.ConcentrationName(action),
+            null, (int?)null, state.Serialize());
+        if (!character.Effects.AddEffect(effect))
+            return ChangeOutcome.Refuse($"{character.Name} can't hold {action.Name}'s concentration.", lines);
+        character = await character.SaveAsync();
+
+        action.Participants.Add(new ExtendedActionParticipant
+        {
+            CharacterId = character.Id,
+            Name = character.Name,
+            ConcentrationId = effect.Id,
+            JoinedAtSeconds = now
+        });
+        await _actions.UpdateAsync(action);
+        return ChangeOutcome.Done(lines.ToArray());
+    }
+
+    /// <summary>
+    /// Begins a ritual power as an extended action (design/POWERS.md decision 59; stage 8b): the character's
+    /// player or the table's GM. The caster must be at a table, able to act and have the power, and the power must
+    /// be a ritual (<see cref="PowerCasting.IsRitual"/>). A Self ritual's target is the caster; an Other ritual's
+    /// target must be at the table, alive, and (for a player) one the players see, as a cast refuses it. Creates
+    /// the action from the power - its name, its skill, its step settings from <see cref="PowerRitual"/>, its
+    /// check TV, its pool costs and components as each step's - and the caster joins it at once, holding its
+    /// concentration. Nothing else is paid to begin. Every join check runs before the action is saved, and a
+    /// refusal of the join itself rolls the begin back: a failed begin leaves no action behind.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">Neither the table's GM nor the caster's player.</exception>
+    /// <exception cref="InvalidOperationException">The begin is refused (no table to begin at, the caster can't
+    /// act, doesn't have the power or it isn't a ritual, the target isn't one, or the join refuses).</exception>
+    public async Task<ExtendedAction> BeginRitualAsync(int casterId, string skillId, int? targetId)
+    {
+        var table = await _tables.GetTableForCharacterAsync(casterId)
+            ?? throw new InvalidOperationException("There's no table to begin a ritual at.");
+        await RequireMayActAsync(table.Id, casterId, "begin a ritual");
+
+        int actionId = 0;
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var caster = await _characterPortal.FetchAsync(casterId);
+            var power = PowerCasting.Find(caster, skillId);
+            if (power == null)
+                return ChangeOutcome.Refuse($"{caster.Name} has no such power to begin.");
+            if (!PowerCasting.IsRitual(power.Power))
+                return ChangeOutcome.Refuse($"{power.Name} isn't a ritual: cast it as any power.");
+            if (caster.CannotActReason is { } cannotAct)
+                return ChangeOutcome.Refuse($"{cannotAct}: {caster.Name} can't begin {power.Name}.");
+            // The join's own check before the action is set up, so a refusal leaves no half-set-up action
+            if (caster.GetConcentrationType() == ExtendedActions.ConcentrationType)
+                return ChangeOutcome.Refuse($"{caster.Name} is already taking part in another extended action.");
+
+            // Whom the ritual is for (rule 3): a Self ritual's is the caster; an Other ritual's must be at the
+            // table and alive; an attack, area, chain or place ritual needs no character target - its outcome is
+            // reported for the GM to apply
+            var delivery = power.Power.Delivery.Kind;
+            int? targetCharacterId = null;
+            string? targetName = null;
+            if (delivery == PowerDeliveryKind.Self)
+            {
+                targetCharacterId = caster.Id;
+                targetName = caster.Name;
+            }
+            else if (delivery == PowerDeliveryKind.Other)
+            {
+                if (targetId is not int chosen)
+                    return ChangeOutcome.Refuse($"{power.Name} reaches someone else: pick who it is begun for.");
+                if (chosen == caster.Id)
+                {
+                    targetCharacterId = caster.Id;
+                    targetName = caster.Name;
+                }
+                else
+                {
+                    // As a cast refuses a target (PowerCastingService): one not at the table, an unknown id and a
+                    // hidden NPC (unless the caller is staff) are one refusal, so a player learns no names, and
+                    // dead is checked only after them
+                    var notHere = $"That character isn't at {caster.Name}'s table.";
+                    if (!(await _tables.GetTableCharactersAsync(table.Id)).Any(tc => tc.CharacterId == chosen))
+                        return ChangeOutcome.Refuse(notHere);
+                    Character row;
+                    try
+                    {
+                        row = await _characters.GetCharacterAsync(chosen);
+                    }
+                    catch (NotFoundException)
+                    {
+                        return ChangeOutcome.Refuse(notHere);
+                    }
+                    if (row.IsNpc && !row.VisibleToPlayers && !ThreaPrincipal.IsStaff(_applicationContext.User))
+                        return ChangeOutcome.Refuse(notHere);
+                    if (row.DiedAtGameTime != null)
+                        return ChangeOutcome.Refuse($"{row.Name} is dead: {power.Name} can't be begun for them.");
+                    targetCharacterId = row.Id;
+                    targetName = row.Name;
+                }
+            }
+
+            var ritual = power.Power.Ritual!;
+            var now = CharacterChronicle.TableTime(table);
+            // The caster's clock up to the table's first, as every join does before it reads the character
+            if (caster.CurrentGameTimeSeconds < now)
+                caster.CurrentGameTimeSeconds = now;
+            // Every join check before the action is saved, so a refusal leaves no saved action with no
+            // participant in it: the caster can act and isn't taking part in another extended action (refused
+            // above), and the concentration effect can be added - the join ends the caster's other
+            // concentration first (as any action's does), and it is a concentration effect standing in the way
+            // that refuses the addition (ConcentrationBehavior.OnAdding), so the ending runs here and the way
+            // is checked: a character the ending can't clear is refused before any action is saved
+            CombatService.EndConcentrationForAction(caster, $"Joined {power.Name}");
+            if (caster.Effects.Any(e => e.EffectType == EffectType.Concentration))
+                return ChangeOutcome.Refuse($"{caster.Name} can't hold {power.Name}'s concentration.");
+
+            var action = new ExtendedAction
+            {
+                TableId = table.Id,
+                Name = power.Name,
+                Kind = ExtendedActionKind.Ritual,
+                Status = ExtendedActionStatus.Running,
+                Skills = [power.Skill.Name],
+                StepTV = ritual.StepTV,
+                StepTVRise = ritual.StepTVRise,
+                TV = power.Power.Check.TV,
+                StepSeconds = ritual.StepSeconds,
+                StepCosts = ExtendedActions.MergeStepCosts(power.Power.PoolCosts),
+                StepComponents = [.. power.Power.Requirements.Components],
+                RiskPerFailure = ritual.RiskPerFailure,
+                PowerPerRisk = ritual.PowerPerRisk,
+                HideTV = false,
+                RuinedByBreak = true,
+                StartedAtSeconds = now,
+                PowerSkillId = power.Skill.Id,
+                LeaderId = caster.Id,
+                TargetId = targetCharacterId,
+                TargetName = targetName
+            };
+            action = await _actions.AddAsync(action);
+            actionId = action.Id;
+            var lines = new List<LogLine>();
+            var joined = await JoinCoreAsync(action, caster, now, lines);
+            if (joined.Refusal != null)
+                // The join still refuses (its own checks, or the concentration's addition): throw inside the
+                // unit of work so it rolls back - no action is left saved with no participant in it
+                throw new InvalidOperationException(joined.Refusal);
+            lines.Add(new LogLine(ExtendedActions.BeginLine(action, caster.Name), GmSource,
+                ActivityLogVisibility.HiddenFromPlayers(caster)));
+            return ChangeOutcome.Done(lines.ToArray());
+        });
+        await FinishChangeAsync(table.Id, outcome.Lines, outcome.Refusal);
         return await _actions.GetAsync(actionId);
     }
 
@@ -540,12 +704,31 @@ public class ExtendedActionService
             // As a called roll's GM roller: the GM rolls for a player's character without a boost
             if (byGm && !character.IsNpc && request.Boost > 0)
                 return StepOutcome.Refuse("The GM rolls for a player's character without a boost.", lines);
-            if (ExtendedActions.StepRefusal(action, participant, character, request, now) is { } refusal)
-                return StepOutcome.Refuse(refusal, lines);
 
             // At a table everything is timed from the table's clock (a character's can lag it)
             if (character.CurrentGameTimeSeconds < now)
                 character.CurrentGameTimeSeconds = now;
+
+            // The step's payment, planned the one way (PowerPoolPayment): its pool costs - a school's mana and an
+            // outside source together, two on one pool one cost of the sum - and the power poured in from an
+            // outside source (all or nothing; FAT and mana power is paid by PowerPaying below). Its refusal is the
+            // step's, checked before the roll and before anything is paid (as a cast's pools are)
+            PoolPayment? payment = null;
+            var spends = ExtendedActions.StepSpends(action, request);
+            if (spends.Count > 0)
+            {
+                try
+                {
+                    payment = await _pools.PlanAsync(character, table, now, spends, action.Name);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // A source the step draws on no longer exists (the GM deleted it): the step is refused, as a cast's is
+                    return StepOutcome.Refuse(ex.Message, lines);
+                }
+            }
+            if (ExtendedActions.StepRefusal(action, participant, character, request, now, payment) is { } refusal)
+                return StepOutcome.Refuse(refusal, lines);
 
             var skill = SkillCheckContext.Find(character, request.Skill.Trim())!;
             var skipped = request.SkipComponents && ExtendedActions.HasComponents(action);
@@ -578,17 +761,22 @@ public class ExtendedActionService
             }
 
             // Paid whatever the roll (decision 3): the action's cost and boost (an action, as any action's - but it
-            // does not end the participant's own extended action concentration), then the power poured in (a
-            // ritual's, decision 59), then the step's pool costs and components
+            // does not end the participant's own extended action concentration), then the step's payment (its pool
+            // costs and the power poured in from an outside source, as planned above), then the power paid in mana
+            // or FAT, then the components
             CombatService.Charge(character, ActionCost.For(request.CostType, request.Boost));
-            // The step's own pool costs before the power: power from the same pool takes only what is left.
-            // Two costs on one pool are one cost of the sum (MergeStepCosts), checked and paid as one
-            foreach (var cost in ExtendedActions.MergeStepCosts(action.StepCosts))
-                character.SpendFromPool(cost.Pool, cost.Amount);
+            IReadOnlyList<string> sourcesChanged = [];
+            if (payment != null)
+                sourcesChanged = await payment.PayAsync();
+            // Power from an outside source is all or nothing (the plan's Refusal checked it; no Drive: Drive only
+            // turns VIT into FAT); mana and FAT power goes through PowerPaying as before
+            var fromSource = request.Power > 0 && PowerPools.SourceOf(request.PowerPool ?? string.Empty) != null;
             PowerPaid paid = new(0, 0, []);
-            if (request.Power > 0)
+            if (request.Power > 0 && !fromSource)
                 paid = PowerPaying.Pay(character, request.Power, request.PowerPool, request.DriveVitality,
                     request.MaxDrives, drivesBefore: 0, _dice, _effectPortal);
+            var powerAdded = paid.Amount + (fromSource ? request.Power : 0);
+            var powerSourceName = fromSource ? payment!.SourceNameOf(request.PowerPool!) : null;
             foreach (var (templateId, needed) in components)
             {
                 var left = needed;
@@ -620,11 +808,21 @@ public class ExtendedActionService
                 SV = sv,
                 AtSeconds = now,
                 SkippedComponents = skipped,
-                PowerAdded = paid.Amount,
+                PowerAdded = powerAdded,
+                PowerSourceName = powerSourceName,
                 ByGm = byGm
             });
             action.RunningAV += sv;
-            action.PowerHeld += paid.Amount;
+            var oldPowerHeld = action.PowerHeld;
+            var oldSourcePowerHeld = action.SourcePowerHeld;
+            action.PowerHeld += powerAdded;
+            action.SourcePowerHeld += fromSource ? request.Power : 0;
+            // The risk the power held adds (decisions 27 and 60): every time it passes another multiple of
+            // PowerPerRisk (outside-source power counted twice), as well as the failed step's RiskPerFailure
+            var powerRiskRise = ExtendedActions.PowerRiskRise(oldPowerHeld, oldSourcePowerHeld,
+                action.PowerHeld, action.SourcePowerHeld, action.PowerPerRisk);
+            if (powerRiskRise > 0)
+                action.Risk += powerRiskRise;
             if (sv < 0)
                 action.Risk += action.RiskPerFailure;
             participant.LastStepAtSeconds = now;
@@ -636,14 +834,22 @@ public class ExtendedActionService
 
             // The step TV is always shown (only the action's final TV can be hidden); the risk is the GM's (decision 27)
             var message = ExtendedActions.StepLine(action, character.Name, skill.Name, abilityScore, roll, tv, sv,
-                paid.Amount, skipped, action.RunningAV);
+                powerAdded, skipped, action.RunningAV, powerSourceName);
             lines.Add(new LogLine(message, byGm ? GmSource : character.Name,
                 ActivityLogVisibility.HiddenFromPlayers(character), ActivityCategory.Action));
-            if (sv < 0 && action.Risk > 0)
+            // One risk line: a failed step and the power held raising the risk together is the one line, the
+            // power's ("The risk of X is N (power held P).")
+            if (powerRiskRise > 0)
+                lines.Add(new LogLine($"The risk of {action.Name} is {action.Risk} (power held {ExtendedActions.RiskPower(action.PowerHeld, action.SourcePowerHeld)}).",
+                    GmSource, true, ActivityCategory.Action));
+            else if (sv < 0 && action.Risk > 0)
                 lines.Add(new LogLine($"The risk of {action.Name} is {action.Risk}.", GmSource, true, ActivityCategory.Action));
-            return StepOutcome.Done(new ExtendedActionStepResult(message, sv, action.RunningAV), lines);
+            return StepOutcome.Done(new ExtendedActionStepResult(message, sv, action.RunningAV), lines, sourcesChanged);
         });
         await FinishChangeAsync(tableId, outcome.Lines, outcome.Refusal);
+        // A limited source's amount went down: the pages follow its amount, as they do a cast's
+        if (outcome.SourcesChanged is { Count: > 0 })
+            await PublishSourceChangesAsync(tableId);
         return outcome.Result!;
     }
 
@@ -694,8 +900,8 @@ public class ExtendedActionService
 
     /// <summary>
     /// GM: completes the running action. The outcome is SV = running AV - the action's TV (decision 26); the
-    /// participants' concentrations come off (no penalty). The outcome is reported for the GM to apply (stage 8b
-    /// delivers a ritual's power). Returns the stored action.
+    /// participants' concentrations come off (no penalty). A ritual begun from a power (stage 8b) delivers its
+    /// outcome as the power's; any other action's outcome is reported for the GM to apply. Returns the stored action.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
     /// <exception cref="InvalidOperationException">The action isn't running.</exception>
@@ -704,7 +910,29 @@ public class ExtendedActionService
         var existing = await _actions.GetAsync(actionId);
         if (!await IsGmAsync(existing.TableId))
             throw new UnauthorizedAccessException("Only the table's GM can complete an extended action.");
+        return await CompleteCoreAsync(actionId, null);
+    }
 
+    /// <summary>
+    /// The ritual's leader completes it (stage 8b, rule 5): the character's player, and only the leader. The
+    /// outcome is the cast's, delivered as the GM's completion delivers it. Returns the stored action.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller can't act for the character.</exception>
+    /// <exception cref="InvalidOperationException">The action isn't running, the character isn't its leader,
+    /// or it is no longer taking part in it.</exception>
+    public async Task<ExtendedAction> CompleteAsLeaderAsync(int actionId, int characterId)
+    {
+        if (!await AccessChecks.CanAccessCharacterAsync(_applicationContext, characterId, write: true))
+            throw new UnauthorizedAccessException("Only the ritual's leader can complete it.");
+        return await CompleteCoreAsync(actionId, characterId);
+    }
+
+    // The completion itself, shared by the GM's CompleteAsync and the leader's CompleteAsLeaderAsync (stage 8b).
+    // `leaderCompleting` null: the GM; a character id: the leader, who must be the action's leader. A ritual begun
+    // from a power delivers its outcome as the power's (rule 5); any other action just reports (stage 8a).
+    private async Task<ExtendedAction> CompleteCoreAsync(int actionId, int? leaderCompleting)
+    {
+        var existing = await _actions.GetAsync(actionId);
         var outcome = await _unitOfWork.RunAsync(async () =>
         {
             var action = await _actions.GetAsync(actionId);
@@ -713,18 +941,174 @@ public class ExtendedActionService
             var lines = await HandleBreaksAsync(action, now);
             if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
                 return ChangeOutcome.Refuse(notRunning, lines);
+            if (leaderCompleting is int leaderId)
+            {
+                if (action.LeaderId is null)
+                    return ChangeOutcome.Refuse($"{action.Name} has no leader: only the GM can complete it.", lines);
+                if (action.LeaderId != leaderId)
+                    return ChangeOutcome.Refuse($"Only {await LeaderNameAsync(action)} can complete {action.Name}.", lines);
+                // A leader who left the action, or whose concentration dropped them from it, can't complete it
+                if (!action.Participants.Any(p => p.CharacterId == leaderId))
+                    return ChangeOutcome.Refuse($"{await LeaderNameAsync(action)} is no longer taking part in {action.Name}.", lines);
+            }
 
             action.Status = ExtendedActionStatus.Completed;
             action.EndedAtSeconds = now;
             action.OutcomeSV = ExtendedActions.OutcomeSV(action);
+
+            // The ritual's own concentration comes off first (the action ending isn't an interruption), so a
+            // sustained power's fresh concentration can go on the leader. A ritual begun from a power (stage 8b,
+            // rule 5) then delivers its outcome as the cast's; any other action just reports (stage 8a)
             await RemoveConcentrationsAsync(action, now);
+            List<string>? what = null;
+            var completionGmOnly = action.HideTV;
+            if (action.PowerSkillId is { Length: > 0 })
+            {
+                var delivery = await DeliverRitualOutcomeAsync(action, now);
+                what = delivery.Parts;
+                // A hidden NPC leader's or target's completion is the GM's line only, as its offer is
+                completionGmOnly = completionGmOnly || delivery.GmOnly;
+            }
+            var line = action.PowerSkillId is { Length: > 0 }
+                ? ExtendedActions.RitualCompleteLine(action, what)
+                : ExtendedActions.CompleteLine(action);
+
             await _actions.UpdateAsync(action);
             // A hidden TV's completion is the GM's line only (the players never see the TV)
-            lines.Add(new LogLine(ExtendedActions.CompleteLine(action), GmSource, action.HideTV));
+            lines.Add(new LogLine(line, GmSource, completionGmOnly));
             return ChangeOutcome.Done(lines.ToArray());
         });
         await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
         return await _actions.GetAsync(actionId);
+    }
+
+    // The leader's name for the completion refusal lines: from the participants, else the character row, else a
+    // generic (a leader gone from the table is still the one whose ritual it is)
+    private async Task<string> LeaderNameAsync(ExtendedAction action)
+    {
+        if (action.Participants.FirstOrDefault(p => p.CharacterId == action.LeaderId) is { } p)
+            return p.Name;
+        if (action.LeaderId is int id)
+        {
+            try
+            {
+                return (await _characters.GetCharacterAsync(id)).Name;
+            }
+            catch (NotFoundException)
+            {
+                // gone: the generic stands
+            }
+        }
+        return "the leader";
+    }
+
+    // What a ritual's completion delivers (stage 8b, rule 5): the parts of the completion line, or null when the
+    // outcome is reported for the GM (rule 3: an attack, area, chain or place delivery, or a check against the
+    // target's defense or resistance; or the leader, the power or the target gone, dead or off the table), and
+    // whether the completion line is the GM's only (a hidden NPC leader's or target's is, as its offer is)
+    private sealed record RitualDelivery(List<string>? Parts, bool GmOnly);
+
+    // A ritual begun from a power (stage 8b, rule 5): the outcome is the cast's roll stand-in - SV = running AV -
+    // TV - and the power poured in is the action's power held. The leader (the caster, as stored) is loaded here
+    // and the power found with it; gone or without the power, the outcome is reported for the GM as stage 8a does.
+    // A hidden NPC leader's completion line is the GM's only on every path - landed, offered, failed and reported
+    // for the GM - as its target's is (the stored row's IsNpc and VisibleToPlayers when the leader couldn't be
+    // loaded, ActivityLogVisibility.HiddenFromPlayers when it could).
+    private async Task<RitualDelivery> DeliverRitualOutcomeAsync(ExtendedAction action, long now)
+    {
+        CharacterEdit leader;
+        bool leaderHidden;
+        try
+        {
+            leader = await _characterPortal.FetchAsync(action.LeaderId!.Value);
+            leaderHidden = ActivityLogVisibility.HiddenFromPlayers(leader);
+        }
+        catch (Exception ex) when (IsGone(ex))
+        {
+            // the leader is gone: the GM applies the outcome, as stage 8a reports - the stored row says whether
+            // the players could see it
+            return new RitualDelivery(null, await HiddenAsync(action.LeaderId!.Value));
+        }
+        var power = PowerCasting.Find(leader, action.PowerSkillId!);
+        if (power == null)
+            return new RitualDelivery(null, leaderHidden); // the leader no longer has the power: the GM applies the outcome
+
+        var settings = power.Power;
+        if (!PowerCasting.RitualDelivers(settings))
+            return new RitualDelivery(null, leaderHidden); // rule 3: an attack, area, chain or place, or a check against the target's defense
+
+        // Whom it's for: a Self ritual's (or one begun for its own leader) is the leader; someone else's target
+        // must still be at the table and alive, or the outcome is reported for the GM
+        var targetId = action.TargetId ?? leader.Id;
+        var self = targetId == leader.Id;
+        Character? targetRow = null;
+        // A hidden NPC's lines are the GM's only, whether it was hidden at the begin or became one since
+        var targetHidden = self && leaderHidden;
+        if (!self)
+        {
+            // The target left the table since the begin: the GM applies the outcome, as for a gone one
+            if (!(await _tables.GetTableCharactersAsync(action.TableId)).Any(tc => tc.CharacterId == targetId))
+                return new RitualDelivery(null, leaderHidden);
+            try
+            {
+                targetRow = await _characters.GetCharacterAsync(targetId);
+            }
+            catch (NotFoundException)
+            {
+                return new RitualDelivery(null, leaderHidden); // the target is gone: the GM applies the outcome
+            }
+            if (targetRow.DiedAtGameTime != null)
+                return new RitualDelivery(null, leaderHidden); // the target died since: the GM applies the outcome
+            targetHidden = targetRow.IsNpc && !targetRow.VisibleToPlayers;
+        }
+
+        var sv = ExtendedActions.OutcomeSV(action);
+        var roll = new CastRoll(sv >= 0, sv,
+            $"ritual AV {action.RunningAV} vs TV {action.TV}, SV {ExtendedActions.Signed(sv)}", action.RunningAV);
+        var points = Math.Max(0, action.PowerHeld);
+
+        // At a table everything is timed from the table's clock (a character's can lag it)
+        if (leader.CurrentGameTimeSeconds < now)
+            leader.CurrentGameTimeSeconds = now;
+
+        var parts = new List<string>();
+        var (onCaster, sustainId) = _castResolver.OnCaster(leader, power, roll, targetId,
+            self ? leader.Name : targetRow!.Name, PowerCasting.FailPenaltyRounds(settings));
+        parts.AddRange(onCaster);
+
+        if (roll.Succeeded)
+        {
+            if (self)
+            {
+                // It lands on the leader, as a cast on oneself does; the power held buys what the pump buys
+                var landing = await _castResolver.LandAsync(leader, power, leader.Name, roll, sustainId, now, points);
+                parts.InsertRange(0, landing.All);
+                if (sustainId != null)
+                    parts.Add(landing.EffectLanded
+                        ? PowerCastResolver.SustainNote(power)
+                        : PowerCastResolver.DropSustain(leader, sustainId) ?? "nothing to sustain");
+            }
+            else if (PowerOffers.Holds(settings))
+            {
+                // On someone else (stage 5c, decision 76): the offer waits for the target's answer; it is added
+                // to the tracker once the unit of work commits (as a full-round cast's offer is)
+                string? effectName = settings.Outcome.EffectTemplateId is int templateId
+                    ? (await _templateDal.GetTemplateAsync(templateId))?.Name
+                    : null;
+                var gmOnly = ActivityLogVisibility.GmOnly(leader) || targetHidden;
+                var offer = PowerOffers.Make(action.TableId, leader, targetRow!, power, roll, sustainId, now, points,
+                    0, false, effectName, gmOnly);
+                _unitOfWork.AfterCommit(() => _offers.Add(offer));
+                parts.Add($"waiting for {targetRow!.Name} to accept or resist it");
+                if (sustainId != null)
+                    parts.Add(PowerCastResolver.SustainNote(power));
+            }
+            else if (sustainId != null)
+                parts.Add(PowerCastResolver.DropSustain(leader, sustainId) ?? "nothing to sustain");
+        }
+
+        leader = await leader.SaveAsync();
+        return new RitualDelivery(parts, targetHidden || leaderHidden);
     }
 
     /// <summary>
@@ -968,6 +1352,27 @@ public class ExtendedActionService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "The table update for an extended action change at table {TableId} wasn't published", tableId);
+        }
+    }
+
+    // Tells the pages showing the table to read the outside sources again (a step drew on one: a limited source's
+    // card follows its amount, as a cast's does); a failure only logs
+    private async Task PublishSourceChangesAsync(Guid tableId)
+    {
+        try
+        {
+            if (!_publisher.IsConnected)
+                await _publisher.ConnectAsync();
+            await _publisher.PublishTableUpdateAsync(new TableUpdateMessage
+            {
+                TableId = tableId,
+                UpdateType = GameMechanics.GamePlay.PowerSourceChanges.UpdateType,
+                Description = "An outside source was drawn on"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The table update for an outside source change at table {TableId} wasn't published", tableId);
         }
     }
 

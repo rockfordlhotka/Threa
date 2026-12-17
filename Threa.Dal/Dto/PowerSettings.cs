@@ -42,6 +42,16 @@ public class PowerSettings
     /// <summary>Straight FAT pumped after a success, and what it buys.</summary>
     public PowerPump Pump { get; set; } = new();
 
+    /// <summary>
+    /// A ritual (design/POWERS.md decisions 59-60): the power's timing is an extended action - its power is gathered
+    /// over the steps, and its TV is priced as any casting but isn't capped (decisions 52, 59). Null: not a ritual.
+    /// The power's own fields keep their meaning: its check's <see cref="PowerCheck.TV"/> is the ritual's TV (the
+    /// outcome is running AV - TV), its named pool costs are each step's costs, paid by whoever takes the step, and
+    /// its <see cref="PowerRequirements.Components"/> are each step's components. Its generic cost and X are not used
+    /// by a ritual.
+    /// </summary>
+    public PowerRitual? Ritual { get; set; }
+
     /// <summary>How long what it does lasts.</summary>
     public PowerLasting Lasting { get; set; } = new();
 
@@ -328,6 +338,33 @@ public class PowerPump
 
     /// <summary>How much each pumped FAT buys, in the GM's words.</summary>
     public string? Description { get; set; }
+}
+
+/// <summary>
+/// A ritual's settings (design/POWERS.md decisions 59-60): a ritual is a power whose timing is an extended action;
+/// its steps roll against the step TV, and the outcome is the running AV against the ritual's TV (the power's own
+/// check TV). The numbers are the extended action's step settings; <see cref="PowerRitual"/> null on
+/// <see cref="PowerSettings.Ritual"/>: the power is not a ritual.
+/// </summary>
+public class PowerRitual
+{
+    /// <summary>The TV a step is rolled against (default the standard TV 8, decision 60).</summary>
+    public int StepTV { get; set; } = 8;
+
+    /// <summary>How much the step TV rises after each step taken (0: it doesn't; decision 60).</summary>
+    public int StepTVRise { get; set; }
+
+    /// <summary>How long one step takes in game seconds (default 60, a minute).</summary>
+    public int StepSeconds { get; set; } = 60;
+
+    /// <summary>How much risk a failed step adds (default 1; decision 27's track).</summary>
+    public int RiskPerFailure { get; set; } = 1;
+
+    /// <summary>How much risk each multiple of the power held adds (decisions 27 and 60): every time the power
+    /// the risk reads passes another multiple of it, the risk rises by 1 (outside-source power counted twice).
+    /// 0: the power adds no risk. Default 5; a setting stored before this field reads 5 (a property initializer
+    /// with System.Text.Json).</summary>
+    public int PowerPerRisk { get; set; } = 5;
 }
 
 /// <summary>How long what a power does lasts.</summary>

@@ -14,6 +14,7 @@
 @using Radzen
 @implements IDisposable
 @inject ExtendedActionService ActionService
+@inject IDataPortal<PowerSourceList> SourceListPortal
 @inject IDataPortal<TableEdit> tablePortal
 @inject IDataPortal<GameMechanics.CharacterEdit> characterPortal
 @inject IDataPortal<ItemTemplateCatalog> templateCatalogPortal
@@ -116,6 +117,11 @@
                         <input type="number" class="form-control form-control-sm" min="0" @bind="formRiskPerFailure"
                                data-testid="extended-action-risk-per-failure" />
                     </div>
+                    <div class="col-md-2">
+                        <label class="form-label mb-0">Risk +1 per N power held (0: none)</label>
+                        <input type="number" class="form-control form-control-sm" min="0" @bind="formPowerPerRisk"
+                               data-testid="extended-action-power-per-risk" />
+                    </div>
                     <div class="col-md-3 d-flex align-items-end">
                         <div class="form-check mb-0">
                             <input class="form-check-input" type="checkbox" id="extended-action-hide-tv" @bind="formHideTV"
@@ -134,8 +140,9 @@
 
                 <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small">
                     <strong>Step pool costs</strong>
-                    <input type="text" class="form-control form-control-sm" style="width: 10em" placeholder="mana:fire"
-                           @bind="costPool" data-testid="extended-action-cost-pool" title="The pool kind, e.g. mana:fire" />
+                    <input type="text" class="form-control form-control-sm" style="width: 14em" placeholder="mana:fire"
+                           @bind="costPool" data-testid="extended-action-cost-pool"
+                           title="The pool kind, e.g. mana:fire, or an outside source, source:plane-of-fire (stage 8b: the participant's own mana or the table's sources)" />
                     <input type="number" class="form-control form-control-sm" style="width: 5em" min="1" @bind="costAmount"
                            data-testid="extended-action-cost-amount" />
                     <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@busy" @onclick="AddCost"
@@ -207,6 +214,10 @@
                                 <span> · @action.PowerHeld power held</span>
                             }
                             <span> · @action.Steps.Count steps taken</span>
+                            @if (!string.IsNullOrEmpty(action.TargetName))
+                            {
+                                <span data-testid="extended-action-target"> · for @action.TargetName</span>
+                            }
                         </div>
                     </div>
                     <div class="d-flex gap-1 flex-shrink-0 align-items-center">
@@ -340,6 +351,10 @@
                                                     @foreach (var pool in rollPools)
                                                     {
                                                         <option value="@pool.Kind">@pool.Name (@pool.Current)</option>
+                                                    }
+                                                    @foreach (var (pool, label) in rollSourceChoices)
+                                                    {
+                                                        <option value="@pool">@label</option>
                                                     }
                                                 </select>
                                             </div>
@@ -493,6 +508,7 @@
     private int formTV = GameRules.StandardTV;
     private int formStepSeconds = GameRules.SecondsPerMinute;
     private int formRiskPerFailure = 1;
+    private int formPowerPerRisk = 5;
     private bool formHideTV;
     private bool formRuinedByBreak = ExtendedActions.RuinedByBreakDefault(ExtendedActionKind.Ritual);
     private readonly List<PowerPoolCost> formStepCosts = [];
@@ -551,6 +567,7 @@
     private int rollDriveVitality;
     private int rollMaxDrives;
     private IReadOnlyList<PoolState> rollPools = [];
+    private List<(string Pool, string Label)> rollSourceChoices = [];
     private int rollAP;
     private int rollFat;
     private string? rollError;
@@ -559,6 +576,9 @@
     // The participants' characters, for the roll form (skills, pools, AP and FAT): cleared on every read of
     // the table and fetched fresh whenever the roll form opens, so it never shows a stale character
     private readonly Dictionary<int, GameMechanics.CharacterEdit> characterCache = new();
+
+    // The library of outside sources (design/POWERS.md "Built (stage 2d)"), for the roll form's power pool choice
+    private PowerSourceList? sources;
 
     // The risk the GM has typed in each running action's row (the risk track is not in the settings form)
     private readonly Dictionary<int, int> riskInputs = new();
@@ -570,6 +590,16 @@
     protected override async Task OnInitializedAsync()
     {
         await LoadAsync();
+        // The library of outside sources, for the roll form's power pool choice (a failure leaves it empty: the
+        // FAT and mana options stay)
+        try
+        {
+            sources = await SourceListPortal.FetchAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Reading the outside sources for the step's power pool failed");
+        }
         try
         {
             await TimeEventSubscriber.ConnectAsync();
@@ -666,6 +696,7 @@
         formTV = action.TV;
         formStepSeconds = action.StepSeconds;
         formRiskPerFailure = action.RiskPerFailure;
+        formPowerPerRisk = action.PowerPerRisk;
         formHideTV = action.HideTV;
         formRuinedByBreak = action.RuinedByBreak;
         formStepCosts.Clear();
@@ -705,6 +736,7 @@
         formTV = defaults.TV;
         formStepSeconds = defaults.StepSeconds;
         formRiskPerFailure = defaults.RiskPerFailure;
+        formPowerPerRisk = defaults.PowerPerRisk;
         formHideTV = false;
         formRuinedByBreak = defaults.RuinedByBreak ?? ExtendedActions.RuinedByBreakDefault(kind);
         formStepCosts.Clear();
@@ -775,6 +807,7 @@
         StepCosts = [.. formStepCosts],
         StepComponents = [.. formStepComponents.Select(c => new PowerComponent { ItemTemplateId = c.TemplateId, Quantity = c.Quantity })],
         RiskPerFailure = formRiskPerFailure,
+        PowerPerRisk = formPowerPerRisk,
         HideTV = formHideTV,
         RuinedByBreak = formRuinedByBreak
     };
@@ -919,8 +952,28 @@
         rollDriveVitality = 0;
         rollMaxDrives = 0;
         rollPools = [.. character.Pools.Where(p => p.SchoolId != null)];
+        rollSourceChoices = SourceChoices(character);
         rollAP = character.ActionPoints.Available;
         rollFat = character.Fatigue.Value;
+    }
+
+    /// <summary>The outside sources the character can draw on now (design/POWERS.md "Built (stage 8b)"): connected
+    /// for it (not cut off at the table or for it alone), with how much a limited one holds left.</summary>
+    private List<(string Pool, string Label)> SourceChoices(GameMechanics.CharacterEdit character)
+    {
+        if (sources == null)
+            return [];
+        var choices = new List<(string Pool, string Label)>();
+        foreach (var source in sources)
+        {
+            if (character.IsCutOffFrom(source.Id))
+                continue;
+            // The limited source's amount at the table's time, not the character's clock (it can lag the table's)
+            var left = PowerSources.Current(character.TableSource(source.Id), tableNow);
+            choices.Add((PowerPools.Source(source.Id),
+                left is { } amount ? $"{source.Name} ({amount} left)" : $"{source.Name} (unlimited)"));
+        }
+        return choices;
     }
 
     private void CloseRollForm()

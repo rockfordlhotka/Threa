@@ -8,7 +8,7 @@ mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on it
 stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)),
 stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)), stage 3c, a cast's
 action options ([Built (stage 3c)](#built-stage-3c-action-options)), stage 3d, items' powers
-([Built (stage 3d)](#built-stage-3d-items-powers)), stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)), stages 5a-5e, power attacks to reactions (their Built sections), stage 6, areas and chains ([Built (stage 6)](#built-stage-6-areas-and-chains)), stage 7, powers on a place ([Built (stage 7)](#built-stage-7-powers-on-a-place)), and stage 8a, extended actions ([Built (stage 8a)](#built-stage-8a-extended-actions)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+([Built (stage 3d)](#built-stage-3d-items-powers)), stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)), stages 5a-5e, power attacks to reactions (their Built sections), stage 6, areas and chains ([Built (stage 6)](#built-stage-6-areas-and-chains)), stage 7, powers on a place ([Built (stage 7)](#built-stage-7-powers-on-a-place)), and stage 8, extended actions and rituals ([Built (stage 8a)](#built-stage-8a-extended-actions), [Built (stage 8b)](#built-stage-8b-rituals-as-powers)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -1296,6 +1296,46 @@ marked **(default)** for Rocky to confirm.
   that must be reached in turn (a hack's), approaches other than skipping components, outside sources and generic mana as a
   step's cost (a step's costs are the stepping character's own pools); the NPC agent taking a step (stage 12).
 
+## Built (stage 8b): rituals as powers
+
+Decisions 52, 59 and 60: a ritual is a power whose timing is an extended action (stage 8a), its power gathered over the
+steps, its TV priced as any casting but uncapped.
+
+- **The setting** (`PowerSettings.Ritual`, `PowerRitual`; the skill editor's "Ritual (an extended action)"): the step TV
+  (8), its rise per step (0), how long a step takes (a minute) and the risk a failed step adds (1). The power's own
+  settings keep their meaning: its check's TV is the ritual's TV (the outcome is running AV - TV). **(default)** Its named
+  pool costs are **each step's** costs, paid by whoever takes the step (decision 28), and its components each step's
+  (decision 30); a ritual has no generic cost and no X (refused: its power is what the steps pour in).
+- **Limits lifted** (decisions 52, 59; `PowerSettingsEdit`): a ritual's TV may pass `GameRules.MaxPowerTV`, and its range,
+  an area's size, a chain's jump and a place's duration aren't capped. Every other rule holds.
+- **Begun, not cast:** the Magic tab's **Begin ritual** (in place of Cast; `PowerCasting.NotYet` refuses casting one, and a
+  ritual is never a reaction) picks its target (the caster, or a character at the table for an Other power) and calls
+  `ExtendedActionService.BeginRitualAsync`: the extended action is made from the power (named for it, its skill the steps'
+  one skill, ruined by a broken concentration) and its caster, the **leader**, joins at once. **(default)** Nothing else is
+  paid to begin; others join and step as in 8a (the GM can add skills to let helpers without the spell roll theirs).
+- **Completing** (the GM, or **(default)** the leader from their card): the outcome stands in for a cast's roll, SV =
+  running AV - TV with the running AV as its total, and the **power held** is the power poured in (what a point buys, as a
+  cast's: `PowerCastResolver`). A failure gives the leader the power's fail penalty, as a failed cast does. A success on
+  the leader lands at once (`OnCaster`, `LandAsync`; a sustained one starts the leader's sustaining concentration as a
+  cast's); on someone else it is offered to them as any cast is (stage 5c: accept or resist), once the change commits.
+- **(default) What delivers itself in this stage:** Self and Other powers with a fixed-TV check (`PowerCasting.RitualDelivers`).
+  A ritual that is an attack, an area, a chain or a place, or rolled against its target's defense or resistance, can be
+  begun all the same, and its outcome is reported for the GM to apply, the line saying so.
+- **Outside sources** (Rocky 2026-12-17: "some rituals will make use of external sources. Like tapping into another
+  dimension to pull power might be a step in the ritual"): a ritual step's power can be drawn from an outside source
+  (decision 23; `source:<id>`) as well as mana or FAT, and any extended action's step costs can name one. A step's pool
+  costs and its source power are planned and paid as one through `PowerPoolPayment` (the table's limit and amount left,
+  a cut-off for the table or the character), refused before anything is paid; **(default)** a source's power is all or
+  nothing (no Drive: Drive only turns VIT into FAT). A cast's X and pump stay mana or FAT. An item pool can't be a step's
+  cost.
+- **Risk grows with power** (Rocky 2026-12-17: "As power builds in the ritual the risk and rebound should grow";
+  decisions 27, 60): **(default)** each time the power held passes another multiple of `PowerPerRisk` (5; 0 for none; on
+  the ritual's settings and the action), the risk rises by 1, besides a failed step's. **(default)** Power drawn from an
+  outside source counts double toward it (`SourcePowerHeld`; `ExtendedActions.PowerRiskRise`): tapping another dimension
+  is wilder than your own mana. The GM's ruin line says how much of the power held came from sources.
+- **Not yet:** a ritual's outcome delivered as an attack, an area, a chain or a place (reported for the GM); aiming a
+  ritual on the battle map; generic mana in a step's cost; the NPC agent beginning one (stage 12).
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
@@ -1328,7 +1368,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    concentration.
 8. **Extended actions.** Steps (with their action options), the running AV, opposition, the risk track for the GM, participants, per-step
    costs and components, ruined by any broken concentration, over game time; the GM's call for a step; rituals as
-   powers activated this way. Two PRs: **8a the mechanic (built,** "Built (stage 8a)"**)**, 8b rituals as powers.
+   powers activated this way. Two PRs, both built: **8a the mechanic** ("Built (stage 8a)"), **8b rituals as powers** ("Built (stage 8b)").
 9. **Enchanting.** A ritual that binds a power and its pool into an item or a gem; moving a gem as its own
    extended action.
 10. **Starter spells.** The reviewed set, seeded per school.
