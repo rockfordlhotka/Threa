@@ -8,7 +8,7 @@ mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on it
 stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)),
 stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)), stage 3c, a cast's
 action options ([Built (stage 3c)](#built-stage-3c-action-options)), stage 3d, items' powers
-([Built (stage 3d)](#built-stage-3d-items-powers)), stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)), stages 5a-5e, power attacks to reactions (their Built sections), stage 6, areas and chains ([Built (stage 6)](#built-stage-6-areas-and-chains)), and stage 7, powers on a place ([Built (stage 7)](#built-stage-7-powers-on-a-place)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+([Built (stage 3d)](#built-stage-3d-items-powers)), stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)), stages 5a-5e, power attacks to reactions (their Built sections), stage 6, areas and chains ([Built (stage 6)](#built-stage-6-areas-and-chains)), stage 7, powers on a place ([Built (stage 7)](#built-stage-7-powers-on-a-place)), and stage 8a, extended actions ([Built (stage 8a)](#built-stage-8a-extended-actions)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
 whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
 full-round actions and the battle map existed, and never reached the app.
@@ -1241,6 +1241,58 @@ rule open, the simplest reading is taken and marked **(default)** for Rocky to c
   place; a place that its targets defend against or resist; a place that takes a full round or longer to cast; the NPC
   agent casting one (stage 12); a place cast as a ritual (stage 8).
 
+## Built (stage 8a): extended actions
+
+Decisions 25-30, 46 and 59-60 (one mechanic for rituals, hacking, crafting, enchanting and implant installation; a
+running AV; risk the GM decides on; participants who all hold concentration; who drives it: both; components used up
+step by step). **(default)** Stage 8 is two PRs, as stages 3 and 5 were: **8a** the mechanic itself, with its outcome
+reported for the GM to apply, and **8b** rituals as powers (a ritual started from a power, the power's limits lifted,
+and its outcome delivered as the power's). Where the decisions leave a rule open, the simplest reading is taken and
+marked **(default)** for Rocky to confirm.
+
+- **The record** (`ExtendedAction`, migration 31's `ExtendedActions` table, one JSON row per action at a table;
+  `IExtendedActionDal`; deleting a table deletes its actions): a name, a kind (Ritual, Hack, Craft, Other), the skills
+  its steps may roll, the step TV and how much it rises after each step, the action's TV, how long a step takes, each
+  step's pool costs and components, the risk and how much a failed step adds, whether the TV is hidden from players,
+  whether a broken concentration ruins it; then its running AV, power held, participants, steps, the GM's call, and how
+  it ended. The rules are `ExtendedActions` (GameMechanics/Powers), the changes `ExtendedActionService`.
+- **Set up by the GM** **(default)**, from the GM table's Extended Actions panel (a player starting a ritual from a power
+  is stage 8b). **(default)** A step TV of 8 (`GameRules.StandardTV`, decision 60's standard), rising by 0 a step; an
+  action TV of 8; a step takes a minute of game time (the GM can pick a round); a failed step adds 1 risk; the TV shown to
+  players; a ritual is ruined by a broken concentration and the other kinds aren't. An empty skill list lets a participant
+  roll any skill they have.
+- **Participants** join from the Play page's Skills tab (their own character) or are added by the GM (anyone at the
+  table). Joining ends their other concentration and puts on them the action's concentration, a sustained one that drains
+  nothing (`ExtendedActions.ConcentrationType`, "Ritual: Ward of the Keep"): decision 28's "all hold concentration". A
+  character takes part in one running action at a time.
+- **A step** (a participant from the Play page, or the GM's Roll for): the skill's AS + boost + the multiple-action
+  penalty + 4dF+ against the step TV now (the step TV + its rise for each step already taken: decision 26's opposition
+  **(default)** as a rising TV; an opponent who acts is the GM changing it); its SV, good or bad, adds to the running AV. A
+  failed step adds the action's risk per failure. **(default)** A step is an action, paid as any (1 AP + 1 FAT or 2 AP, and
+  its boost), in a fight or out of one, but it doesn't end the participant's own concentration on the action. Its pool
+  costs are paid from the stepping character's own pools and its components used up from their items (decision 30), whatever
+  the roll; skipping a step's components is its one option, +1 TV (decision 60). **(default)** A participant steps at most
+  once per step time on the table's clock. **(default)** The GM rolls for a player's character without a boost, as a called
+  roll's GM roller does, and for an NPC with one. A ritual's step can pour in **power** (decision 59), paid as a cast's power
+  is (`PowerPaying.Pay`: colorless mana or FAT into the pending FAT damage, Drive when FAT runs short), added to the power
+  held; **(default)** only a ritual holds power.
+- **The GM's call for a step** (decision 29): the GM's Call marks whose step it is; that player's card shows "The GM calls
+  for your step" until they step. **(default)** A mark, not a called roll (`RollCallService` refuses skills with
+  concentration, and a step has its own costs).
+- **Risk** (decision 27): **(default)** the GM's only: shown on the GM's panel, never sent to players
+  (`ExtendedActionService.GetForPlayersAsync` zeroes it), and its rises are GM-only log lines. The GM sets it by hand too.
+- **A broken concentration** is found whenever the action is changed and whenever the table's clock moves (round
+  advances, time skips, time set: `TableTimeService`, beside stage 7's places): a participant whose concentration effect is
+  gone, or who died or was deleted, broke off. A ruin-on-break action (a ritual) is **Ruined** at once, the table told
+  why and the GM told the power held and the risk ("the backlash is the GM's to decide"); **(default)** a participant of
+  any other kind is only dropped. **(default)** A participant leaving (or the GM removing them) breaks their concentration
+  too: it ruins a ritual, and both screens warn first (`ExtendedActions.LeavingRuins`).
+- **Ending:** **(default)** the GM completes it (Complete): the outcome **SV = running AV - TV** (decision 26), told at the
+  table (a hidden TV's, on the GM's line only) with the power held, for the GM to apply in stage 8a; or abandons it. An
+  ending takes every participant's concentration off with no interruption penalty.
+- **Not yet:** a ritual started from a power, its limits lifted and its outcome delivered as the power's (stage 8b); layers
+  that must be reached in turn (a hack's), approaches other than skipping components, outside sources and generic mana as a
+  step's cost (a step's costs are the stepping character's own pools); the NPC agent taking a step (stage 12).
 
 ## Stages (one PR each)
 
@@ -1274,7 +1326,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    concentration.
 8. **Extended actions.** Steps (with their action options), the running AV, opposition, the risk track for the GM, participants, per-step
    costs and components, ruined by any broken concentration, over game time; the GM's call for a step; rituals as
-   powers activated this way.
+   powers activated this way. Two PRs: **8a the mechanic (built,** "Built (stage 8a)"**)**, 8b rituals as powers.
 9. **Enchanting.** A ritual that binds a power and its pool into an item or a gem; moving a gem as its own
    extended action.
 10. **Starter spells.** The reviewed set, seeded per school.
