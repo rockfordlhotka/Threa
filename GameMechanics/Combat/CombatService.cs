@@ -1421,8 +1421,22 @@ public class CombatService
     private async Task<List<string>> ApplyOnHitEffectsAsync(
         TargetingAttackerData attackerData, OnHit hit, CharacterEdit target)
     {
-        // The weapon template's effects (a loaded round's come carried: LoadedAmmoGrants)
-        var weaponTemplate = attackerData.WeaponTemplateId > 0
+        // The weapon template's effects (a loaded round's come carried: LoadedAmmoGrants): the weapon item's
+        // effective template when its item is known (an enchanted weapon plays as its enchantment says,
+        // design/POWERS.md "Built (stage 9)"), else the template's own
+        Threa.Dal.Dto.ItemTemplate? weaponTemplate = null;
+        if (attackerData.WeaponInHandItemId is { } weaponItemId)
+        {
+            try
+            {
+                weaponTemplate = (await _itemDal.GetItemAsync(weaponItemId)).Template;
+            }
+            catch (NotFoundException)
+            {
+                // The weapon is gone: the template's own, below
+            }
+        }
+        weaponTemplate ??= attackerData.WeaponTemplateId > 0
             ? await _templateDal.GetTemplateAsync(attackerData.WeaponTemplateId)
             : null;
 

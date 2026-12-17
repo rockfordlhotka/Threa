@@ -57,13 +57,15 @@ public class ItemManagementService
   private readonly AmmoCompatibilityValidator _ammoValidator;
   private readonly ApplicationContext _applicationContext;
   private readonly IUnitOfWork _unitOfWork;
+  private readonly IDataPortal<CharacterEdit> _characterPortal;
 
   public ItemManagementService(
     ICharacterItemDal itemDal,
     IItemTemplateDal templateDal,
     Effects.ItemEffectService effectService,
     ApplicationContext applicationContext,
-    IUnitOfWork unitOfWork)
+    IUnitOfWork unitOfWork,
+    IDataPortal<CharacterEdit> characterPortal)
   {
     _itemDal = itemDal;
     _templateDal = templateDal;
@@ -71,6 +73,7 @@ public class ItemManagementService
     _ammoValidator = new AmmoCompatibilityValidator();
     _applicationContext = applicationContext;
     _unitOfWork = unitOfWork;
+    _characterPortal = characterPortal;
   }
 
   /// <summary>
@@ -309,6 +312,56 @@ public class ItemManagementService
   }
 
   /// <summary>
+  /// Takes the enchantment off item <paramref name="itemId"/> of character <paramref name="characterId"/>
+  /// (design/POWERS.md "Built (stage 9)"; the GM's <see cref="GamePlay.ItemEnchantmentRemover"/>): the
+  /// enchantment's effect comes off the character if it is on, its charges level is removed, and the item
+  /// is no longer enchanted. The character is the item's owner; it is loaded and saved here (in the same
+  /// unit of work, as its own effects change), as <see cref="SetPoolAsync"/>'s access checks the caller.
+  /// </summary>
+  public async Task<ItemOperationResult> RemoveEnchantmentAsync(int characterId, Guid itemId)
+  {
+    try
+    {
+      return await _unitOfWork.RunAsync(async () =>
+      {
+        var item = await _itemDal.GetItemAsync(itemId);
+        if (await RefusalAsync(characterId, item) is { } refusal)
+          return ItemOperationResult.Failed(refusal);
+        if (item.Enchantment is not { } enchantment)
+          return ItemOperationResult.Failed($"{ItemEnchantments.NameOf(item, item.Template)} isn't enchanted.");
+
+        // The effect off the character if it is on: its name, or the " (enchanted)" suffix the effective
+        // template gave it when it clashed with one of the template's
+        var character = await _characterPortal.FetchAsync(characterId);
+        var names = new[]
+        {
+          enchantment.Effect.Name,
+          enchantment.Effect.Name + ItemEnchantmentTemplates.EnchantedSuffix
+        };
+        foreach (var effect in character.Effects
+                     .Where(e => e.SourceItemId == item.Id && names.Contains(e.Name))
+                     .ToList())
+          character.Effects.RemoveEffect(effect.Id, interruptionPenalty: false);
+        if (character.IsDirty)
+          character = await character.SaveAsync();
+
+        item.Enchantment = null;
+        item.Pools.Remove(ItemPoolKinds.Charges);
+        await _itemDal.UpdateItemAsync(item);
+        return ItemOperationResult.Succeeded(item);
+      });
+    }
+    catch (NotFoundException)
+    {
+      return ItemOperationResult.Failed("That item no longer exists.");
+    }
+    catch (Exception)
+    {
+      return ItemOperationResult.Failed("Failed to remove the enchantment.");
+    }
+  }
+
+  /// <summary>
   /// A light item burnt out: a consumable (a torch, <see cref="ItemFuel.UsedUpWhenBurnedOut"/>) is
   /// used up, one from its stack (the next one full), or with the last the item is deleted and its
   /// other effects leave <paramref name="character"/> (in memory: the caller saves it); anything else is
@@ -354,8 +407,9 @@ public class ItemManagementService
       if (await RefusalAsync(character.Id) is { } refusal)
         return ItemOperationResult.Failed(refusal);
 
-      // Get the template to check for effects
-      var template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
+      // Get the template to check for effects (an enchanted item's effective template, design/POWERS.md
+      // "Built (stage 9)")
+      var template = ItemEnchantments.Apply(item, await _templateDal.GetTemplateAsync(item.ItemTemplateId));
       item.Template = template;
 
       // Add to DAL
@@ -409,8 +463,9 @@ public class ItemManagementService
       if (item.ContainerItemId.HasValue)
         return ItemOperationResult.Failed("Item must be removed from container before equipping.");
 
-      // Get template for effects (DAL already normalizes EquipmentSlots)
-      var template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
+      // Get template for effects (DAL already normalizes EquipmentSlots): an enchanted item's effective
+      // template (design/POWERS.md "Built (stage 9)"), so its enchantment's effects go on with the equip
+      var template = ItemEnchantments.Apply(item, await _templateDal.GetTemplateAsync(item.ItemTemplateId));
 
       var targetSlots = EquipmentRules.TargetSlots(template, chosenSlot, out var slotRefusal);
       if (targetSlots == null)
@@ -555,6 +610,10 @@ public class ItemManagementService
       var items = await _itemDal.GetCharacterItemsAsync(character.Id);
       if (item.ContainerItemId.HasValue && ItemSockets.RemovalRefusal(item, items) is { } fixedIn)
         return ItemOperationResult.Failed(fixedIn);
+      // An enchanted item socketed in a host doesn't leave the character on its own (design/POWERS.md
+      // "Built (stage 9)"): dropping the host takes it along, still socketed
+      if (item.Enchantment != null && ItemSockets.HostOf(item, items) != null)
+        return ItemOperationResult.Failed(ItemEnchantments.SocketChangeRefusal(item, item.Template)!);
       if (LetGoBlock(character, items.FirstOrDefault(i => i.Id == itemId) ?? item, items) is { } blocked)
         return ItemOperationResult.Failed(blocked);
 
@@ -606,6 +665,10 @@ public class ItemManagementService
       var items = await _itemDal.GetCharacterItemsAsync(fromCharacter.Id);
       if (item.ContainerItemId.HasValue && ItemSockets.RemovalRefusal(item, items) is { } fixedIn)
         return ItemOperationResult.Failed(fixedIn);
+      // An enchanted item socketed in a host doesn't leave the character on its own (design/POWERS.md
+      // "Built (stage 9)"): giving away the host takes it along, still socketed
+      if (item.Enchantment != null && ItemSockets.HostOf(item, items) != null)
+        return ItemOperationResult.Failed(ItemEnchantments.SocketChangeRefusal(item, item.Template)!);
       if (LetGoBlock(fromCharacter, items.FirstOrDefault(i => i.Id == itemId) ?? item, items) is { } blocked)
         return ItemOperationResult.Failed(blocked);
       var socketedItems = SocketedIn(itemId, items);
@@ -615,8 +678,9 @@ public class ItemManagementService
       foreach (var socketed in socketedItems)
         _effectService.OnItemDropped(fromCharacter, socketed.Id);
 
-      // Get template for applying effects to recipient
-      var template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
+      // Get template for applying effects to recipient (an enchanted item's effective template, design/
+      // POWERS.md "Built (stage 9)")
+      var template = ItemEnchantments.Apply(item, await _templateDal.GetTemplateAsync(item.ItemTemplateId));
 
       // Update item ownership
       item.OwnerCharacterId = toCharacter.Id;
@@ -660,7 +724,22 @@ public class ItemManagementService
   public async Task<ItemOperationResult> MoveToContainerAsync(
     CharacterEdit character,
     Guid itemId,
-    Guid? containerItemId)
+    Guid? containerItemId) =>
+    await MoveToContainerAsync(character, itemId, containerItemId, throughGemMove: false);
+
+  /// <param name="character">The character owning the items.</param>
+  /// <param name="itemId">The item to move.</param>
+  /// <param name="containerItemId">The container to move into (null for direct inventory).</param>
+  /// <param name="throughGemMove">The gem move's extended action is the process itself (design/POWERS.md
+  /// decision 24, "Built (stage 9)"), so its own socket-change refusal doesn't stand in the way of the move
+  /// it completes; every other check (the fit, the ownership, the curses, the host's while-equipped effects)
+  /// still does.</param>
+  /// <returns>Result of the operation.</returns>
+  internal async Task<ItemOperationResult> MoveToContainerAsync(
+    CharacterEdit character,
+    Guid itemId,
+    Guid? containerItemId,
+    bool throughGemMove)
   {
     try
     {
@@ -672,14 +751,17 @@ public class ItemManagementService
         return ItemOperationResult.Failed(refusal);
       // The target is checked before anything changes (the unequip below): one of this
       // character's containers that takes this item
+      bool targetHasSockets = false;
       if (containerItemId.HasValue)
       {
         var containerItem = await _itemDal.GetItemAsync(containerItemId.Value);
         if (containerItem.OwnerCharacterId != character.Id)
           return ItemOperationResult.Failed("That container doesn't belong to this character.");
 
-        var containerTemplate = await _templateDal.GetTemplateAsync(containerItem.ItemTemplateId);
+        // The host's effective template (design/POWERS.md "Built (stage 9)")
+        var containerTemplate = ItemEnchantments.Apply(containerItem, await _templateDal.GetTemplateAsync(containerItem.ItemTemplateId));
         bool socket = ItemSockets.HasSockets(containerTemplate);
+        targetHasSockets = socket;
         if (!socket && !ContainerRules.IsContainer(containerTemplate))
           return ItemOperationResult.Failed($"{containerItem.CustomName ?? containerTemplate.Name} isn't a container.");
         if (await IsInsideAsync(containerItem, itemId))
@@ -697,10 +779,10 @@ public class ItemManagementService
         // An item with sockets (a Skillwire, a socketed sword) takes only what fits its sockets (design/POWERS.md "Sockets")
         if (socket)
         {
-          var itemTemplate = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
+          var itemTemplate = ItemEnchantments.Apply(item, await _templateDal.GetTemplateAsync(item.ItemTemplateId));
           var socketed = await _itemDal.GetContainerContentsAsync(containerItemId.Value);
           foreach (var held in socketed.Where(h => h.Template == null))
-            held.Template = await _templateDal.GetTemplateAsync(held.ItemTemplateId);
+            held.Template = ItemEnchantments.Apply(held, await _templateDal.GetTemplateAsync(held.ItemTemplateId));
           if (ItemSockets.Refusal(containerItem, containerTemplate, item, itemTemplate, socketed) is { } socketRefusal)
             return ItemOperationResult.Failed(socketRefusal);
         }
@@ -715,6 +797,13 @@ public class ItemManagementService
         var stored = before.FirstOrDefault(i => i.Id == itemId) ?? item;
         if (containerItemId != stored.ContainerItemId && ItemSockets.RemovalRefusal(stored, before) is { } fixedIn)
           return ItemOperationResult.Failed(fixedIn);
+        // An enchanted item's socket change is the gem move's extended action (design/POWERS.md decision 24,
+        // "Built (stage 9)"), into or out of a host's sockets; dropping or giving away the host still takes it
+        // along, and a gem sitting in an unequipped host is not in a socket change of its own. The gem move's
+        // own completion is the process (throughGemMove): the refusal doesn't stand in its way
+        if (!throughGemMove && containerItemId != stored.ContainerItemId && stored.Enchantment != null
+            && (ItemSockets.HostOf(stored, before) != null || targetHasSockets))
+          return ItemOperationResult.Failed(ItemEnchantments.SocketChangeRefusal(stored, stored.Template)!);
         bool wasSocketedInUse = !stored.IsEquipped && ItemSockets.HostOf(stored, before) != null && ItemSockets.IsInUse(stored, before);
         if (wasSocketedInUse && containerItemId != stored.ContainerItemId
             && SocketedUnequipBlock(character, itemId, before) is { } blocked)

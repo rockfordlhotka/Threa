@@ -490,6 +490,36 @@ public class ItemPoolSetter : CommandBase<ItemPoolSetter>
 }
 
 /// <summary>
+/// The game master takes an enchantment off one of a character's items (design/POWERS.md decision 24, "Built
+/// (stage 9)"): its effect comes off the character if it is on, its charges level is removed, and the item
+/// is no longer enchanted (<see cref="Items.ItemManagementService.RemoveEnchantmentAsync"/>). An enchanted
+/// item then enchants again, or moves through the sockets as any item does.
+/// </summary>
+[Serializable]
+public class ItemEnchantmentRemover : CommandBase<ItemEnchantmentRemover>
+{
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(ItemEnchantmentRemover), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, GameMechanics.Security.TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    /// <summary>Takes the enchantment off item <paramref name="itemId"/> of character <paramref name="characterId"/>
+    /// (its effect off the character if it is on, its charges level removed).</summary>
+    [Execute]
+    private Task ExecuteAsync(Guid tableId, int characterId, Guid itemId,
+        [Inject] IDataPortal<CharacterEdit> characterPortal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject] Items.ItemManagementService items) =>
+        GmCharacterChange.RunAsync(tableId, characterId, async character =>
+        {
+            var result = await items.RemoveEnchantmentAsync(character.Id, itemId);
+            if (!result.Success)
+                throw new InvalidOperationException(result.ErrorMessage);
+        }, characterPortal, tableDal, unitOfWork, syncClock: true);
+}
+
+/// <summary>
 /// The game master reveals an NPC at their table to the players, or hides it.
 /// </summary>
 [Serializable]

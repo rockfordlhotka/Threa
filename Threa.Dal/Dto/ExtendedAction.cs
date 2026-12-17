@@ -140,6 +140,75 @@ public class ExtendedAction
 
     /// <summary>The GM's note on the outcome, for the record.</summary>
     public string? EndNote { get; set; }
+
+    /// <summary>What an enchanting action binds (design/POWERS.md "Built (stage 9)"): the item the power
+    /// goes into, the feed, the recharge and the use override. Set: the action binds on completing instead
+    /// of delivering a power's outcome (stage 8b's ritual does).</summary>
+    public ExtendedActionEnchanting? Enchanting { get; set; }
+
+    /// <summary>The gem move the action is (design/POWERS.md decision 24, "Built (stage 9)"): an enchanted
+    /// gem moving to another host or out of its socket, risking the enchantment.</summary>
+    public ExtendedActionGemMove? GemMove { get; set; }
+}
+
+/// <summary>
+/// What an enchanting extended action binds (design/POWERS.md decision 24, "Built (stage 9)"): a power
+/// (by its skill) into one of the enchanter's items, with its charges or an outside source.
+/// </summary>
+public class ExtendedActionEnchanting
+{
+    /// <summary>The item the power is bound into.</summary>
+    public Guid ItemId { get; set; }
+
+    /// <summary>The item's name when the enchanting was begun, for the lines.</summary>
+    public string ItemName { get; set; } = string.Empty;
+
+    /// <summary>The power's skill (its id).</summary>
+    public string SkillId { get; set; } = string.Empty;
+
+    /// <summary>The outside source the enchantment draws on, or null: it holds charges.</summary>
+    public string? SourceId { get; set; }
+
+    /// <summary>How a charged enchantment's charges come back (never by default).</summary>
+    public ItemPoolRecharge Recharge { get; set; }
+
+    /// <summary>How much comes back each <see cref="RechargeSeconds"/> (over time).</summary>
+    public int RechargeAmount { get; set; }
+
+    /// <summary>Every how many game seconds (over time).</summary>
+    public int RechargeSeconds { get; set; }
+
+    /// <summary>The source a charged enchantment's charges recharge from, or null.</summary>
+    public string? RechargeSource { get; set; }
+
+    /// <summary>The requested use override (null: the power's lasting decides).</summary>
+    public EnchantUse? Use { get; set; }
+}
+
+/// <summary>
+/// The gem move an extended action is (design/POWERS.md decision 24, "Built (stage 9)"): every socket
+/// change of an enchanted item - setting it into a socket, taking it out, or moving it from one host to
+/// another - is the process, and it risks the enchantment.
+/// </summary>
+public class ExtendedActionGemMove
+{
+    /// <summary>The enchanted gem (the socketed item) being moved.</summary>
+    public Guid GemId { get; set; }
+
+    /// <summary>The gem's name when the move was begun, for the lines.</summary>
+    public string GemName { get; set; } = string.Empty;
+
+    /// <summary>The socket the gem is in when the move is begun, or null: it isn't in one.</summary>
+    public Guid? FromHostId { get; set; }
+
+    /// <summary>The socket's name when the move was begun, for the lines.</summary>
+    public string? FromHostName { get; set; }
+
+    /// <summary>The host the gem moves to, or null: out into the inventory.</summary>
+    public Guid? ToHostId { get; set; }
+
+    /// <summary>The host's name when the move was begun, for the lines.</summary>
+    public string? ToHostName { get; set; }
 }
 
 /// <summary>

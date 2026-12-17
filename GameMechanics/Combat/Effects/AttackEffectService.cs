@@ -363,7 +363,9 @@ public class AttackEffectService
             {
                 try
                 {
-                    item.Template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
+                    // The item's effective template (design/POWERS.md "Built (stage 9)"): its enchantment's
+                    // effect and pool play through it, as they do on every load
+                    item.Template = ItemEnchantments.Apply(item, await _templateDal.GetTemplateAsync(item.ItemTemplateId));
                 }
                 catch
                 {
