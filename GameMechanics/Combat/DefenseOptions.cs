@@ -95,11 +95,23 @@ public sealed class DefenseOptions
     public const string UnseenAttackerReason = "You can't see the attacker: passive defense only.";
 
     /// <summary>
+    /// One instant the defender can cast as the defense: its skill's id and name, and the mana it asks of any one
+    /// school (decision 51, <c>mana:any</c>; 0 without), for the defense panel's any-school choice.
+    /// </summary>
+    public sealed record ReactionOption(string SkillId, string Name, int AnyMana);
+
+    /// <summary>
     /// The instants the defender can cast as the defense (design/POWERS.md "Built (stage 5e)": an instant with a roll,
-    /// <see cref="Powers.PowerReactions.Instants"/>), by skill id and name; whether one can be paid for now (its pools and
+    /// <see cref="Powers.PowerReactions.Instants"/>); whether one can be paid for now (its pools and
     /// components besides the action) is checked when it is locked in.
     /// </summary>
-    public IReadOnlyList<(string SkillId, string Name)> Reactions { get; private init; } = [];
+    public IReadOnlyList<ReactionOption> Reactions { get; private init; } = [];
+
+    /// <summary>
+    /// The defender's school pools (decision 51): the schools whose mana can pay an instant's any-one-school points,
+    /// for the defense panel's choice.
+    /// </summary>
+    public IReadOnlyList<GameMechanics.PoolState> ReactionPools { get; private init; } = [];
 
     /// <summary>Whether the defender can cast an instant as the defense: one to cast, and the action's cost.</summary>
     public bool CanCastDefense => Reactions.Count > 0 && CanAct && ((FreeAP >= 1 && AvailableFAT >= 1) || FreeAP >= 2);
@@ -185,7 +197,9 @@ public sealed class DefenseOptions
             MultipleActionPenalty = ActionAbilityScore.MultipleActionPenalty(character),
             IsPassedOut = character.IsPassedOut,
             CanAct = character.CanAct,
-            Reactions = Powers.PowerReactions.Instants(character).Select(p => (p.Skill.Id, p.Name)).ToList()
+            Reactions = Powers.PowerReactions.Instants(character)
+                .Select(p => new ReactionOption(p.Skill.Id, p.Name, Powers.PowerCasting.AnyManaAmount(p.Power))).ToList(),
+            ReactionPools = character.Pools.Where(p => p.SchoolId != null).ToList()
         };
     }
 

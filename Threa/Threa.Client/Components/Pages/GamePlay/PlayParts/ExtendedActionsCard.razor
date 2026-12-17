@@ -152,6 +152,22 @@
                                     </div>
                                 </div>
                             }
+                            @* Decision 51: the step costs' any-one-school mana ({M}) is paid from ONE school the
+                               participant chooses; the list is the schools whose pool can pay it *@
+                            @if (ExtendedActions.AnyManaAmount(action) > 0)
+                            {
+                                <div class="col-md-4">
+                                    <label class="form-label mb-0">Any one school:</label>
+                                    <select class="form-select form-select-sm" @bind="stepAnySchool"
+                                            data-testid="extended-action-any-school">
+                                        <option value="">(the school that can pay)</option>
+                                        @foreach (var pool in PowerCasting.AnySchoolPools(Character!, ExtendedActions.AnyManaAmount(action)))
+                                        {
+                                            <option value="@pool.SchoolId">@pool.Name (@pool.Current)</option>
+                                        }
+                                    </select>
+                                </div>
+                            }
                             @if (action.Kind == ExtendedActionKind.Ritual)
                             {
                                 <div class="col-md-3">
@@ -279,6 +295,8 @@
     private bool stepSkipComponents;
     private int stepPower;
     private string stepPowerPool = FatChoice;
+    // Decision 51: the school the step costs' any-one-school mana is paid from ("" the pool that can)
+    private string stepAnySchool = "";
     private int stepDriveVitality;
     private int stepMaxDrives;
     private bool confirmLeave;
@@ -407,6 +425,14 @@
             stepSkipComponents = false;
             stepPower = 0;
             stepPowerPool = FatChoice;
+            // Decision 51: preselect the one school that can pay the action's any-one-school step mana, when there is one
+            stepAnySchool = "";
+            if (Character != null)
+            {
+                var anyPools = PowerCasting.AnySchoolPools(Character, ExtendedActions.AnyManaAmount(mine));
+                if (anyPools.Count == 1)
+                    stepAnySchool = anyPools[0].SchoolId ?? "";
+            }
             stepDriveVitality = 0;
             stepMaxDrives = 0;
             confirmLeave = false;
@@ -647,6 +673,7 @@
                 CostType = stepCostType,
                 Boost = stepBoost,
                 SkipComponents = stepSkipComponents,
+                AnySchool = string.IsNullOrEmpty(stepAnySchool) ? null : stepAnySchool,
                 Power = action.Kind == ExtendedActionKind.Ritual ? stepPower : 0,
                 PowerPool = action.Kind == ExtendedActionKind.Ritual && stepPower > 0 && stepPowerPool != FatChoice ? stepPowerPool : null,
                 DriveVitality = action.Kind == ExtendedActionKind.Ritual ? stepDriveVitality : 0,

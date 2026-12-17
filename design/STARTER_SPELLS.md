@@ -202,17 +202,18 @@ its primary. What the app's powers model cannot carry is marked below — each w
 **(default)** rules are Claude's proposals for Rocky to confirm, not his own decisions. The per-spell table is in the
 stage's report (`freehand-report.md`).
 
-- **(default) `{M}` — the any-one-school cost (decision 51) — is stored as the pool `mana:any`.** No activation code
-  pays an any-school pool yet (the Cost row's "the activation stage adds any-one-school and X"), so those points are
-  data awaiting that stage; until then the spell's `{M}` costs cannot be paid.
+- **`{M}` — the any-one-school cost (decision 51) — is stored as the pool `mana:any` and is paid**
+  ([POWERS.md](POWERS.md) "Built (stage 10b)"): the caster names one school for all of the power's `{M}` points, on
+  top of that school's own named cost. **(default)** No choice and exactly one school can pay: that one; none can, or
+  more than one without a naming: refused. The fail penalty counts each `{M}` point as colored.
 - **(default) A spell skill's primary attribute.** A single-school spell takes its school's mana attribute; a
   multi-school spell takes its first-listed school's; an any-color spell takes the app's default (WIL). The document
   names no attribute for a spell skill.
 - **(default) Damage types are the app's.** Fire, light, dark, ice, steam and the any-color spells are Energy; the
   desert twister and the water spout Bashing; thorns and the arrows Piercing; the shadow blades Cutting.
-- **The fail column is informational.** The app derives the fail penalty — 2 a colored point plus the generic
-  (decision 50) — with no X term, while this document's column adds +2 for an X: every X spell's stored fail penalty
-  is 2 rounds less than the column. (The column still checks the cost: it equals the app's formula plus the X term.)
+- **The fail column matches the app.** The app derives the fail penalty — 2 a colored point (an any-one-school point
+  counts as colored) plus the generic plus 2 for an X (decision 50, [POWERS.md](POWERS.md) "Built (stage 10b)"): the
+  column equals the app's formula for every spell, the 31 X spells' included.
 - **Durations.** "Per RVe" works through the roll (`Outcome.Scale` RVe times the template's duration). "Per level"
   has no app mechanic: a template or a place is stored at its base number of rounds/minutes/seconds and the GM
   extends it per level. "Per power" works where the spell puts on an effect (the duration buy adds a duration unit a

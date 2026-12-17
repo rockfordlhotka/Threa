@@ -6,10 +6,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Csla;
+using GameMechanics.Combat;
+using GameMechanics.Messaging.InMemory;
 using GameMechanics.Powers;
 using GameMechanics.Skills;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Threa.Dal;
 using Threa.Dal.Dto;
 using Threa.Dal.Sqlite;
@@ -25,14 +29,22 @@ namespace GameMechanics.Test;
 [TestClass]
 public class StarterSpellsTests : TestBase
 {
+    private readonly DeterministicDiceRoller _dice = new DeterministicDiceRoller().SetDefaults();
+
     protected override void ConfigureAdditionalServices(IServiceCollection services)
     {
+        services.AddSingleton<IDiceRoller>(_dice);
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddGameMechanics();
+        services.AddInMemoryMessaging();
     }
 
     private ISkillDal Skills => Services!.GetRequiredService<ISkillDal>();
     private IEffectTemplateDal Templates => Services!.GetRequiredService<IEffectTemplateDal>();
     private IDataPortal<SkillDefinitionEdit> SkillDefinitions => Services!.GetRequiredService<IDataPortal<SkillDefinitionEdit>>();
+    private IDataPortal<CharacterEdit> Characters => Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+    private ITableDal Tables => Services!.GetRequiredService<ITableDal>();
+    private PowerCastingService Casting => Services!.GetRequiredService<PowerCastingService>();
 
     /// <summary>The seed document as embedded in Threa.Dal.Sqlite (data, not code: the migration reads it).</summary>
     private static JsonDocument LoadSeed()
@@ -345,5 +357,77 @@ public class StarterSpellsTests : TestBase
             if (power.Speed == PowerSpeed.Instant)
                 Assert.AreEqual(ActionTakes.OneAction, skill.Takes, $"{name}: an instant takes a phase");
         }
+    }
+
+    // === A seeded {M} spell, cast end to end ===
+
+    [TestMethod]
+    public async Task SeededSpells_BasicDamage_CastEndToEndFromTheSeed()
+    {
+        InitServices(seedData: false);
+
+        // The seed's entry for the spell: 2 mana of any one school ({M}), an attack at TV 7, Energy damage with base 3
+        var seed = LoadSeed();
+        var entry = SpellsOf(seed).Single(s => s.GetProperty("Id").GetString() == "spell-basic-damage");
+        var file = JsonSerializer.Deserialize<Skill>(entry.GetProperty("Skill").GetRawText())!;
+        Assert.AreEqual(2, file.Power!.PoolCosts.Single(c => PowerPools.IsAnyMana(c.Pool)).Amount, "the seed's {M}");
+        Assert.AreEqual((int)PowerCheckKind.TargetDefense, (int)file.Power.Check.Kind);
+
+        // The migration seeded it: the stored skill carries the seed's cost
+        var stored = await Skills.GetSkillAsync("spell-basic-damage");
+        Assert.IsNotNull(stored?.Power);
+        Assert.AreEqual(2, stored.Power.PoolCosts.Single(c => PowerPools.IsAnyMana(c.Pool)).Amount);
+
+        // A table, the caster with the seeded skill (by its id) at level 3, Fire Mana 5 and Water Mana 2, and Bo as target
+        var table = Tables.GetBlank();
+        table.Name = "Keep";
+        table.GameMasterId = 42;
+        table.Status = TableStatus.Active;
+        table.StartTimeSeconds = 100_000;
+        table = await Tables.SaveTableAsync(table);
+        var alia = await CharacterAsync("Alia", 42, table.Id, ("spell-basic-damage", 3), ("Fire Mana", 5), ("Water Mana", 2));
+        var bo = await CharacterAsync("Bo", 43, table.Id);
+
+        // The seeded spell is the document's "Sorc, 1 rd": a full-round attack, and casting such an attack comes in a
+        // later stage - so it is cast as one action, a step down the casting-time ladder (decision 37, +1 TV: TV 8)
+        var as_ = PowerCasting.Find(alia, "spell-basic-damage")!.Skill.AbilityScore;
+        _dice.Queue4dFPlusResults(file.Power.Check.TV + 1 + 2 - as_);
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "spell-basic-damage",
+            TargetId = bo.Id,
+            Cost = ActionCost.For(ActionCostType.TwoAP),
+            FasterSteps = 1,
+            AnySchool = "fire"
+        });
+
+        Assert.IsTrue(outcome.Succeeded, outcome.Message);
+        Assert.IsNotNull(outcome.InteractionId, "the attack started its exchange");
+        StringAssert.Contains(outcome.Message, "Basic damage");
+
+        var after = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(3, after.Pool(PowerPools.Mana("fire"))!.Current, "the 2 any-one-school mana came from Fire Mana, as chosen");
+        Assert.AreEqual(2, after.Pool(PowerPools.Mana("water"))!.Current, "Water Mana untouched");
+    }
+
+    private async Task<CharacterEdit> CharacterAsync(string name, int playerId, Guid tableId,
+        params (string Skill, int Level)[] skills)
+    {
+        var character = Characters.Create(playerId);
+        character.Name = name;
+        foreach (var (skillIdentifier, level) in skills)
+        {
+            var skill = await character.Skills.AddSkillAsync(skillIdentifier,
+                Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+                Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+            skill.Level = level;
+        }
+        character = await character.SaveAsync();
+        await Tables.AddCharacterToTableAsync(new TableCharacter
+            { TableId = tableId, CharacterId = character.Id, PlayerId = playerId, CharacterName = name });
+        character = await Characters.FetchAsync(character.Id);
+        character.ActionPoints.Available = 6;
+        return await character.SaveAsync();
     }
 }

@@ -44,6 +44,12 @@ public sealed record CastRequest
     /// <summary>The mana pool (<c>"mana:fire"</c>) generic points come from with <see cref="GenericPayment.Mana"/>.</summary>
     public string? GenericPool { get; init; }
 
+    /// <summary>The school (its id) the power's any-one-school mana (<c>mana:any</c>, decision 51) is paid from: the
+    /// caster chooses ONE school for all of it, on top of whatever that school's own named cost takes. Null: the one
+    /// school that can pay it is chosen, and <see cref="PowerCasting.AnySchoolRefusal"/> says why when none can or more
+    /// than one can and none was named.</summary>
+    public string? AnySchool { get; init; }
+
     /// <summary>The cost's X (decision 40): power chosen and paid before the roll, spent whatever the roll.</summary>
     public int X { get; init; }
 
@@ -457,23 +463,80 @@ public static class PowerCasting
     /// <summary>
     /// What the cast takes from each named pool kind: the power's costs, and its generic points from
     /// <see cref="CastRequest.GenericPool"/> when they are paid with mana. Sources (<c>source:&lt;id&gt;</c>) included.
+    /// The any-one-school mana (decision 51) comes from <see cref="AnySchoolOf"/>'s school - the one
+    /// <paramref name="request"/> names, or the one of the character's pools that can pay it - merged into that
+    /// school's cost, so it is paid the one way the named mana costs are.
     /// </summary>
-    public static IReadOnlyDictionary<string, int> PoolSpends(PowerSettings power, CastRequest request)
+    public static IReadOnlyDictionary<string, int> PoolSpends(CharacterEdit caster, PowerSettings power, CastRequest request)
     {
         var spends = new Dictionary<string, int>(StringComparer.Ordinal);
+        var anySchool = AnySchoolOf(caster, AnyManaAmount(power), request.AnySchool);
         foreach (var cost in power.PoolCosts.Where(c => c.Amount > 0))
-            spends[cost.Pool] = spends.GetValueOrDefault(cost.Pool) + cost.Amount;
+        {
+            var pool = anySchool != null && PowerPools.IsAnyMana(cost.Pool) ? PowerPools.Mana(anySchool) : cost.Pool;
+            spends[pool] = spends.GetValueOrDefault(pool) + cost.Amount;
+        }
         if (power.GenericCost > 0 && request.GenericPayment == GenericPayment.Mana && !string.IsNullOrEmpty(request.GenericPool))
             spends[request.GenericPool] = spends.GetValueOrDefault(request.GenericPool) + power.GenericCost;
         return spends;
     }
 
+    /// <summary>The mana a power asks of any one school (decision 51, its <c>mana:any</c> costs): 0 without.</summary>
+    public static int AnyManaAmount(PowerSettings power) => AnyManaAmount(power.PoolCosts);
+
+    /// <summary>The mana a set of pool costs asks of any one school (decision 51): 0 without.</summary>
+    public static int AnyManaAmount(IEnumerable<PowerPoolCost> costs) =>
+        costs.Where(c => c.Amount > 0 && PowerPools.IsAnyMana(c.Pool)).Sum(c => c.Amount);
+
+    /// <summary>The character's school pools that hold <paramref name="amount"/> or more now (decision 51): the
+    /// schools whose mana can pay a power's any-one-school points, for the cast screen's choice.</summary>
+    public static IReadOnlyList<PoolState> AnySchoolPools(CharacterEdit character, int amount) =>
+        character.Pools.Where(p => p.SchoolId != null && p.Current >= Math.Max(0, amount)).ToList();
+
     /// <summary>
-    /// The fail penalty's rounds (decision 50, POWER_PRICING.md): 2 per point from a named pool (a school's mana or a
-    /// source) + 1 per generic point; -1 AS to everything for that many rounds.
+    /// The school a cast's (or a step's) any-one-school mana (decision 51) comes from: the one <paramref name="chosen"/>
+    /// names, or - without one and exactly one of the character's school pools holding the amount - that one; null when
+    /// the pools don't settle it (none can pay, or more than one can and none was named:
+    /// <see cref="AnySchoolRefusal"/> says why). 0 without any-school mana.
+    /// </summary>
+    public static string? AnySchoolOf(CharacterEdit character, int amount, string? chosen)
+    {
+        if (amount <= 0)
+            return null;
+        if (!string.IsNullOrEmpty(chosen))
+            return chosen;
+        var pools = AnySchoolPools(character, amount);
+        return pools.Count == 1 ? pools[0].SchoolId : null;
+    }
+
+    /// <summary>
+    /// Why the any-one-school mana (decision 51) can't be settled as asked, or null: the amount is 0, or a school is
+    /// named (it is paid as that school's own pool, checked with it); none of the character's school pools holds the
+    /// amount; or more than one can and none was named, the message asking which. <paramref name="what"/> names the
+    /// power or the action. Refused before anything is paid, as the other pool refusals are.
+    /// </summary>
+    public static string? AnySchoolRefusal(CharacterEdit character, string what, int amount, string? chosen)
+    {
+        if (amount <= 0 || !string.IsNullOrEmpty(chosen))
+            return null;
+        var pools = AnySchoolPools(character, amount);
+        return pools.Count switch
+        {
+            0 => $"{what} takes {amount} mana of any one school: none of your pools holds {amount}.",
+            // Exactly one can pay: it is the one chosen without a naming (AnySchoolOf)
+            1 => null,
+            _ => $"{what} takes {amount} mana of any one school: which school pays it? {JoinNames(pools.Select(p => p.Name))}"
+        };
+    }
+
+    /// <summary>
+    /// The fail penalty's rounds (decision 50, POWER_PRICING.md): 2 per point from a named pool (a school's mana, the
+    /// any-one-school pool or a source) + 1 per generic point + 2 for an X (the power's cost is variable); -1 AS to
+    /// everything for that many rounds.
     /// </summary>
     public static int FailPenaltyRounds(PowerSettings power) =>
-        2 * power.PoolCosts.Where(c => c.Amount > 0).Sum(c => c.Amount) + Math.Max(0, power.GenericCost);
+        2 * power.PoolCosts.Where(c => c.Amount > 0).Sum(c => c.Amount) + Math.Max(0, power.GenericCost)
+        + (power.VariableCost ? 2 : 0);
 
     /// <summary>A sustained power's drain each round (decision 9): minor 1 FAT, moderate 2 FAT, major 1 FAT + 1 VIT, epic 2 FAT + 2 VIT.</summary>
     public static (int Fatigue, int Vitality) SustainDrain(PowerSustainTier tier) => tier switch
@@ -563,8 +626,10 @@ public static class PowerCasting
             return "The cast's boost doesn't match what its action pays (1 AP + 1 FAT or 2 AP, then 1 AP or 1 FAT a point).";
         if (PowerOptions.Refusal(caster, power, request) is { } options)
             return options;
+        if (AnySchoolRefusal(caster, power.Name, AnyManaAmount(power.Power), request.AnySchool) is { } anySchool)
+            return anySchool;
 
-        foreach (var (pool, amount) in PoolSpends(power.Power, request))
+        foreach (var (pool, amount) in PoolSpends(caster, power.Power, request))
         {
             if (PowerPools.SourceOf(pool) is { } sourceId)
             {
@@ -704,11 +769,14 @@ public static class PowerCasting
             : null;
     }
 
-    /// <summary>The cost in words, for the cast screen: "2 fire mana + 1 generic".</summary>
+    /// <summary>The cost in words, for the cast screen: "2 fire mana + 1 generic", the any-one-school mana
+    /// (decision 51) as "2 any one school".</summary>
     public static string DescribeCost(CharacterEdit character, PowerSettings power)
     {
         var parts = power.PoolCosts.Where(c => c.Amount > 0)
-            .Select(c => $"{c.Amount} {character.Pool(c.Pool)?.Name ?? PowerPools.Describe(c.Pool)}")
+            .Select(c => PowerPools.IsAnyMana(c.Pool)
+                ? $"{c.Amount} any one school"
+                : $"{c.Amount} {character.Pool(c.Pool)?.Name ?? PowerPools.Describe(c.Pool)}")
             .ToList();
         if (power.GenericCost > 0)
             parts.Add($"{power.GenericCost} generic");

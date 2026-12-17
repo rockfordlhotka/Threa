@@ -1232,7 +1232,7 @@ public class PowerCastingService
         PoolPayment payment;
         try
         {
-            payment = await _pools.PlanAsync(caster, table, tableNow, PowerCasting.PoolSpends(power.Power, request), power.Name);
+            payment = await _pools.PlanAsync(caster, table, tableNow, PowerCasting.PoolSpends(caster, power.Power, request), power.Name);
         }
         catch (InvalidOperationException ex)
         {

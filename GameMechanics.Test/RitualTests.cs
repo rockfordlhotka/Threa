@@ -60,7 +60,8 @@ public class RitualTests : TestBase
     /// with <paramref name="power"/>, and the caster Alia (player 42, the table's GM) at the table with Fire Mana 5.
     /// </summary>
     private async Task<CharacterEdit> RitualTableAsync(Action<PowerSettings>? power = null,
-        string skillId = "ward", string skillName = "Ward")
+        string skillId = "ward", string skillName = "Ward",
+        IReadOnlyList<(string Skill, int Level)>? moreSkills = null)
     {
         InitServices();
         var template = await Templates.SaveTemplateAsync(new EffectTemplateDto
@@ -91,7 +92,10 @@ public class RitualTests : TestBase
         table.Status = TableStatus.Active;
         table.StartTimeSeconds = Start;
         _tableId = (await Tables.SaveTableAsync(table)).Id;
-        return await CharacterAsync("Alia", 42, ("Fire Mana", 5), (skillName, 3));
+        var skills = new List<(string Skill, int Level)> { ("Fire Mana", 5), (skillName, 3) };
+        if (moreSkills != null)
+            skills.AddRange(moreSkills);
+        return await CharacterAsync("Alia", 42, [.. skills]);
     }
 
     private async Task<CharacterEdit> CharacterAsync(string name, int playerId, params (string Skill, int Level)[] skills)
@@ -318,6 +322,58 @@ public class RitualTests : TestBase
 
         alia = await Characters.FetchAsync(alia.Id);
         Assert.AreEqual(3, alia.Pool(Fire)!.Current, "2 of the 5 Fire spent on the step");
+    }
+
+    // ----- the any-one-school mana in a step's cost (decision 51, {M}) -----
+
+    [TestMethod]
+    public async Task BeginRitual_AnySchoolStepCost_PaidFromTheChosenSchool()
+    {
+        var alia = await RitualTableAsync(
+            p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            moreSkills: [("Water Mana", 3)]);
+        var action = await Extended.BeginRitualAsync(alia.Id, "ward", null);
+
+        RollStep(alia.Id, "Ward", sv: 0, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Ward", AnySchool = "water" });
+
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(1, alia.Pool(PowerPools.Mana("water"))!.Current, "2 of the 3 Water spent on the step, as chosen");
+        Assert.AreEqual(5, alia.Pool(Fire)!.Current, "Fire Mana untouched");
+    }
+
+    [TestMethod]
+    public async Task BeginRitual_AnySchoolStepCost_TheOnlySchoolThatCanPayIsChosen()
+    {
+        // Water Mana 1 cannot pay the 2: Fire is the one chosen without a naming
+        var alia = await RitualTableAsync(
+            p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            moreSkills: [("Water Mana", 1)]);
+        var action = await Extended.BeginRitualAsync(alia.Id, "ward", null);
+
+        RollStep(alia.Id, "Ward", sv: 0, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Ward" });
+
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(3, alia.Pool(Fire)!.Current, "the 2 came from Fire Mana");
+        Assert.AreEqual(1, alia.Pool(PowerPools.Mana("water"))!.Current, "Water Mana untouched");
+    }
+
+    [TestMethod]
+    public async Task BeginRitual_AnySchoolStepCost_MoreThanOneSchoolCanPay_RefusedAskingWhich()
+    {
+        var alia = await RitualTableAsync(
+            p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            moreSkills: [("Water Mana", 3)]);
+        var action = await Extended.BeginRitualAsync(alia.Id, "ward", null);
+
+        RollStep(alia.Id, "Ward", sv: 0, stepTv: 8);
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Ward" }));
+
+        StringAssert.Contains(ex.Message, "Ward takes 2 mana of any one school: which school pays it?");
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(5, alia.Pool(Fire)!.Current, "nothing is paid");
     }
 
     [TestMethod]

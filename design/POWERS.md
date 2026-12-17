@@ -402,7 +402,7 @@ One settings type, used wherever a power is defined:
 
 | Setting | Meaning |
 |---|---|
-| Cost | The action (an ordinary action by default, a cost that isn't an action, free), and what it takes from pools: from one or more (2 Fire + 1 Light mana, 1 psi, battery charge), mana of **any one school** whose color can set the damage type (decision 51), plus generic points payable from any school's mana or with 2 AP or 1 AP + 1 FAT each, and a variable X chosen and paid before the roll (decision 40); spent whatever the roll. Stage 1 stores named pools and generic; the activation stage adds any-one-school and X |
+| Cost | The action (an ordinary action by default, a cost that isn't an action, free), and what it takes from pools: from one or more (2 Fire + 1 Light mana, 1 psi, battery charge), mana of **any one school** whose color can set the damage type (decision 51), plus generic points payable from any school's mana or with 2 AP or 1 AP + 1 FAT each, and a variable X chosen and paid before the roll (decision 40); spent whatever the roll. Stage 1 stores named pools and generic; the activation stages add X (stage 3b) and any-one-school mana (stage 10b) |
 | Fail penalty | What a failed attempt costs beyond the spent pool: a -AS effect on the caster for a while (decision 50; the concentration interruption debuff). Added with activation (stage 3) |
 | Speed | Instant (takes a phase; castable as a reaction: a defense against an attack, or a counter to someone's spell) or sorcery (your own action only) |
 | Requirements | The full casting: casting time on the ladder (a phase, a full round, n rounds), components (items consumed), gestures, vocals; each can be skipped, or the time shortened a step, for +1 TV |
@@ -748,7 +748,8 @@ one unit of work; `GameMechanics/Powers/PowerCastingService.cs`).
   stage 5 brings unwilling targets. A cast that takes a full round reads the map again when it completes, and lands on
   no one dead, out of reach or out of sight then.
 - **A failure:** the fail penalty (decision 50, POWER_PRICING.md): -1 AS for F rounds, F = 2 per point from a named
-  pool (a school's mana or a source) + 1 per generic point, the concentration interruption's debuff.
+  pool (a school's mana, mana of any one school or a source) + 1 per generic point + 2 for an X the power carries,
+  the concentration interruption's debuff.
 - **Casting time:** a power whose skill takes a full round or longer (`Skill.Takes`) is paid when it starts and is a
   full-round action (`FullRoundActionKind.Cast`); it rolls and lands when that completes (`FullRoundActionCompleter`,
   with the characters the time system has loaded, so a target at the table is changed in the same save).
@@ -1461,8 +1462,7 @@ re-run changes nothing, and each spell's outcome resolves its template by name t
 - **Its cost as the document gives it**: colored mana as named pools (`PowerPools.Mana(school)`), `{n}` generic,
   `{X}` the power (decision 40, `VariableCost`); every X spell says what a point of power buys (`Pump.Buys`, the GM's
   words as its description). **(default)** `{M}` — the any-one-school cost (decision 51) — is stored as the pool
-  `mana:any`: no activation code pays an any-school pool yet (the Cost row's "the activation stage adds any-one-school
-  and X"), so those points are data awaiting that stage. **(default)** A multi-school spell's skill takes its
+  `mana:any` and paid, "Built (stage 10b)" below. **(default)** A multi-school spell's skill takes its
   first-listed school's mana attribute as its primary, and an any-color spell's takes the app's default (WIL): the
   document names no attribute for a spell skill.
 - **Its effect as the document gives it**: damage as `Outcome.DamageType` plus `BaseDamage` with its scale (RVs, or the
@@ -1475,10 +1475,37 @@ re-run changes nothing, and each spell's outcome resolves its template by name t
   effect text in the skill's description.
 - **What the app cannot carry is marked, not faked**: the durations ("per level", "per power" without an effect), the
   cone's 45° (the app's is 60°, its length the spell's range in meters), "area power" and "area RVe" (a fixed small
-  area), "half on a successful save" (the app's save avoids rather than reduces) and the fail column (the app derives
-  the fail penalty — 2 a colored point plus the generic, decision 50 — with no X term, while the document's column
-  adds +2 for an X) are listed, each with what was done instead, in [STARTER_SPELLS.md](STARTER_SPELLS.md) "As seeded"
-  and in the stage's report; the **(default)** rules above are marked there too, for Rocky to confirm.
+  area) and "half on a successful save" (the app's save avoids rather than reduces) are listed, each with what was
+  done instead, in [STARTER_SPELLS.md](STARTER_SPELLS.md) "As seeded" and in the stage's report. The fail column now
+  matches what the app derives (decision 50: 2 a colored point plus the generic plus 2 for an X, "Built (stage 10b)"),
+  and the **(default)** rules above are marked there too, for Rocky to confirm.
+
+## Built (stage 10b): the seeded spells castable — any-one-school mana and X in the fail penalty
+
+The seeded set's two costs that stage 10 stored as data now pay: `{M}` (decision 51) and the fail column's X term
+(decision 50, POWER_PRICING.md).
+
+- **The fail penalty counts X** (decision 50): F = 2 per colored mana + 1 per generic + **2 for an X** the power
+  carries (`PowerSettings.VariableCost`, `PowerCasting.FailPenaltyRounds`). The 31 seeded X spells' fail penalties now
+  match the document's Fail column.
+- **Any-one-school mana (`{M}`, decision 51):** the pool `mana:any` (`PowerPools.AnyMana`, `IsAnyMana`, described as
+  "any one school's mana") is paid from the one school the caster names — `CastRequest.AnySchool` for a cast, a
+  reaction, a counter and a defense, `ExtendedActionStepRequest.AnySchool` for a ritual step — on top of whatever that
+  school's own named cost takes. **(default)** No choice and exactly one school can pay: that one, chosen without a
+  naming; none can: refused ("<power> takes 2 mana of any one school: none of your pools holds 2."); more than one
+  and no choice: refused asking which. The refusal comes before anything is paid, as the other pool refusals are.
+  Payment and refunds go through the named mana costs' code (`PowerPoolPayment` / `SpendFromPool`); the fail penalty
+  counts each `mana:any` point as colored (2 each). It applies wherever a power's named pool costs are paid: casts
+  (a full-round cast carries its choice to completion), reactions and counters (stage 5e), and a ritual's step costs
+  (stage 8b). **(default)** An item's power names its pools: `mana:any` is refused there (`ItemPowers.SettingsRefusal`).
+- **The Magic tab:** the cast screen, the reaction and counter screens and the extended action step show "Any one
+  school: [select]" listing the caster's schools whose pool can pay, preselecting the only one when there is one; the
+  cost text shows `{M}` as "2 any one school" (`PowerCasting.DescribeCost`).
+- A seeded `{M}` spell is castable now (`PowerCasting.NotYet` never refused a pool cost): the tests cast the seeded
+  "Basic damage" end to end from the seed, its `{M}` paid from the school chosen.
+- **Not yet:** decision 51's "the color paid can set what the spell does (its damage type)" — not built here, the
+  seeded any-color spells stand as Energy; the NPC agent's cast tool (stage 12), when it builds a `CastRequest`,
+  passes no choice, so the no-choice rules above apply.
 
 ## Stages (one PR each)
 
@@ -1515,7 +1542,7 @@ Each stage leaves the app working, and each shared piece is built once and used 
    powers activated this way. Two PRs, both built: **8a the mechanic** ("Built (stage 8a)"), **8b rituals as powers** ("Built (stage 8b)").
 9. **Enchanting (built)** ("Built (stage 9)"). A ritual that binds a power and its pool into an item or a gem;
    moving a gem as its own extended action.
-10. **Starter spells (built)** ("Built (stage 10)"). The reviewed set, seeded per school.
+10. **Starter spells (built)** ("Built (stage 10)", "Built (stage 10b)"). The reviewed set, seeded per school; its `{M}` and X fail costs payable ("Built (stage 10b)").
 11. **Suppression by tag.** Anti-magic, null fields, EMP; a source cut off; dispel. (Conditions that block a
     requirement come with stage 3.)
 12. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items), `recover_pool`, and
