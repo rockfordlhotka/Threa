@@ -37,11 +37,14 @@
             <div class="container-grid">
                 @foreach (var item in Socketed)
                 {
-                    var itemTemplate = View.TemplateOf(item);
+                    // The item's own template is the effective one (the DAL applies an enchantment on load)
+                    var itemTemplate = item.Template ?? View.TemplateOf(item);
                     var grantBonus = itemTemplate?.SkillBonuses
                         .FirstOrDefault(b => b.BonusType == BonusType.GrantSkill);
                     bool inert = ItemSockets.IsInert(item, itemTemplate, Character);
                     var tip = View.Tooltip(item) + (View.IsSetForGood(item) ? " (set for good)" : "") + (inert ? " (inert: its charges are spent)" : "");
+                    if (View.EnchantmentText(item, Character, Sources) is { } enchantmentText)
+                        tip += $" | {enchantmentText}";
                     <div class="container-item @(Selected?.Id == item.Id ? "selected" : "")"
                          title="@tip"
                          @onclick="() => OnSelect.InvokeAsync(item)">
@@ -50,6 +53,12 @@
                         @if (grantBonus != null)
                         {
                             <span class="item-qty" style="color: var(--bs-info);">Lv @((int)grantBonus.BonusValue)</span>
+                        }
+                        @if (item.Enchantment is { } enchantment)
+                        {
+                            @* Stage 9 (design/POWERS.md "Built (stage 9)"): the enchantment bound into it *@
+                            <span class="item-qty" style="color: var(--bs-info, #0dcaf0);"
+                                  title="@View.EnchantmentText(item, Character, Sources)">✦ @enchantment.Name</span>
                         }
                         @if (inert)
                         {
@@ -101,6 +110,10 @@
     /// <summary>The character, to read a socketed item's charges as of its time.</summary>
     [Parameter]
     public GameMechanics.CharacterEdit? Character { get; set; }
+
+    /// <summary>The library of outside sources, for an enchantment's "draws on" line (null: the source's id).</summary>
+    [Parameter]
+    public GameMechanics.Powers.PowerSourceList? Sources { get; set; }
 
     [Parameter]
     public EventCallback<CharacterItem> OnSelect { get; set; }

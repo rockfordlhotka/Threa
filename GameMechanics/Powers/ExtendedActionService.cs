@@ -98,6 +98,35 @@ public sealed record ExtendedActionStepRequest
 public sealed record ExtendedActionStepResult(string Message, int SuccessValue, int RunningAV);
 
 /// <summary>
+/// What an enchanting begins with (design/POWERS.md decision 24, "Built (stage 9)"): the item the power is
+/// bound into (the caster's own), the feed (an outside source's id, null: the enchantment holds charges),
+/// the recharge of a charged one, and the optional use override.
+/// </summary>
+public sealed record EnchantingRequest
+{
+    /// <summary>The item to enchant: the caster's own, loose or in a socket that isn't in use.</summary>
+    public Guid ItemId { get; init; }
+
+    /// <summary>The outside source the enchantment draws on (its id), or null: it holds charges.</summary>
+    public string? SourceId { get; init; }
+
+    /// <summary>How a charged enchantment's charges come back (never by default).</summary>
+    public ItemPoolRecharge Recharge { get; init; } = ItemPoolRecharge.Never;
+
+    /// <summary>How much comes back each <see cref="RechargeSeconds"/> (over time).</summary>
+    public int RechargeAmount { get; init; }
+
+    /// <summary>Every how many game seconds (over time).</summary>
+    public int RechargeSeconds { get; init; }
+
+    /// <summary>The source a charged enchantment's charges recharge from, or null.</summary>
+    public string? RechargeSource { get; init; }
+
+    /// <summary>How the bound power is used, overriding the power's lasting (null: it decides).</summary>
+    public EnchantUse? Use { get; init; }
+}
+
+/// <summary>
 /// Extended actions at a game table (design/POWERS.md "Extended actions: rituals, hacking and other long
 /// undertakings", decision 25; stage 8a): the GM sets one up, characters at the table join it (holding its
 /// concentration), and participants take steps - each a roll of a skill against the step TV whose SV adds to the
@@ -128,6 +157,7 @@ public class ExtendedActionService
     private readonly PowerOfferTracker _offers;
     private readonly IEffectTemplateDal _templateDal;
     private readonly PowerPoolPayment _pools;
+    private readonly IPowerSourceDal _sources;
     private readonly ILogger<ExtendedActionService> _logger;
 
     public ExtendedActionService(IExtendedActionDal actions, ITableDal tables, ICharacterDal characters,
@@ -135,7 +165,8 @@ public class ExtendedActionService
         ItemManagementService items, IUnitOfWork unitOfWork, IActivityLogService activityLog,
         ITimeEventPublisher publisher, ApplicationContext applicationContext, IDiceRoller dice,
         IChildDataPortal<EffectRecord> effectPortal, PowerCastResolver castResolver, PowerOfferTracker offers,
-        IEffectTemplateDal templateDal, PowerPoolPayment pools, ILogger<ExtendedActionService> logger)
+        IEffectTemplateDal templateDal, PowerPoolPayment pools, IPowerSourceDal sources,
+        ILogger<ExtendedActionService> logger)
     {
         _actions = actions;
         _tables = tables;
@@ -154,6 +185,7 @@ public class ExtendedActionService
         _offers = offers;
         _templateDal = templateDal;
         _pools = pools;
+        _sources = sources;
         _logger = logger;
     }
 
@@ -528,18 +560,6 @@ public class ExtendedActionService
 
             var ritual = power.Power.Ritual!;
             var now = CharacterChronicle.TableTime(table);
-            // The caster's clock up to the table's first, as every join does before it reads the character
-            if (caster.CurrentGameTimeSeconds < now)
-                caster.CurrentGameTimeSeconds = now;
-            // Every join check before the action is saved, so a refusal leaves no saved action with no
-            // participant in it: the caster can act and isn't taking part in another extended action (refused
-            // above), and the concentration effect can be added - the join ends the caster's other
-            // concentration first (as any action's does), and it is a concentration effect standing in the way
-            // that refuses the addition (ConcentrationBehavior.OnAdding), so the ending runs here and the way
-            // is checked: a character the ending can't clear is refused before any action is saved
-            CombatService.EndConcentrationForAction(caster, $"Joined {power.Name}");
-            if (caster.Effects.Any(e => e.EffectType == EffectType.Concentration))
-                return ChangeOutcome.Refuse($"{caster.Name} can't hold {power.Name}'s concentration.");
 
             var action = new ExtendedAction
             {
@@ -564,17 +584,301 @@ public class ExtendedActionService
                 TargetId = targetCharacterId,
                 TargetName = targetName
             };
-            action = await _actions.AddAsync(action);
+            var begun = await BeginTailAsync(action, caster, now);
             actionId = action.Id;
-            var lines = new List<LogLine>();
-            var joined = await JoinCoreAsync(action, caster, now, lines);
-            if (joined.Refusal != null)
-                // The join still refuses (its own checks, or the concentration's addition): throw inside the
-                // unit of work so it rolls back - no action is left saved with no participant in it
-                throw new InvalidOperationException(joined.Refusal);
-            lines.Add(new LogLine(ExtendedActions.BeginLine(action, caster.Name), GmSource,
-                ActivityLogVisibility.HiddenFromPlayers(caster)));
-            return ChangeOutcome.Done(lines.ToArray());
+            return begun;
+        });
+        await FinishChangeAsync(table.Id, outcome.Lines, outcome.Refusal);
+        return await _actions.GetAsync(actionId);
+    }
+
+    // The begin's tail shared by the ritual, the enchanting and the gem move (stage 8b, stage 9), inside the
+    // caller's unit of work on the stored action and the fetched character: the character's clock up to the
+    // table's first, the way cleared for the action's concentration - the join ends the character's other
+    // concentration first (as any action's does), and it is a concentration effect standing in the way that
+    // refuses the addition (ConcentrationBehavior.OnAdding), so the ending runs here and the way is checked:
+    // a character the ending can't clear is refused before any action is saved - the action saved and its
+    // leader joined at once, and the begin line logged. A refusal of the join itself throws inside the unit
+    // of work so it rolls back: a failed begin leaves no action behind.
+    private async Task<ChangeOutcome> BeginTailAsync(ExtendedAction action, CharacterEdit character, long now,
+        string? note = null)
+    {
+        if (character.CurrentGameTimeSeconds < now)
+            character.CurrentGameTimeSeconds = now;
+        CombatService.EndConcentrationForAction(character, $"Joined {action.Name}");
+        if (character.Effects.Any(e => e.EffectType == EffectType.Concentration))
+            return ChangeOutcome.Refuse($"{character.Name} can't hold {action.Name}'s concentration.");
+        await _actions.AddAsync(action);
+        var lines = new List<LogLine>();
+        var joined = await JoinCoreAsync(action, character, now, lines);
+        if (joined.Refusal != null)
+            // The join still refuses (its own checks, or the concentration's addition): throw inside the
+            // unit of work so it rolls back - no action is left saved with no participant in it
+            throw new InvalidOperationException(joined.Refusal);
+        // A note (a gem move begun without its enchantment's skill, say) follows the begin line
+        var line = ExtendedActions.BeginLine(action, character.Name);
+        if (note is { Length: > 0 })
+            line = $"{line} {note}";
+        lines.Add(new LogLine(line, GmSource,
+            ActivityLogVisibility.HiddenFromPlayers(character)));
+        return ChangeOutcome.Done(lines.ToArray());
+    }
+
+    /// <summary>
+    /// Begins an enchanting (design/POWERS.md decision 24; stage 9): the character's player or the table's GM
+    /// binds a power - one that puts an effect on someone (<see cref="ItemEnchantments.PowerRefusal"/>) - into
+    /// one of the caster's items, with its charges or an outside source. The caster must be at a table, able
+    /// to act and have the power (its skill at level 1 or more), and the item must be the caster's own, a
+    /// single one, not already enchanted and not in use; a charged enchantment's item must not already hold
+    /// charges of its own, a source must exist, and an enchanting of the same item must not already be
+    /// running at the table. It makes the extended action the way a ritual's is made
+    /// (<see cref="BeginRitualAsync"/>, sharing its tail) - Kind Ritual, its one skill the power's, ruined by
+    /// a broken concentration, the leader joining at once - and the step TV, rise, step time, risk per failure
+    /// and power per risk come from the power's <see cref="PowerRitual"/> if it has them, else the
+    /// <see cref="PowerRitual"/> defaults (8, 0, a minute, 1, 5); the action's TV is the power's own (its
+    /// fixed-TV check's TV; the standard TV 8 if it has no fixed TV). Steps pour power exactly as a ritual's
+    /// do. Completing it binds the enchantment into the item - or gives the leader the power's fail penalty,
+    /// as a failed ritual does - instead of delivering the power's outcome (stage 8b's
+    /// <see cref="DeliverRitualOutcomeAsync"/> is not run for it).
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">Neither the table's GM nor the caster's player.</exception>
+    /// <exception cref="InvalidOperationException">The begin is refused (no table to begin at, the caster can't
+    /// act, doesn't have the power or it can't be bound, the item isn't the caster's or can't take the
+    /// enchantment, the source doesn't exist, or the join refuses).</exception>
+    public async Task<ExtendedAction> BeginEnchantingAsync(int casterId, string skillId, EnchantingRequest request)
+    {
+        var table = await _tables.GetTableForCharacterAsync(casterId)
+            ?? throw new InvalidOperationException("There's no table to begin an enchanting at.");
+        await RequireMayActAsync(table.Id, casterId, "begin an enchanting");
+
+        int actionId = 0;
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var caster = await _characterPortal.FetchAsync(casterId);
+            var power = PowerCasting.Find(caster, skillId);
+            if (power == null)
+                return ChangeOutcome.Refuse($"{caster.Name} doesn't have that power at level 1 or more: it can't be bound into an item.");
+            if (ItemEnchantments.PowerRefusal(power.Power) is { } notBound)
+                return ChangeOutcome.Refuse(notBound);
+
+            // The item, before anything changes
+            CharacterItem item;
+            try
+            {
+                item = await _itemDal.GetItemAsync(request.ItemId);
+            }
+            catch (NotFoundException)
+            {
+                return ChangeOutcome.Refuse("That item no longer exists.");
+            }
+            var itemName = ItemEnchantments.NameOf(item, item.Template);
+            if (item.OwnerCharacterId != caster.Id)
+                return ChangeOutcome.Refuse("That item doesn't belong to this character.");
+            if (item.Template == null)
+                return ChangeOutcome.Refuse($"{itemName} has no template any more: the GM fixes the item.");
+            if (item.StackSize > 1)
+                return ChangeOutcome.Refuse($"{itemName} is a stack of {item.StackSize}: only one item can be enchanted at a time.");
+            if (item.Enchantment != null)
+                return ChangeOutcome.Refuse($"{itemName} is already enchanted: the GM removes the enchantment first.");
+            var owned = await _itemDal.GetCharacterItemsAsync(caster.Id);
+            if (ItemSockets.IsInUse(item, owned))
+                return ChangeOutcome.Refuse($"{itemName} is in use: it has to be loose, or in a socket of something put away, to be enchanted.");
+            if (request.SourceId == null && item.Template.Pools.Find(ItemPoolKinds.Charges) != null)
+                return ChangeOutcome.Refuse($"{itemName} already holds charges of its own.");
+
+            // The feed and the recharge, refused before anything changes
+            if (request.SourceId is { } source)
+            {
+                if (PowerSources.IdRefusal(source) is { } idRefusal)
+                    return ChangeOutcome.Refuse(idRefusal);
+                if (await _sources.GetSourceAsync(source) == null)
+                    return ChangeOutcome.Refuse($"There's no outside source \"{source}\".");
+            }
+            else if (ItemPools.Refusal([new ItemPoolDefinition
+                         {
+                             Kind = ItemPoolKinds.Charges,
+                             Max = 1,
+                             Recharge = request.Recharge,
+                             RechargeAmount = request.RechargeAmount,
+                             RechargeSeconds = request.RechargeSeconds,
+                             RechargeSource = request.RechargeSource
+                         }]) is { } rechargeRefusal)
+                return ChangeOutcome.Refuse(rechargeRefusal);
+
+            if (caster.CannotActReason is { } cannotAct)
+                return ChangeOutcome.Refuse($"{cannotAct}: {caster.Name} can't begin {power.Name}.");
+            if (caster.GetConcentrationType() == ExtendedActions.ConcentrationType)
+                return ChangeOutcome.Refuse($"{caster.Name} is already taking part in another extended action.");
+            var running = await _actions.GetForTableAsync(table.Id);
+            if (running.Any(a => a.Enchanting is { } e && e.ItemId == request.ItemId))
+                return ChangeOutcome.Refuse($"{itemName} is already being enchanted.");
+
+            var ritual = power.Power.Ritual ?? new PowerRitual();
+            var now = CharacterChronicle.TableTime(table);
+            var action = new ExtendedAction
+            {
+                TableId = table.Id,
+                Name = $"Enchanting: {power.Name} into {itemName}",
+                Kind = ExtendedActionKind.Ritual,
+                Status = ExtendedActionStatus.Running,
+                Skills = [power.Skill.Name],
+                StepTV = ritual.StepTV,
+                StepTVRise = ritual.StepTVRise,
+                TV = power.Power.Check.Kind == PowerCheckKind.FixedTV ? power.Power.Check.TV : GameRules.StandardTV,
+                StepSeconds = ritual.StepSeconds,
+                StepCosts = ExtendedActions.MergeStepCosts(power.Power.PoolCosts),
+                StepComponents = [.. power.Power.Requirements.Components],
+                RiskPerFailure = ritual.RiskPerFailure,
+                PowerPerRisk = ritual.PowerPerRisk,
+                HideTV = false,
+                RuinedByBreak = true,
+                StartedAtSeconds = now,
+                PowerSkillId = power.Skill.Id,
+                LeaderId = caster.Id,
+                Enchanting = new ExtendedActionEnchanting
+                {
+                    ItemId = item.Id,
+                    ItemName = itemName,
+                    SkillId = power.Skill.Id,
+                    SourceId = request.SourceId,
+                    Recharge = request.Recharge,
+                    RechargeAmount = request.RechargeAmount,
+                    RechargeSeconds = request.RechargeSeconds,
+                    RechargeSource = request.RechargeSource,
+                    Use = request.Use
+                }
+            };
+            var begun = await BeginTailAsync(action, caster, now);
+            actionId = action.Id;
+            return begun;
+        });
+        await FinishChangeAsync(table.Id, outcome.Lines, outcome.Refusal);
+        return await _actions.GetAsync(actionId);
+    }
+
+    /// <summary>
+    /// Begins moving an enchanted gem (design/POWERS.md decision 24; stage 9): every socket change of an
+    /// enchanted item - setting it into a socket, taking it out, or moving it from one host to another - is
+    /// this process, and the socket paths refuse it outside (<see cref="ItemEnchantments.SocketChangeRefusal"/>).
+    /// <paramref name="toHostId"/> null: take it out to the inventory. The gem must be the character's and
+    /// enchanted, not in a permanent socket, fitting the host asked for (or out of its socket), not already
+    /// there, and neither the gem nor the new host in use (the stage's default: unequip first). The action is
+    /// a crafting project named for the move - its skills the enchantment's power skill, resolved by id from
+    /// the skill definitions (its definition gone, the action takes any skill the participant has - the GM can
+    /// edit the skills, to narrow it or let someone else do it - and the begin line says so), the standard
+    /// step settings, ruined by a broken concentration, no power - and the character joins at once and leads
+    /// it, as a ritual's leader does.
+    /// Completing it moves the gem (SV >= 0, the enchantment whole) or moves it and loses the enchantment
+    /// (SV < 0); ruined or abandoned, nothing moves and the enchantment is whole.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">Neither the table's GM nor the character's player.</exception>
+    /// <exception cref="InvalidOperationException">The begin is refused (no table to move a gem at, the
+    /// character can't act, the gem isn't the character's or can't be moved, or the join refuses).</exception>
+    public async Task<ExtendedAction> BeginGemMoveAsync(int characterId, Guid gemId, Guid? toHostId)
+    {
+        var table = await _tables.GetTableForCharacterAsync(characterId)
+            ?? throw new InvalidOperationException("There's no table to move a gem at.");
+        await RequireMayActAsync(table.Id, characterId, "begin a gem move");
+
+        int actionId = 0;
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var character = await _characterPortal.FetchAsync(characterId);
+            CharacterItem gem;
+            try
+            {
+                gem = await _itemDal.GetItemAsync(gemId);
+            }
+            catch (NotFoundException)
+            {
+                return ChangeOutcome.Refuse("That gem no longer exists.");
+            }
+            var gemName = ItemEnchantments.NameOf(gem, gem.Template);
+            if (gem.OwnerCharacterId != character.Id)
+                return ChangeOutcome.Refuse("That gem doesn't belong to this character.");
+            if (gem.Enchantment is not { } enchantment)
+                return ChangeOutcome.Refuse($"{gemName} isn't enchanted: moving it is no longer the enchantment's process.");
+            var gemTemplate = gem.Template;
+            if (gemTemplate == null)
+                return ChangeOutcome.Refuse($"{gemName} has no template any more: the GM fixes the item.");
+
+            var owned = await _itemDal.GetCharacterItemsAsync(character.Id);
+            var fromHost = ItemSockets.HostOf(gem, owned);
+            if (fromHost != null && ItemSockets.IsPermanent(fromHost.Template, ItemSockets.KindOf(gemTemplate)))
+                return ChangeOutcome.Refuse($"{gemName} is set in a socket for good: nothing takes it out, not even the enchantment's process.");
+            // The host asked for: it fits the gem (or the gem comes out to the inventory), and isn't already there
+            CharacterItem? host = null;
+            if (toHostId is { } targetId)
+            {
+                host = owned.FirstOrDefault(i => i.Id == targetId);
+                if (host == null || host.OwnerCharacterId != character.Id)
+                    return ChangeOutcome.Refuse("That socket doesn't belong to this character.");
+                var hostTemplate = host.Template;
+                if (hostTemplate == null)
+                    return ChangeOutcome.Refuse($"{ItemEnchantments.NameOf(host, null)} has no template any more: the GM fixes it.");
+                if (targetId == gem.ContainerItemId)
+                    return ChangeOutcome.Refuse($"{gemName} is already in that socket.");
+                var socketed = await _itemDal.GetContainerContentsAsync(host.Id);
+                if (ItemSockets.Refusal(host, hostTemplate, gem, gemTemplate, socketed) is { } noFit)
+                    return ChangeOutcome.Refuse(noFit);
+            }
+            else if (fromHost == null)
+                // Not in a socket to take out of: loose, equipped, or in a container that isn't a host (a bag)
+                return ChangeOutcome.Refuse($"{gemName} isn't set in anything.");
+            // Neither the gem nor the new host in use (the stage's default: unequip first)
+            if (ItemSockets.IsInUse(gem, owned))
+                return ChangeOutcome.Refuse($"{gemName} is in use: unequip it (or what holds it) first.");
+            if (host != null && ItemSockets.IsInUse(host, owned))
+                return ChangeOutcome.Refuse($"{ItemEnchantments.NameOf(host, host.Template)} is in use: unequip it first.");
+            if (character.GetConcentrationType() == ExtendedActions.ConcentrationType)
+                return ChangeOutcome.Refuse($"{character.Name} is already taking part in another extended action.");
+            var running = await _actions.GetForTableAsync(table.Id);
+            if (running.Any(a => a.GemMove is { } m && m.GemId == gemId))
+                return ChangeOutcome.Refuse($"{gemName} is already being moved.");
+
+            // The enchantment's power skill, by id from the skill definitions the character was fetched
+            // with (the GM can edit the action's skills to let someone else do it); its definition gone, the
+            // action takes no skill of its own - any skill the participant has (the GM can narrow it) - and
+            // the begin line says so
+            var skillName = character.SkillDefinitions.FirstOrDefault(s => s.Id == enchantment.SkillId)?.Name;
+            var fromHostName = fromHost == null ? null : ItemEnchantments.NameOf(fromHost, fromHost.Template);
+            var toHostName = host == null ? null : ItemEnchantments.NameOf(host, host.Template);
+            var now = CharacterChronicle.TableTime(table);
+            var action = new ExtendedAction
+            {
+                TableId = table.Id,
+                Name = toHostId.HasValue
+                    ? $"Moving {gemName} to {toHostName}"
+                    : $"Taking {gemName} out of {fromHostName ?? "its socket"}",
+                Kind = ExtendedActionKind.Craft,
+                Status = ExtendedActionStatus.Running,
+                Skills = skillName == null ? [] : [skillName],
+                StepTV = GameRules.StandardTV,
+                StepTVRise = 0,
+                TV = GameRules.StandardTV,
+                StepSeconds = GameRules.SecondsPerMinute,
+                RiskPerFailure = 1,
+                PowerPerRisk = 0,
+                HideTV = false,
+                RuinedByBreak = true,
+                StartedAtSeconds = now,
+                LeaderId = character.Id,
+                GemMove = new ExtendedActionGemMove
+                {
+                    GemId = gem.Id,
+                    GemName = gemName,
+                    FromHostId = fromHost?.Id,
+                    FromHostName = fromHostName,
+                    ToHostId = toHostId,
+                    ToHostName = toHostName
+                }
+            };
+            var begun = await BeginTailAsync(action, character, now,
+                skillName == null
+                    ? "Its enchantment's skill is no longer defined: any skill will do for the steps (the GM can edit them)."
+                    : null);
+            actionId = action.Id;
+            return begun;
         });
         await FinishChangeAsync(table.Id, outcome.Lines, outcome.Refusal);
         return await _actions.GetAsync(actionId);
@@ -914,8 +1218,9 @@ public class ExtendedActionService
     }
 
     /// <summary>
-    /// The ritual's leader completes it (stage 8b, rule 5): the character's player, and only the leader. The
-    /// outcome is the cast's, delivered as the GM's completion delivers it. Returns the stored action.
+    /// The action's leader completes it (stage 8b, rule 5; stage 9's enchanting and gem move likewise): the
+    /// character's player, and only the leader. A ritual's outcome is the cast's, delivered as the GM's
+    /// completion delivers it; an enchanting binds and a gem move moves (stage 9). Returns the stored action.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">The caller can't act for the character.</exception>
     /// <exception cref="InvalidOperationException">The action isn't running, the character isn't its leader,
@@ -962,14 +1267,30 @@ public class ExtendedActionService
             await RemoveConcentrationsAsync(action, now);
             List<string>? what = null;
             var completionGmOnly = action.HideTV;
-            if (action.PowerSkillId is { Length: > 0 })
+            string? line = null;
+            if (action.Enchanting != null)
+            {
+                // An enchanting binds the power into the item instead of delivering the power's outcome
+                // (stage 9); the lines are the enchanting's own
+                var delivery = await CompleteEnchantingAsync(action, now);
+                completionGmOnly = completionGmOnly || delivery.GmOnly;
+                line = delivery.Line;
+            }
+            else if (action.GemMove != null)
+            {
+                // A gem move's completion is the move itself (stage 9), the enchantment risking with it
+                var delivery = await CompleteGemMoveAsync(action, now);
+                completionGmOnly = completionGmOnly || delivery.GmOnly;
+                line = delivery.Line;
+            }
+            else if (action.PowerSkillId is { Length: > 0 })
             {
                 var delivery = await DeliverRitualOutcomeAsync(action, now);
                 what = delivery.Parts;
                 // A hidden NPC leader's or target's completion is the GM's line only, as its offer is
                 completionGmOnly = completionGmOnly || delivery.GmOnly;
             }
-            var line = action.PowerSkillId is { Length: > 0 }
+            line ??= action.PowerSkillId is { Length: > 0 }
                 ? ExtendedActions.RitualCompleteLine(action, what)
                 : ExtendedActions.CompleteLine(action);
 
@@ -1109,6 +1430,187 @@ public class ExtendedActionService
 
         leader = await leader.SaveAsync();
         return new RitualDelivery(parts, targetHidden || leaderHidden);
+    }
+
+    // What a stage 9 completion (an enchanting or a gem move) delivers: the table's line, and whether it's
+    // the GM's only (a hidden NPC leader's is, as its offer is)
+    private sealed record Stage9Delivery(string Line, bool GmOnly);
+
+    // An enchanting's completion (stage 9): SV >= 0 binds the power into the item, if the item still exists,
+    // is still the leader's, isn't a stack, isn't enchanted, isn't in use, the leader still has the power and
+    // its settings still bind it, its effect template still exists and - source-fed - its source still
+    // exists; otherwise nothing is bound and the completion line says why (the GM decides what happens
+    // instead, decision 27's call, as for any ritual). SV < 0: nothing is bound, the item is unharmed, and
+    // the leader gets the power's fail penalty, as a failed ritual does (8b); any worse backlash is the GM's
+    // call (decision 27). Ruined or abandoned (elsewhere): the item is unharmed, as any ritual's.
+    private async Task<Stage9Delivery> CompleteEnchantingAsync(ExtendedAction action, long now)
+    {
+        var enchanting = action.Enchanting!;
+        CharacterEdit leader;
+        bool leaderHidden;
+        try
+        {
+            leader = await _characterPortal.FetchAsync(action.LeaderId!.Value);
+            leaderHidden = ActivityLogVisibility.HiddenFromPlayers(leader);
+        }
+        catch (Exception ex) when (IsGone(ex))
+        {
+            // The enchanter is gone: the GM applies it, as a ritual whose leader is gone reports (stage 8b)
+            return new Stage9Delivery($"{action.Name} is complete: nothing is bound: the enchanter is gone.",
+                await HiddenAsync(action.LeaderId!.Value));
+        }
+        var power = PowerCasting.Find(leader, enchanting.SkillId);
+        var sv = ExtendedActions.OutcomeSV(action);
+        var rollLine = $"AV {action.RunningAV} vs TV {action.TV}, SV {ExtendedActions.Signed(sv)}";
+
+        if (sv < 0)
+        {
+            // The leader gets the power's fail penalty, as a failed ritual does (8b); the item is unharmed
+            var parts = new List<string>();
+            if (power != null)
+            {
+                if (leader.CurrentGameTimeSeconds < now)
+                    leader.CurrentGameTimeSeconds = now;
+                var roll = new CastRoll(false, sv, $"enchanting {rollLine}", action.RunningAV);
+                var (penalty, _) = _castResolver.OnCaster(leader, power, roll, leader.Id, leader.Name,
+                    PowerCasting.FailPenaltyRounds(power.Power));
+                parts.AddRange(penalty);
+                leader = await leader.SaveAsync();
+            }
+            parts.Add("the item is unharmed");
+            return new Stage9Delivery($"{action.Name} is complete: {rollLine}; {string.Join("; ", parts)}.",
+                leaderHidden);
+        }
+
+        // A success binds it, if the item still can take the enchantment
+        CharacterItem item;
+        try
+        {
+            item = await _itemDal.GetItemAsync(enchanting.ItemId);
+        }
+        catch (NotFoundException)
+        {
+            return NothingBound(action, rollLine, "the item is gone", leaderHidden);
+        }
+        if (item.OwnerCharacterId != leader.Id)
+            return NothingBound(action, rollLine, $"the item is no longer {leader.Name}'s", leaderHidden);
+        // The begin's checks on the item and the power, again as they stand now (the second review's
+        // findings 4 and 6): the item may have become a stack, and the power's settings may no longer bind
+        if (item.StackSize > 1)
+            return NothingBound(action, rollLine,
+                $"the item is a stack of {item.StackSize}: only one item can be enchanted at a time", leaderHidden);
+        if (item.Enchantment != null)
+            return NothingBound(action, rollLine, "the item is already enchanted", leaderHidden);
+        if (ItemSockets.IsInUse(item, await _itemDal.GetCharacterItemsAsync(leader.Id)))
+            return NothingBound(action, rollLine, "the item is in use", leaderHidden);
+        if (power == null)
+            return NothingBound(action, rollLine, $"{leader.Name} no longer has the power", leaderHidden);
+        if (ItemEnchantments.PowerRefusal(power.Power) is { } notBound)
+            return NothingBound(action, rollLine, notBound, leaderHidden);
+        if (power.Power.Outcome.EffectTemplateId is not int templateId
+            || await _templateDal.GetTemplateAsync(templateId) is not { IsActive: true } template)
+        {
+            return NothingBound(action, rollLine, "the power's effect template is gone", leaderHidden);
+        }
+        if (enchanting.SourceId is { } feedId && await _sources.GetSourceAsync(feedId) == null)
+            return NothingBound(action, rollLine, $"the outside source \"{feedId}\" is gone", leaderHidden);
+
+        // The enchantment: the power's effect template at binding time, made into an inline item effect,
+        // with its charges or its source's feed (the stage's defaults: no roll, the power's tags)
+        if (leader.CurrentGameTimeSeconds < now)
+            leader.CurrentGameTimeSeconds = now;
+        var cost = enchanting.SourceId is { } sourceId
+            ? PowerPools.Source(sourceId)
+            : PowerPools.Item(ItemPoolKinds.Charges);
+        var effect = ItemEnchantments.BindEffect(template, power.Power.Lasting.Kind,
+            enchanting.Use ?? EnchantUse.FromPower, cost, power.Power.Tags);
+        // A charged enchantment holds the power held, at least 1 (the stage's default); a source-fed one has
+        // no charges (the power held only fed the risk)
+        var pool = enchanting.SourceId == null
+            ? ItemEnchantments.ChargesPool(enchanting, action.PowerHeld)
+            : null;
+        if (ItemPowers.SettingsRefusal(effect.Power!,
+                pool != null ? [.. item.Template!.Pools, pool] : item.Template!.Pools,
+                effect.IsToggleable) is { } refused)
+            return NothingBound(action, rollLine, $"the bound power's settings are refused: {refused}", leaderHidden);
+
+        item.Enchantment = new ItemEnchantment
+        {
+            SkillId = enchanting.SkillId,
+            Name = power.Name,
+            Effect = effect,
+            Pool = pool,
+            SourceId = enchanting.SourceId,
+            EnchanterId = leader.Id,
+            EnchanterName = leader.Name,
+            BoundAtSeconds = now,
+            OutcomeSV = sv
+        };
+        if (pool != null)
+            item.Pools[pool.Kind] = ItemPools.Level(pool.Max, leader.CurrentGameTimeSeconds);
+        await _itemDal.UpdateItemAsync(item);
+
+        var bound = enchanting.SourceId is { } feed
+            ? $"{leader.Name} binds {power.Name} into {enchanting.ItemName}, drawing on " +
+              $"{(await _sources.GetSourceAsync(feed))?.Name ?? feed}."
+            : $"{leader.Name} binds {power.Name} into {enchanting.ItemName} ({pool!.Max} charges).";
+        return new Stage9Delivery(bound, leaderHidden);
+    }
+
+    // The completion line when an enchanting's success bound nothing: the GM decides what happens instead
+    private static Stage9Delivery NothingBound(ExtendedAction action, string rollLine, string why, bool gmOnly) =>
+        new($"{action.Name} is complete: {rollLine}; nothing is bound: {why}.", gmOnly);
+
+    // A gem move's completion (stage 9): SV >= 0 moves the gem with its enchantment whole, if it still can
+    // (the fit and the ownership checked again then; if it no longer fits, nothing moves and the line says
+    // why). SV < 0: the gem still moves but its enchantment is lost - through the one removal the GM's is
+    // (ItemManagementService.TakeEnchantmentOffAsync): its effect off the leader if the move's in-use effects
+    // put it on (the gem set into a host in use comes into use with it), Enchantment set to null, and its
+    // charges level removed only when the enchantment held one. The move costs no action of its own - the
+    // steps were the work - and goes through the one socket path (ItemManagementService.MoveToContainerAsync,
+    // as EquipmentService's is), which checks the fit, the ownership and the host's while-equipped effects.
+    private async Task<Stage9Delivery> CompleteGemMoveAsync(ExtendedAction action, long now)
+    {
+        var move = action.GemMove!;
+        var sv = ExtendedActions.OutcomeSV(action);
+        CharacterEdit leader;
+        bool leaderHidden;
+        try
+        {
+            leader = await _characterPortal.FetchAsync(action.LeaderId!.Value);
+            leaderHidden = ActivityLogVisibility.HiddenFromPlayers(leader);
+        }
+        catch (Exception ex) when (IsGone(ex))
+        {
+            return new Stage9Delivery($"{action.Name} is complete: nothing moves: the character is gone.",
+                await HiddenAsync(action.LeaderId!.Value));
+        }
+
+        // The move, through the one socket path: the gem move is the process itself, so its own socket-change
+        // refusal doesn't stand in the way; every other check does
+        var result = await _items.MoveToContainerAsync(leader, move.GemId, move.ToHostId, throughGemMove: true);
+        if (!result.Success)
+            return new Stage9Delivery($"{action.Name} is complete: nothing moves: {result.ErrorMessage}", leaderHidden);
+
+        if (sv < 0)
+        {
+            // The enchantment is lost with the move: the one removal the GM's is - its effect off the leader
+            // if the move put it on, off the item, and its charges level with it only when the enchantment
+            // held one. Before the leader's save below, so the effect's removal is saved with it
+            var gem = await _itemDal.GetItemAsync(move.GemId);
+            if (gem.Enchantment is { } lost)
+                await _items.TakeEnchantmentOffAsync(leader, gem, lost);
+        }
+        if (leader.IsDirty)
+            leader = await leader.SaveAsync();
+
+        var where = move.ToHostId.HasValue
+            ? $"to {move.ToHostName ?? "its new socket"}"
+            : $"out of {move.FromHostName ?? "its socket"}";
+        var line = sv < 0
+            ? $"{move.GemName} moves {where}, but its enchantment is lost."
+            : $"{move.GemName} moves {where}.";
+        return new Stage9Delivery(line, leaderHidden);
     }
 
     /// <summary>

@@ -219,6 +219,24 @@
                                 <span data-testid="extended-action-target"> · for @action.TargetName</span>
                             }
                         </div>
+                        @if (action.Enchanting is { } enchanting)
+                        {
+                            @* Stage 9 (design/POWERS.md "Built (stage 9)"): what the enchanting binds and into
+                               what, and how it's fed *@
+                            <div class="small text-muted mt-1" data-testid="extended-action-enchanting">
+                                Binding into @enchanting.ItemName: @(enchanting.SourceId is { } source
+                                    ? $"drawing on {SourceName(source)}"
+                                    : "charges = the power held (at least 1)")
+                            </div>
+                        }
+                        @if (action.GemMove is { } move)
+                        {
+                            @* Stage 9: a gem move's from and to, and the risk it runs with *@
+                            <div class="small mt-1" data-testid="extended-action-gem-move">
+                                <span class="text-warning"><i class="bi bi-gem me-1"></i>@GemMoveText(move)</span>
+                                <span class="text-muted ms-1">If it fails, the enchantment is lost.</span>
+                            </div>
+                        }
                     </div>
                     <div class="d-flex gap-1 flex-shrink-0 align-items-center">
                         <button class="btn btn-sm btn-outline-secondary" disabled="@busy" @onclick="() => StartEdit(action)"
@@ -1019,6 +1037,17 @@
     }
 
     #endregion
+
+    // The outside source's name for an enchanting's line (the library's; the id when it isn't in it)
+    private string SourceName(string sourceId) =>
+        sources?.FirstOrDefault(s => s.Id == sourceId)?.Name ?? sourceId;
+
+    // A gem move's from and to, for the panel's line (stage 9): into a socket, from one socket to another, or out
+    private static string GemMoveText(ExtendedActionGemMove move) => move.ToHostId.HasValue
+        ? move.FromHostId.HasValue
+            ? $"Moving {move.GemName} from {move.FromHostName ?? "its socket"} to {move.ToHostName ?? "its new socket"}"
+            : $"Moving {move.GemName} into {move.ToHostName ?? "its new socket"}"
+        : $"Taking {move.GemName} out of {move.FromHostName ?? "its socket"}";
 
     private static string KindBadge(ExtendedActionKind kind) => kind switch
     {

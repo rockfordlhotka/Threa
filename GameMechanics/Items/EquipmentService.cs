@@ -91,8 +91,8 @@ public class EquipmentService
 
     /// <summary>
     /// Why the character can't take an equipment action now (<paramref name="what"/>: "slot Hacking chip"), or null:
-    /// in combat it must be able to act and pay. Socketing anything is an action in combat (stage 4; setting an enchanted
-    /// gem becomes an extended action with stage 8).
+    /// in combat it must be able to act and pay. Socketing anything is an action in combat (stage 4; setting
+    /// or moving an enchanted gem is an extended action, stage 9 - <see cref="ItemEnchantments.SocketChangeRefusal"/>).
     /// </summary>
     public static string? ActionRefusal(CharacterEdit character, bool inCombat, ActionCost cost, string what)
     {
@@ -257,6 +257,10 @@ public class EquipmentService
         ItemTemplate template, Guid? hostId, bool inCombat, ActionCost cost)
     {
         string name = NameOf(item, template);
+        // An enchanted item moves only through the gem move's extended action (design/POWERS.md decision 24,
+        // "Built (stage 9)")
+        if (ItemEnchantments.SocketChangeRefusal(item, template) is { } enchanted)
+            throw new InvalidOperationException(enchanted);
         var kind = ItemSockets.KindOf(template)
             ?? throw new InvalidOperationException($"{name} doesn't go in a socket.");
         bool chip = kind == SocketKinds.Chip;
@@ -307,7 +311,7 @@ public class EquipmentService
         return async () =>
         {
             var (paid, broke) = PayIfInCombat(character, inCombat, cost, chip ? "Took chip action" : "Took socket action");
-            Require(await _items.MoveToContainerAsync(character, item.Id, host.Id));
+            await MoveInSocketAsync(character, item.Id, host.Id);
             return new EquipmentOutcome(chip
                 ? $"{character.Name} slots {name} into {hostName}{paid}"
                 : $"{character.Name} sets {name} in {hostName}{paid}", inCombat, broke);
@@ -319,6 +323,10 @@ public class EquipmentService
         ItemTemplate template, bool inCombat, ActionCost cost)
     {
         string name = NameOf(item, template);
+        // An enchanted item moves only through the gem move's extended action (design/POWERS.md decision 24,
+        // "Built (stage 9)")
+        if (ItemEnchantments.SocketChangeRefusal(item, template) is { } enchanted)
+            throw new InvalidOperationException(enchanted);
         var items = await _itemDal.GetCharacterItemsAsync(character.Id);
         var host = ItemSockets.HostOf(item, items);
         bool chip = ItemSockets.KindOf(template) == SocketKinds.Chip;
@@ -336,7 +344,7 @@ public class EquipmentService
         return async () =>
         {
             var (paid, broke) = PayIfInCombat(character, inCombat, cost, chip ? "Took chip action" : "Took socket action");
-            Require(await _items.MoveToContainerAsync(character, item.Id, null));
+            await MoveInSocketAsync(character, item.Id, null);
             return new EquipmentOutcome(chip
                 ? $"{character.Name} pulls {name} from {hostName}{paid}"
                 : $"{character.Name} takes {name} out of {hostName}{paid}", inCombat, broke);
@@ -374,6 +382,19 @@ public class EquipmentService
     {
         if (!result.Success)
             throw new InvalidOperationException(result.ErrorMessage ?? "The item couldn't be changed.");
+    }
+
+    /// <summary>
+    /// The socket move through the one path (design/POWERS.md "Sockets"): into a host's socket or out of one,
+    /// with <see cref="ItemManagementService.MoveToContainerAsync"/>'s checks - the fit, the ownership, the
+    /// curses and the host's while-equipped effects. The Play page's socketing and taking out pay a combat
+    /// action around it. The gem move's completion (stage 9) does not come through here: it calls
+    /// <see cref="ItemManagementService.MoveToContainerAsync"/> itself - the gem move is the process, so its
+    /// own socket-change refusal doesn't stand in the way - with no cost of its own, its steps being the work.
+    /// </summary>
+    internal async Task MoveInSocketAsync(CharacterEdit character, Guid itemId, Guid? toHostId)
+    {
+        Require(await _items.MoveToContainerAsync(character, itemId, toHostId));
     }
 
     /// <summary>The slots an equipped item is in (older data has only the single slot).</summary>

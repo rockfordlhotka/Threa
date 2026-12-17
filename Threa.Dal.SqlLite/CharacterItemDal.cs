@@ -153,7 +153,7 @@ public class CharacterItemDal : ICharacterItemDal
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", item.Id.ToString());
             command.Parameters.AddWithValue("@OwnerId", item.OwnerCharacterId);
-            command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(item));
+            command.Parameters.AddWithValue("@Json", Serialize(item));
             await command.ExecuteNonQueryAsync();
             
             await PopulateTemplateAsync(item);
@@ -175,7 +175,7 @@ public class CharacterItemDal : ICharacterItemDal
             command.CommandText = sql;
             command.Parameters.AddWithValue("@Id", item.Id.ToString());
             command.Parameters.AddWithValue("@OwnerId", item.OwnerCharacterId);
-            command.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(item));
+            command.Parameters.AddWithValue("@Json", Serialize(item));
             var affected = await command.ExecuteNonQueryAsync();
             if (affected == 0)
                 throw new NotFoundException($"CharacterItem {item.Id}");
@@ -311,6 +311,25 @@ public class CharacterItemDal : ICharacterItemDal
         return items.Where(i => i.Template != null).ToList();
     }
 
+    /// <summary>
+    /// The item's row JSON without its loaded template: the template is read fresh on every load
+    /// (PopulateTemplateAsync), and an enchanted item's effective template must not leak into a stored
+    /// row (design/POWERS.md "Built (stage 9)"). The in-memory item keeps its template.
+    /// </summary>
+    private static string Serialize(CharacterItem item)
+    {
+        var template = item.Template;
+        item.Template = null;
+        try
+        {
+            return JsonSerializer.Serialize(item);
+        }
+        finally
+        {
+            item.Template = template;
+        }
+    }
+
     /// <param name="loaded">
     /// Templates already read for this result (a list of items reads each template once; the items
     /// share it), or null for a single item.
@@ -319,7 +338,9 @@ public class CharacterItemDal : ICharacterItemDal
     {
         if (loaded != null && loaded.TryGetValue(item.ItemTemplateId, out var known))
         {
-            item.Template = known;
+            // An enchanted item plays as if its template had the enchantment's effect and pool (design/
+            // POWERS.md "Built (stage 9)"): its own clone, the shared template untouched
+            item.Template = ItemEnchantmentTemplates.Apply(item, known);
             return;
         }
         try
@@ -333,5 +354,6 @@ public class CharacterItemDal : ICharacterItemDal
         }
         if (loaded != null)
             loaded[item.ItemTemplateId] = item.Template;
+        item.Template = ItemEnchantmentTemplates.Apply(item, item.Template);
     }
 }

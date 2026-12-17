@@ -48,7 +48,10 @@ internal static class CharacterItemCopier
                 CustomName = item.CustomName,
                 CustomProperties = item.CustomProperties,
                 // What it holds of its pools (fuel, a battery, charges), as the original does
-                Pools = (item.Pools ?? []).ToDictionary(p => p.Key, p => new ItemPoolLevel { Current = p.Value.Current, AsOfSeconds = p.Value.AsOfSeconds })
+                Pools = (item.Pools ?? []).ToDictionary(p => p.Key, p => new ItemPoolLevel { Current = p.Value.Current, AsOfSeconds = p.Value.AsOfSeconds }),
+                // And its enchantment (design/POWERS.md "Built (stage 9)"), as the original's: the copy is
+                // enchanted too, and plays as its enchantment says
+                Enchantment = item.Enchantment == null ? null : DtoCopy.Clone(item.Enchantment)
             };
             copies.Add(await itemDal.AddItemAsync(copy));
         }
@@ -88,23 +91,30 @@ internal static class CharacterItemCopier
             }
         }
 
+        // Each item's template is its effective one (design/POWERS.md "Built (stage 9)"): an enchanted copy
+        // plays as its enchantment says, its effect and pool among them. The item's own Template is already
+        // the effective one (the DAL applied the enchantment when it saved the copy), and the dictionary
+        // holds the raw templates: the enchantment is applied to the raw template only - applying it to the
+        // effective one would append its effect a second time ("X (enchanted)")
+        foreach (var item in items)
+        {
+            var template = templates.TryGetValue(item.ItemTemplateId, out var known) ? known : item.Template;
+            item.Template = template == null ? null : Items.ItemEnchantments.Apply(item, template);
+        }
+
         // Same guard as the add/equip actions: only items with effect definitions matter.
         // Skips loading and re-saving the character when nothing would change.
-        var withEffects = items
-            .Where(i => templates.TryGetValue(i.ItemTemplateId, out var t) && t.Effects.Count > 0)
-            .ToList();
+        var withEffects = items.Where(i => i.Template is { Effects.Count: > 0 }).ToList();
         if (withEffects.Count == 0)
             return;
 
         // In use: equipped, or socketed in something equipped (design/POWERS.md "Sockets": a gem in a drawn sword)
-        foreach (var item in items)
-            item.Template ??= templates.GetValueOrDefault(item.ItemTemplateId);
         var inUse = Items.ItemSockets.InUse(items).Select(i => i.Id).ToHashSet();
 
         var character = await characterPortal.FetchAsync(characterId);
         foreach (var item in withEffects)
         {
-            var template = templates[item.ItemTemplateId];
+            var template = item.Template!;
             if (inUse.Contains(item.Id))
                 await effectService.OnItemAcquiredAndEquippedAsync(character, item, template);
             else

@@ -98,7 +98,17 @@ public class CharacterItem
     public string? CustomProperties { get; set; }
 
     /// <summary>
-    /// Reference to the item template (populated when loading).
+    /// The enchantment bound into this item instance (design/POWERS.md decision 24, "Built (stage 9)"): a
+    /// power bound by an enchanting ritual, with its charges or an outside source. Null: not enchanted.
+    /// The item's effective template (<see cref="ItemEnchantmentTemplates.Apply"/>, applied as the item is
+    /// loaded) plays as if the template had the enchantment's effect and pool.
+    /// </summary>
+    public ItemEnchantment? Enchantment { get; set; }
+
+    /// <summary>
+    /// Reference to the item template (populated when loading). Not stored with the item's row: the
+    /// template is read fresh on every load, and an enchanted item's effective template must not leak into
+    /// a stored row (the DAL strips it on save; the character's own state carries it through a clone).
     /// </summary>
     public ItemTemplate? Template { get; set; }
 }

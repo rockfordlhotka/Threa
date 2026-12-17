@@ -15,6 +15,8 @@
 @inject IDataPortal<CharacterEdit> characterPortal
 @inject IDataPortal<GameMechanics.GamePlay.WalletSetter> walletSetterPortal
 @inject IDataPortal<GameMechanics.GamePlay.ItemPoolSetter> itemPoolSetterPortal
+@inject IDataPortal<GameMechanics.GamePlay.ItemEnchantmentRemover> itemEnchantmentRemoverPortal
+@inject IDataPortal<GameMechanics.Powers.PowerSourceList> sourceListPortal
 @inject DialogService DialogService
 
 <style>
@@ -315,6 +317,21 @@
                                                     <i class="bi bi-battery-half me-2"></i>@pool.Name (@pool.Amount)
                                                 </button>
                                             }
+                                            @if (item.Enchantment is { } enchantment)
+                                            {
+                                                @* Powers stage 9 (design/POWERS.md "Built (stage 9)"): the
+                                                   enchantment bound into the item, and the GM's removal of it
+                                                   (its charges are set with the pool setter above) *@
+                                                <div class="px-3 py-1 small" data-testid="item-enchantment-info">
+                                                    <div><i class="bi bi-stars me-1"></i><strong>Enchanted:</strong> @enchantment.Name</div>
+                                                    <div class="text-muted">@EnchantmentFeedText(item, enchantment)</div>
+                                                    <div class="text-muted">by @enchantment.EnchanterName · outcome SV @($"{(enchantment.OutcomeSV >= 0 ? "+" : "")}{enchantment.OutcomeSV}")</div>
+                                                </div>
+                                                <button class="dropdown-item text-danger" @onclick="() => RequestRemoveEnchantment(item)" disabled="@isProcessing"
+                                                        data-testid="item-enchantment-remove">
+                                                    <i class="bi bi-x-octagon me-2"></i>Remove enchantment
+                                                </button>
+                                            }
                                             <hr class="dropdown-divider" />
                                             <button class="dropdown-item text-danger" @onclick="() => RemoveItemAndCloseMenu(item)" disabled="@isProcessing">
                                                 <i class="bi bi-trash me-2"></i>Remove
@@ -593,6 +610,16 @@
 
     protected override async Task OnInitializedAsync()
     {
+        // The library of outside sources (design/POWERS.md "Built (stage 2d)"), for an enchantment's
+        // "draws on" line; a failure leaves it null and the source's id stands in its place
+        try
+        {
+            sources = await sourceListPortal.FetchAsync();
+        }
+        catch (Exception)
+        {
+            sources = null;
+        }
         await LoadItemsAsync();
     }
 
@@ -1298,6 +1325,65 @@
             });
             ShowFeedback($"{GetItemName(item)}: {pool.Name} {amount} / {pool.Max}", "alert-success", "bi-check-circle");
             editingPoolItem = null;
+            await LoadItemsAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    // ----- Powers stage 9: the enchantment on an item (design/POWERS.md "Built (stage 9)") -----
+
+    /// <summary>The library of outside sources, for an enchantment's "draws on" line (null: the source's id)</summary>
+    private GameMechanics.Powers.PowerSourceList? sources;
+
+    /// <summary>What an enchantment feeds on: its charges as they stand, or the outside source it draws on
+    /// (its name from the library, the id when the library doesn't know it).</summary>
+    private string EnchantmentFeedText(CharacterItem item, ItemEnchantment enchantment)
+    {
+        if (enchantment.SourceId is { } source)
+            return $"Draws on {sources?.FirstOrDefault(s => s.Id == source)?.Name ?? source}";
+        var charges = ItemPools.Of(item, item.Template ?? TemplateOf(item.ItemTemplateId), Character)
+            .FirstOrDefault(p => p.Kind == ItemPoolKinds.Charges);
+        return charges is null ? "Holds charges" : $"Charges {charges.Amount}";
+    }
+
+    private async Task RequestRemoveEnchantment(CharacterItem item)
+    {
+        CloseMenu();
+        var confirmed = await DialogService.Confirm(
+            $"Remove the enchantment on {GetItemName(item)}? Its effect comes off the character and its charges level with it.",
+            "Remove Enchantment",
+            new ConfirmOptions { OkButtonText = "Remove", CancelButtonText = "Cancel" });
+        if (confirmed != true) return;
+
+        isProcessing = true;
+        ClearFeedback();
+        try
+        {
+            // The GM's command (the table's GM only): the enchantment off, its effect off the character if it
+            // is on, its charges level removed
+            var error = await Threa.Services.CharacterSaving.RunCommandAsync(Owner,
+                () => itemEnchantmentRemoverPortal.ExecuteAsync(TableId, CharacterId, item.Id));
+            if (error != null)
+            {
+                ShowFeedback(Threa.Services.UserErrors.Describe(error) ?? "The enchantment wasn't removed.", "alert-danger", "bi-exclamation-circle");
+                return;
+            }
+            await timeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+            {
+                CharacterId = CharacterId,
+                UpdateType = CharacterUpdateType.InventoryChanged,
+                CampaignId = TableId.ToString(),
+                SourceId = "GM",
+                Description = $"Removed the enchantment on {GetItemName(item)}"
+            });
+            ShowFeedback($"Removed the enchantment on {GetItemName(item)}.", "alert-success", "bi-check-circle");
             await LoadItemsAsync();
         }
         catch (Exception ex)

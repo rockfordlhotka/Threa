@@ -902,8 +902,9 @@ Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemS
   template), a gem in a sword only with attacks made with that sword.
 - **Inert:** a socketed item whose charges are spent is inert (`ItemSockets.IsInert`, shown in the sockets panel): it stays,
   its charge-costing powers are refused until the GM (or an over-time recharge) fills it.
-- **Not yet:** setting or moving an enchanted gem as an extended action that risks it (stage 8); the GM's own inventory screen has no socket panel (the GM socketing for a character goes
-  through the Play page or the agent).
+- **Not yet:** the GM's own inventory screen has no socket panel (the GM socketing for a character goes
+  through the Play page or the agent). (Setting or moving an enchanted gem as an extended action that risks it is
+  built: stage 9.)
 
 ## Built (stage 5a): power attacks
 
@@ -1336,6 +1337,112 @@ steps, its TV priced as any casting but uncapped.
 - **Not yet:** a ritual's outcome delivered as an attack, an area, a chain or a place (reported for the GM); aiming a
   ritual on the battle map; generic mana in a step's cost; the NPC agent beginning one (stage 12).
 
+## Built (stage 9): enchanting
+
+Decision 24 (with 79's sockets): enchanting is a ritual process — an extended action (stage 8) that binds a power, with
+its charges or an outside source, into an item or a gem — and moving an enchanted gem to another item is its own extended
+action, risking the enchantment. Both are built on stage 8's extended actions (`ExtendedAction`,
+`ExtendedActionService`) with no second step/AV/risk/concentration mechanic. The rules are `ItemEnchantments`
+(`GameMechanics/Items/ItemEnchantments.cs`) and `ExtendedActionService`; the enchantment on the item is
+`ItemEnchantment` (`Threa.Dal/Dto/ItemEnchantment.cs`), kept on `CharacterItem.Enchantment` (the item row is JSON, so
+no migration). Where decision 24 leaves a rule open, the simplest reading is taken and marked **(default)** for Rocky
+to confirm: the **(default)** rules below are Claude's proposals for Rocky to confirm, not his own decisions.
+
+- **The enchantment on an item instance** (`ItemEnchantment`): the power bound, by its skill (`SkillId`, `Name`); the
+  **effect**, a snapshot of the power's effect template at binding time made into an inline `ItemEffectDefinition` (its
+  type, behavior state, description, icon and duration in rounds, the template's next effect if it maps, as the item
+  editor's "from template" maps it) with a negative Id (-1, so nothing takes it for a stored definition) and its name a
+  " (enchanted)" suffix when it clashes with one of the template's; the feed — its charges pool (`Pool`, kind
+  `charges`) or the outside source it draws on (`SourceId`); the enchanter and when (`EnchanterId`/`EnchanterName`,
+  `BoundAtSeconds`) and the ritual's outcome SV (`OutcomeSV`).
+- **(default) One enchantment per item.** An enchanted item can't be enchanted again (the GM takes the old one off
+  first: `ItemManagementService.RemoveEnchantmentAsync` — its effect off the character if it is on, and only the
+  enchantment's own (the name the effective template gave it, never a template effect of the same name), its charges
+  level removed only when the enchantment held one — and the GM's `ItemEnchantmentRemover` command beside
+  `ItemPoolSetter`, which passes its loaded character to the removal and saves it itself; the GM's `SetPoolAsync`/
+  `ItemPoolSetter` work on an enchantment's charges through the effective template).
+- **The item's effective template** (`ItemEnchantments.Apply`, the mechanics in `ItemEnchantmentTemplates.Apply`): an
+  enchanted item plays as if its template had the enchantment's effect and pool — a **clone** of the template (the DAL
+  shares one template object between items, and the shared one is never mutated) with the effect and the pool appended.
+  `CharacterItemDal.PopulateTemplateAsync` applies it, so `item.Template` is the effective one everywhere: the paths
+  that load a template for an item instance some other way go through `Apply` too (`ItemManagementService`,
+  `AttackEffectService`, `CombatService.ApplyOnHitEffectsAsync`, `CharacterItemCopier`; the NPC agent and
+  `ItemActivationService` read the item's loaded template, and the rest read what an enchantment can't change — a name,
+  an item's type, its properties). The stored row keeps no template: the DAL strips it on save, so the effective one
+  can't leak into a row (it is read fresh on every load; a character's own state still carries it through a clone). A
+  template loaded for the template itself (the item editor, the catalog) is as it was. `ItemSockets.IsInert` and the
+  stage 3d payment read the item's charges pool as stage 4 built: an enchanted gem whose charges are spent is inert.
+- **What can be bound** (`ItemEnchantments.PowerRefusal`): a power (a skill with `Skill.Power`) the enchanter has at
+  level 1 or more, whose outcome puts an **effect template** on someone (`PowerOutcome.EffectTemplateId`) and whose
+  delivery is Self or Other. **(default)** Others (an attack, an area, a chain, a place, damage-only or healing-only
+  powers) are refused for now: "Only a power that puts an effect on someone can be bound into an item yet."
+- **The effect's use and roll** — **(default)** a power whose lasting is Sustained or Toggle becomes a **switchable**
+  effect (`IsToggleable`, `Trigger` WhileEquipped, `ToggleApCost` 1, on until switched off, no drain, no
+  concentration); anything else an **On Use** effect (using the item is an action and puts the effect on the user). The
+  begin request can override this (`EnchantUse.Use`/`EnchantUse.Switch`). **(default)** It has no roll: the item just
+  works (the decision table's "Check: None"); its `Power` is a fresh `PowerSettings` with only one use's cost —
+  **(default)** 1 charge (`item:charges`, amount 1) for a charged enchantment, or 1 from the source (`source:<id>`,
+  amount 1) for a source-fed one — and the power's tags (no check, no X, pump or generic, so it passes
+  `ItemPowers.SettingsRefusal`).
+- **Begun** (`ExtendedActionService.BeginEnchantingAsync`, `EnchantingRequest`): the character's player or the table's
+  GM names the item (the caster's own) and the feed (`SourceId` null: charges; a charged one's recharge — Never by
+  default, or OverTime with its amount, seconds and source, as `ItemPoolDefinition` holds them, validated with
+  `ItemPools.Refusal`) and the optional `Use` override. Refused before anything changes: no table; can't act; the power
+  refusal; the caster doesn't have the skill at 1+; the item isn't the caster's, is a stack of more than one, is already
+  enchanted, **is in use** (equipped, or socketed in a host in use; a gem sitting in an unequipped host is fine)
+  **(default)**; a charged enchantment on an item whose template already has a charges pool ("X already holds charges
+  of its own."); a source that doesn't exist; the caster already in a running action. It makes the extended action the
+  way `BeginRitualAsync` does and shares its tail (`BeginTailAsync`): Kind Ritual, named "Enchanting: <power> into
+  <item>", its one skill the power's, ruined by a broken concentration, the leader joining at once. **(default)** The
+  step TV, rise, step time, risk per failure and power per risk come from the power's `Ritual` settings if it has them,
+  else the `PowerRitual` defaults (8, 0, a minute, 1, 5); the action's TV is the power's own (its fixed-TV check's TV;
+  `GameRules.StandardTV` if it has no fixed TV). Each step's pool costs and components are the power's named ones (as
+  stage 8b), and steps pour power exactly as a ritual's do (mana, FAT, Drive, outside sources: unchanged).
+- **Completing** (the GM's Complete, or the leader's, the same paths as 8b; it binds instead of delivering — 8b's
+  `DeliverRitualOutcomeAsync` is not run for it): SV = running AV - TV. **(default)** Success binds the enchantment
+  into the item, if the item still exists, is still the leader's, isn't enchanted and isn't in use; otherwise nothing is
+  bound and the completion line says why (the GM decides). **(default)** A charged enchantment holds the power held, at
+  least 1 (`Pool.Max`), and its level is set full now (`ItemPools.Level` at the leader's clock), recharging as the
+  enchanting asked; a source-fed one has no charges (the power held only fed the risk). The lines are the enchanting's
+  own, as 8b's (GM-only rules for hidden NPCs and HideTV kept): "Mira binds Flame blade into Silver ring (5 charges)." /
+  "...drawing on the Plane of Fire." Failure: nothing is bound, the item is unharmed, and the leader gets the power's
+  fail penalty, as a failed ritual does (8b); **(default)** any worse backlash is the GM's call (decision 27). Ruined or
+  abandoned: as any ritual's; the item is unharmed.
+- **Moving an enchanted gem** (`ExtendedActionService.BeginGemMoveAsync`): **(default)** every socket change of an
+  enchanted item is the process — setting an enchanted item into a socket, taking one out, or moving it from one host to
+  another — and the socket paths refuse it outside (`ItemEnchantments.SocketChangeRefusal`: "X is enchanted: moving it
+  is an extended action (Move gem)."; `EquipmentService.SocketAsync`/`UnsocketAsync`,
+  `ItemManagementService.MoveToContainerAsync` into or out of a host's sockets, giving away or dropping a socketed
+  enchanted item on its own). Dropping or giving away the **host** still takes it along, socketed, as stage 4 does. A
+  permanent socket stays permanent (nothing takes it out, not even this). The action is a crafting project named for the
+  move ("Moving <gem> to <host>" / "Taking <gem> out of <host>"), **(default)** its skills the enchantment's power skill
+  (by name; the GM can edit the skills to let someone else do it), step TV 8, rise 0, a minute a step, risk 1 per failed
+  step, TV 8, ruined by a broken concentration, no power; the character joins at once and leads (completes) it, as a
+  ritual's leader does. Refusals: not the character's gem or host; not enchanted; in a permanent socket; it doesn't fit
+  (`ItemSockets.Refusal` for the new host); same place it is now; taking it out when it isn't in a socket ("X isn't set
+  in anything." - a bag isn't a socket); the gem or the new host in use **(default)** (unequip
+  first); the character already in a running action; a running move of that gem already. Completing: **(default)** SV >=
+  0 moves the gem (fit and ownership re-checked then; if it no longer fits, nothing moves and the line says why) with its
+  enchantment whole; SV < 0 moves it too but **its enchantment is lost** - through the one removal the GM's is: its
+  effect off the leader if the move's in-use effects put it on, `Enchantment` set to null, and its charges level removed
+  only when the enchantment held one; ruined or abandoned, nothing moves and the enchantment is whole (the GM decides
+  any backlash). The move costs no action of its own (the steps were the work) and goes through the one socket path
+  (`ItemManagementService.MoveToContainerAsync` - the same move `EquipmentService`'s inner move makes - with the checks
+  still needed: the fit, the ownership, the host's while-equipped effects).
+- **Where:** the Play page's Magic tab (an **Enchant...** button beside each power that can be bound - one that
+  can't shows why in its title - and its screen, as the Begin ritual one: the item, the feed (charges by default,
+  or an outside source), the charges' recharge (never by default), the use, preselected from the power), the Play
+  page's Inventory tab (an enchanted item shows its enchantment - "Enchanted: <name> (<charges> / <max> charges)"
+  or "(draws on <source>)", inert when its charges are spent - on its tile and in its host's sockets panel, and
+  its pool shows in the pools display; its socket changes - "Set in...", "Take Out", moving between hosts - confirm
+  that the move is an extended action risking the enchantment and begin it, `BeginGemMoveAsync`), the extended
+  actions screens (the player's card and the GM's panel: what an enchanting binds and into what, a gem move's from
+  and to and the warning that failure loses the enchantment, the leader's Complete as for a ritual), and the GM's
+  character inventory (an item's menu shows the enchantment - name, feed, charges, enchanter, outcome SV - and a
+  confirmed **Remove enchantment**, `ItemEnchantmentRemover`; its charges are set with the pool setter).
+- **Not yet:** attacks, areas and places bound into items; a roll with the wielder's skill for an enchantment (stage
+  5e's path); recharge by a power; the NPC agent beginning an enchanting or a gem move, or its tools for either.
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
@@ -1369,8 +1476,8 @@ Each stage leaves the app working, and each shared piece is built once and used 
 8. **Extended actions.** Steps (with their action options), the running AV, opposition, the risk track for the GM, participants, per-step
    costs and components, ruined by any broken concentration, over game time; the GM's call for a step; rituals as
    powers activated this way. Two PRs, both built: **8a the mechanic** ("Built (stage 8a)"), **8b rituals as powers** ("Built (stage 8b)").
-9. **Enchanting.** A ritual that binds a power and its pool into an item or a gem; moving a gem as its own
-   extended action.
+9. **Enchanting (built)** ("Built (stage 9)"). A ritual that binds a power and its pool into an item or a gem;
+   moving a gem as its own extended action.
 10. **Starter spells.** The reviewed set, seeded per school.
 11. **Suppression by tag.** Anti-magic, null fields, EMP; a source cut off; dispel. (Conditions that block a
     requirement come with stage 3.)
