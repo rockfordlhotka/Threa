@@ -595,13 +595,33 @@
         await OnConfirmChanged.InvokeAsync(!IsConfirmed);
     }
 
-    // Decision 51: the mana the chosen instant asks of any one school, the schools whose pool can pay it, and the
-    // preselect of the one that can
-    private int ReactionAnyMana => reactionSkillId is { } id ? Options.Reactions.FirstOrDefault(r => r.SkillId == id)?.AnyMana ?? 0 : 0;
+    // Decision 51: the mana the chosen instant asks of any one school, and what the school that pays it would pay
+    // in total (the instant's own named cost among it)
+    private DefenseOptions.ReactionOption? ReactionOption => reactionSkillId is { } id
+        ? Options.Reactions.FirstOrDefault(r => r.SkillId == id)
+        : null;
 
-    private IReadOnlyList<GameMechanics.PoolState> ReactionAnySchoolPools => ReactionAnyMana > 0
-        ? Options.ReactionPools.Where(p => p.Current >= ReactionAnyMana).ToList()
-        : [];
+    private int ReactionAnyMana => ReactionOption?.AnyMana ?? 0;
+
+    // The schools whose pool can pay the chosen instant's any-one-school mana, the choices recomputed with the
+    // panel: a school chosen that is no longer in the list is cleared, and the single-choice preselect runs again
+    private IReadOnlyList<GameMechanics.PoolState> ReactionAnySchoolPools
+    {
+        get
+        {
+            if (ReactionAnyMana <= 0)
+                return [];
+            var pools = Options.ReactionPools
+                .Where(p => p.SchoolId != null
+                        && p.Current >= (ReactionOption?.Payment?.TotalFor(p.SchoolId) ?? ReactionAnyMana))
+                .ToList();
+            if (!string.IsNullOrEmpty(reactionAnySchool) && !pools.Any(p => p.SchoolId == reactionAnySchool))
+                reactionAnySchool = "";
+            if (string.IsNullOrEmpty(reactionAnySchool) && pools.Count == 1)
+                reactionAnySchool = pools[0].SchoolId;
+            return pools;
+        }
+    }
 
     private void PreselectReactionSchool()
     {

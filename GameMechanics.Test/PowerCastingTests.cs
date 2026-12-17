@@ -397,6 +397,38 @@ public class PowerCastingTests : TestBase
     }
 
     [TestMethod]
+    public async Task Cast_AnySchoolMana_TheSchoolsOfferedByWhatTheyWouldPayInTotal()
+    {
+        // 1 Fire mana + {M} 2, and the caster has Fire 2 and Water 2: Fire would pay 3 in all (its named 1 and
+        // the 2), more than it holds, so only Water can pay the 2 - and it is the one chosen without a naming
+        var alia = await CasterAsync(p => p.PoolCosts =
+            [
+                new PowerPoolCost { Pool = Fire, Amount = 1 },
+                new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }
+            ], moreSkills: [("Water Mana", 2)]);
+        alia = await Characters.FetchAsync(alia.Id);
+        alia.SpendFromPool(Fire, 3);
+        alia = await alia.SaveAsync();
+
+        // The cast screen's choice offers only Water (its pool holds what it would pay in total), and the one
+        // school that can pay is chosen without a naming
+        var stored = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("ward");
+        var payment = AnySchoolPayment.For(stored!.Power!, Ward());
+        var offered = PowerCasting.AnySchoolPools(alia, payment);
+        CollectionAssert.AreEqual(new[] { PowerPools.Mana("water") }, offered.Select(p => p.Kind).ToArray(),
+            "only Water's pool holds what it would pay in total");
+        Assert.AreEqual("water", PowerCasting.AnySchoolOf(alia, payment, null), "Water is chosen without a naming");
+
+        // And the cast goes through with no choice: Water pays the 2, Fire its named 1
+        RollFor(alia, sv: 0);
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+        Assert.IsTrue(outcome.Succeeded, outcome.Message);
+        var after = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(1, after.Pool(Fire)!.Current, "the named 1 came from Fire Mana");
+        Assert.AreEqual(0, after.Pool(PowerPools.Mana("water"))!.Current, "the 2 any-one-school mana came from Water Mana");
+    }
+
+    [TestMethod]
     public async Task Cast_OnAnotherPlayersCharacter_WaitsForThemThenLandsWhenTheyAccept()
     {
         var alia = await CasterAsync(p =>

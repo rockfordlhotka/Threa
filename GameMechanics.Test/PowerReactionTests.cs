@@ -133,7 +133,9 @@ public class PowerReactionTests : TestBase
 
     /// <summary>A warder with Fire Mana 5 and Ward 3.</summary>
     private Task<CharacterEdit> WarderAsync(string name = "Bo", int playerId = 43) =>
-        // By id, not the name "Fireball": the starter spells (migration 32) seed a skill of that name too.
+        // By id, not the name "Fireball": the starter spells (migration 32) seed a skill of that name too, and
+        // this fixture adds its own "Fireball" after the migration has run - the migration's name check cannot
+        // see it - so the database holds two skills of that name and only the id picks this one.
         CharacterAsync(name, playerId, ("Fire Mana", 5), ("Ward", 3), ("fireball", 3));
 
     private static int AS(CharacterEdit character, string skillId) => PowerCasting.Find(character, skillId)!.Skill.AbilityScore;

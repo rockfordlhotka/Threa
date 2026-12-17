@@ -206,6 +206,13 @@ stage's report (`freehand-report.md`).
   ([POWERS.md](POWERS.md) "Built (stage 10b)"): the caster names one school for all of the power's `{M}` points, on
   top of that school's own named cost. **(default)** No choice and exactly one school can pay: that one; none can, or
   more than one without a naming: refused. The fail penalty counts each `{M}` point as colored.
+- **The casting-time limit (not yet built)**: the document gives most of the set's attacks, areas and chains a full
+  round or longer to cast, and the app refuses to cast an attack, an area or a chain that takes a full round or
+  longer unless it is cast a step down the casting-time ladder (+1 TV a step, decision 37;
+  [POWERS.md](POWERS.md) "Built (stage 10)"). 36 of the set's 44 attacks, areas and chains touch it — 22 areas and
+  14 attacks; 31 take a full round (one step faster casts them) and 5 take longer (Water spout 2 rounds; Freeze,
+  Melt, Lightning and Disguise 3 rounds). Until full-round power attacks are built, the caster casts them one step
+  faster (+1 TV); the seed and the rule are unchanged.
 - **(default) A spell skill's primary attribute.** A single-school spell takes its school's mana attribute; a
   multi-school spell takes its first-listed school's; an any-color spell takes the app's default (WIL). The document
   names no attribute for a spell skill.

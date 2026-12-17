@@ -23,8 +23,10 @@ namespace GameMechanics.Test;
 /// <summary>
 /// design/POWERS.md stage 10 (design/STARTER_SPELLS.md): the reviewed starter set, seeded by migration 32 —
 /// all 117 spell skills in the document's order with their Power settings, the effect templates the spells
-/// need, and insert-if-missing (a GM's own skill of a seeded id or template of a seeded name is kept, and a
-/// re-run changes nothing).
+/// need, and insert-if-missing (a spell skill is skipped when its id or, case-insensitively, its name is
+/// already stored - the GM's own wins; a template of a seeded name already stored is kept; a re-run changes
+/// nothing). The seed's own templates are the GM's to edit or delete (not system); the system's own
+/// Darkvision is kept as it is.
 /// </summary>
 [TestClass]
 public class StarterSpellsTests : TestBase
@@ -259,7 +261,9 @@ public class StarterSpellsTests : TestBase
             var duration = template.GetProperty("DefaultDurationValue");
             Assert.AreEqual(duration.ValueKind == JsonValueKind.Null ? null : duration.GetInt32(), row.DefaultDurationValue,
                 $"{name}: duration");
-            Assert.IsTrue(row.IsSystem, $"{name}: a system template");
+            // The seed's own templates are the GM's (not system, to edit or delete); one already stored under
+            // the name (the system's own Darkvision) is kept as it is
+            Assert.AreEqual(name == "Darkvision", row.IsSystem, $"{name}: system as it stands");
             var state = template.GetProperty("StateJson");
             if (state.ValueKind != JsonValueKind.Null)
                 // The kept one (the system's own Darkvision) is stored however the system stored it.
@@ -309,6 +313,61 @@ public class StarterSpellsTests : TestBase
         var terror = await Skills.GetSkillAsync("spell-terror");
         Assert.IsNotNull(terror?.Power?.Outcome.EffectTemplateId);
         Assert.AreEqual(templates.Single(t => t.Name == "Terror").Id, terror.Power.Outcome.EffectTemplateId);
+    }
+
+    [TestMethod]
+    public async Task Migration_SkipsASeededSpellWhoseNameAGmsOwnSkillAlreadyHas()
+    {
+        InitServices(seedData: false);
+        Assert.IsTrue((await Skills.GetAllSkillsAsync()).Count > 0, "the schema is up (the first DAL call runs it)");
+        // The seeded Fireball (id spell-fireball) is removed and the GM's own skill of the name "Fireball" (another
+        // id) stands in its place, then migration 32 runs again: the seeded Fireball is skipped, the GM's own wins.
+        await using (var connection = new SqliteConnection($"Data Source={DbPath}"))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                DELETE FROM Skills WHERE Id = 'spell-fireball';
+                INSERT INTO Skills (Id, Name, Json) VALUES ('gm-fireball', 'Fireball', '{"Id":"gm-fireball","Name":"Fireball","Category":11,"IsMagic":true}');
+                DELETE FROM SchemaVersion WHERE Version = 32;
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        new SqliteDatabase(DbPath!).EnsureSchema();
+
+        Assert.IsNull(await Skills.GetSkillAsync("spell-fireball"),
+            "the seeded Fireball is skipped: a skill of its name is stored (the GM's own wins)");
+        var gms = await Skills.GetSkillAsync("gm-fireball");
+        Assert.IsNotNull(gms);
+        Assert.AreEqual("Fireball", gms.Name, "the GM's own skill stands");
+        var stored = await Skills.GetAllSkillsAsync();
+        Assert.AreEqual(116, stored.Count(s => s.Id.StartsWith("spell-", StringComparison.Ordinal)),
+            "the other 116 spells are still seeded");
+        Assert.AreEqual(1, stored.Count(s => string.Equals(s.Name, "Fireball", StringComparison.OrdinalIgnoreCase)),
+            "one skill of the name Fireball: the GM's own");
+    }
+
+    [TestMethod]
+    public async Task Migration_SeesTheEffectTemplatesAsTheGmsOwn_NotSystem()
+    {
+        InitServices(seedData: false);
+        var stored = (await Templates.GetAllTemplatesAsync()).ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var template in TemplatesOf(LoadSeed()))
+        {
+            var name = template.GetProperty("Name").GetString()!;
+            if (name == "Darkvision")
+            {
+                // The system's own Darkvision already exists: it is kept as it is, a system template (no deletion)
+                Assert.IsTrue(stored[name].IsSystem, $"{name}: the system's own is kept as it is");
+            }
+            else
+            {
+                // The seed's own templates are the GM's to edit or delete (EffectTemplateDeleter keeps system ones)
+                Assert.IsFalse(stored[name].IsSystem, $"{name}: the GM's to edit or delete");
+            }
+        }
     }
 
     [TestMethod]

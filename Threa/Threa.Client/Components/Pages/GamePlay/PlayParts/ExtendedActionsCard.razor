@@ -161,7 +161,7 @@
                                     <select class="form-select form-select-sm" @bind="stepAnySchool"
                                             data-testid="extended-action-any-school">
                                         <option value="">(the school that can pay)</option>
-                                        @foreach (var pool in PowerCasting.AnySchoolPools(Character!, ExtendedActions.AnyManaAmount(action)))
+                                        @foreach (var pool in StepAnySchoolChoices(action))
                                         {
                                             <option value="@pool.SchoolId">@pool.Name (@pool.Current)</option>
                                         }
@@ -429,7 +429,7 @@
             stepAnySchool = "";
             if (Character != null)
             {
-                var anyPools = PowerCasting.AnySchoolPools(Character, ExtendedActions.AnyManaAmount(mine));
+                var anyPools = PowerCasting.AnySchoolPools(Character, ExtendedActions.Payment(mine));
                 if (anyPools.Count == 1)
                     stepAnySchool = anyPools[0].SchoolId ?? "";
             }
@@ -442,6 +442,21 @@
             stepError = null;
             stepErrorActionId = null;
         }
+    }
+
+    // Decision 51: the schools whose pool can pay the step costs' any-one-school mana now, for the step form.
+    // Recomputed with the form: a school chosen that is no longer in the list is cleared, and the single-choice
+    // preselect runs again
+    private IReadOnlyList<GameMechanics.PoolState> StepAnySchoolChoices(ExtendedAction action)
+    {
+        if (Character == null)
+            return [];
+        var pools = PowerCasting.AnySchoolPools(Character, ExtendedActions.Payment(action));
+        if (!string.IsNullOrEmpty(stepAnySchool) && !pools.Any(p => p.SchoolId == stepAnySchool))
+            stepAnySchool = "";
+        if (stepAnySchool.Length == 0 && pools.Count == 1)
+            stepAnySchool = pools[0].SchoolId ?? "";
+        return pools;
     }
 
     /// <summary>The outside sources the character can draw on now (design/POWERS.md "Built (stage 8b)"): connected

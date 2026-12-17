@@ -95,10 +95,13 @@ public sealed class DefenseOptions
     public const string UnseenAttackerReason = "You can't see the attacker: passive defense only.";
 
     /// <summary>
-    /// One instant the defender can cast as the defense: its skill's id and name, and the mana it asks of any one
-    /// school (decision 51, <c>mana:any</c>; 0 without), for the defense panel's any-school choice.
+    /// One instant the defender can cast as the defense: its skill's id and name, the mana it asks of any one
+    /// school (decision 51, <c>mana:any</c>; 0 without), and what each school would pay in total if it paid those
+    /// points - its own named cost among them (<see cref="Powers.AnySchoolPayment"/>) - for the defense panel's
+    /// any-school choice. The reaction is cast without a generic payment, so the points are none here.
     /// </summary>
-    public sealed record ReactionOption(string SkillId, string Name, int AnyMana);
+    public sealed record ReactionOption(string SkillId, string Name, int AnyMana,
+        Powers.AnySchoolPayment? Payment = null);
 
     /// <summary>
     /// The instants the defender can cast as the defense (design/POWERS.md "Built (stage 5e)": an instant with a roll,
@@ -198,7 +201,8 @@ public sealed class DefenseOptions
             IsPassedOut = character.IsPassedOut,
             CanAct = character.CanAct,
             Reactions = Powers.PowerReactions.Instants(character)
-                .Select(p => new ReactionOption(p.Skill.Id, p.Name, Powers.PowerCasting.AnyManaAmount(p.Power))).ToList(),
+                .Select(p => new ReactionOption(p.Skill.Id, p.Name, Powers.PowerCasting.AnyManaAmount(p.Power),
+                    Powers.AnySchoolPayment.For(p.Power, new Powers.CastRequest()))).ToList(),
             ReactionPools = character.Pools.Where(p => p.SchoolId != null).ToList()
         };
     }

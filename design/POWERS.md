@@ -1459,6 +1459,13 @@ re-run changes nothing, and each spell's outcome resolves its template by name t
   cast with's mana attribute as its primary, gestures and vocals (decision 36) and no components, and its casting TV
   and speed as the document gives them ("1 phase" an instant — one action, decision 37 — anything else a sorcery with
   its casting time in rounds).
+- **Its casting time, and the one limit it meets**: most of the seeded set's attacks, areas and chains take a full
+  round or longer as the document gives them, and the attack rule (`PowerCasting.AttackRefusal`) refuses to cast an
+  attack, an area or a chain that takes a full round or longer unless it is cast a step down the casting-time ladder
+  (+1 TV a step, decision 37). 36 of the set's 44 attacks, areas and chains touch it — 22 areas and 14 attacks: 31
+  take a full round (one step faster casts them) and 5 take longer (Water spout 2 rounds; Freeze, Melt, Lightning and
+  Disguise 3 rounds, two or three steps faster). Until full-round power attacks are built ("Not yet" in
+  "Built (stage 10b)"), the caster casts them one step faster (+1 TV); the seed and the rule are unchanged.
 - **Its cost as the document gives it**: colored mana as named pools (`PowerPools.Mana(school)`), `{n}` generic,
   `{X}` the power (decision 40, `VariableCost`); every X spell says what a point of power buys (`Pump.Buys`, the GM's
   words as its description). **(default)** `{M}` — the any-one-school cost (decision 51) — is stored as the pool
@@ -1491,7 +1498,9 @@ The seeded set's two costs that stage 10 stored as data now pay: `{M}` (decision
 - **Any-one-school mana (`{M}`, decision 51):** the pool `mana:any` (`PowerPools.AnyMana`, `IsAnyMana`, described as
   "any one school's mana") is paid from the one school the caster names — `CastRequest.AnySchool` for a cast, a
   reaction, a counter and a defense, `ExtendedActionStepRequest.AnySchool` for a ritual step — on top of whatever that
-  school's own named cost takes. **(default)** No choice and exactly one school can pay: that one, chosen without a
+  school's own named cost takes. A school can pay when its pool holds the whole of it — its own named cost, the
+  `{M}` points and generic points when they are paid with that school's mana (`PowerCasting.AnySchoolPayment`).
+  **(default)** No choice and exactly one school can pay: that one, chosen without a
   naming; none can: refused ("<power> takes 2 mana of any one school: none of your pools holds 2."); more than one
   and no choice: refused asking which. The refusal comes before anything is paid, as the other pool refusals are.
   Payment and refunds go through the named mana costs' code (`PowerPoolPayment` / `SpendFromPool`); the fail penalty
@@ -1502,9 +1511,13 @@ The seeded set's two costs that stage 10 stored as data now pay: `{M}` (decision
   school: [select]" listing the caster's schools whose pool can pay, preselecting the only one when there is one; the
   cost text shows `{M}` as "2 any one school" (`PowerCasting.DescribeCost`).
 - A seeded `{M}` spell is castable now (`PowerCasting.NotYet` never refused a pool cost): the tests cast the seeded
-  "Basic damage" end to end from the seed, its `{M}` paid from the school chosen.
+  "Basic damage" end to end from the seed, its `{M}` paid from the school chosen — a step down the casting-time
+  ladder (+1 TV), as it must: it is a full-round attack, and full-round power attacks are not built yet
+  ("Built (stage 10)").
 - **Not yet:** decision 51's "the color paid can set what the spell does (its damage type)" — not built here, the
-  seeded any-color spells stand as Energy; the NPC agent's cast tool (stage 12), when it builds a `CastRequest`,
+  seeded any-color spells stand as Energy; full-round power attacks and areas — the 36 seeded attacks, areas and
+  chains that take a full round or longer are cast one step faster (+1 TV) until they are built ("Built (stage 10)");
+  the NPC agent's cast tool (stage 12), when it builds a `CastRequest`,
   passes no choice, so the no-choice rules above apply.
 
 ## Stages (one PR each)

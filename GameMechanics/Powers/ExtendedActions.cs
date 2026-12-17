@@ -94,6 +94,12 @@ public static class ExtendedActions
     /// <summary>The step's any-one-school mana (decision 51): its <c>mana:any</c> costs' total, 0 without.</summary>
     public static int AnyManaAmount(ExtendedAction action) => PowerCasting.AnyManaAmount(MergeStepCosts(action.StepCosts));
 
+    /// <summary>What the step costs ask of the one school that pays their any-one-school mana (decision 51): the
+    /// <c>mana:any</c> points plus what that school would pay on top of them, its own named cost among them
+    /// (<see cref="AnySchoolPayment"/>).</summary>
+    public static AnySchoolPayment Payment(ExtendedAction action) =>
+        AnySchoolPayment.ForSteps(MergeStepCosts(action.StepCosts));
+
     /// <summary>
     /// What a step's payment draws on, by pool kind (stage 8b): the step's pool costs - a school's mana and an
     /// outside source together, two costs on one pool one cost of the sum (MergeStepCosts) - plus the power poured
@@ -108,7 +114,7 @@ public static class ExtendedActions
         GameMechanics.CharacterEdit character)
     {
         var spends = new Dictionary<string, int>(StringComparer.Ordinal);
-        var anySchool = PowerCasting.AnySchoolOf(character, AnyManaAmount(action), request.AnySchool);
+        var anySchool = PowerCasting.AnySchoolOf(character, Payment(action), request.AnySchool);
         foreach (var cost in MergeStepCosts(action.StepCosts))
         {
             var pool = anySchool != null && PowerPools.IsAnyMana(cost.Pool) ? PowerPools.Mana(anySchool) : cost.Pool;
@@ -216,7 +222,7 @@ public static class ExtendedActions
         // power poured in from an outside source, planned the one way (PowerPoolPayment) and checked as one,
         // before anything is paid (as a cast's pools are); the any-one-school mana (decision 51) is settled first,
         // as a cast's is
-        if (PowerCasting.AnySchoolRefusal(character, action.Name, AnyManaAmount(action), request.AnySchool) is { } anySchool)
+        if (PowerCasting.AnySchoolRefusal(character, action.Name, Payment(action), request.AnySchool) is { } anySchool)
             return anySchool;
         if (stepPayment?.Refusal() is { } poolRefusal)
             return poolRefusal;

@@ -1024,8 +1024,11 @@ internal static class SchemaInitializer
     // per school. The data lives in Seed/StarterSpells.json (an embedded resource: one entry per spell of the
     // reviewed set in its order, holding the skill definition with its Power settings, plus the effect
     // templates the spells need); this migration only reads it. Each spell skill is inserted only if its id
-    // is missing (a GM's own skill of that id is kept) and each effect template only if a template of that
-    // name is missing (the GM's own is kept); each spell's outcome resolves its template by name to the id stored.
+    // is missing and no skill of its name is stored (case-insensitive: the GM's own skill of that name wins,
+    // two skills of one name leaving the skill list ambiguous); each effect template only if a template of
+    // that name is missing (the GM's own is kept). The seed's own templates are not system templates (the
+    // GM's to edit or delete); a template already stored under the name - the system's own Darkvision - is
+    // kept as it is. Each spell's outcome resolves its template by name to the id stored.
     private static void AddStarterSpells(SqliteConnection connection, SqliteTransaction transaction)
     {
         var seed = LoadStarterSpells()
@@ -1058,23 +1061,39 @@ internal static class SchemaInitializer
                 DurationType = template.DurationType,
                 StateJson = template.StateJson,
                 Tags = template.Tags,
-                IsSystem = true,
+                // Not system: the GM's own to edit or delete (EffectTemplateDeleter keeps the system's);
+                // one already stored under the name (the system's own Darkvision) is kept as it is
+                IsSystem = false,
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow,
             }, withId: false);
             templateIds[template.Name] = Convert.ToInt32(insert.ExecuteScalar());
         }
 
-        // Every spell skill, only if its id is missing, its outcome's template resolved by name to the id stored.
+        // Every spell skill, only if its id is missing and no skill of its name is stored (the GM's own wins:
+        // the names are kept so two seeds of one name never land either), its outcome's template resolved by
+        // name to the id stored.
+        var storedSkillNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var existing = connection.CreateCommand())
+        {
+            existing.Transaction = transaction;
+            existing.CommandText = "SELECT Name FROM Skills";
+            using var reader = existing.ExecuteReader();
+            while (reader.Read())
+                storedSkillNames.Add(reader.GetString(0));
+        }
         foreach (var spell in seed.Spells)
         {
             var skill = spell.Skill;
+            if (storedSkillNames.Contains(skill.Name))
+                continue;
             if (spell.EffectTemplate is { } templateName
                     && skill.Power?.Outcome is { } outcome
                     && templateIds.TryGetValue(templateName, out var templateId))
                 outcome.EffectTemplateId = templateId;
             skill.Sight = Migration19Sight(skill.Id, skill.Category);
             InsertNamedJson(connection, transaction, "Skills", skill.Id, skill.Name, JsonSerializer.Serialize(skill));
+            storedSkillNames.Add(skill.Name);
         }
     }
 

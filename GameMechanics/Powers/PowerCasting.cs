@@ -227,6 +227,61 @@ public sealed record PowerCastOutcome(string Message, bool Started, bool? Succee
 /// what it costs and what a failure costs. <see cref="PowerCastingService"/> runs a cast on the stored characters;
 /// <see cref="PowerCastResolver"/> rolls it and lands what it does.
 /// </summary>
+/// <summary>
+/// What a power's (or a ritual step's) any-one-school mana (decision 51) asks of the one school that pays it: the
+/// <c>mana:any</c> points, and what else that school would pay on top of them - the power's (or the step's) own
+/// named cost on its mana, and the generic points when they are paid with that school's mana (as
+/// <see cref="PowerCasting.PoolSpends"/> merges them). A school's pool has to hold the whole of it to pay
+/// (<see cref="PowerCasting.AnySchoolPools"/>), so the cast screens' choices and the payment agree.
+/// </summary>
+public sealed record AnySchoolPayment
+{
+    /// <summary>The mana:any points; 0 without any-school mana.</summary>
+    public int AnyAmount { get; init; }
+
+    /// <summary>The power's (or the step's) pool costs: the school that pays the any-school mana also pays the
+    /// costs on its own mana.</summary>
+    public IReadOnlyList<PowerPoolCost> Costs { get; init; } = [];
+
+    /// <summary>The generic points paid with mana from <see cref="GenericPool"/>; 0 when they aren't paid with mana.</summary>
+    public int GenericPoints { get; init; }
+
+    /// <summary>The pool the generic points come from (<c>"mana:fire"</c>); null when they aren't paid with mana.</summary>
+    public string? GenericPool { get; init; }
+
+    /// <summary>What a cast asks, as <paramref name="request"/> pays it.</summary>
+    public static AnySchoolPayment For(PowerSettings power, CastRequest request) => new()
+    {
+        AnyAmount = PowerCasting.AnyManaAmount(power),
+        Costs = power.PoolCosts,
+        GenericPoints = request.GenericPayment == GenericPayment.Mana ? Math.Max(0, power.GenericCost) : 0,
+        GenericPool = request.GenericPayment == GenericPayment.Mana ? request.GenericPool : null
+    };
+
+    /// <summary>What a ritual step asks: its step costs merged the one way <see cref="ExtendedActions.StepSpends"/>
+    /// pays them (a step's generic points are none).</summary>
+    public static AnySchoolPayment ForSteps(IEnumerable<PowerPoolCost> mergedCosts) => new()
+    {
+        AnyAmount = PowerCasting.AnyManaAmount(mergedCosts),
+        Costs = mergedCosts.ToList()
+    };
+
+    /// <summary>What a school (its id) would pay in total if it paid the any-school mana: its own named cost, the
+    /// any-school points, and the generic points when they come from its mana.</summary>
+    public int TotalFor(string? schoolId)
+    {
+        var total = Math.Max(0, AnyAmount);
+        if (schoolId == null)
+            return total;
+        total += Costs.Where(c => c.Amount > 0
+                && string.Equals(PowerPools.SchoolOf(c.Pool), schoolId, StringComparison.Ordinal))
+            .Sum(c => c.Amount);
+        if (GenericPoints > 0 && string.Equals(PowerPools.SchoolOf(GenericPool ?? ""), schoolId, StringComparison.Ordinal))
+            total += GenericPoints;
+        return total;
+    }
+}
+
 public static class PowerCasting
 {
     /// <summary>The powers <paramref name="character"/> can cast: skills at level 1 or more whose definition has power settings.</summary>
@@ -470,7 +525,7 @@ public static class PowerCasting
     public static IReadOnlyDictionary<string, int> PoolSpends(CharacterEdit caster, PowerSettings power, CastRequest request)
     {
         var spends = new Dictionary<string, int>(StringComparer.Ordinal);
-        var anySchool = AnySchoolOf(caster, AnyManaAmount(power), request.AnySchool);
+        var anySchool = AnySchoolOf(caster, AnySchoolPayment.For(power, request), request.AnySchool);
         foreach (var cost in power.PoolCosts.Where(c => c.Amount > 0))
         {
             var pool = anySchool != null && PowerPools.IsAnyMana(cost.Pool) ? PowerPools.Mana(anySchool) : cost.Pool;
@@ -488,44 +543,46 @@ public static class PowerCasting
     public static int AnyManaAmount(IEnumerable<PowerPoolCost> costs) =>
         costs.Where(c => c.Amount > 0 && PowerPools.IsAnyMana(c.Pool)).Sum(c => c.Amount);
 
-    /// <summary>The character's school pools that hold <paramref name="amount"/> or more now (decision 51): the
-    /// schools whose mana can pay a power's any-one-school points, for the cast screen's choice.</summary>
-    public static IReadOnlyList<PoolState> AnySchoolPools(CharacterEdit character, int amount) =>
-        character.Pools.Where(p => p.SchoolId != null && p.Current >= Math.Max(0, amount)).ToList();
+    /// <summary>The character's school pools that can pay the any-one-school mana now (decision 51): each holds
+    /// what it would pay in total - its own named cost, the any-school points and the generic points when they come
+    /// from its mana (<see cref="AnySchoolPayment.TotalFor"/>) - for the cast screen's choice.</summary>
+    public static IReadOnlyList<PoolState> AnySchoolPools(CharacterEdit character, AnySchoolPayment payment) =>
+        character.Pools.Where(p => p.SchoolId != null && p.Current >= payment.TotalFor(p.SchoolId)).ToList();
 
     /// <summary>
     /// The school a cast's (or a step's) any-one-school mana (decision 51) comes from: the one <paramref name="chosen"/>
-    /// names, or - without one and exactly one of the character's school pools holding the amount - that one; null when
-    /// the pools don't settle it (none can pay, or more than one can and none was named:
-    /// <see cref="AnySchoolRefusal"/> says why). 0 without any-school mana.
+    /// names, or - without one and exactly one of the character's school pools holding what it would pay in total -
+    /// that one; null when the pools don't settle it (none can pay, or more than one can and none was named:
+    /// <see cref="AnySchoolRefusal"/> says why). Null without any-school mana.
     /// </summary>
-    public static string? AnySchoolOf(CharacterEdit character, int amount, string? chosen)
+    public static string? AnySchoolOf(CharacterEdit character, AnySchoolPayment payment, string? chosen)
     {
-        if (amount <= 0)
+        if (payment.AnyAmount <= 0)
             return null;
         if (!string.IsNullOrEmpty(chosen))
             return chosen;
-        var pools = AnySchoolPools(character, amount);
+        var pools = AnySchoolPools(character, payment);
         return pools.Count == 1 ? pools[0].SchoolId : null;
     }
 
     /// <summary>
     /// Why the any-one-school mana (decision 51) can't be settled as asked, or null: the amount is 0, or a school is
-    /// named (it is paid as that school's own pool, checked with it); none of the character's school pools holds the
-    /// amount; or more than one can and none was named, the message asking which. <paramref name="what"/> names the
-    /// power or the action. Refused before anything is paid, as the other pool refusals are.
+    /// named (it is paid as that school's own pool, checked with it); none of the character's school pools holds what
+    /// it would pay in total; or more than one can and none was named, the message asking which.
+    /// <paramref name="what"/> names the power or the action. Refused before anything is paid, as the other pool
+    /// refusals are.
     /// </summary>
-    public static string? AnySchoolRefusal(CharacterEdit character, string what, int amount, string? chosen)
+    public static string? AnySchoolRefusal(CharacterEdit character, string what, AnySchoolPayment payment, string? chosen)
     {
-        if (amount <= 0 || !string.IsNullOrEmpty(chosen))
+        if (payment.AnyAmount <= 0 || !string.IsNullOrEmpty(chosen))
             return null;
-        var pools = AnySchoolPools(character, amount);
+        var pools = AnySchoolPools(character, payment);
         return pools.Count switch
         {
-            0 => $"{what} takes {amount} mana of any one school: none of your pools holds {amount}.",
+            0 => $"{what} takes {payment.AnyAmount} mana of any one school: none of your pools holds {payment.AnyAmount}.",
             // Exactly one can pay: it is the one chosen without a naming (AnySchoolOf)
             1 => null,
-            _ => $"{what} takes {amount} mana of any one school: which school pays it? {JoinNames(pools.Select(p => p.Name))}"
+            _ => $"{what} takes {payment.AnyAmount} mana of any one school: which school pays it? {JoinNames(pools.Select(p => p.Name))}"
         };
     }
 
@@ -626,7 +683,7 @@ public static class PowerCasting
             return "The cast's boost doesn't match what its action pays (1 AP + 1 FAT or 2 AP, then 1 AP or 1 FAT a point).";
         if (PowerOptions.Refusal(caster, power, request) is { } options)
             return options;
-        if (AnySchoolRefusal(caster, power.Name, AnyManaAmount(power.Power), request.AnySchool) is { } anySchool)
+        if (AnySchoolRefusal(caster, power.Name, AnySchoolPayment.For(power.Power, request), request.AnySchool) is { } anySchool)
             return anySchool;
 
         foreach (var (pool, amount) in PoolSpends(caster, power.Power, request))

@@ -858,7 +858,7 @@
         // Decision 51: preselect the one school that can pay the power's any-one-school mana, when there is one
         anySchool = "";
         var anyPools = Character != null
-            ? PowerCasting.AnySchoolPools(Character, PowerCasting.AnyManaAmount(power.Power))
+            ? PowerCasting.AnySchoolPools(Character, AnySchoolPayment.For(power.Power, Request()))
             : [];
         if (anyPools.Count == 1)
             anySchool = anyPools[0].SchoolId ?? "";
@@ -936,13 +936,28 @@
     private string ChainTargetName(int characterId) =>
         targets.FirstOrDefault(t => t.CharacterId == characterId)?.CharacterName ?? "?";
 
-    // Decision 51: the schools whose pool can pay the selected power's any-one-school mana now, for the cast screen
-    private IReadOnlyList<GameMechanics.PoolState> AnySchoolChoices =>
-        selected != null && Character != null
-            ? PowerCasting.AnySchoolPools(Character, PowerCasting.AnyManaAmount(selected.Power))
-            : [];
+    // Decision 51: the schools whose pool can pay the selected power's any-one-school mana now, for the cast screen.
+    // Recomputed with the form: a school chosen that is no longer in the list (its pool changed, or the generic
+    // payment moved onto another school's mana) is cleared, and the single-choice preselect runs again
+    private IReadOnlyList<GameMechanics.PoolState> AnySchoolChoices
+    {
+        get
+        {
+            if (selected == null || Character == null)
+                return [];
+            var pools = PowerCasting.AnySchoolPools(Character, AnySchoolPayment.For(selected.Power, Request()));
+            if (!string.IsNullOrEmpty(anySchool) && !pools.Any(p => p.SchoolId == anySchool))
+                anySchool = "";
+            if (anySchool.Length == 0 && pools.Count == 1)
+                anySchool = pools[0].SchoolId ?? "";
+            return pools;
+        }
+    }
 
-    // The counter's instant's any-one-school choice list, and its preselect of the one school that can pay
+    // The counter's instant's any-one-school choice list, and its preselect of the one school that can pay.
+    // Recomputed with the form: a school chosen that is no longer in the list is cleared, and the single-choice
+    // preselect runs again. The counter's cast pays no generic points, so only the instant's own named cost adds
+    // to a school's total
     private IReadOnlyList<GameMechanics.PoolState> CounterAnySchoolChoices
     {
         get
@@ -950,7 +965,15 @@
             if (Character == null || counterSkillId == null)
                 return [];
             var instant = PowerReactions.Instants(Character).FirstOrDefault(i => i.Skill.Id == counterSkillId);
-            return instant == null ? [] : PowerCasting.AnySchoolPools(Character, PowerCasting.AnyManaAmount(instant.Power));
+            if (instant == null)
+                return [];
+            var pools = PowerCasting.AnySchoolPools(Character, AnySchoolPayment.For(instant.Power,
+                new CastRequest { SkillId = counterSkillId, Cost = ActionCost.For(counterCostType) }));
+            if (!string.IsNullOrEmpty(counterAnySchool) && !pools.Any(p => p.SchoolId == counterAnySchool))
+                counterAnySchool = "";
+            if (string.IsNullOrEmpty(counterAnySchool) && pools.Count == 1)
+                counterAnySchool = pools[0].SchoolId ?? "";
+            return pools;
         }
     }
 
