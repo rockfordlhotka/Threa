@@ -1,11 +1,18 @@
 @* Skills Tab for gameplay - XP advancement and skill management *@
 
 @using Threa.Client.Components.Shared
+@using Threa.Client.Components.Pages.GamePlay.PlayParts
 @using Threa.Dal.Dto
 @using Radzen
 @inject DialogService DialogService
 @inject IDataPortal<GameMechanics.Reference.SkillList> skillListPortal
 @inject IChildDataPortal<GameMechanics.SkillEdit> skillPortal
+
+@* The table's extended actions the character takes part in (design/POWERS.md "Extended actions", stage 8a) *@
+@if (Table != null && Character != null)
+{
+    <ExtendedActionsCard Character="Character" Table="Table" />
+}
 
 <div class="alert alert-info mb-3">
     <p class="mb-2">

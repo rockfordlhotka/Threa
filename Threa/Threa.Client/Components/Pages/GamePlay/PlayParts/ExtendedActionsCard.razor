@@ -1,0 +1,575 @@
+@* The table's extended actions as the player sees them (design/POWERS.md "Extended actions", decision 25; stage
+   8a): the running actions at the table, the character's place in them and their step. The data is the service's
+   players' view (GetForPlayersAsync: the action's TV left out when hidden, the risk out); every change runs
+   through the service on the stored character, then through the page's owner (ICharacterOwner), which reloads
+   the character. The service publishes the table update itself, so the card only reads again after a change. *@
+
+@using GameMechanics.Combat
+@using GameMechanics.GamePlay
+@using GameMechanics.Messaging
+@using GameMechanics.Powers
+@using Threa.Dal.Dto
+@using Threa.Services
+@implements IDisposable
+@inject ExtendedActionService ActionService
+@inject ITimeEventSubscriber TimeEventSubscriber
+@inject ILogger<ExtendedActionsCard> Logger
+
+@if (Table != null && Character != null)
+{
+    @if (error != null)
+    {
+        <div class="alert alert-danger py-1 px-2 small" data-testid="extended-actions-error">Extended actions: @error</div>
+    }
+    @foreach (var action in actions)
+    {
+        var participant = action.Participants.FirstOrDefault(p => p.CharacterId == Character.Id);
+        var nextIn = participant == null ? 0 : ExtendedActions.NextStepIn(action, participant, Table.CurrentTimeSeconds);
+        <div @key="action.Id" class="card mb-3" data-testid="extended-action-card" data-action-id="@action.Id">
+            <div class="card-header py-1 d-flex justify-content-between align-items-center">
+                <strong class="small"><i class="bi bi-hourglass-split me-1"></i>@action.Name</strong>
+                <span class="badge @KindBadge(action.Kind)">@KindLabel(action.Kind)</span>
+            </div>
+            <div class="card-body py-2 small">
+                <div data-testid="extended-action-stats">
+                    AV @action.RunningAV · step TV @ExtendedActions.StepTVNow(action)
+                    @if (action.HideTV)
+                    {
+                        <span> · TV <span class="text-muted">hidden</span></span>
+                    }
+                    else
+                    {
+                        <span> · TV @action.TV</span>
+                    }
+                    @if (action.Kind == ExtendedActionKind.Ritual)
+                    {
+                        <span> · @action.PowerHeld power held</span>
+                    }
+                </div>
+                @if (action.Participants.Count > 0)
+                {
+                    <div class="text-muted mt-1" data-testid="extended-action-participants">
+                        Participants: @string.Join(", ", action.Participants.Select(p => p.Name))
+                    </div>
+                }
+                @if (action.CalledCharacterId == Character.Id)
+                {
+                    <div class="alert alert-warning py-1 px-2 mt-2 mb-0" data-testid="extended-action-called">
+                        <i class="bi bi-megaphone me-1"></i>The GM calls for your step.
+                    </div>
+                }
+                @if (action.Steps.Count > 0)
+                {
+                    <div class="text-muted mt-2">Last steps:</div>
+                    <ul class="list-unstyled mb-0 mt-1" data-testid="extended-action-steps">
+                        @foreach (var step in action.Steps.OrderByDescending(s => s.AtSeconds).Take(3))
+                        {
+                            <li class="border-top py-1">
+                                <span class="fw-semibold">@step.CharacterName</span> — @step.Skill: AS @step.AbilityScore
+                                @(step.Roll >= 0 ? $"+{step.Roll}" : $"{step.Roll}") vs TV @step.TV, SV @ExtendedActions.Signed(step.SV)
+                                @if (step.ByGm)
+                                {
+                                    <span class="badge bg-secondary ms-1">by GM</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+
+                @if (stepResult != null && stepResultActionId == action.Id)
+                {
+                    <div class="alert alert-success py-1 px-2 mt-2 mb-0" data-testid="extended-action-result">@stepResult</div>
+                }
+                @if (stepError != null && stepErrorActionId == action.Id)
+                {
+                    <div class="alert alert-danger py-1 px-2 mt-2 mb-0 d-flex justify-content-between align-items-center"
+                         data-testid="extended-action-step-error">
+                        <span>@stepError</span>
+                        <button type="button" class="btn btn-sm btn-link p-0" @onclick="ClearMessages" title="Dismiss"><i class="bi bi-x"></i></button>
+                    </div>
+                }
+
+                @if (participant == null)
+                {
+                    <button class="btn btn-sm btn-outline-primary mt-2" disabled="@busy" @onclick="() => JoinAsync(action)"
+                            data-testid="extended-action-join" title="Joining ends your other concentration">
+                        Join
+                    </button>
+                }
+                else
+                {
+                    <div class="border rounded p-2 mt-2 bg-body" data-testid="extended-action-step-form">
+                        <div class="row g-2">
+                            <div class="col-md-4">
+                                <label class="form-label mb-0">Skill</label>
+                                <select class="form-select form-select-sm" @bind="stepSkill" data-testid="extended-action-skill">
+                                    @foreach (var skill in SkillChoices(action))
+                                    {
+                                        <option value="@skill">@skill</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label mb-0">Cost</label>
+                                <ActionCostSelector AP="@(Character.ActionPoints.Available)" Fat="@(Character.Fatigue.Value)"
+                                                   OnCostTypeSelected="OnStepCostType" />
+                            </div>
+                            <div class="col-md-4">
+                                <BoostSelector Value="@stepBoost" AvailableAP="@StepAvailableAP()" AvailableFAT="@StepAvailableFAT()"
+                                               CostType="@stepCostType" OnBoostChanged="OnStepBoostChanged" />
+                            </div>
+                            @if (ExtendedActions.HasComponents(action))
+                            {
+                                <div class="col-12">
+                                    <div class="form-check mb-0">
+                                        <input class="form-check-input" type="checkbox" id="extended-action-skip-components"
+                                               @bind="stepSkipComponents" data-testid="extended-action-skip-components" />
+                                        <label class="form-check-label" for="extended-action-skip-components">Skip the components (+@GameRules.PowerOptionTV TV)</label>
+                                    </div>
+                                </div>
+                            }
+                            @if (action.Kind == ExtendedActionKind.Ritual)
+                            {
+                                <div class="col-md-3">
+                                    <label class="form-label mb-0">Power poured in</label>
+                                    <input type="number" min="0" class="form-control form-control-sm" @bind="stepPower"
+                                           data-testid="extended-action-power" />
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label mb-0">Power paid with</label>
+                                    <select class="form-select form-select-sm" @bind="stepPowerPool"
+                                            data-testid="extended-action-power-pool">
+                                        <option value="@FatChoice">FAT</option>
+                                        @foreach (var pool in Character.Pools.Where(p => p.SchoolId != null))
+                                        {
+                                            <option value="@pool.Kind">@pool.Name (@pool.Current)</option>
+                                        }
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label mb-0">Drive VIT if FAT runs short</label>
+                                    <input type="number" min="0" class="form-control form-control-sm" @bind="stepDriveVitality"
+                                           data-testid="extended-action-drive" />
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label mb-0">At most this many Drives</label>
+                                    <input type="number" min="0" class="form-control form-control-sm" @bind="stepMaxDrives"
+                                           data-testid="extended-action-max-drives" />
+                                </div>
+                                <div class="col-12 small text-muted">
+                                    The power poured in joins the action's power held, paid in mana or FAT, one for one;
+                                    FAT goes into your pending FAT damage, up to the @PowerDrive.FatigueLeft(Character) FAT you have left.
+                                </div>
+                            }
+                        </div>
+                        <div class="d-flex flex-wrap gap-2 mt-2 align-items-center">
+                            <button class="btn btn-sm btn-primary" disabled="@(busy || nextIn > 0)" @onclick="() => TakeStepAsync(action)"
+                                    data-testid="extended-action-take-step">
+                                Take step
+                            </button>
+                            @if (nextIn > 0)
+                            {
+                                <span class="text-muted" data-testid="extended-action-next-step">next step in @ExtendedActions.Wait(nextIn)</span>
+                            }
+                            @if (confirmLeave)
+                            {
+                                <span class="d-inline-flex align-items-center gap-1">
+                                    @if (ExtendedActions.LeavingRuins(action))
+                                    {
+                                        <span class="text-danger">Leaving ruins the @ExtendedActions.KindWord(action.Kind) for everyone</span>
+                                    }
+                                    else
+                                    {
+                                        <span>Leave @action.Name?</span>
+                                    }
+                                    <button class="btn btn-sm btn-danger" disabled="@busy" @onclick="() => LeaveAsync(action)"
+                                            data-testid="extended-action-leave-confirm">Yes</button>
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => confirmLeave = false"
+                                            data-testid="extended-action-leave-cancel">No</button>
+                                </span>
+                            }
+                            else
+                            {
+                                <button class="btn btn-sm btn-outline-danger" disabled="@busy" @onclick="() => RequestLeave(action)"
+                                        data-testid="extended-action-leave" title="Leave: your concentration comes off, with no penalty">
+                                    Leave
+                                </button>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+}
+
+@code {
+    [Parameter] public GameMechanics.CharacterEdit? Character { get; set; }
+
+    [Parameter] public GameMechanics.GamePlay.TableEdit? Table { get; set; }
+
+    /// <summary>The Play page's owner: the service changes the stored character, so the change runs through
+    /// the owner, which reloads the page's copy of the character.</summary>
+    [CascadingParameter] public ICharacterOwner? Owner { get; set; }
+
+    private List<ExtendedAction> actions = [];
+    private bool busy;
+    private string? error;
+    private string? stepResult;
+    private int? stepResultActionId;
+    private string? stepError;
+    private int? stepErrorActionId;
+
+    // The step form, for the one running action the character is in
+    private int? formActionId;
+    private string stepSkill = "";
+    private ActionCostType stepCostType = ActionCostType.OneAPOneFat;
+    private int stepBoost;
+    private bool stepSkipComponents;
+    private int stepPower;
+    private string stepPowerPool = FatChoice;
+    private int stepDriveVitality;
+    private int stepMaxDrives;
+    private bool confirmLeave;
+    private const string FatChoice = "fat";
+
+    // This component's hold on the circuit's shared subscriber; null when not listening
+    private IDisposable? timeEventLease;
+    private bool disposed;
+    private Guid? loadedTableId;
+    private int? loadedCharacterId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await TimeEventSubscriber.ConnectAsync();
+            if (!disposed)
+            {
+                timeEventLease = await TimeEventSubscriber.SubscribeAsync();
+                TimeEventSubscriber.TableUpdateReceived += OnTableUpdateReceived;
+                TimeEventSubscriber.TimeEventReceived += OnTimeReceived;
+                TimeEventSubscriber.TimeSkipReceived += OnTimeSkipReceived;
+            }
+        }
+        catch (Exception ex)
+        {
+            // The card still shows what it read; following the table's changes just won't come
+            Logger.LogWarning(ex, "Following table {TableId}'s extended action updates failed", Table?.Id);
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Table == null || Character == null)
+            return;
+        if (loadedTableId == Table.Id && loadedCharacterId == Character.Id)
+            return;
+        loadedTableId = Table.Id;
+        loadedCharacterId = Character.Id;
+        await LoadAsync();
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        TimeEventSubscriber.TableUpdateReceived -= OnTableUpdateReceived;
+        TimeEventSubscriber.TimeEventReceived -= OnTimeReceived;
+        TimeEventSubscriber.TimeSkipReceived -= OnTimeSkipReceived;
+        timeEventLease?.Dispose();
+        timeEventLease = null;
+    }
+
+    // The service published a change (or the clock moved): read the table's actions again
+    private void OnTableUpdateReceived(object? sender, TableUpdateMessage e)
+    {
+        if (disposed || Table == null || e.TableId != Table.Id || e.UpdateType != ExtendedActions.UpdateType)
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed) return;
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    private void OnTimeReceived(object? sender, TimeEventMessage e) => OnTableClock(e.CampaignId);
+
+    private void OnTimeSkipReceived(object? sender, TimeSkipMessage e) => OnTableClock(e.CampaignId);
+
+    private void OnTableClock(string campaignId)
+    {
+        if (disposed || Table == null || campaignId != Table.Id.ToString())
+            return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed) return;
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    private async Task LoadAsync()
+    {
+        if (Table == null)
+            return;
+        try
+        {
+            actions = await ActionService.GetForPlayersAsync(Table.Id);
+            error = null;
+        }
+        catch (Exception ex)
+        {
+            error = UserErrors.Describe(ex);
+            return;
+        }
+
+        // The step form follows the one running action the character is in (a character can be in only one)
+        var mine = Character == null
+            ? null
+            : actions.FirstOrDefault(a => a.Participants.Any(p => p.CharacterId == Character.Id));
+        if (mine == null)
+        {
+            formActionId = null;
+            confirmLeave = false;
+        }
+        else if (formActionId != mine.Id)
+        {
+            formActionId = mine.Id;
+            stepSkill = SkillChoices(mine).FirstOrDefault() ?? "";
+            stepCostType = ActionCostType.OneAPOneFat;
+            stepBoost = 0;
+            stepSkipComponents = false;
+            stepPower = 0;
+            stepPowerPool = FatChoice;
+            stepDriveVitality = 0;
+            stepMaxDrives = 0;
+            confirmLeave = false;
+            stepResult = null;
+            stepResultActionId = null;
+            stepError = null;
+            stepErrorActionId = null;
+        }
+    }
+
+    /// <summary>The skills a step may roll: the action's when it lists some, else the character's own and
+    /// chip-granted ones (what SkillCheckContext.Find resolves).</summary>
+    private List<string> SkillChoices(ExtendedAction action)
+    {
+        if (action.Skills.Count > 0)
+            return action.Skills;
+        if (Character == null)
+            return [];
+        var own = Character.Skills?.Select(s => s.Name) ?? Enumerable.Empty<string>();
+        return own.Concat(Character.GetChipGrantedSkills().Select(g => g.SkillName))
+                  .Distinct(StringComparer.OrdinalIgnoreCase)
+                  .ToList();
+    }
+
+    // As any action screen: the boost resets when the cost type changes
+    private void OnStepCostType(ActionCostType costType)
+    {
+        stepCostType = costType;
+        stepBoost = 0;
+    }
+
+    private void OnStepBoostChanged(int boost) => stepBoost = boost;
+
+    private int StepAvailableAP() =>
+        Math.Max(0, (Character?.ActionPoints.Available ?? 0) - (stepCostType == ActionCostType.TwoAP ? 2 : 1));
+
+    private int StepAvailableFAT() =>
+        Math.Max(0, (Character?.Fatigue.Value ?? 0) - (stepCostType == ActionCostType.OneAPOneFat ? 1 : 0));
+
+    private void ClearMessages()
+    {
+        stepResult = null;
+        stepResultActionId = null;
+        stepError = null;
+        stepErrorActionId = null;
+    }
+
+    /// <summary>Runs a change the service makes to the stored character: through the page's owner when
+    /// there is one (it reloads the character and shows its own failures), or directly otherwise. The
+    /// service's refusals (an InvalidOperationException with the message to show) come back as the error.</summary>
+    private async Task<(bool Success, string? Error)> ChangeAsync(Func<Task> change)
+    {
+        if (Owner == null)
+        {
+            try
+            {
+                await change();
+                return (true, null);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return (false, ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return (false, UserErrors.Describe(ex));
+            }
+        }
+
+        string? refused = null;
+        async Task Wrapped()
+        {
+            try
+            {
+                await change();
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Refused with fresh state (nothing changed): the message is for the player
+                refused = ex.Message;
+            }
+        }
+        var ran = await Owner.ChangeAndReloadAsync(Wrapped);
+        // The owner shows other failures itself
+        return ran ? (refused == null, refused) : (false, null);
+    }
+
+    private async Task JoinAsync(ExtendedAction action)
+    {
+        if (Character == null || busy)
+            return;
+        busy = true;
+        ClearMessages();
+        try
+        {
+            var characterId = Character.Id;
+            var (success, changeError) = await ChangeAsync(() => ActionService.JoinAsync(action.Id, characterId));
+            if (!success)
+            {
+                if (changeError != null)
+                {
+                    stepError = changeError;
+                    stepErrorActionId = action.Id;
+                }
+                return;
+            }
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            stepError = UserErrors.Describe(ex);
+            stepErrorActionId = action.Id;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // Leave: on an action a broken concentration would ruin, the leaving ruins it - confirm that first
+    private Task RequestLeave(ExtendedAction action)
+    {
+        if (ExtendedActions.LeavingRuins(action))
+        {
+            confirmLeave = true;
+            return Task.CompletedTask;
+        }
+        return LeaveAsync(action);
+    }
+
+    private async Task LeaveAsync(ExtendedAction action)
+    {
+        if (Character == null || busy)
+            return;
+        busy = true;
+        ClearMessages();
+        try
+        {
+            var characterId = Character.Id;
+            var (success, changeError) = await ChangeAsync(() => ActionService.LeaveAsync(action.Id, characterId));
+            if (!success)
+            {
+                if (changeError != null)
+                {
+                    stepError = changeError;
+                    stepErrorActionId = action.Id;
+                }
+                return;
+            }
+            confirmLeave = false;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            stepError = UserErrors.Describe(ex);
+            stepErrorActionId = action.Id;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task TakeStepAsync(ExtendedAction action)
+    {
+        if (Character == null || busy)
+            return;
+        busy = true;
+        ClearMessages();
+        try
+        {
+            var characterId = Character.Id;
+            var request = new ExtendedActionStepRequest
+            {
+                Skill = stepSkill,
+                CostType = stepCostType,
+                Boost = stepBoost,
+                SkipComponents = stepSkipComponents,
+                Power = action.Kind == ExtendedActionKind.Ritual ? stepPower : 0,
+                PowerPool = action.Kind == ExtendedActionKind.Ritual && stepPower > 0 && stepPowerPool != FatChoice ? stepPowerPool : null,
+                DriveVitality = action.Kind == ExtendedActionKind.Ritual ? stepDriveVitality : 0,
+                MaxDrives = action.Kind == ExtendedActionKind.Ritual ? stepMaxDrives : 0
+            };
+            ExtendedActionStepResult? result = null;
+            var (success, changeError) = await ChangeAsync(async () => result = await ActionService.TakeStepAsync(action.Id, characterId, request));
+            if (!success)
+            {
+                if (changeError != null)
+                {
+                    stepError = changeError;
+                    stepErrorActionId = action.Id;
+                }
+                return;
+            }
+            if (result == null)
+            {
+                stepError = "The step wasn't taken.";
+                stepErrorActionId = action.Id;
+                return;
+            }
+            stepResult = result.Message;
+            stepResultActionId = action.Id;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            stepError = UserErrors.Describe(ex);
+            stepErrorActionId = action.Id;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private static string KindBadge(ExtendedActionKind kind) => kind switch
+    {
+        ExtendedActionKind.Ritual => "bg-primary",
+        ExtendedActionKind.Hack => "bg-info text-dark",
+        ExtendedActionKind.Craft => "bg-warning text-dark",
+        _ => "bg-secondary"
+    };
+
+    private static string KindLabel(ExtendedActionKind kind) => kind switch
+    {
+        ExtendedActionKind.Ritual => "Ritual",
+        ExtendedActionKind.Hack => "Hack",
+        ExtendedActionKind.Craft => "Craft",
+        _ => "Other"
+    };
+}

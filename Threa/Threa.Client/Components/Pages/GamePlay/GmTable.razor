@@ -139,6 +139,9 @@ else
             @* Powers cast on someone, waiting for their answer (design/POWERS.md stage 5c) *@
             <PowerOffersPanel TableId="TableId" />
 
+            @* Extended actions: rituals, hacking and other long undertakings (design/POWERS.md stage 8a) *@
+            <ExtendedActionsPanel TableId="TableId" Characters="tableCharacters" />
+
             @* Incoming Player Attacks on NPCs *@
             @if (pendingNpcTargetingRequests.Any())
             {

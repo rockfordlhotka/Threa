@@ -533,13 +533,14 @@ public class ExtendedActionService
             // does not end the participant's own extended action concentration), then the power poured in (a
             // ritual's, decision 59), then the step's pool costs and components
             CombatService.Charge(character, ActionCost.For(request.CostType, request.Boost));
+            // The step's own pool costs before the power: power from the same pool takes only what is left
+            foreach (var cost in action.StepCosts)
+                if (cost.Amount > 0)
+                    character.SpendFromPool(cost.Pool, cost.Amount);
             PowerPaid paid = new(0, 0, []);
             if (request.Power > 0)
                 paid = PowerPaying.Pay(character, request.Power, request.PowerPool, request.DriveVitality,
                     request.MaxDrives, drivesBefore: 0, _dice, _effectPortal);
-            foreach (var cost in action.StepCosts)
-                if (cost.Amount > 0)
-                    character.SpendFromPool(cost.Pool, cost.Amount);
             foreach (var (templateId, needed) in components)
             {
                 var left = needed;
