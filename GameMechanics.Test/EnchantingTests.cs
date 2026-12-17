@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Csla;
+using GameMechanics.Combat;
 using GameMechanics.Effects;
 using GameMechanics.Items;
 using GameMechanics.Messaging;
@@ -165,10 +166,15 @@ public class EnchantingTests : TestBase
     /// shape: <paramref name="switchable"/> a switchable one (WhileEquipped, toggleable - it needs an
     /// activation to go on), anything else an On Use one; <paramref name="whileEquipped"/> a WhileEquipped
     /// one that goes on with the equip (not switchable), for the tests that need it on without an
-    /// activation (the copier and the gem move's in-use effects).
+    /// activation (the copier and the gem move's in-use effects); <paramref name="trigger"/>,
+    /// <paramref name="effectName"/> and <paramref name="durationRounds"/> the effect's own trigger, name
+    /// and duration in rounds (an On Attack With one, for the weapon's on-hit effects test - the binding
+    /// path never makes it, but the enchantment row can hold it; a timed effect, so it is not read as
+    /// damage-only).
     /// </summary>
     private async Task<CharacterItem> EnchantAsync(int ownerId, CharacterItem item, string? sourceId = null,
-        int charges = 5, bool switchable = false, bool whileEquipped = false)
+        int charges = 5, bool switchable = false, bool whileEquipped = false,
+        ItemEffectTrigger? trigger = null, string? effectName = null, int? durationRounds = null)
     {
         // Fresh from the row: what the item holds now (its equip, its socket) is the row's, not the caller's copy
         item = await Items.GetItemAsync(item.Id);
@@ -179,9 +185,10 @@ public class EnchantingTests : TestBase
             Effect = new ItemEffectDefinition
             {
                 Id = ItemEnchantmentTemplates.EffectId,
-                Name = "Flame blade",
+                Name = effectName ?? "Flame blade",
                 EffectType = EffectType.Buff,
-                Trigger = switchable || whileEquipped ? ItemEffectTrigger.WhileEquipped : ItemEffectTrigger.OnUse,
+                DurationRounds = durationRounds,
+                Trigger = trigger ?? (switchable || whileEquipped ? ItemEffectTrigger.WhileEquipped : ItemEffectTrigger.OnUse),
                 IsToggleable = switchable,
                 ToggleApCost = switchable ? 1 : 0,
                 IsActive = true,
@@ -1052,5 +1059,218 @@ public class EnchantingTests : TestBase
         var moved = await Items.GetItemAsync(gem.Id);
         Assert.AreEqual(host.Id, moved.ContainerItemId, "the gem is set in the host's socket");
         Assert.IsNotNull(moved.Enchantment, "its enchantment is whole");
+    }
+
+    // ----- the second code review's findings (1-6): the on-hit effects, two enchantings at once, the
+    // completion's re-checks, a gem move with a skill nobody has, a source deleted mid-enchanting -----
+    // (finding 1 is the inventory screens' raw-template gating, fixed in the client; the services it
+    // gated were already right)
+
+    /// <summary>
+    /// Finding 2 (the second review): the weapon's on-hit effects come from the weapon the attack is made
+    /// with. The item in hand can be another weapon's (WeaponItemId is what ammo tracking reads): another
+    /// weapon's template - enchanted or not - does not answer for this attack; the attack's own weapon
+    /// template does. And when the item in hand is the weapon itself, its EFFECTIVE template answers - an
+    /// enchantment's own on-attack-with effect goes with its sword's attacks (stage 9, unchanged).
+    /// </summary>
+    [TestMethod]
+    public async Task OnHitEffects_FromTheWeaponTheAttackIsMadeWith_NotTheItemInHands()
+    {
+        var alia = await EnchantTableAsync();
+        var combat = Services!.GetRequiredService<CombatService>();
+        var flame = await ItemTemplates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Sword of Flame", ItemType = ItemType.Weapon, EquipmentSlot = EquipmentSlot.MainHand,
+            Effects = [new ItemEffectDefinition
+            {
+                Name = "Flame burst", EffectType = EffectType.Debuff, Trigger = ItemEffectTrigger.OnAttackWith,
+                IsActive = true, DurationRounds = 2, ArmorRule = ArmorInteractionRule.IgnoreArmor
+            }]
+        });
+        var frost = await ItemTemplates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Sword of Frost", ItemType = ItemType.Weapon, EquipmentSlot = EquipmentSlot.MainHand,
+            Effects = [new ItemEffectDefinition
+            {
+                Name = "Frost burst", EffectType = EffectType.Debuff, Trigger = ItemEffectTrigger.OnAttackWith,
+                IsActive = true, DurationRounds = 2, ArmorRule = ArmorInteractionRule.IgnoreArmor
+            }]
+        });
+        var flameSword = await GiveAsync(alia.Id, flame);
+        var frostSword = await GiveAsync(alia.Id, frost);
+        var defender = Characters.Create(42);
+
+        TargetingInteraction Hit(Guid weaponItemId, int weaponTemplateId) => new()
+        {
+            AttackerId = 1,
+            DefenderId = 2,
+            AttackerData = new TargetingAttackerData
+            {
+                ActionType = TargetingActionType.MeleeAttack,
+                WeaponItemId = weaponItemId,
+                WeaponTemplateId = weaponTemplateId
+            },
+            State = TargetingState.Resolved,
+            Resolution = new TargetingResolutionData { IsHit = true, SuccessValue = 2, FATDamage = 2 }
+        };
+
+        // The attack is made with the frost sword, but the item in hand is the flame sword's: the flame
+        // sword's on-hit effect does not go with it
+        var outcome = await combat.ApplyHitAsync(defender, Hit(flameSword.Id, frost.Id));
+        CollectionAssert.Contains(outcome.EffectsApplied.ToList(), "Frost burst");
+        Assert.IsFalse(outcome.EffectsApplied.Contains("Flame burst"),
+            "another weapon's on-hit effect does not answer for this attack");
+
+        // The item in hand is the weapon itself: its effective template answers - the enchantment's own
+        // on-attack-with effect goes with its sword's attacks
+        await EnchantAsync(alia.Id, frostSword, trigger: ItemEffectTrigger.OnAttackWith, effectName: "Bound frost",
+            durationRounds: 2);
+        outcome = await combat.ApplyHitAsync(defender, Hit(frostSword.Id, frost.Id));
+        CollectionAssert.Contains(outcome.EffectsApplied.ToList(), "Frost burst");
+        CollectionAssert.Contains(outcome.EffectsApplied.ToList(), "Bound frost");
+    }
+
+    /// <summary>
+    /// Finding 3 (the second review): one enchanting of an item at a time. The caster's own concentration
+    /// gone - the GM took it off mid-action, or a wound broke it and the clock has not settled it yet -
+    /// while the first enchanting still runs with the item in it: a second begin at the same item is
+    /// refused.
+    /// </summary>
+    [TestMethod]
+    public async Task BeginEnchanting_AnotherOneAlreadyRunning_Refused()
+    {
+        var alia = await EnchantTableAsync();
+        var ring = await GiveAsync(alia.Id, RingTemplate());
+        var action = await Extended.BeginEnchantingAsync(alia.Id, "flame-blade",
+            new EnchantingRequest { ItemId = ring.Id });
+
+        // Alia's concentration comes off (the GM's hand, or a wound): the enchanting still runs
+        alia = await Characters.FetchAsync(alia.Id);
+        alia.Effects.RemoveEffect(action.Participants.Single(p => p.CharacterId == alia.Id).ConcentrationId);
+        alia = await alia.SaveAsync();
+        Assert.IsNull(alia.GetConcentrationType(), "her concentration is off");
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.BeginEnchantingAsync(alia.Id, "flame-blade", new EnchantingRequest { ItemId = ring.Id }));
+        StringAssert.Contains(ex.Message, "Silver ring is already being enchanted");
+
+        var still = await Actions.GetAsync(action.Id);
+        Assert.AreEqual(ExtendedActionStatus.Running, still.Status, "the first enchanting goes on");
+    }
+
+    /// <summary>
+    /// Finding 4 (the second review): the completion checks the begin's checks again. The item became a
+    /// stack while the ritual ran: nothing is bound and the line says why.
+    /// </summary>
+    [TestMethod]
+    public async Task Enchanting_Completion_ItemBecameAStack_NotBound()
+    {
+        var alia = await EnchantTableAsync();
+        var ring = await GiveAsync(alia.Id, RingTemplate());
+        var action = await Extended.BeginEnchantingAsync(alia.Id, "flame-blade",
+            new EnchantingRequest { ItemId = ring.Id });
+
+        // The GM adds to the item while the ritual runs: it is a stack now
+        ring.StackSize = 3;
+        await Items.UpdateItemAsync(ring);
+
+        RollStep(alia.Id, "Flame blade", sv: 8, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Flame blade" });
+        var log = LoggedFrom(_tableId);
+        await Extended.CompleteAsLeaderAsync(action.Id, alia.Id);
+
+        var item = await Items.GetItemAsync(ring.Id);
+        Assert.IsNull(item.Enchantment, "nothing is bound");
+        Assert.IsTrue(log.Any(m => m.Message.Contains("stack of 3")),
+            "the line says why: " + string.Join(" | ", log.Select(m => m.Message)));
+    }
+
+    /// <summary>
+    /// Finding 4 (the second review): the completion checks the begin's checks again. The power's settings
+    /// changed while the ritual ran (it no longer puts an effect on someone): nothing is bound and the
+    /// line says why.
+    /// </summary>
+    [TestMethod]
+    public async Task Enchanting_Completion_PowerNoLongerBinds_NotBound()
+    {
+        var alia = await EnchantTableAsync();
+        var ring = await GiveAsync(alia.Id, RingTemplate());
+        var action = await Extended.BeginEnchantingAsync(alia.Id, "flame-blade",
+            new EnchantingRequest { ItemId = ring.Id });
+
+        // The power's settings change while the ritual runs: an attack delivery now, not a power that
+        // puts an effect on someone (its effect template is still there, so only the re-check refuses)
+        var skillDal = Services!.GetRequiredService<ISkillDal>();
+        var skill = (await skillDal.GetSkillAsync("flame-blade"))!;
+        skill.Power!.Delivery!.Kind = PowerDeliveryKind.Attack;
+        await skillDal.SaveSkillAsync(skill);
+
+        RollStep(alia.Id, "Flame blade", sv: 8, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Flame blade" });
+        var log = LoggedFrom(_tableId);
+        await Extended.CompleteAsLeaderAsync(action.Id, alia.Id);
+
+        var item = await Items.GetItemAsync(ring.Id);
+        Assert.IsNull(item.Enchantment, "nothing is bound");
+        Assert.IsTrue(log.Any(m => m.Message.Contains(ItemEnchantments.PowerRefusalMessage)),
+            "the line says why: " + string.Join(" | ", log.Select(m => m.Message)));
+    }
+
+    /// <summary>
+    /// Finding 5 (the second review): a gem move whose enchantment's skill definition is gone - nobody
+    /// has the skill the enchantment names. The action takes no skill of its own (any skill the
+    /// participant has; the GM can narrow it) and the begin line says so; the move then runs as usual.
+    /// </summary>
+    [TestMethod]
+    public async Task GemMove_EnchantmentsSkillDefinitionGone_AnySkillAndTheLineSaysSo()
+    {
+        var alia = await EnchantTableAsync();
+        var (_, gem) = await SocketedGemAsync(alia.Id);
+        await EnchantAsync(alia.Id, gem);
+
+        // The skill definition is gone (the GM deleted the skill the enchantment names)
+        await Services!.GetRequiredService<ISkillDal>().DeleteSkillAsync("flame-blade");
+
+        var log = LoggedFrom(_tableId);
+        var action = await Extended.BeginGemMoveAsync(alia.Id, gem.Id, null);
+        var stored = await Actions.GetAsync(action.Id);
+        Assert.IsEmpty(stored.Skills, "any skill the participant has; the GM can narrow it");
+        Assert.IsTrue(log.Any(m => m.Message.Contains("no longer defined")),
+            "the begin line says so: " + string.Join(" | ", log.Select(m => m.Message)));
+
+        // Any skill the character has will do for the steps, and the move completes
+        RollStep(alia.Id, "Flame blade", sv: 8, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Flame blade" });
+        await Extended.CompleteAsLeaderAsync(action.Id, alia.Id);
+
+        var moved = await Items.GetItemAsync(gem.Id);
+        Assert.IsNull(moved.ContainerItemId, "the gem moves");
+        Assert.IsNotNull(moved.Enchantment, "its enchantment is whole");
+    }
+
+    /// <summary>
+    /// Finding 6 (the second review): a source-fed enchanting whose source is deleted while the ritual
+    /// runs: at completion nothing is bound and the line says why.
+    /// </summary>
+    [TestMethod]
+    public async Task Enchanting_SourceFed_SourceDeletedMidway_NotBound()
+    {
+        var alia = await EnchantTableAsync();
+        await Sources.SaveSourceAsync(new PowerSource { Id = "plane-of-fire", Name = "Plane of Fire", Tag = "magical" });
+        var ring = await GiveAsync(alia.Id, RingTemplate());
+        var action = await Extended.BeginEnchantingAsync(alia.Id, "flame-blade",
+            new EnchantingRequest { ItemId = ring.Id, SourceId = "plane-of-fire" });
+        RollStep(alia.Id, "Flame blade", sv: 8, stepTv: 8);
+        await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Flame blade" });
+
+        // The source is deleted while the ritual runs
+        await Sources.DeleteSourceAsync("plane-of-fire");
+        var log = LoggedFrom(_tableId);
+        await Extended.CompleteAsLeaderAsync(action.Id, alia.Id);
+
+        var item = await Items.GetItemAsync(ring.Id);
+        Assert.IsNull(item.Enchantment, "nothing is bound");
+        Assert.IsTrue(log.Any(m => m.Message.Contains("the outside source \"plane-of-fire\" is gone")),
+            "the line says why: " + string.Join(" | ", log.Select(m => m.Message)));
     }
 }

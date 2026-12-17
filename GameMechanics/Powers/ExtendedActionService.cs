@@ -600,7 +600,8 @@ public class ExtendedActionService
     // a character the ending can't clear is refused before any action is saved - the action saved and its
     // leader joined at once, and the begin line logged. A refusal of the join itself throws inside the unit
     // of work so it rolls back: a failed begin leaves no action behind.
-    private async Task<ChangeOutcome> BeginTailAsync(ExtendedAction action, CharacterEdit character, long now)
+    private async Task<ChangeOutcome> BeginTailAsync(ExtendedAction action, CharacterEdit character, long now,
+        string? note = null)
     {
         if (character.CurrentGameTimeSeconds < now)
             character.CurrentGameTimeSeconds = now;
@@ -614,7 +615,11 @@ public class ExtendedActionService
             // The join still refuses (its own checks, or the concentration's addition): throw inside the
             // unit of work so it rolls back - no action is left saved with no participant in it
             throw new InvalidOperationException(joined.Refusal);
-        lines.Add(new LogLine(ExtendedActions.BeginLine(action, character.Name), GmSource,
+        // A note (a gem move begun without its enchantment's skill, say) follows the begin line
+        var line = ExtendedActions.BeginLine(action, character.Name);
+        if (note is { Length: > 0 })
+            line = $"{line} {note}";
+        lines.Add(new LogLine(line, GmSource,
             ActivityLogVisibility.HiddenFromPlayers(character)));
         return ChangeOutcome.Done(lines.ToArray());
     }
@@ -625,7 +630,8 @@ public class ExtendedActionService
     /// one of the caster's items, with its charges or an outside source. The caster must be at a table, able
     /// to act and have the power (its skill at level 1 or more), and the item must be the caster's own, a
     /// single one, not already enchanted and not in use; a charged enchantment's item must not already hold
-    /// charges of its own, and a source must exist. It makes the extended action the way a ritual's is made
+    /// charges of its own, a source must exist, and an enchanting of the same item must not already be
+    /// running at the table. It makes the extended action the way a ritual's is made
     /// (<see cref="BeginRitualAsync"/>, sharing its tail) - Kind Ritual, its one skill the power's, ruined by
     /// a broken concentration, the leader joining at once - and the step TV, rise, step time, risk per failure
     /// and power per risk come from the power's <see cref="PowerRitual"/> if it has them, else the
@@ -703,6 +709,9 @@ public class ExtendedActionService
                 return ChangeOutcome.Refuse($"{cannotAct}: {caster.Name} can't begin {power.Name}.");
             if (caster.GetConcentrationType() == ExtendedActions.ConcentrationType)
                 return ChangeOutcome.Refuse($"{caster.Name} is already taking part in another extended action.");
+            var running = await _actions.GetForTableAsync(table.Id);
+            if (running.Any(a => a.Enchanting is { } e && e.ItemId == request.ItemId))
+                return ChangeOutcome.Refuse($"{itemName} is already being enchanted.");
 
             var ritual = power.Power.Ritual ?? new PowerRitual();
             var now = CharacterChronicle.TableTime(table);
@@ -754,9 +763,11 @@ public class ExtendedActionService
     /// <paramref name="toHostId"/> null: take it out to the inventory. The gem must be the character's and
     /// enchanted, not in a permanent socket, fitting the host asked for (or out of its socket), not already
     /// there, and neither the gem nor the new host in use (the stage's default: unequip first). The action is
-    /// a crafting project named for the move - its skills the enchantment's power skill (by name; the GM can
-    /// edit the skills to let someone else do it), the standard step settings, ruined by a broken
-    /// concentration, no power - and the character joins at once and leads it, as a ritual's leader does.
+    /// a crafting project named for the move - its skills the enchantment's power skill, resolved by id from
+    /// the skill definitions (its definition gone, the action takes any skill the participant has - the GM can
+    /// edit the skills, to narrow it or let someone else do it - and the begin line says so), the standard
+    /// step settings, ruined by a broken concentration, no power - and the character joins at once and leads
+    /// it, as a ritual's leader does.
     /// Completing it moves the gem (SV >= 0, the enchantment whole) or moves it and loses the enchantment
     /// (SV < 0); ruined or abandoned, nothing moves and the enchantment is whole.
     /// </summary>
@@ -825,10 +836,11 @@ public class ExtendedActionService
             if (running.Any(a => a.GemMove is { } m && m.GemId == gemId))
                 return ChangeOutcome.Refuse($"{gemName} is already being moved.");
 
-            // The enchantment's power skill, by name (the GM can edit the action's skills to let someone else
-            // do it); the character's loaded skill definitions carry every skill the game defines
-            var skillName = character.SkillDefinitions.FirstOrDefault(s => s.Id == enchantment.SkillId)?.Name
-                ?? enchantment.Name;
+            // The enchantment's power skill, by id from the skill definitions the character was fetched
+            // with (the GM can edit the action's skills to let someone else do it); its definition gone, the
+            // action takes no skill of its own - any skill the participant has (the GM can narrow it) - and
+            // the begin line says so
+            var skillName = character.SkillDefinitions.FirstOrDefault(s => s.Id == enchantment.SkillId)?.Name;
             var fromHostName = fromHost == null ? null : ItemEnchantments.NameOf(fromHost, fromHost.Template);
             var toHostName = host == null ? null : ItemEnchantments.NameOf(host, host.Template);
             var now = CharacterChronicle.TableTime(table);
@@ -840,7 +852,7 @@ public class ExtendedActionService
                     : $"Taking {gemName} out of {fromHostName ?? "its socket"}",
                 Kind = ExtendedActionKind.Craft,
                 Status = ExtendedActionStatus.Running,
-                Skills = [skillName],
+                Skills = skillName == null ? [] : [skillName],
                 StepTV = GameRules.StandardTV,
                 StepTVRise = 0,
                 TV = GameRules.StandardTV,
@@ -861,7 +873,10 @@ public class ExtendedActionService
                     ToHostName = toHostName
                 }
             };
-            var begun = await BeginTailAsync(action, character, now);
+            var begun = await BeginTailAsync(action, character, now,
+                skillName == null
+                    ? "Its enchantment's skill is no longer defined: any skill will do for the steps (the GM can edit them)."
+                    : null);
             actionId = action.Id;
             return begun;
         });
@@ -1422,11 +1437,12 @@ public class ExtendedActionService
     private sealed record Stage9Delivery(string Line, bool GmOnly);
 
     // An enchanting's completion (stage 9): SV >= 0 binds the power into the item, if the item still exists,
-    // is still the leader's, isn't enchanted and isn't in use; otherwise nothing is bound and the completion
-    // line says why (the GM decides what happens instead, decision 27's call, as for any ritual). SV < 0:
-    // nothing is bound, the item is unharmed, and the leader gets the power's fail penalty, as a failed
-    // ritual does (8b); any worse backlash is the GM's call (decision 27). Ruined or abandoned (elsewhere):
-    // the item is unharmed, as any ritual's.
+    // is still the leader's, isn't a stack, isn't enchanted, isn't in use, the leader still has the power and
+    // its settings still bind it, its effect template still exists and - source-fed - its source still
+    // exists; otherwise nothing is bound and the completion line says why (the GM decides what happens
+    // instead, decision 27's call, as for any ritual). SV < 0: nothing is bound, the item is unharmed, and
+    // the leader gets the power's fail penalty, as a failed ritual does (8b); any worse backlash is the GM's
+    // call (decision 27). Ruined or abandoned (elsewhere): the item is unharmed, as any ritual's.
     private async Task<Stage9Delivery> CompleteEnchantingAsync(ExtendedAction action, long now)
     {
         var enchanting = action.Enchanting!;
@@ -1478,17 +1494,26 @@ public class ExtendedActionService
         }
         if (item.OwnerCharacterId != leader.Id)
             return NothingBound(action, rollLine, $"the item is no longer {leader.Name}'s", leaderHidden);
+        // The begin's checks on the item and the power, again as they stand now (the second review's
+        // findings 4 and 6): the item may have become a stack, and the power's settings may no longer bind
+        if (item.StackSize > 1)
+            return NothingBound(action, rollLine,
+                $"the item is a stack of {item.StackSize}: only one item can be enchanted at a time", leaderHidden);
         if (item.Enchantment != null)
             return NothingBound(action, rollLine, "the item is already enchanted", leaderHidden);
         if (ItemSockets.IsInUse(item, await _itemDal.GetCharacterItemsAsync(leader.Id)))
             return NothingBound(action, rollLine, "the item is in use", leaderHidden);
         if (power == null)
             return NothingBound(action, rollLine, $"{leader.Name} no longer has the power", leaderHidden);
+        if (ItemEnchantments.PowerRefusal(power.Power) is { } notBound)
+            return NothingBound(action, rollLine, notBound, leaderHidden);
         if (power.Power.Outcome.EffectTemplateId is not int templateId
             || await _templateDal.GetTemplateAsync(templateId) is not { IsActive: true } template)
         {
             return NothingBound(action, rollLine, "the power's effect template is gone", leaderHidden);
         }
+        if (enchanting.SourceId is { } feedId && await _sources.GetSourceAsync(feedId) == null)
+            return NothingBound(action, rollLine, $"the outside source \"{feedId}\" is gone", leaderHidden);
 
         // The enchantment: the power's effect template at binding time, made into an inline item effect,
         // with its charges or its source's feed (the stage's defaults: no roll, the power's tags)

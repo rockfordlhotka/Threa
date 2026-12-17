@@ -34,7 +34,10 @@
         </button>
     }
     @{
-        var template = Selected != null ? View.TemplateOf(Selected) : null;
+        // The item's effective template (an enchanted item's is the template with the enchantment's effect and
+        // pool on it, design/POWERS.md "Built (stage 9)"), else the catalog's: an enchantment's On Use effect
+        // makes the item usable like any other
+        var template = Selected != null ? Selected.Template ?? View.TemplateOf(Selected) : null;
         var showEquip = Selected != null && !Selected.IsEquipped &&
                         template != null && EquipmentRules.IsEquippable(template);
         // One possible slot (or all of them): equip straight away; else the player picks a slot

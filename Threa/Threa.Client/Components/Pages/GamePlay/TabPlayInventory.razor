@@ -339,8 +339,13 @@
         }
     }
 
+    // The item's effective template (an enchanted item's is the template with the enchantment's effect and
+    // pool on it, design/POWERS.md "Built (stage 9)"), else the catalog's: an enchantment's On Use effect
+    // makes the item usable like any other
     private bool SelectedIsUsable =>
-        selectedItem != null && view.TemplateOf(selectedItem) is { } template && ItemActivationService.IsUsable(template);
+        selectedItem != null
+        && (selectedItem.Template ?? view.TemplateOf(selectedItem)) is { } template
+        && ItemActivationService.IsUsable(template);
 
     /// <summary>
     /// Uses the selected item through <see cref="ItemActivationService"/>: an action (asks first
