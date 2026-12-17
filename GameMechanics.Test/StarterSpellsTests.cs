@@ -24,9 +24,10 @@ namespace GameMechanics.Test;
 /// design/POWERS.md stage 10 (design/STARTER_SPELLS.md): the reviewed starter set, seeded by migration 32 —
 /// all 117 spell skills in the document's order with their Power settings, the effect templates the spells
 /// need, and insert-if-missing (a spell skill is skipped when its id or, case-insensitively, its name is
-/// already stored - the GM's own wins; a template of a seeded name already stored is kept; a re-run changes
-/// nothing). The seed's own templates are the GM's to edit or delete (not system); the system's own
-/// Darkvision is kept as it is.
+/// already stored - the GM's own wins; a stored template is reused only while it is active and of the
+/// seed's effect type, otherwise the seed's own template is inserted under "<name> (starter)" beside the
+/// one holding the name; a re-run changes nothing). The seed's own templates are the GM's to edit or
+/// delete (not system); the system's own Darkvision is kept as it is.
 /// </summary>
 [TestClass]
 public class StarterSpellsTests : TestBase
@@ -346,6 +347,103 @@ public class StarterSpellsTests : TestBase
             "the other 116 spells are still seeded");
         Assert.AreEqual(1, stored.Count(s => string.Equals(s.Name, "Fireball", StringComparison.OrdinalIgnoreCase)),
             "one skill of the name Fireball: the GM's own");
+    }
+
+    [TestMethod]
+    public async Task Migration_TheSeedsTerrorSpell_PointsAtAnActiveTemplate_WhenTheStoredOneIsInactive()
+    {
+        InitServices(seedData: false);
+        Assert.IsTrue((await Skills.GetAllSkillsAsync()).Count > 0, "the schema is up (the first DAL call runs it)");
+        // The GM deletes the seeded Terror template (a delete is a stored row set inactive), then migration 32
+        // runs again: the spell must not point at a template that is out of play.
+        await using (var connection = new SqliteConnection($"Data Source={DbPath}"))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE EffectTemplates SET IsActive = 0 WHERE Name = 'Terror';
+                DELETE FROM SchemaVersion WHERE Version = 32;
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        new SqliteDatabase(DbPath!).EnsureSchema();
+
+        var terror = await Skills.GetSkillAsync("spell-terror");
+        Assert.IsNotNull(terror?.Power?.Outcome.EffectTemplateId, "the seeded Terror spell resolves its template");
+        var linkedId = terror.Power.Outcome.EffectTemplateId.Value;
+        var linked = await Templates.GetTemplateAsync(linkedId);
+        Assert.IsNotNull(linked);
+        Assert.IsTrue(linked.IsActive, "the spell points at an active template, not the deleted one");
+        Assert.AreEqual("Terror (starter)", linked.Name,
+            "the seed's template lands under its own name with a starter suffix, beside the deleted one");
+        Assert.AreEqual((int)EffectType.Condition, (int)linked.EffectType, "of the seed's own effect type");
+
+        // The deleted one stands as the GM left it, and a re-run changes nothing: the spell still points at
+        // the active template, and the starter one is not seeded twice
+        int deletedActive;
+        await using (var connection = new SqliteConnection($"Data Source={DbPath}"))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT IsActive FROM EffectTemplates WHERE Name = 'Terror'";
+            deletedActive = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+        Assert.AreEqual(0, deletedActive, "the GM's deleted Terror stands as they left it");
+
+        await using (var connection = new SqliteConnection($"Data Source={DbPath}"))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM SchemaVersion WHERE Version = 32";
+            await command.ExecuteNonQueryAsync();
+        }
+        new SqliteDatabase(DbPath!).EnsureSchema();
+
+        var again = await Skills.GetSkillAsync("spell-terror");
+        Assert.AreEqual(linkedId, again?.Power?.Outcome.EffectTemplateId,
+            "the re-run keeps the spell on the active template");
+        int starters;
+        await using (var connection = new SqliteConnection($"Data Source={DbPath}"))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM EffectTemplates WHERE Name = 'Terror (starter)'";
+            starters = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+        Assert.AreEqual(1, starters, "the starter template is not seeded twice");
+    }
+
+    [TestMethod]
+    public async Task Migration_TheSeedsTerrorSpell_PointsAtTheSeedsOwn_WhenAnUnrelatedTemplateHoldsTheName()
+    {
+        InitServices(seedData: false);
+        Assert.IsTrue((await Skills.GetAllSkillsAsync()).Count > 0, "the schema is up (the first DAL call runs it)");
+        // A stored template of the name but of another effect type is not the spell's: the GM's own "Terror"
+        // (a wound template) stands in the seeded one's place, then migration 32 runs again.
+        await using (var connection = new SqliteConnection($"Data Source={DbPath}"))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                DELETE FROM EffectTemplates WHERE Name = 'Terror';
+                INSERT INTO EffectTemplates (Name, EffectType, CreatedAt) VALUES ('Terror', 0, '2026-12-01T00:00:00Z');
+                DELETE FROM SchemaVersion WHERE Version = 32;
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        new SqliteDatabase(DbPath!).EnsureSchema();
+
+        var terror = await Skills.GetSkillAsync("spell-terror");
+        Assert.IsNotNull(terror?.Power?.Outcome.EffectTemplateId);
+        var linked = await Templates.GetTemplateAsync(terror.Power.Outcome.EffectTemplateId.Value);
+        Assert.IsNotNull(linked);
+        Assert.IsTrue(linked.IsActive, "the spell points at an active template");
+        Assert.AreEqual("Terror (starter)", linked.Name, "the seed's template is inserted beside the unrelated one");
+        Assert.AreEqual((int)EffectType.Condition, (int)linked.EffectType, "of the seed's own effect type");
+        var gms = (await Templates.GetAllTemplatesAsync()).Single(t => t.Name == "Terror");
+        Assert.AreEqual((int)EffectType.Wound, (int)gms.EffectType, "the GM's own template stands as it is");
     }
 
     [TestMethod]

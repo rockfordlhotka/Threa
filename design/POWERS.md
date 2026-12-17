@@ -1451,8 +1451,11 @@ The reviewed starter set ([STARTER_SPELLS.md](STARTER_SPELLS.md), Rocky 2026-12-
 school. Migration 32 (`SchemaInitializer.AddStarterSpells`) reads the set from `Seed/StarterSpells.json`, an embedded
 resource in `Threa.Dal.SqlLite` (data, not code): one entry per spell in the document's order, holding the skill
 definition with its `Power` settings, plus the effect templates the spells need. Each spell skill is inserted only if
-its id is missing and each effect template only if a template of that name is missing (the GM's own are kept); a
-re-run changes nothing, and each spell's outcome resolves its template by name to the stored id.
+its id is missing and no skill of its name is stored, case-insensitive (the GM's own skill of that name wins); a
+stored effect template is reused only while it is active and of the seed's effect type (the GM's own are kept), and
+otherwise the seed's template is inserted - under the seed's name when no stored template has it, else under
+"<name> (starter)" beside the one holding it - and the spell points at it; a re-run changes nothing, and each
+spell's outcome resolves its template by name to the stored id.
 
 - **Each spell is a spell skill** (`SkillCategory.Spell`, magic, tagged magical — the document's tags line): its
   band's difficulty (C 3/6, S 6/9, A 9/12, M 12/15, [SKILL_PROGRESSION.md](SKILL_PROGRESSION.md)), the school it is

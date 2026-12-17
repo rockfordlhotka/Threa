@@ -346,7 +346,11 @@
         if (Table == null || Character == null)
             return;
         if (loadedTableId == Table.Id && loadedCharacterId == Character.Id)
+        {
+            // The character reloaded (its pools may have moved): settle the step form's school choice
+            SettleStepSchool();
             return;
+        }
         loadedTableId = Table.Id;
         loadedCharacterId = Character.Id;
         await LoadAsync();
@@ -442,21 +446,37 @@
             stepError = null;
             stepErrorActionId = null;
         }
+
+        // Decision 51: the pools may have moved since (the character reloaded): settle the step form's choice
+        SettleStepSchool();
     }
 
     // Decision 51: the schools whose pool can pay the step costs' any-one-school mana now, for the step form.
-    // Recomputed with the form: a school chosen that is no longer in the list is cleared, and the single-choice
-    // preselect runs again
+    // A getter never changes the choice while rendering: SettleStepSchool settles it with the form instead
     private IReadOnlyList<GameMechanics.PoolState> StepAnySchoolChoices(ExtendedAction action)
     {
         if (Character == null)
             return [];
-        var pools = PowerCasting.AnySchoolPools(Character, ExtendedActions.Payment(action));
+        // No {M} cost: no any-one-school choice to offer
+        if (ExtendedActions.AnyManaAmount(action) == 0)
+            return [];
+        return PowerCasting.AnySchoolPools(Character, ExtendedActions.Payment(action));
+    }
+
+    // Decision 51: settle the step form's any-one-school choice when what's chosen or the pools changed: a
+    // school chosen that is no longer in the list is cleared, and the single-choice preselect runs again
+    private void SettleStepSchool()
+    {
+        if (Character == null || formActionId == null)
+            return;
+        var action = actions.FirstOrDefault(a => a.Id == formActionId);
+        if (action == null)
+            return;
+        var pools = StepAnySchoolChoices(action);
         if (!string.IsNullOrEmpty(stepAnySchool) && !pools.Any(p => p.SchoolId == stepAnySchool))
             stepAnySchool = "";
         if (stepAnySchool.Length == 0 && pools.Count == 1)
             stepAnySchool = pools[0].SchoolId ?? "";
-        return pools;
     }
 
     /// <summary>The outside sources the character can draw on now (design/POWERS.md "Built (stage 8b)"): connected

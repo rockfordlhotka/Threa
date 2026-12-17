@@ -445,7 +445,7 @@
     // Decision 51: the school the instant pays its any-one-school mana from ("" the pool that can)
     private string? reactionAnySchool;
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
         if (InitialData != null)
         {
@@ -492,6 +492,11 @@
         // included, stays
         if (!defenseChosen && defenseType == DefenseType.Passive && Options.PreferredDefense(ActionType) is { } preferred)
             defenseType = preferred;
+
+        // Decision 51: the pools may have moved since the last render (the character reloaded): settle the
+        // instant's any-one-school choice and tell the parent, so its DefenderData matches what the select shows
+        if (SettleReactionSchool())
+            await OnDataChanged();
     }
 
     // Whether the defender has picked a defense themselves
@@ -603,24 +608,39 @@
 
     private int ReactionAnyMana => ReactionOption?.AnyMana ?? 0;
 
-    // The schools whose pool can pay the chosen instant's any-one-school mana, the choices recomputed with the
-    // panel: a school chosen that is no longer in the list is cleared, and the single-choice preselect runs again
+    // The schools whose pool can pay the chosen instant's any-one-school mana. A getter never changes the
+    // choice while rendering: SettleReactionSchool settles it with the panel instead
     private IReadOnlyList<GameMechanics.PoolState> ReactionAnySchoolPools
     {
         get
         {
             if (ReactionAnyMana <= 0)
                 return [];
-            var pools = Options.ReactionPools
+            return Options.ReactionPools
                 .Where(p => p.SchoolId != null
                         && p.Current >= (ReactionOption?.Payment?.TotalFor(p.SchoolId) ?? ReactionAnyMana))
                 .ToList();
-            if (!string.IsNullOrEmpty(reactionAnySchool) && !pools.Any(p => p.SchoolId == reactionAnySchool))
-                reactionAnySchool = "";
-            if (string.IsNullOrEmpty(reactionAnySchool) && pools.Count == 1)
-                reactionAnySchool = pools[0].SchoolId;
-            return pools;
         }
+    }
+
+    // Decision 51: settle the any-one-school choice when what's chosen or the pools changed: a school chosen
+    // that is no longer in the list is cleared, and the single-choice preselect runs again. True when the
+    // choice changed, so the parent is told and its DefenderData's AnySchool matches
+    private bool SettleReactionSchool()
+    {
+        var pools = ReactionAnySchoolPools;
+        var changed = false;
+        if (!string.IsNullOrEmpty(reactionAnySchool) && !pools.Any(p => p.SchoolId == reactionAnySchool))
+        {
+            reactionAnySchool = "";
+            changed = true;
+        }
+        if (string.IsNullOrEmpty(reactionAnySchool) && pools.Count == 1)
+        {
+            reactionAnySchool = pools[0].SchoolId;
+            changed = true;
+        }
+        return changed;
     }
 
     private void PreselectReactionSchool()

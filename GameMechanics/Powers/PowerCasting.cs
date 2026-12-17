@@ -223,11 +223,6 @@ public sealed record PowerCastOutcome(string Message, bool Started, bool? Succee
 }
 
 /// <summary>
-/// Casting a power (design/POWERS.md "Stage 3a"; decisions 3-5, 8, 9, 31, 50, 73 and 75): what can be cast, on whom,
-/// what it costs and what a failure costs. <see cref="PowerCastingService"/> runs a cast on the stored characters;
-/// <see cref="PowerCastResolver"/> rolls it and lands what it does.
-/// </summary>
-/// <summary>
 /// What a power's (or a ritual step's) any-one-school mana (decision 51) asks of the one school that pays it: the
 /// <c>mana:any</c> points, and what else that school would pay on top of them - the power's (or the step's) own
 /// named cost on its mana, and the generic points when they are paid with that school's mana (as
@@ -282,6 +277,11 @@ public sealed record AnySchoolPayment
     }
 }
 
+/// <summary>
+/// Casting a power (design/POWERS.md "Stage 3a"; decisions 3-5, 8, 9, 31, 50, 73 and 75): what can be cast, on whom,
+/// what it costs and what a failure costs. <see cref="PowerCastingService"/> runs a cast on the stored characters;
+/// <see cref="PowerCastResolver"/> rolls it and lands what it does.
+/// </summary>
 public static class PowerCasting
 {
     /// <summary>The powers <paramref name="character"/> can cast: skills at level 1 or more whose definition has power settings.</summary>

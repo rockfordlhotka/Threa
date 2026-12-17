@@ -1025,34 +1025,59 @@ internal static class SchemaInitializer
     // reviewed set in its order, holding the skill definition with its Power settings, plus the effect
     // templates the spells need); this migration only reads it. Each spell skill is inserted only if its id
     // is missing and no skill of its name is stored (case-insensitive: the GM's own skill of that name wins,
-    // two skills of one name leaving the skill list ambiguous); each effect template only if a template of
-    // that name is missing (the GM's own is kept). The seed's own templates are not system templates (the
-    // GM's to edit or delete); a template already stored under the name - the system's own Darkvision - is
-    // kept as it is. Each spell's outcome resolves its template by name to the id stored.
+    // two skills of one name leaving the skill list ambiguous). A stored effect template is reused only while
+    // it is active and of the seed's effect type (the GM's own is kept, and so is the system's own Darkvision);
+    // one a GM deleted (a stored row set inactive) or of another effect type is not - a spell must not point at
+    // a template that is out of play or unrelated - so the seed's own template is inserted instead: under the
+    // seed's name when no stored template has it, else under "<name> (starter)" beside the one holding it. The
+    // seed's own templates are not system templates (the GM's to edit or delete). Each spell's outcome
+    // resolves its template by name to the id it points at; a seed spell stored from an earlier run is
+    // brought to the id the seed resolves now, so a re-run never leaves it on a deleted or unrelated one.
     private static void AddStarterSpells(SqliteConnection connection, SqliteTransaction transaction)
     {
         var seed = LoadStarterSpells()
             ?? throw new InvalidOperationException("The starter spells seed (Seed/StarterSpells.json) is not embedded in this build.");
 
-        // The templates the spells name: those already stored (kept, as the GM's own are) and the seed's own.
-        var templateIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // The templates the spells name: a stored one is reused only while it is active and of the seed's
+        // effect type; the name the seed's own template was inserted under on an earlier run ("(starter)"
+        // beside one holding the seed's name) is reused too, so a re-run changes nothing.
+        var storedTemplates = new Dictionary<string, List<(int Id, int EffectType, bool IsActive)>>(StringComparer.OrdinalIgnoreCase);
         using (var existing = connection.CreateCommand())
         {
             existing.Transaction = transaction;
-            existing.CommandText = "SELECT Name, Id FROM EffectTemplates";
+            existing.CommandText = "SELECT Name, Id, EffectType, IsActive FROM EffectTemplates";
             using var reader = existing.ExecuteReader();
             while (reader.Read())
-                templateIds[reader.GetString(0)] = reader.GetInt32(1);
+            {
+                var storedName = reader.GetString(0);
+                if (!storedTemplates.TryGetValue(storedName, out var holders))
+                    storedTemplates[storedName] = holders = [];
+                holders.Add((reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3) == 1));
+            }
         }
+        var templateIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var template in seed.EffectTemplates)
         {
-            if (templateIds.ContainsKey(template.Name))
+            // An active template of the seed's effect type under the seed's name is reused as it stands
+            var reuse = ReusableTemplate(storedTemplates, template.Name, template.EffectType);
+            var name = template.Name;
+            if (reuse == null && storedTemplates.ContainsKey(template.Name))
+            {
+                // The name is held by one deleted (inactive) or of another effect type: the seed's template
+                // is inserted beside it under the starter name - unless an earlier run already put one there
+                name = template.Name + " (starter)";
+                reuse = ReusableTemplate(storedTemplates, name, template.EffectType);
+            }
+            if (reuse is { } reused)
+            {
+                templateIds[template.Name] = reused;
                 continue;
+            }
             using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
             EffectTemplateDal.PrepareInsert(insert, new EffectTemplateDto
             {
-                Name = template.Name,
+                Name = name,
                 EffectType = template.EffectType,
                 Description = template.Description,
                 IconName = template.IconName,
@@ -1061,8 +1086,7 @@ internal static class SchemaInitializer
                 DurationType = template.DurationType,
                 StateJson = template.StateJson,
                 Tags = template.Tags,
-                // Not system: the GM's own to edit or delete (EffectTemplateDeleter keeps the system's);
-                // one already stored under the name (the system's own Darkvision) is kept as it is
+                // Not system: the GM's own to edit or delete (EffectTemplateDeleter keeps the system's)
                 IsSystem = false,
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow,
@@ -1070,31 +1094,94 @@ internal static class SchemaInitializer
             templateIds[template.Name] = Convert.ToInt32(insert.ExecuteScalar());
         }
 
+        // The id of a template stored under <paramref name="name"/> that is active and of <paramref name="type"/>,
+        // or null when none is
+        static int? ReusableTemplate(Dictionary<string, List<(int Id, int EffectType, bool IsActive)>> stored,
+            string name, EffectType type)
+        {
+            if (!stored.TryGetValue(name, out var holders))
+                return null;
+            foreach (var holder in holders)
+                if (holder.IsActive && holder.EffectType == (int)type)
+                    return holder.Id;
+            return null;
+        }
+
         // Every spell skill, only if its id is missing and no skill of its name is stored (the GM's own wins:
         // the names are kept so two seeds of one name never land either), its outcome's template resolved by
-        // name to the id stored.
+        // name to the id stored. One stored under the seed's id already is brought to the id the seed resolves
+        // now (the template it pointed at may have been deleted since, or be unrelated); the rest of its
+        // definition stays as stored, so a re-run otherwise changes nothing.
         var storedSkillNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var storedSkillIds = new HashSet<string>(StringComparer.Ordinal);
         using (var existing = connection.CreateCommand())
         {
             existing.Transaction = transaction;
-            existing.CommandText = "SELECT Name FROM Skills";
+            existing.CommandText = "SELECT Id, Name FROM Skills";
             using var reader = existing.ExecuteReader();
             while (reader.Read())
-                storedSkillNames.Add(reader.GetString(0));
+            {
+                storedSkillNames.Add(reader.GetString(1));
+                storedSkillIds.Add(reader.GetString(0));
+            }
         }
         foreach (var spell in seed.Spells)
         {
             var skill = spell.Skill;
+            if (storedSkillIds.Contains(skill.Id))
+            {
+                if (spell.EffectTemplate is { } templateName
+                        && skill.Power?.Outcome is { }
+                        && templateIds.TryGetValue(templateName, out var templateId))
+                    RetargetOutcomeTemplate(connection, transaction, skill.Id, templateId);
+                continue;
+            }
             if (storedSkillNames.Contains(skill.Name))
                 continue;
-            if (spell.EffectTemplate is { } templateName
+            if (spell.EffectTemplate is { } storedTemplateName
                     && skill.Power?.Outcome is { } outcome
-                    && templateIds.TryGetValue(templateName, out var templateId))
-                outcome.EffectTemplateId = templateId;
+                    && templateIds.TryGetValue(storedTemplateName, out var storedTemplateId))
+                outcome.EffectTemplateId = storedTemplateId;
             skill.Sight = Migration19Sight(skill.Id, skill.Category);
             InsertNamedJson(connection, transaction, "Skills", skill.Id, skill.Name, JsonSerializer.Serialize(skill));
             storedSkillNames.Add(skill.Name);
         }
+    }
+
+    // The stored skill's outcome points at the id the seed resolves: read its JSON, set the reference when it
+    // differs and write it back (the rest of the definition stays as stored). Nothing when the skill is not a
+    // spell with power settings, or the reference already agrees - a re-run changes nothing.
+    private static void RetargetOutcomeTemplate(SqliteConnection connection, SqliteTransaction transaction,
+        string skillId, int templateId)
+    {
+        string? json;
+        using (var select = connection.CreateCommand())
+        {
+            select.Transaction = transaction;
+            select.CommandText = "SELECT Json FROM Skills WHERE Id = @Id";
+            select.Parameters.AddWithValue("@Id", skillId);
+            json = select.ExecuteScalar() as string;
+        }
+        if (json == null)
+            return;
+        Skill stored;
+        try
+        {
+            stored = JsonSerializer.Deserialize<Skill>(json) ?? new Skill();
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+        if (stored.Power?.Outcome is not { } outcome || outcome.EffectTemplateId == templateId)
+            return;
+        outcome.EffectTemplateId = templateId;
+        using var update = connection.CreateCommand();
+        update.Transaction = transaction;
+        update.CommandText = "UPDATE Skills SET Json = @Json WHERE Id = @Id";
+        update.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(stored));
+        update.Parameters.AddWithValue("@Id", skillId);
+        update.ExecuteNonQuery();
     }
 
     private static StarterSpellsSeed? LoadStarterSpells()

@@ -64,10 +64,14 @@ of power buys and how long it lasts — plus the effect templates the spells nee
 `Seed/StarterSpells.json`, an embedded resource this migration reads (data, not code).
 
 **Changes:**
-- Each effect template is inserted only if a template of that name is missing (the GM's own is kept); each spell's
-  outcome resolves its template by name to the stored id.
-- Each spell skill is inserted only if its id is missing (`INSERT OR IGNORE` by id; the GM's own skill of that id is
-  kept). Re-running changes nothing.
+- Each effect template is reused from a stored one only while it is active and of the seed's effect type (the GM's
+  own is kept, and so is the system's own Darkvision); a template a GM deleted (a stored row set inactive) or that
+  is of another effect type is not reused, so the seed's template is inserted instead — under the seed's name when
+  no stored template has it, else under "<name> (starter)" beside the one holding it. Each spell's outcome resolves
+  its template by name to the stored id it points at.
+- Each spell skill is inserted only if its id is missing (`INSERT OR IGNORE` by id) and no skill of its name is
+  stored, case-insensitive (the GM's own skill of that name wins, whether or not its id is one of the seed's).
+  Re-running changes nothing.
 
 ## Adding New Migrations
 
