@@ -1,11 +1,14 @@
 @* Magic Tab for gameplay: mana pools and gathering (design/POWERS.md stage 2), casting powers (stage 3a), and reactions (stage 5e) *@
 @using GameMechanics
 @using GameMechanics.Combat
+@using GameMechanics.Items
 @using GameMechanics.Powers
 @using Threa.Dal.Dto
 @inject PowerCastingService castingService
 @inject PowerCounterService counterService
 @inject ExtendedActionService extendedActions
+@inject Csla.IDataPortal<CharacterInventory> inventoryPortal
+@inject Csla.IDataPortal<GameMechanics.Powers.PowerSourceList> sourceListPortal
 @inject GameMechanics.Map.MapQueries mapQueries
 @inject Csla.IDataPortal<GameMechanics.GamePlay.TableCharacterList> tableCharacterPortal
 @inject GameMechanics.Messaging.IActivityLogService activityLog
@@ -63,22 +66,41 @@
                                     <td>@PowerCasting.DescribeReach(power.Power)</td>
                                     <td>@Takes(power)</td>
                                     <td>
-                                        @if (PowerCasting.IsRitual(power.Power))
-                                        {
-                                            <button class="btn btn-sm btn-primary" disabled="@busy"
-                                                    title="@($"Begin the ritual {power.Name}")"
-                                                    @onclick="() => BeginSelect(power)" data-testid="power-begin-ritual">
-                                                Begin ritual
-                                            </button>
-                                        }
-                                        else
-                                        {
-                                            <button class="btn btn-sm btn-primary" disabled="@(busy || notYet != null)"
-                                                    title="@(notYet ?? $"Cast {power.Name}")"
-                                                    @onclick="() => Select(power)" data-testid="power-cast">
-                                                Cast
-                                            </button>
-                                        }
+                                        <div class="d-flex flex-wrap gap-1">
+                                            @if (PowerCasting.IsRitual(power.Power))
+                                            {
+                                                <button class="btn btn-sm btn-primary" disabled="@busy"
+                                                        title="@($"Begin the ritual {power.Name}")"
+                                                        @onclick="() => BeginSelect(power)" data-testid="power-begin-ritual">
+                                                    Begin ritual
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <button class="btn btn-sm btn-primary" disabled="@(busy || notYet != null)"
+                                                        title="@(notYet ?? $"Cast {power.Name}")"
+                                                        @onclick="() => Select(power)" data-testid="power-cast">
+                                                    Cast
+                                                </button>
+                                            }
+                                            @* Stage 9 (design/POWERS.md "Built (stage 9)"): enchanting a power into one of the
+                                               character's items; the powers that can't be bound yet say why *@
+                                            @if (ItemEnchantments.PowerRefusal(power.Power) is { } notBound)
+                                            {
+                                                <button class="btn btn-sm btn-outline-secondary" disabled
+                                                        title="@notBound" data-testid="power-enchant">
+                                                    Enchant...
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <button class="btn btn-sm btn-outline-primary" disabled="@busy"
+                                                        title="@($"Enchant an item with {power.Name}")"
+                                                        @onclick="() => EnchantSelect(power)" data-testid="power-enchant">
+                                                    Enchant...
+                                                </button>
+                                            }
+                                        </div>
                                     </td>
                                 </tr>
                             }
@@ -130,6 +152,109 @@
                     @if (error != null)
                     {
                         <div class="alert alert-danger py-1 px-2 small mt-2 mb-0" data-testid="power-begin-error">@error</div>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (enchanting != null && Character != null)
+        {
+            <div class="card mt-3" data-testid="power-enchant-screen">
+                <div class="card-header bg-info text-white">
+                    <strong>Enchant an item: @enchanting.Name</strong>
+                </div>
+                <div class="card-body">
+                    <p class="mb-2 small text-muted">
+                        The ritual binds @enchanting.Name into one of your items: its power is gathered over the
+                        steps, as the Begin ritual screen's is, and the outcome is the enchantment's.
+                    </p>
+                    <div class="mb-2">
+                        <label class="form-label small mb-0">Into which item</label>
+                        @if (enchantItems.Count == 0)
+                        {
+                            <div class="small text-muted">You carry no item that could take the enchantment.</div>
+                        }
+                        else
+                        {
+                            <select class="form-select form-select-sm" value="@enchantItemId?.ToString()"
+                                    @onchange="OnEnchantItemChanged" data-testid="power-enchant-item">
+                                <option value="">(pick an item)</option>
+                                @foreach (var (item, refusal) in EnchantItemChoices())
+                                {
+                                    <option value="@item.Id" disabled="@(refusal != null)">
+                                        @EnchantItemName(item)@(refusal != null ? $" ({refusal})" : "")
+                                    </option>
+                                }
+                            </select>
+                        }
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small mb-0">The feed</label>
+                        <select class="form-select form-select-sm" value="@enchantFeedSource"
+                                @onchange="OnEnchantFeedChanged" data-testid="power-enchant-feed">
+                            <option value="">Charges (it holds the power poured in)</option>
+                            @foreach (var source in EnchantSourceChoices())
+                            {
+                                <option value="@source.Id">@source.Name (an outside source)</option>
+                            }
+                        </select>
+                        @if (enchantFeedSource.Length == 0)
+                        {
+                            <div class="small text-muted mt-1" data-testid="power-enchant-charges-line">
+                                Charges = the power poured in during the ritual (at least 1).
+                            </div>
+                        }
+                    </div>
+                    @if (enchantFeedSource.Length == 0)
+                    {
+                        <div class="mb-2">
+                            <label class="form-label small mb-0">The charges' recharge</label>
+                            <select class="form-select form-select-sm" @bind="enchantRecharge" data-testid="power-enchant-recharge">
+                                <option value="@ItemPoolRecharge.Never">Never</option>
+                                <option value="@ItemPoolRecharge.OverTime">Over time</option>
+                            </select>
+                        </div>
+                        @if (enchantRecharge == ItemPoolRecharge.OverTime)
+                        {
+                            <div class="row g-2 mb-2 align-items-end">
+                                <div class="col-auto">
+                                    <label class="form-label small mb-0">Amount</label>
+                                    <input type="number" min="1" class="form-control form-control-sm"
+                                           @bind="enchantRechargeAmount" data-testid="power-enchant-recharge-amount" />
+                                </div>
+                                <div class="col-auto">
+                                    <label class="form-label small mb-0">every</label>
+                                    <input type="number" min="1" class="form-control form-control-sm"
+                                           @bind="enchantRechargeMinutes" data-testid="power-enchant-recharge-minutes" />
+                                </div>
+                                <div class="col-auto">
+                                    <label class="form-label small mb-0">minutes, from</label>
+                                    <select class="form-select form-select-sm" value="@enchantRechargeSource"
+                                            @onchange="OnEnchantRechargeSourceChanged"
+                                            data-testid="power-enchant-recharge-source">
+                                        <option value="">(on its own)</option>
+                                        @foreach (var source in EnchantSourceChoices())
+                                        {
+                                            <option value="@source.Id">@source.Name</option>
+                                        }
+                                    </select>
+                                </div>
+                            </div>
+                        }
+                    }
+                    <div class="mb-2">
+                        <label class="form-label small mb-0">How it's used</label>
+                        <select class="form-select form-select-sm" @bind="enchantUse" data-testid="power-enchant-use">
+                            <option value="@EnchantUse.Use">Use (an action)</option>
+                            <option value="@EnchantUse.Switch">Switch on</option>
+                        </select>
+                    </div>
+                    <button class="btn btn-primary" disabled="@(busy || enchantItemId == null)"
+                            @onclick="BeginEnchantAsync" data-testid="power-enchant-go">Begin</button>
+                    <button class="btn btn-secondary" disabled="@busy" @onclick="() => enchanting = null">Cancel</button>
+                    @if (error != null)
+                    {
+                        <div class="alert alert-danger py-1 px-2 small mt-2 mb-0" data-testid="power-enchant-error">@error</div>
                     }
                 </div>
             </div>
@@ -530,6 +655,19 @@
     // A ritual begun from a power (stage 8b, decision 59): the power being begun, and whom it's begun for
     private CastablePower? beginning;
     private int beginTargetId;
+    // An enchanting begun from a power (design/POWERS.md "Built (stage 9)"): the power being bound, the items
+    // that may take it, the item picked, the feed ("" charges; an outside source's id), the charges' recharge,
+    // the use, and the library of outside sources for the feed and recharge choices
+    private CastablePower? enchanting;
+    private List<CharacterItem> enchantItems = [];
+    private Guid? enchantItemId;
+    private string enchantFeedSource = "";
+    private ItemPoolRecharge enchantRecharge = ItemPoolRecharge.Never;
+    private int enchantRechargeAmount = 1;
+    private int enchantRechargeMinutes = 1;
+    private string enchantRechargeSource = "";
+    private EnchantUse enchantUse = EnchantUse.Use;
+    private GameMechanics.Powers.PowerSourceList? enchantSources;
     // An area or a chain (design/POWERS.md "Built (stage 6)"): where the area is aimed on the battle map (0: nothing
     // picked, -1: a spot), whom an area catches without a battle map up, and the chain's targets in order
     private int areaAt;
@@ -663,8 +801,9 @@
 
     private async Task Select(CastablePower power)
     {
-        // One form at a time: the begin screen closes when a power is picked to cast
+        // One form at a time: the begin and enchant screens close when a power is picked to cast
         beginning = null;
+        enchanting = null;
         // The table's characters as they are now (someone may have joined, died or been hidden since)
         targetsTableId = null;
         await OnParametersSetAsync();
@@ -806,13 +945,167 @@
     // characters as they are now, then show the begin screen with its target choice.
     private async Task BeginSelect(CastablePower power)
     {
-        // One form at a time: the cast screen closes when a ritual is picked to begin
+        // One form at a time: the cast and enchant screens close when a ritual is picked to begin
         selected = null;
+        enchanting = null;
         targetsTableId = null;
         await OnParametersSetAsync();
         beginning = power;
         beginTargetId = Character?.Id ?? 0;
         error = null;
+    }
+
+    // Stage 9 (design/POWERS.md "Built (stage 9)"): the Enchant... button opens the screen that picks the
+    // item, the feed, the charges' recharge and the use, then begins the enchanting as an extended action.
+    private async Task EnchantSelect(CastablePower power)
+    {
+        // One form at a time: the cast and begin screens close when an enchanting is picked
+        selected = null;
+        beginning = null;
+        error = null;
+        enchanting = power;
+        enchantItemId = null;
+        enchantFeedSource = "";
+        enchantRecharge = ItemPoolRecharge.Never;
+        enchantRechargeAmount = 1;
+        enchantRechargeMinutes = 1;
+        enchantRechargeSource = "";
+        // Sustained or Toggle a switchable effect, anything else an On Use one (the stage's default)
+        enchantUse = power.Power.Lasting.Kind is PowerLastingKind.Sustained or PowerLastingKind.Toggle
+            ? EnchantUse.Switch
+            : EnchantUse.Use;
+        await LoadEnchantChoicesAsync();
+    }
+
+    // The character's items (for the item choice) and the library of outside sources (for the feed and the
+    // charges' recharge): a failure to read the library leaves it empty, the charges feed still working
+    private async Task LoadEnchantChoicesAsync()
+    {
+        enchantItems = [];
+        if (Character == null)
+            return;
+        if (enchantSources == null)
+        {
+            try
+            {
+                enchantSources = await sourceListPortal.FetchAsync();
+            }
+            catch (Exception)
+            {
+                enchantSources = null;
+            }
+        }
+        try
+        {
+            var inventory = await inventoryPortal.FetchAsync(Character.Id);
+            enchantItems = [.. inventory.Items];
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+    }
+
+    // The item choices as the screen shows them: each of the character's items with why it can't take the
+    // enchantment now (the begin's own refusals, design/POWERS.md "Built (stage 9)"), or null: it may
+    private IEnumerable<(CharacterItem Item, string? Refusal)> EnchantItemChoices()
+    {
+        foreach (var item in enchantItems)
+            yield return (item, EnchantRefusal(item));
+    }
+
+    private string? EnchantRefusal(CharacterItem item)
+    {
+        if (item.Template == null)
+            return "has no template any more";
+        if (item.StackSize > 1)
+            return $"is a stack of {item.StackSize}";
+        if (item.Enchantment != null)
+            return "is already enchanted";
+        if (ItemSockets.IsInUse(item, enchantItems))
+            return "is in use";
+        if (enchantFeedSource.Length == 0 && item.Template.Pools.Find(ItemPoolKinds.Charges) != null)
+            return "already holds charges of its own";
+        return null;
+    }
+
+    private string EnchantItemName(CharacterItem item)
+    {
+        var name = item.CustomName ?? item.Template?.Name ?? "item";
+        return item.ContainerItemId is { } container
+            && enchantItems.FirstOrDefault(c => c.Id == container) is { } host
+                ? $"{name} (in {host.CustomName ?? host.Template?.Name ?? "a container"})"
+                : name;
+    }
+
+    // The outside sources the character can draw on now, as the ritual's step choice has them (design/POWERS.md
+    // "Built (stage 8b)"): connected for it (not cut off at the table or for it alone)
+    private IEnumerable<GameMechanics.Powers.PowerSourceInfo> EnchantSourceChoices() =>
+        enchantSources?.Where(s => Character == null || !Character.IsCutOffFrom(s.Id))
+        ?? Enumerable.Empty<GameMechanics.Powers.PowerSourceInfo>();
+
+    private void OnEnchantItemChanged(ChangeEventArgs e) =>
+        enchantItemId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null;
+
+    private void OnEnchantFeedChanged(ChangeEventArgs e) => enchantFeedSource = e.Value?.ToString() ?? "";
+
+    private void OnEnchantRechargeSourceChanged(ChangeEventArgs e) => enchantRechargeSource = e.Value?.ToString() ?? "";
+
+    // Begins the enchanting the Enchant... screen opened: the caster's player (or the table's GM) begins it as
+    // an extended action and joins it at once, as a ritual's begin does. The service logs the begin line and
+    // publishes the table update; the action then shows in the character's Extended Actions card.
+    private async Task BeginEnchantAsync()
+    {
+        if (Owner == null || Character == null || enchanting == null || enchantItemId == null)
+            return;
+        busy = true;
+        error = null;
+        try
+        {
+            var skillId = enchanting.Skill.Id;
+            var characterId = Character.Id;
+            var charges = enchantFeedSource.Length == 0;
+            var overTime = charges && enchantRecharge == ItemPoolRecharge.OverTime;
+            var request = new EnchantingRequest
+            {
+                ItemId = enchantItemId.Value,
+                SourceId = charges ? null : enchantFeedSource,
+                Recharge = charges ? enchantRecharge : ItemPoolRecharge.Never,
+                RechargeAmount = overTime ? Math.Max(1, enchantRechargeAmount) : 0,
+                RechargeSeconds = overTime ? Math.Max(1, enchantRechargeMinutes) * 60 : 0,
+                RechargeSource = overTime && enchantRechargeSource.Length > 0 ? enchantRechargeSource : null,
+                Use = enchantUse
+            };
+            Threa.Dal.Dto.ExtendedAction? begun = null;
+            string? refused = null;
+            if (!await Owner.ChangeAndReloadAsync(async () =>
+                {
+                    try
+                    {
+                        begun = await extendedActions.BeginEnchantingAsync(characterId, skillId, request);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        refused = ex.Message;
+                    }
+                }))
+                return;
+            if (begun == null)
+            {
+                error = refused ?? "Nothing changed.";
+                return;
+            }
+            message = $"{begun.Name} is begun: take its steps as the table's ritual.";
+            enchanting = null;
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
     }
 
     // Begins the ritual the Begin ritual button opened: the caster's player (or the table's GM) begins it as an

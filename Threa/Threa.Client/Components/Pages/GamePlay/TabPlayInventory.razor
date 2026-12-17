@@ -11,6 +11,8 @@
 
 @inject IDataPortal<CharacterInventory> InventoryPortal
 @inject ItemManagementService itemService
+@inject GameMechanics.Powers.ExtendedActionService extendedActions
+@inject IDataPortal<GameMechanics.Powers.PowerSourceList> sourceListPortal
 @inject EquipmentService equipmentService
 @inject ItemActivationService activationService
 @inject GameMechanics.Messaging.IActivityLogService ActivityLog
@@ -44,9 +46,11 @@
 
 <div class="row">
     <div class="col-md-7">
-        <InventoryGrid View="view" IsLoading="isLoading" SelectedItemId="selectedItem?.Id" OnSelect="SelectItem" />
+        <InventoryGrid View="view" IsLoading="isLoading" SelectedItemId="selectedItem?.Id"
+                      Character="Character" Sources="sources" OnSelect="SelectItem" />
 
         <InventoryActionsBar View="view" Selected="selectedItem" InCombat="InCombat" CostType="equipCostType"
+                             Character="Character" Sources="sources"
                              OnDrop="ConfirmDropItem"
                              OnReloadMagazine="OpenReloadAmmoContainerModal" OnUnloadMagazine="OpenUnloadAmmoContainerModal"
                              OnReloadWeapon="OpenReloadWeaponModal" OnUnloadWeapon="OpenUnloadWeaponModal"
@@ -72,7 +76,7 @@
         @if (skillwirePanel != null)
         {
             <SocketsPanel View="view" Host="skillwirePanel" Socketed="skillwireChips" Selected="selectedSkillwireChip" Character="Character"
-                          OnSelect="SelectSkillwireChip" OnClose="CloseSkillwirePanel" OnTakeOut="UnloadChipFromSkillwire" />
+                          Sources="sources" OnSelect="SelectSkillwireChip" OnClose="CloseSkillwirePanel" OnTakeOut="UnloadChipFromSkillwire" />
         }
         @if (selectedContainer != null)
         {
@@ -114,6 +118,10 @@
 
     private ActionCostType equipCostType = ActionCostType.OneAPOneFat;
 
+    // The library of outside sources (design/POWERS.md "Built (stage 2d)"), for an enchanted item's
+    // "draws on" line; a failure leaves it null and the source's id stands in its place
+    private GameMechanics.Powers.PowerSourceList? sources;
+
     // The items as stored now, with their templates
     private InventoryView view = InventoryView.Empty;
     private bool isLoading = true;
@@ -139,6 +147,14 @@
 
     protected override async Task OnInitializedAsync()
     {
+        try
+        {
+            sources = await sourceListPortal.FetchAsync();
+        }
+        catch (Exception)
+        {
+            sources = null;
+        }
         await LoadItemsAsync();
     }
 
@@ -571,6 +587,15 @@
             // Out of a socket is taking it out (an action in combat)
             if (view.HasSockets(selectedContainer))
             {
+                // An enchanted gem coming out of its socket is the gem move's extended action (stage 9),
+                // not the socket change: confirmed first, then begun through the service (it stays until
+                // the move completes)
+                if (selectedContainerItem.Enchantment != null)
+                {
+                    if (await MoveEnchantedAsync(selectedContainerItem.Id, null))
+                        selectedContainerItem = null;
+                    return;
+                }
                 if (await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.Unsocket, selectedContainerItem.Id)))
                     CloseContainerPanel();
                 return;
@@ -628,6 +653,13 @@
     {
         try
         {
+            // An enchanted gem moving into a socket is the gem move's extended action (design/POWERS.md
+            // decision 24), not the socket change: it's confirmed first, then begun through the service
+            if (view.Find(chipId)?.Enchantment != null)
+            {
+                await MoveEnchantedAsync(chipId, skillwireId);
+                return;
+            }
             if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.Socket, chipId, HostId: skillwireId)))
                 return;
             Select(null);
@@ -642,6 +674,82 @@
         }
     }
 
+    /// <summary>
+    /// A socket change of an enchanted item - setting it into a socket, taking it out, or moving it from one
+    /// host to another - is the gem move's extended action (design/POWERS.md decision 24, "Built (stage 9)"),
+    /// not the free or action socket change: it says the move risks the enchantment, asks first, then begins
+    /// the move through <see cref="GameMechanics.Powers.ExtendedActionService.BeginGemMoveAsync"/> (toHostId
+    /// null: out of its socket). The move itself happens when the action completes, not now.
+    /// </summary>
+    private async Task<bool> MoveEnchantedAsync(Guid gemId, Guid? toHostId)
+    {
+        if (Character == null) return false;
+        var gem = view.Find(gemId);
+        var gemName = view.Name(gem);
+        var where = toHostId.HasValue
+            ? view.Find(toHostId.Value) is { } host ? $"to {view.Name(host)}" : "to its new socket"
+            : "out of its socket";
+
+        var confirmed = await DialogService.Confirm(
+            $"Moving an enchanted gem is an extended action: if it fails, the enchantment is lost. " +
+            $"Take {gemName} {where} as the extended action?",
+            "Move an Enchanted Gem",
+            new ConfirmOptions
+            {
+                OkButtonText = "Move it",
+                CancelButtonText = "Cancel"
+            });
+        if (confirmed != true)
+            return false;
+
+        ClearMessages();
+        var characterId = Character.Id;
+        Threa.Dal.Dto.ExtendedAction? begun = null;
+        string? refused = null;
+        if (Owner != null)
+        {
+            if (!await Owner.ChangeAndReloadAsync(async () =>
+                {
+                    try
+                    {
+                        begun = await extendedActions.BeginGemMoveAsync(characterId, gemId, toHostId);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        // Refused with fresh state (nothing changed): the message is for the player
+                        refused = ex.Message;
+                    }
+                }))
+                return false;
+        }
+        else
+        {
+            try
+            {
+                begun = await extendedActions.BeginGemMoveAsync(characterId, gemId, toHostId);
+            }
+            catch (InvalidOperationException ex)
+            {
+                errorMessage = ex.Message;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                errorMessage = Threa.Services.UserErrors.Describe(ex);
+                return false;
+            }
+        }
+        if (begun == null)
+        {
+            errorMessage = refused ?? "The move wasn't begun.";
+            return false;
+        }
+
+        successMessage = $"{begun.Name} is begun: take its steps as the table's crafting project.";
+        await LoadItemsAsync();
+        return true;
+    }
+
     private async Task UnloadChipFromSkillwire()
     {
         if (selectedSkillwireChip == null || skillwirePanel == null) return;
@@ -649,6 +757,14 @@
         try
         {
             var skillwireId = skillwirePanel.Id;
+            // An enchanted gem coming out of its socket is the gem move's extended action (stage 9), not the
+            // socket change: confirmed first, then begun through the service (it stays until the move completes)
+            if (selectedSkillwireChip.Enchantment != null)
+            {
+                if (await MoveEnchantedAsync(selectedSkillwireChip.Id, null))
+                    selectedSkillwireChip = null;
+                return;
+            }
             if (!await ChangeEquipmentAsync(new EquipmentRequest(EquipmentChangeKind.Unsocket, selectedSkillwireChip.Id)))
                 return;
             selectedSkillwireChip = null;

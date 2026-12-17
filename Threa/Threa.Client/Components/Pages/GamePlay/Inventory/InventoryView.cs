@@ -1,5 +1,6 @@
 using GameMechanics.Combat;
 using GameMechanics.Items;
+using GameMechanics.Powers;
 using Threa.Dal.Dto;
 
 namespace Threa.Client.Components.Pages.GamePlay.Inventory;
@@ -77,6 +78,32 @@ public sealed class InventoryView
         ItemType.SkillChip => "SC",
         _ => "?"
     };
+
+    /// <summary>What an enchanted item's enchantment says (design/POWERS.md "Built (stage 9)"): "Enchanted:
+    /// &lt;name&gt; (&lt;charges&gt; / &lt;max&gt; charges)" or "Enchanted: &lt;name&gt; (draws on &lt;source&gt;)",
+    /// with "inert" when its charges are spent; null when the item isn't enchanted. The charges read as they
+    /// stand at the character's time; the source's name comes from the library (its id when the library doesn't
+    /// know it). The item's own template is the effective one (the DAL applies the enchantment on load).</summary>
+    public string? EnchantmentText(CharacterItem item, GameMechanics.CharacterEdit? character, PowerSourceList? sources)
+    {
+        if (item.Enchantment is not { } enchantment)
+            return null;
+        var template = item.Template ?? TemplateOf(item);
+        var feed = enchantment.SourceId is { } source
+            ? $"draws on {SourceName(source, sources)}"
+            : ItemPools.Of(item, template, character).FirstOrDefault(p => p.Kind == ItemPoolKinds.Charges)
+                is { } charges ? $"{charges.Current} / {charges.Max} charges" : "charges";
+        var text = $"Enchanted: {enchantment.Name} ({feed})";
+        return ItemSockets.IsInert(item, template, character) ? $"{text} - inert: its charges are spent" : text;
+    }
+
+    /// <summary>Whether an enchanted item's charges are spent (its enchantment is inert): it still fits its
+    /// socket and can be recharged; its powers that cost charges are refused until they are.</summary>
+    public bool IsEnchantmentInert(CharacterItem item, GameMechanics.CharacterEdit? character) =>
+        item.Enchantment != null && ItemSockets.IsInert(item, item.Template ?? TemplateOf(item), character);
+
+    private static string SourceName(string sourceId, PowerSourceList? sources) =>
+        sources?.FirstOrDefault(s => s.Id == sourceId)?.Name ?? sourceId;
 
     /// <summary>Name, weight (times the stack) and value, for a tile's tooltip.</summary>
     public string Tooltip(CharacterItem item)

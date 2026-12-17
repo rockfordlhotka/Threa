@@ -1423,9 +1423,19 @@ no migration).
   removed); ruined or abandoned, nothing moves and the enchantment is whole (the GM decides any backlash). The move
   costs no action of its own (the steps were the work) and goes through the one socket path (`EquipmentService`'s inner
   move, `MoveToContainerAsync` with the checks still needed: the fit, the ownership, the host's while-equipped effects).
+- **Where:** the Play page's Magic tab (an **Enchant...** button beside each power that can be bound - one that
+  can't shows why in its title - and its screen, as the Begin ritual one: the item, the feed (charges by default,
+  or an outside source), the charges' recharge (never by default), the use, preselected from the power), the Play
+  page's Inventory tab (an enchanted item shows its enchantment - "Enchanted: <name> (<charges> / <max> charges)"
+  or "(draws on <source>)", inert when its charges are spent - on its tile and in its host's sockets panel, and
+  its pool shows in the pools display; its socket changes - "Set in...", "Take Out", moving between hosts - confirm
+  that the move is an extended action risking the enchantment and begin it, `BeginGemMoveAsync`), the extended
+  actions screens (the player's card and the GM's panel: what an enchanting binds and into what, a gem move's from
+  and to and the warning that failure loses the enchantment, the leader's Complete as for a ritual), and the GM's
+  character inventory (an item's menu shows the enchantment - name, feed, charges, enchanter, outcome SV - and a
+  confirmed **Remove enchantment**, `ItemEnchantmentRemover`; its charges are set with the pool setter).
 - **Not yet:** attacks, areas and places bound into items; a roll with the wielder's skill for an enchantment (stage
-  5e's path); recharge by a power; the NPC agent beginning an enchanting or a gem move, or its tools for either; the
-  screens (a later task does them).
+  5e's path); recharge by a power; the NPC agent beginning an enchanting or a gem move, or its tools for either.
 
 ## Stages (one PR each)
 

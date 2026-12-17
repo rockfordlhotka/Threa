@@ -58,6 +58,24 @@
                 {
                     <div class="text-muted mt-1" data-testid="extended-action-target">For @action.TargetName</div>
                 }
+                @if (action.Enchanting is { } enchanting)
+                {
+                    @* Stage 9 (design/POWERS.md "Built (stage 9)"): what the enchanting binds and into what,
+                       and how it's fed *@
+                    <div class="text-muted mt-1" data-testid="extended-action-enchanting">
+                        Binding into @enchanting.ItemName: @(enchanting.SourceId is { } source
+                            ? $"drawing on {SourceName(source)}"
+                            : "charges = the power held (at least 1)")
+                    </div>
+                }
+                @if (action.GemMove is { } move)
+                {
+                    @* Stage 9: a gem move's from and to, and the risk it runs with *@
+                    <div class="alert alert-warning py-1 px-2 mt-2 mb-0" data-testid="extended-action-gem-move">
+                        <i class="bi bi-gem me-1"></i>@GemMoveText(move)
+                        <div class="mt-1">If it fails, the enchantment is lost.</div>
+                    </div>
+                }
                 @if (action.CalledCharacterId == Character.Id)
                 {
                     <div class="alert alert-warning py-1 px-2 mt-2 mb-0" data-testid="extended-action-called">
@@ -211,7 +229,7 @@
                                 @if (confirmCompleteActionId == action.Id)
                                 {
                                     <span class="d-inline-flex align-items-center gap-1" data-testid="extended-action-complete-confirm">
-                                        <span>Complete the ritual now: AV @action.RunningAV vs TV @action.TV</span>
+                                        <span>@CompleteConfirmText(action)</span>
                                         <button class="btn btn-sm btn-success" disabled="@busy" @onclick="() => CompleteAsLeaderAsync(action)"
                                                 data-testid="extended-action-complete-yes">Yes</button>
                                         <button class="btn btn-sm btn-outline-secondary" @onclick="() => confirmCompleteActionId = null"
@@ -222,7 +240,7 @@
                                 {
                                     <button class="btn btn-sm btn-success" disabled="@busy" @onclick="() => RequestComplete(action)"
                                             data-testid="extended-action-complete"
-                                            title="Complete the ritual: its outcome is the cast's">Complete</button>
+                                            title="@CompleteTitle(action)">Complete</button>
                                 }
                             }
                         </div>
@@ -667,6 +685,33 @@
             busy = false;
         }
     }
+
+    // The outside source's name for an enchanting's line (the library's; the id when it isn't in it)
+    private string SourceName(string sourceId) =>
+        sources?.FirstOrDefault(s => s.Id == sourceId)?.Name ?? sourceId;
+
+    // A gem move's from and to, for the card's line (stage 9): into a socket, from one socket to another, or out
+    private static string GemMoveText(ExtendedActionGemMove move) => move.ToHostId.HasValue
+        ? move.FromHostId.HasValue
+            ? $"Moving {move.GemName} from {move.FromHostName ?? "its socket"} to {move.ToHostName ?? "its new socket"}"
+            : $"Moving {move.GemName} into {move.ToHostName ?? "its new socket"}"
+        : $"Taking {move.GemName} out of {move.FromHostName ?? "its socket"}";
+
+    // What the leader's Complete says (stage 9: an enchanting binds the power into the item, a gem move moves
+    // and risks the enchantment; a ritual's outcome is the cast's, stage 8b)
+    private static string CompleteTitle(ExtendedAction action) => action switch
+    {
+        { Enchanting: not null } => "Complete the enchanting: SV at least 0 binds it, below 0 the power fails",
+        { GemMove: not null } => "Complete the move: SV below 0 loses the enchantment",
+        _ => "Complete the ritual: its outcome is the cast's"
+    };
+
+    private static string CompleteConfirmText(ExtendedAction action) => action switch
+    {
+        { Enchanting: not null } => $"Complete the enchanting now: AV {action.RunningAV} vs TV {action.TV}",
+        { GemMove: not null } => $"Complete the move now: AV {action.RunningAV} vs TV {action.TV} - below 0, the enchantment is lost",
+        _ => $"Complete the ritual now: AV {action.RunningAV} vs TV {action.TV}"
+    };
 
     private static string KindBadge(ExtendedActionKind kind) => kind switch
     {

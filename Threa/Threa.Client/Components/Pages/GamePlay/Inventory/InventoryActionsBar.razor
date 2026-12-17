@@ -112,6 +112,15 @@
             {
                 <span class="badge bg-success ms-1">Equipped</span>
             }
+            @if (View.EnchantmentText(Selected, Character, Sources) is { } enchantmentText)
+            {
+                @* Stage 9 (design/POWERS.md "Built (stage 9)"): the enchantment bound into the item, how it
+                   stands, and whether it's inert *@
+                <span class="d-block small" style="color: var(--bs-info, #0dcaf0);"
+                      data-testid="item-enchantment-line">
+                    <i class="bi bi-stars me-1"></i>@enchantmentText
+                </span>
+            }
         </span>
     }
 </div>
@@ -126,6 +135,14 @@
     /// <summary>In combat an equipped item can't go in a bag (taking it off is its own action).</summary>
     [Parameter]
     public bool InCombat { get; set; }
+
+    /// <summary>The character, to read an enchanted item's charges as of its time.</summary>
+    [Parameter]
+    public GameMechanics.CharacterEdit? Character { get; set; }
+
+    /// <summary>The library of outside sources, for an enchantment's "draws on" line (null: the source's id).</summary>
+    [Parameter]
+    public GameMechanics.Powers.PowerSourceList? Sources { get; set; }
 
     /// <summary>How the player pays for actions (shown on Use).</summary>
     [Parameter]
