@@ -95,6 +95,20 @@ public class ExtendedAction
     /// <summary>The power held: what ritual steps have poured in (decision 59; no cap).</summary>
     public int PowerHeld { get; set; }
 
+    /// <summary>The power skill a ritual was begun from (design/POWERS.md "Built (stage 8b)"), or null: a ritual
+    /// the GM set up (stage 8a), whose outcome is reported for the GM to apply.</summary>
+    public string? PowerSkillId { get; set; }
+
+    /// <summary>The ritual's leader: who began it (the caster) and may complete it, or null (a GM's ritual).</summary>
+    public int? LeaderId { get; set; }
+
+    /// <summary>Whom the ritual is for: the caster for a Self ritual, the chosen character for an Other one
+    /// (stage 8b), or null.</summary>
+    public int? TargetId { get; set; }
+
+    /// <summary>The target's name when the ritual was begun, for the screens.</summary>
+    public string? TargetName { get; set; }
+
     /// <summary>Who takes part, in joining order.</summary>
     public List<ExtendedActionParticipant> Participants { get; set; } = [];
 

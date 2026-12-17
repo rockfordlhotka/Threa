@@ -251,6 +251,47 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         set => SetProperty(PumpDescriptionProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> IsRitualProperty = RegisterProperty<bool>(nameof(IsRitual));
+    /// <summary>Whether the power is a ritual (design/POWERS.md decision 59): its timing is an extended action,
+    /// its power gathered over the steps, and its TV uncapped (decisions 52, 59).</summary>
+    public bool IsRitual
+    {
+        get => GetProperty(IsRitualProperty);
+        set => SetProperty(IsRitualProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> RitualStepTVProperty = RegisterProperty<int>(nameof(RitualStepTV));
+    /// <summary>A ritual's step TV: the TV a step is rolled against (default the standard TV 8, decision 60).</summary>
+    public int RitualStepTV
+    {
+        get => GetProperty(RitualStepTVProperty);
+        set => SetProperty(RitualStepTVProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> RitualStepTVRiseProperty = RegisterProperty<int>(nameof(RitualStepTVRise));
+    /// <summary>A ritual's step TV rise: how much the step TV rises after each step taken (0: it doesn't).</summary>
+    public int RitualStepTVRise
+    {
+        get => GetProperty(RitualStepTVRiseProperty);
+        set => SetProperty(RitualStepTVRiseProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> RitualStepSecondsProperty = RegisterProperty<int>(nameof(RitualStepSeconds));
+    /// <summary>A ritual's step time: how long one step takes in game seconds (default 60, a minute).</summary>
+    public int RitualStepSeconds
+    {
+        get => GetProperty(RitualStepSecondsProperty);
+        set => SetProperty(RitualStepSecondsProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> RitualRiskPerFailureProperty = RegisterProperty<int>(nameof(RitualRiskPerFailure));
+    /// <summary>A ritual's risk per failed step: how much a failed step adds (default 1; decision 27).</summary>
+    public int RitualRiskPerFailure
+    {
+        get => GetProperty(RitualRiskPerFailureProperty);
+        set => SetProperty(RitualRiskPerFailureProperty, value);
+    }
+
     public static readonly PropertyInfo<PowerLastingKind> LastingProperty = RegisterProperty<PowerLastingKind>(nameof(Lasting));
     public PowerLastingKind Lasting
     {
@@ -322,6 +363,11 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         PumpFatigue = false;
         PumpBuys = PowerPumpBuys.None;
         PumpDescription = null;
+        IsRitual = false;
+        RitualStepTV = GameRules.StandardTV;
+        RitualStepTVRise = 0;
+        RitualStepSeconds = GameRules.SecondsPerMinute;
+        RitualRiskPerFailure = 1;
         Lasting = PowerLastingKind.Instant;
         SustainTier = PowerSustainTier.Minor;
         TagsText = string.Empty;
@@ -368,6 +414,15 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         BusinessRules.AddRule(new PumpRule());
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(PumpFatigueProperty, PumpBuysProperty));
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(VariableCostProperty, PumpBuysProperty));
+        BusinessRules.AddRule(new RitualRule());
+        // Ticking the ritual on or off re-reads the settings its lifting of the caps touches (decisions 52, 59)
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(IsRitualProperty, CheckTVProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(IsRitualProperty, RangeProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(IsRitualProperty, AreaMetersProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(IsRitualProperty, ChainMetersProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(IsRitualProperty, PlaceSecondsProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(IsRitualProperty, GenericCostProperty));
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(IsRitualProperty, VariableCostProperty));
     }
 
     /// <summary>
@@ -381,6 +436,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             InputProperties.Add(CheckTVProperty);
             InputProperties.Add(CheckKindProperty);
             InputProperties.Add(ResistWithProperty);
+            InputProperties.Add(IsRitualProperty);
             AffectedProperties.Add(ResistWithProperty);
         }
 
@@ -388,10 +444,17 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         {
             var kind = (PowerCheckKind)context.InputPropertyValues[CheckKindProperty]!;
             var tv = (int)context.InputPropertyValues[CheckTVProperty]!;
-            if (kind != PowerCheckKind.None && (tv < 1 || tv > GameRules.MaxPowerTV))
+            // Decision 59: a ritual's TV is priced as any casting but isn't capped at MaxPowerTV (the cap is an
+            // ordinary power's, decision 52); the minimum of 1 stays
+            var ritual = (bool)context.InputPropertyValues[IsRitualProperty]!;
+            if (kind != PowerCheckKind.None && (tv < 1 || (!ritual && tv > GameRules.MaxPowerTV)))
                 context.AddErrorResult(kind == PowerCheckKind.FixedTV
-                    ? $"A fixed TV is between 1 and {GameRules.MaxPowerTV}."
-                    : $"The casting TV is between 1 and {GameRules.MaxPowerTV}.");
+                    ? (ritual
+                        ? "A fixed TV is at least 1."
+                        : $"A fixed TV is between 1 and {GameRules.MaxPowerTV}.")
+                    : (ritual
+                        ? "The casting TV is at least 1."
+                        : $"The casting TV is between 1 and {GameRules.MaxPowerTV}."));
             if (kind == PowerCheckKind.TargetResistance
                 && string.IsNullOrWhiteSpace((string?)context.InputPropertyValues[ResistWithProperty]))
                 context.AddErrorResult(ResistWithProperty,
@@ -420,6 +483,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         {
             InputProperties.Add(RangeProperty);
             InputProperties.Add(DeliveryProperty);
+            InputProperties.Add(IsRitualProperty);
         }
 
         protected override void Execute(Csla.Rules.IRuleContext context)
@@ -429,7 +493,8 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             var range = (int)context.InputPropertyValues[RangeProperty]!;
             if (range < 0)
                 context.AddErrorResult("A range is 0 (touch) or more.");
-            else if (range > GameRules.MaxPowerRangeValue)
+            // Decision 52: past an ordinary activation's reach is a ritual's - a ritual itself reaches past it
+            else if (range > GameRules.MaxPowerRangeValue && !(bool)context.InputPropertyValues[IsRitualProperty]!)
                 context.AddErrorResult(
                     $"Past range {GameRules.MaxPowerRangeValue} ({MaxReachText}) a power takes a ritual, not an ordinary activation.");
         }
@@ -443,6 +508,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         {
             InputProperties.Add(AreaMetersProperty);
             InputProperties.Add(DeliveryProperty);
+            InputProperties.Add(IsRitualProperty);
         }
 
         protected override void Execute(Csla.Rules.IRuleContext context)
@@ -453,7 +519,9 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
                 return;
             if (meters is null || meters <= 0)
                 context.AddErrorResult("An area or a place needs its size in meters.");
-            else if (meters > Map.MapRange.Meters(GameRules.MaxPowerRangeValue))
+            // Decision 52: past an ordinary activation's reach is a ritual's - a ritual itself reaches past it
+            else if (meters > Map.MapRange.Meters(GameRules.MaxPowerRangeValue)
+                     && !(bool)context.InputPropertyValues[IsRitualProperty]!)
                 context.AddErrorResult(
                     $"Past {MaxReachText} (range {GameRules.MaxPowerRangeValue}) an area takes a ritual, not an ordinary activation.");
         }
@@ -468,6 +536,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             InputProperties.Add(ChainJumpsProperty);
             InputProperties.Add(ChainMetersProperty);
             InputProperties.Add(DeliveryProperty);
+            InputProperties.Add(IsRitualProperty);
             AffectedProperties.Add(ChainMetersProperty);
         }
 
@@ -481,7 +550,9 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             var meters = (double?)context.InputPropertyValues[ChainMetersProperty];
             if (meters is null or <= 0)
                 context.AddErrorResult(ChainMetersProperty, "A chain needs how far one jump reaches, in meters.");
-            else if (meters > Map.MapRange.Meters(GameRules.MaxPowerRangeValue))
+            // Decision 52: past an ordinary activation's reach is a ritual's - a ritual itself jumps past it
+            else if (meters > Map.MapRange.Meters(GameRules.MaxPowerRangeValue)
+                     && !(bool)context.InputPropertyValues[IsRitualProperty]!)
                 context.AddErrorResult(ChainMetersProperty,
                     $"Past {MaxReachText} (range {GameRules.MaxPowerRangeValue}) a chain's jump takes a ritual, not an ordinary activation.");
         }
@@ -496,6 +567,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             InputProperties.Add(DeliveryProperty);
             InputProperties.Add(LastingProperty);
             InputProperties.Add(PlaceSecondsProperty);
+            InputProperties.Add(IsRitualProperty);
             AffectedProperties.Add(LastingProperty);
             AffectedProperties.Add(PlaceSecondsProperty);
         }
@@ -515,8 +587,57 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             var seconds = (int?)context.InputPropertyValues[PlaceSecondsProperty];
             if (seconds is null or < 1)
                 context.AddErrorResult(PlaceSecondsProperty, "How long the place lasts: at least 1 second.");
-            else if (seconds > GameRules.MaxPlaceSeconds)
+            // Decision 52: a place lasting longer than an ordinary one is a ritual's - a ritual itself lasts past it
+            else if (seconds > GameRules.MaxPlaceSeconds && !(bool)context.InputPropertyValues[IsRitualProperty]!)
                 context.AddErrorResult(PlaceSecondsProperty, "A place lasts at most a year: longer is a ritual.");
+        }
+    }
+
+    /// <summary>
+    /// A ritual (design/POWERS.md decision 59) takes no generic cost and no X: its power is gathered over its
+    /// steps, and its steps' costs are its named pools and components. Its own four numbers are the extended
+    /// action's step settings, so they can't be negative and a step takes at least a second (as
+    /// <c>ExtendedActions.SettingsRefusal</c> asks of the GM's settings).
+    /// </summary>
+    private sealed class RitualRule : Csla.Rules.BusinessRule
+    {
+        public RitualRule() : base(IsRitualProperty)
+        {
+            InputProperties.Add(IsRitualProperty);
+            InputProperties.Add(GenericCostProperty);
+            InputProperties.Add(VariableCostProperty);
+            InputProperties.Add(RitualStepTVProperty);
+            InputProperties.Add(RitualStepTVRiseProperty);
+            InputProperties.Add(RitualStepSecondsProperty);
+            InputProperties.Add(RitualRiskPerFailureProperty);
+            // The rule puts its errors on these (as they are read), so they are affected too (as CheckRule's
+            // ResistWith is)
+            AffectedProperties.Add(GenericCostProperty);
+            AffectedProperties.Add(VariableCostProperty);
+            AffectedProperties.Add(RitualStepTVProperty);
+            AffectedProperties.Add(RitualStepTVRiseProperty);
+            AffectedProperties.Add(RitualStepSecondsProperty);
+            AffectedProperties.Add(RitualRiskPerFailureProperty);
+        }
+
+        protected override void Execute(Csla.Rules.IRuleContext context)
+        {
+            if (!(bool)context.InputPropertyValues[IsRitualProperty]!)
+                return;
+            if ((int)context.InputPropertyValues[GenericCostProperty]! > 0)
+                context.AddErrorResult(GenericCostProperty,
+                    "A ritual takes no generic cost: its steps' costs are the power's named pools.");
+            if ((bool)context.InputPropertyValues[VariableCostProperty]!)
+                context.AddErrorResult(VariableCostProperty,
+                    "A ritual takes no X: its power is gathered over its steps.");
+            if ((int)context.InputPropertyValues[RitualStepTVProperty]! < 0)
+                context.AddErrorResult(RitualStepTVProperty, "A step TV can't be negative.");
+            if ((int)context.InputPropertyValues[RitualStepTVRiseProperty]! < 0)
+                context.AddErrorResult(RitualStepTVRiseProperty, "The step TV doesn't fall with each step.");
+            if ((int)context.InputPropertyValues[RitualStepSecondsProperty]! < 1)
+                context.AddErrorResult(RitualStepSecondsProperty, "One step takes at least a second of game time.");
+            if ((int)context.InputPropertyValues[RitualRiskPerFailureProperty]! < 0)
+                context.AddErrorResult(RitualRiskPerFailureProperty, "The risk can't be negative.");
         }
     }
 
@@ -592,6 +713,11 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             PumpFatigue = settings.Pump?.Fatigue ?? false;
             PumpBuys = settings.Pump?.Buys ?? PowerPumpBuys.None;
             PumpDescription = settings.Pump?.Description;
+            IsRitual = settings.Ritual != null;
+            RitualStepTV = settings.Ritual?.StepTV ?? GameRules.StandardTV;
+            RitualStepTVRise = settings.Ritual?.StepTVRise ?? 0;
+            RitualStepSeconds = settings.Ritual?.StepSeconds ?? GameRules.SecondsPerMinute;
+            RitualRiskPerFailure = settings.Ritual?.RiskPerFailure ?? 1;
             Lasting = settings.Lasting?.Kind ?? PowerLastingKind.Instant;
             SustainTier = settings.Lasting?.SustainTier ?? PowerSustainTier.Minor;
             LoadProperty(TagsTextProperty, JoinTags(settings.Tags ?? []));
@@ -640,6 +766,13 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             Buys = PumpFatigue || VariableCost ? PumpBuys : PowerPumpBuys.None,
             Description = (PumpFatigue || VariableCost) && !string.IsNullOrWhiteSpace(PumpDescription) ? PumpDescription : null
         },
+        Ritual = IsRitual ? new PowerRitual
+        {
+            StepTV = RitualStepTV,
+            StepTVRise = RitualStepTVRise,
+            StepSeconds = RitualStepSeconds,
+            RiskPerFailure = RitualRiskPerFailure
+        } : null,
         Lasting = new PowerLasting { Kind = Lasting, SustainTier = SustainTier },
         Tags = Tags.ToList()
     };

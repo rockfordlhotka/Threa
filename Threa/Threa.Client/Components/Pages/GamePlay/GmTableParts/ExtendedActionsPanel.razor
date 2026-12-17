@@ -207,6 +207,10 @@
                                 <span> · @action.PowerHeld power held</span>
                             }
                             <span> · @action.Steps.Count steps taken</span>
+                            @if (!string.IsNullOrEmpty(action.TargetName))
+                            {
+                                <span data-testid="extended-action-target"> · for @action.TargetName</span>
+                            }
                         </div>
                     </div>
                     <div class="d-flex gap-1 flex-shrink-0 align-items-center">

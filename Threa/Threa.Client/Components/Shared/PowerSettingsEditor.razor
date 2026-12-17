@@ -329,6 +329,35 @@
 </tr>
 
 <tr>
+    <td>Ritual</td>
+    <td>
+        <label class="mb-0"><input type="checkbox" @bind="Power.IsRitual" @bind:after="Changed" data-testid="power-ritual" />
+            Ritual (an extended action): its power is gathered over the steps, its TV priced as any casting but uncapped (decision 59)</label>
+        @if (Power.IsRitual)
+        {
+            <div class="d-flex gap-3 flex-wrap align-items-center mt-1">
+                <label class="small mb-0" for="powerRitualStepTv">Step TV</label>
+                <input id="powerRitualStepTv" type="number" min="0" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.RitualStepTV" @bind:event="onchange" @bind:after="Changed" />
+                <label class="small mb-0" for="powerRitualStepRise">Step TV rise</label>
+                <input id="powerRitualStepRise" type="number" min="0" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.RitualStepTVRise" @bind:event="onchange" @bind:after="Changed" />
+                <label class="small mb-0" for="powerRitualStepSeconds">Step seconds</label>
+                <input id="powerRitualStepSeconds" type="number" min="1" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.RitualStepSeconds" @bind:event="onchange" @bind:after="Changed" />
+                <label class="small mb-0" for="powerRitualRisk">Risk per failure</label>
+                <input id="powerRitualRisk" type="number" min="0" class="form-control form-control-sm" style="max-width: 5rem"
+                       @bind="Power.RitualRiskPerFailure" @bind:event="onchange" @bind:after="Changed" />
+            </div>
+            <span class="text-danger small">@Error(PowerSettingsEdit.RitualStepTVProperty) @Error(PowerSettingsEdit.RitualStepTVRiseProperty)
+                @Error(PowerSettingsEdit.RitualStepSecondsProperty) @Error(PowerSettingsEdit.RitualRiskPerFailureProperty)
+                @Error(PowerSettingsEdit.VariableCostProperty)</span>
+            <div class="small text-muted">Its check TV is the ritual's TV; the mana costs and components above are each step's. A ritual takes no generic cost and no X.</div>
+        }
+    </td>
+</tr>
+
+<tr>
     <td><label for="powerLasting">Lasting</label></td>
     <td>
         <select id="powerLasting" class="form-control form-control-sm" style="max-width: 16rem" @bind="Power.Lasting" @bind:after="Changed">

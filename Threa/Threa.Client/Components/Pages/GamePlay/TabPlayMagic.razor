@@ -5,6 +5,7 @@
 @using Threa.Dal.Dto
 @inject PowerCastingService castingService
 @inject PowerCounterService counterService
+@inject ExtendedActionService extendedActions
 @inject GameMechanics.Map.MapQueries mapQueries
 @inject Csla.IDataPortal<GameMechanics.GamePlay.TableCharacterList> tableCharacterPortal
 @inject GameMechanics.Messaging.IActivityLogService activityLog
@@ -62,11 +63,22 @@
                                     <td>@PowerCasting.DescribeReach(power.Power)</td>
                                     <td>@Takes(power)</td>
                                     <td>
-                                        <button class="btn btn-sm btn-primary" disabled="@(busy || notYet != null)"
-                                                title="@(notYet ?? $"Cast {power.Name}")"
-                                                @onclick="() => Select(power)" data-testid="power-cast">
-                                            Cast
-                                        </button>
+                                        @if (PowerCasting.IsRitual(power.Power))
+                                        {
+                                            <button class="btn btn-sm btn-primary" disabled="@busy"
+                                                    title="@($"Begin the ritual {power.Name}")"
+                                                    @onclick="() => BeginSelect(power)" data-testid="power-begin-ritual">
+                                                Begin ritual
+                                            </button>
+                                        }
+                                        else
+                                        {
+                                            <button class="btn btn-sm btn-primary" disabled="@(busy || notYet != null)"
+                                                    title="@(notYet ?? $"Cast {power.Name}")"
+                                                    @onclick="() => Select(power)" data-testid="power-cast">
+                                                Cast
+                                            </button>
+                                        }
                                     </td>
                                 </tr>
                             }
@@ -79,6 +91,44 @@
                 }
             </div>
         </div>
+
+        @if (beginning != null && Character != null)
+        {
+            <div class="card mt-3" data-testid="power-begin-ritual-screen">
+                <div class="card-header bg-info text-white">
+                    <strong>Begin ritual: @beginning.Name</strong>
+                </div>
+                <div class="card-body">
+                    <p class="mb-2 small text-muted">
+                        Its power is gathered over the steps; nothing else is paid to begin. Its check TV is
+                        @beginning.Power.Check.TV; its steps are rolled against @beginning.Power.Ritual!.StepTV.
+                    </p>
+                    @if (beginning.Power.Delivery.Kind == PowerDeliveryKind.Other)
+                    {
+                        <div class="mb-2">
+                            <label class="form-label small mb-0">For (someone else, or yourself)</label>
+                            <select class="form-select form-select-sm" @bind="beginTargetId" data-testid="power-begin-target">
+                                <option value="@Character.Id">@Character.Name (yourself)</option>
+                                @foreach (var other in targets)
+                                {
+                                    <option value="@other.CharacterId">@other.CharacterName</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="mb-2 small">For @Character.Name (yourself)</div>
+                    }
+                    <button class="btn btn-primary" disabled="@busy" @onclick="BeginRitualAsync" data-testid="power-begin-ritual-go">Begin</button>
+                    <button class="btn btn-secondary" disabled="@busy" @onclick="() => beginning = null">Cancel</button>
+                    @if (error != null)
+                    {
+                        <div class="alert alert-danger py-1 px-2 small mt-2 mb-0" data-testid="power-begin-error">@error</div>
+                    }
+                </div>
+            </div>
+        }
 
         @if (selected != null && Character != null)
         {
@@ -472,6 +522,9 @@
     private Guid? targetsTableId;
     private CastablePower? selected;
     private int targetId;
+    // A ritual begun from a power (stage 8b, decision 59): the power being begun, and whom it's begun for
+    private CastablePower? beginning;
+    private int beginTargetId;
     // An area or a chain (design/POWERS.md "Built (stage 6)"): where the area is aimed on the battle map (0: nothing
     // picked, -1: a spot), whom an area catches without a battle map up, and the chain's targets in order
     private int areaAt;
@@ -741,6 +794,63 @@
             Category = category,
             GmOnly = gmOnly
         });
+
+    // Stage 8b (decision 59): a ritual power is begun as an extended action, not cast. Refresh the table's
+    // characters as they are now, then show the begin screen with its target choice.
+    private async Task BeginSelect(CastablePower power)
+    {
+        targetsTableId = null;
+        await OnParametersSetAsync();
+        beginning = power;
+        beginTargetId = Character?.Id ?? 0;
+        error = null;
+    }
+
+    // Begins the ritual the Begin ritual button opened: the caster's player (or the table's GM) begins it as an
+    // extended action and joins it at once. The service logs the begin line and publishes the table update.
+    private async Task BeginRitualAsync()
+    {
+        if (Owner == null || Character == null || beginning == null)
+            return;
+        busy = true;
+        error = null;
+        try
+        {
+            var skillId = beginning.Skill.Id;
+            var delivery = beginning.Power.Delivery.Kind;
+            var targetArg = delivery == PowerDeliveryKind.Self ? null : (int?)beginTargetId;
+            var characterId = Character.Id;
+            Threa.Dal.Dto.ExtendedAction? begun = null;
+            string? refused = null;
+            if (!await Owner.ChangeAndReloadAsync(async () =>
+                {
+                    try
+                    {
+                        begun = await extendedActions.BeginRitualAsync(characterId, skillId, targetArg);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        refused = ex.Message;
+                    }
+                }))
+                return;
+            if (begun == null)
+            {
+                error = refused ?? "Nothing changed.";
+                return;
+            }
+            message = $"{begun.Name} is begun: take its steps as the table's ritual.";
+            beginning = null;
+        }
+        catch (Exception ex)
+        {
+            error = Threa.Services.UserErrors.Describe(ex);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
 
     private async Task CastAsync()
     {

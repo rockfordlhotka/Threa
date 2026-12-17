@@ -119,13 +119,17 @@ public class ExtendedActionService
     private readonly ApplicationContext _applicationContext;
     private readonly IDiceRoller _dice;
     private readonly IChildDataPortal<EffectRecord> _effectPortal;
+    private readonly PowerCastResolver _castResolver;
+    private readonly PowerOfferTracker _offers;
+    private readonly IEffectTemplateDal _templateDal;
     private readonly ILogger<ExtendedActionService> _logger;
 
     public ExtendedActionService(IExtendedActionDal actions, ITableDal tables, ICharacterDal characters,
         IDataPortal<CharacterEdit> characterPortal, ICharacterItemDal itemDal, IItemTemplateDal itemTemplateDal,
         ItemManagementService items, IUnitOfWork unitOfWork, IActivityLogService activityLog,
         ITimeEventPublisher publisher, ApplicationContext applicationContext, IDiceRoller dice,
-        IChildDataPortal<EffectRecord> effectPortal, ILogger<ExtendedActionService> logger)
+        IChildDataPortal<EffectRecord> effectPortal, PowerCastResolver castResolver, PowerOfferTracker offers,
+        IEffectTemplateDal templateDal, ILogger<ExtendedActionService> logger)
     {
         _actions = actions;
         _tables = tables;
@@ -140,6 +144,9 @@ public class ExtendedActionService
         _applicationContext = applicationContext;
         _dice = dice;
         _effectPortal = effectPortal;
+        _castResolver = castResolver;
+        _offers = offers;
+        _templateDal = templateDal;
         _logger = logger;
     }
 
@@ -377,42 +384,156 @@ public class ExtendedActionService
             var character = await _characterPortal.FetchAsync(characterId);
             if (!(await _tables.GetTableCharactersAsync(action.TableId)).Any(tc => tc.CharacterId == characterId))
                 return ChangeOutcome.Refuse($"{character.Name} isn't at the table.", lines);
-            if (character.CurrentGameTimeSeconds < now)
-                character.CurrentGameTimeSeconds = now;
-            if (character.CannotActReason is { } cannotAct)
-                return ChangeOutcome.Refuse($"{cannotAct}: {character.Name} can't join {action.Name}.", lines);
-            if (character.GetConcentrationType() == ExtendedActions.ConcentrationType)
-                return ChangeOutcome.Refuse($"{character.Name} is already taking part in another extended action.", lines);
-
-            // Joining is an action's start: it ends the character's other concentration (the usual break of it)
-            CombatService.EndConcentrationForAction(character, $"Joined {action.Name}");
-            var state = new ConcentrationState
-            {
-                ConcentrationType = ExtendedActions.ConcentrationType,
-                DeferredActionType = ExtendedActions.ConcentrationType,
-                // The action's id, for the pages and the NPC agent to read back
-                DeferredActionPayload = action.Id.ToString(CultureInfo.InvariantCulture),
-                SpellName = ExtendedActions.ConcentrationName(action)
-            };
-            var effect = _effectPortal.CreateChild(EffectType.Concentration, ExtendedActions.ConcentrationName(action),
-                null, (int?)null, state.Serialize());
-            if (!character.Effects.AddEffect(effect))
-                return ChangeOutcome.Refuse($"{character.Name} can't hold {action.Name}'s concentration.", lines);
-            character = await character.SaveAsync();
-
-            action.Participants.Add(new ExtendedActionParticipant
-            {
-                CharacterId = characterId,
-                Name = character.Name,
-                ConcentrationId = effect.Id,
-                JoinedAtSeconds = now
-            });
-            await _actions.UpdateAsync(action);
+            var joined = await JoinCoreAsync(action, character, now, lines);
+            if (joined.Refusal != null)
+                return ChangeOutcome.Refuse(joined.Refusal!, lines);
             lines.Add(new LogLine($"{character.Name} joins {action.Name}.", GmSource,
                 ActivityLogVisibility.HiddenFromPlayers(character)));
             return ChangeOutcome.Done(lines.ToArray());
         });
         await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
+        return await _actions.GetAsync(actionId);
+    }
+
+    // The join itself, shared with BeginRitualAsync (stage 8b), inside the caller's unit of work on the stored
+    // action and the fetched character: the checks, the concentration (the character's other one ends, the
+    // action's goes on) and the participation. No line is logged here; the caller adds its own.
+    private async Task<ChangeOutcome> JoinCoreAsync(ExtendedAction action, CharacterEdit character, long now,
+        List<LogLine> lines)
+    {
+        if (character.CurrentGameTimeSeconds < now)
+            character.CurrentGameTimeSeconds = now;
+        if (character.CannotActReason is { } cannotAct)
+            return ChangeOutcome.Refuse($"{cannotAct}: {character.Name} can't join {action.Name}.", lines);
+        if (character.GetConcentrationType() == ExtendedActions.ConcentrationType)
+            return ChangeOutcome.Refuse($"{character.Name} is already taking part in another extended action.", lines);
+
+        // Joining is an action's start: it ends the character's other concentration (the usual break of it)
+        CombatService.EndConcentrationForAction(character, $"Joined {action.Name}");
+        var state = new ConcentrationState
+        {
+            ConcentrationType = ExtendedActions.ConcentrationType,
+            DeferredActionType = ExtendedActions.ConcentrationType,
+            // The action's id, for the pages and the NPC agent to read back
+            DeferredActionPayload = action.Id.ToString(CultureInfo.InvariantCulture),
+            SpellName = ExtendedActions.ConcentrationName(action)
+        };
+        var effect = _effectPortal.CreateChild(EffectType.Concentration, ExtendedActions.ConcentrationName(action),
+            null, (int?)null, state.Serialize());
+        if (!character.Effects.AddEffect(effect))
+            return ChangeOutcome.Refuse($"{character.Name} can't hold {action.Name}'s concentration.", lines);
+        character = await character.SaveAsync();
+
+        action.Participants.Add(new ExtendedActionParticipant
+        {
+            CharacterId = character.Id,
+            Name = character.Name,
+            ConcentrationId = effect.Id,
+            JoinedAtSeconds = now
+        });
+        await _actions.UpdateAsync(action);
+        return ChangeOutcome.Done(lines.ToArray());
+    }
+
+    /// <summary>
+    /// Begins a ritual power as an extended action (design/POWERS.md decision 59; stage 8b): the character's
+    /// player or the table's GM. The caster must be at a table, able to act and have the power, and the power must
+    /// be a ritual (<see cref="PowerCasting.IsRitual"/>). A Self ritual's target is the caster; an Other ritual's
+    /// target must be at the table and alive. Creates the action from the power - its name, its skill, its step
+    /// settings from <see cref="PowerRitual"/>, its check TV, its pool costs and components as each step's - and
+    /// the caster joins it at once, holding its concentration. Nothing else is paid to begin.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">Neither the table's GM nor the caster's player.</exception>
+    /// <exception cref="InvalidOperationException">The begin is refused (no table to begin at, the caster can't
+    /// act, doesn't have the power or it isn't a ritual, or the target isn't one).</exception>
+    public async Task<ExtendedAction> BeginRitualAsync(int casterId, string skillId, int? targetId)
+    {
+        var table = await _tables.GetTableForCharacterAsync(casterId)
+            ?? throw new InvalidOperationException("There's no table to begin a ritual at.");
+        await RequireMayActAsync(table.Id, casterId, "begin a ritual");
+
+        int actionId = 0;
+        var outcome = await _unitOfWork.RunAsync(async () =>
+        {
+            var caster = await _characterPortal.FetchAsync(casterId);
+            var power = PowerCasting.Find(caster, skillId);
+            if (power == null)
+                return ChangeOutcome.Refuse($"{caster.Name} has no such power to begin.");
+            if (!PowerCasting.IsRitual(power.Power))
+                return ChangeOutcome.Refuse($"{power.Name} isn't a ritual: cast it as any power.");
+            if (caster.CannotActReason is { } cannotAct)
+                return ChangeOutcome.Refuse($"{cannotAct}: {caster.Name} can't begin {power.Name}.");
+            // The join's own check before the action is set up, so a refusal leaves no half-set-up action
+            if (caster.GetConcentrationType() == ExtendedActions.ConcentrationType)
+                return ChangeOutcome.Refuse($"{caster.Name} is already taking part in another extended action.");
+
+            // Whom the ritual is for (rule 3): a Self ritual's is the caster; an Other ritual's must be at the
+            // table and alive; an attack, area, chain or place ritual needs no character target - its outcome is
+            // reported for the GM to apply
+            var delivery = power.Power.Delivery.Kind;
+            int? targetCharacterId = null;
+            string? targetName = null;
+            if (delivery == PowerDeliveryKind.Self)
+            {
+                targetCharacterId = caster.Id;
+                targetName = caster.Name;
+            }
+            else if (delivery == PowerDeliveryKind.Other)
+            {
+                if (targetId is not int chosen)
+                    return ChangeOutcome.Refuse($"{power.Name} reaches someone else: pick who it is begun for.");
+                if (chosen == caster.Id)
+                {
+                    targetCharacterId = caster.Id;
+                    targetName = caster.Name;
+                }
+                else
+                {
+                    if (!(await _tables.GetTableCharactersAsync(table.Id)).Any(tc => tc.CharacterId == chosen))
+                        return ChangeOutcome.Refuse($"{power.Name} can't be begun for someone who isn't at the table.");
+                    var row = await _characters.GetCharacterAsync(chosen);
+                    if (row.DiedAtGameTime != null)
+                        return ChangeOutcome.Refuse($"{row.Name} is dead: {power.Name} can't be begun for them.");
+                    targetCharacterId = row.Id;
+                    targetName = row.Name;
+                }
+            }
+
+            var ritual = power.Power.Ritual!;
+            var now = CharacterChronicle.TableTime(table);
+            var action = new ExtendedAction
+            {
+                TableId = table.Id,
+                Name = power.Name,
+                Kind = ExtendedActionKind.Ritual,
+                Status = ExtendedActionStatus.Running,
+                Skills = [power.Skill.Name],
+                StepTV = ritual.StepTV,
+                StepTVRise = ritual.StepTVRise,
+                TV = power.Power.Check.TV,
+                StepSeconds = ritual.StepSeconds,
+                StepCosts = ExtendedActions.MergeStepCosts(power.Power.PoolCosts),
+                StepComponents = [.. power.Power.Requirements.Components],
+                RiskPerFailure = ritual.RiskPerFailure,
+                HideTV = false,
+                RuinedByBreak = true,
+                StartedAtSeconds = now,
+                PowerSkillId = power.Skill.Id,
+                LeaderId = caster.Id,
+                TargetId = targetCharacterId,
+                TargetName = targetName
+            };
+            action = await _actions.AddAsync(action);
+            actionId = action.Id;
+            var lines = new List<LogLine>();
+            var joined = await JoinCoreAsync(action, caster, now, lines);
+            if (joined.Refusal != null)
+                return ChangeOutcome.Refuse(joined.Refusal!, lines);
+            lines.Add(new LogLine(ExtendedActions.BeginLine(action, caster.Name), GmSource,
+                ActivityLogVisibility.HiddenFromPlayers(caster)));
+            return ChangeOutcome.Done(lines.ToArray());
+        });
+        await FinishChangeAsync(table.Id, outcome.Lines, outcome.Refusal);
         return await _actions.GetAsync(actionId);
     }
 
@@ -694,8 +815,8 @@ public class ExtendedActionService
 
     /// <summary>
     /// GM: completes the running action. The outcome is SV = running AV - the action's TV (decision 26); the
-    /// participants' concentrations come off (no penalty). The outcome is reported for the GM to apply (stage 8b
-    /// delivers a ritual's power). Returns the stored action.
+    /// participants' concentrations come off (no penalty). A ritual begun from a power (stage 8b) delivers its
+    /// outcome as the power's; any other action's outcome is reported for the GM to apply. Returns the stored action.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
     /// <exception cref="InvalidOperationException">The action isn't running.</exception>
@@ -704,7 +825,29 @@ public class ExtendedActionService
         var existing = await _actions.GetAsync(actionId);
         if (!await IsGmAsync(existing.TableId))
             throw new UnauthorizedAccessException("Only the table's GM can complete an extended action.");
+        return await CompleteCoreAsync(actionId, null);
+    }
 
+    /// <summary>
+    /// The ritual's leader completes it (stage 8b, rule 5): the character's player, and only the leader. The
+    /// outcome is the cast's, delivered as the GM's completion delivers it. Returns the stored action.
+    /// </summary>
+    /// <exception cref="UnauthorizedAccessException">The caller can't act for the character.</exception>
+    /// <exception cref="InvalidOperationException">The action isn't running, or the character isn't its leader.</exception>
+    public async Task<ExtendedAction> CompleteAsLeaderAsync(int actionId, int characterId)
+    {
+        var existing = await _actions.GetAsync(actionId);
+        if (!await AccessChecks.CanAccessCharacterAsync(_applicationContext, characterId, write: true))
+            throw new UnauthorizedAccessException("Only the ritual's leader can complete it.");
+        return await CompleteCoreAsync(actionId, characterId);
+    }
+
+    // The completion itself, shared by the GM's CompleteAsync and the leader's CompleteAsLeaderAsync (stage 8b).
+    // `leaderCompleting` null: the GM; a character id: the leader, who must be the action's leader. A ritual begun
+    // from a power delivers its outcome as the power's (rule 5); any other action just reports (stage 8a).
+    private async Task<ExtendedAction> CompleteCoreAsync(int actionId, int? leaderCompleting)
+    {
+        var existing = await _actions.GetAsync(actionId);
         var outcome = await _unitOfWork.RunAsync(async () =>
         {
             var action = await _actions.GetAsync(actionId);
@@ -713,18 +856,145 @@ public class ExtendedActionService
             var lines = await HandleBreaksAsync(action, now);
             if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
                 return ChangeOutcome.Refuse(notRunning, lines);
+            if (leaderCompleting is int leaderId)
+            {
+                if (action.LeaderId is null)
+                    return ChangeOutcome.Refuse($"{action.Name} has no leader: only the GM can complete it.", lines);
+                if (action.LeaderId != leaderId)
+                    return ChangeOutcome.Refuse($"Only {await LeaderNameAsync(action)} can complete {action.Name}.", lines);
+            }
 
             action.Status = ExtendedActionStatus.Completed;
             action.EndedAtSeconds = now;
             action.OutcomeSV = ExtendedActions.OutcomeSV(action);
+
+            // The ritual's own concentration comes off first (the action ending isn't an interruption), so a
+            // sustained power's fresh concentration can go on the leader. A ritual begun from a power (stage 8b,
+            // rule 5) then delivers its outcome as the cast's; any other action just reports (stage 8a)
             await RemoveConcentrationsAsync(action, now);
+            var line = action.PowerSkillId is { Length: > 0 }
+                ? ExtendedActions.RitualCompleteLine(action, await DeliverRitualOutcomeAsync(action, now))
+                : ExtendedActions.CompleteLine(action);
+
             await _actions.UpdateAsync(action);
             // A hidden TV's completion is the GM's line only (the players never see the TV)
-            lines.Add(new LogLine(ExtendedActions.CompleteLine(action), GmSource, action.HideTV));
+            lines.Add(new LogLine(line, GmSource, action.HideTV));
             return ChangeOutcome.Done(lines.ToArray());
         });
         await FinishChangeAsync(existing.TableId, outcome.Lines, outcome.Refusal);
         return await _actions.GetAsync(actionId);
+    }
+
+    // The leader's name for the completion refusal lines: from the participants, else the character row, else a
+    // generic (a leader gone from the table is still the one whose ritual it is)
+    private async Task<string> LeaderNameAsync(ExtendedAction action)
+    {
+        if (action.Participants.FirstOrDefault(p => p.CharacterId == action.LeaderId) is { } p)
+            return p.Name;
+        if (action.LeaderId is int id)
+        {
+            try
+            {
+                return (await _characters.GetCharacterAsync(id)).Name;
+            }
+            catch (NotFoundException)
+            {
+                // gone: the generic stands
+            }
+        }
+        return "the leader";
+    }
+
+    // A ritual begun from a power (stage 8b, rule 5): the outcome is the cast's roll stand-in - SV = running AV -
+    // TV - and the power poured in is the action's power held. The leader (the caster, as stored) is loaded here
+    // and the power found with it; gone or without the power, the outcome is reported for the GM as stage 8a does.
+    // Returns the parts of the completion line, or null when the outcome is reported for the GM (rule 3: an
+    // attack, area, chain or place delivery, or a check against the target's defense or resistance).
+    private async Task<List<string>?> DeliverRitualOutcomeAsync(ExtendedAction action, long now)
+    {
+        CharacterEdit leader;
+        try
+        {
+            leader = await _characterPortal.FetchAsync(action.LeaderId!.Value);
+        }
+        catch (Exception ex) when (IsGone(ex))
+        {
+            return null; // the leader is gone: the GM applies the outcome, as stage 8a reports
+        }
+        var power = PowerCasting.Find(leader, action.PowerSkillId!);
+        if (power == null)
+            return null; // the leader no longer has the power: the GM applies the outcome
+
+        var settings = power.Power;
+        if (!PowerCasting.RitualDelivers(settings))
+            return null; // rule 3: an attack, area, chain or place, or a check against the target's defense
+
+        // Whom it's for: a Self ritual's (or one begun for its own leader) is the leader; someone else's target
+        // must still be at the table and alive, or the outcome is reported for the GM
+        var targetId = action.TargetId ?? leader.Id;
+        var self = targetId == leader.Id;
+        Character? targetRow = null;
+        if (!self)
+        {
+            try
+            {
+                targetRow = await _characters.GetCharacterAsync(targetId);
+            }
+            catch (NotFoundException)
+            {
+                return null; // the target is gone: the GM applies the outcome
+            }
+            if (targetRow.DiedAtGameTime != null)
+                return null; // the target died since: the GM applies the outcome
+        }
+
+        var sv = ExtendedActions.OutcomeSV(action);
+        var roll = new CastRoll(sv >= 0, sv,
+            $"ritual AV {action.RunningAV} vs TV {action.TV}, SV {ExtendedActions.Signed(sv)}", action.RunningAV);
+        var points = Math.Max(0, action.PowerHeld);
+
+        // At a table everything is timed from the table's clock (a character's can lag it)
+        if (leader.CurrentGameTimeSeconds < now)
+            leader.CurrentGameTimeSeconds = now;
+
+        var parts = new List<string>();
+        var (onCaster, sustainId) = _castResolver.OnCaster(leader, power, roll, targetId,
+            self ? leader.Name : targetRow!.Name, PowerCasting.FailPenaltyRounds(settings));
+        parts.AddRange(onCaster);
+
+        if (roll.Succeeded)
+        {
+            if (self)
+            {
+                // It lands on the leader, as a cast on oneself does; the power held buys what the pump buys
+                var landing = await _castResolver.LandAsync(leader, power, leader.Name, roll, sustainId, now, points);
+                parts.InsertRange(0, landing.All);
+                if (sustainId != null)
+                    parts.Add(landing.EffectLanded
+                        ? PowerCastResolver.SustainNote(power)
+                        : PowerCastResolver.DropSustain(leader, sustainId) ?? "nothing to sustain");
+            }
+            else if (PowerOffers.Holds(settings))
+            {
+                // On someone else (stage 5c, decision 76): the offer waits for the target's answer; it is added
+                // to the tracker once the unit of work commits (as a full-round cast's offer is)
+                string? effectName = settings.Outcome.EffectTemplateId is int templateId
+                    ? (await _templateDal.GetTemplateAsync(templateId))?.Name
+                    : null;
+                var gmOnly = ActivityLogVisibility.GmOnly(leader) || (targetRow!.IsNpc && !targetRow.VisibleToPlayers);
+                var offer = PowerOffers.Make(action.TableId, leader, targetRow!, power, roll, sustainId, now, points,
+                    0, false, effectName, gmOnly);
+                _unitOfWork.AfterCommit(() => _offers.Add(offer));
+                parts.Add($"waiting for {targetRow!.Name} to accept or resist it");
+                if (sustainId != null)
+                    parts.Add(PowerCastResolver.SustainNote(power));
+            }
+            else if (sustainId != null)
+                parts.Add(PowerCastResolver.DropSustain(leader, sustainId) ?? "nothing to sustain");
+        }
+
+        leader = await leader.SaveAsync();
+        return parts;
     }
 
     /// <summary>

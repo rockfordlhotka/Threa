@@ -53,6 +53,10 @@
                         Participants: @string.Join(", ", action.Participants.Select(p => p.Name))
                     </div>
                 }
+                @if (!string.IsNullOrEmpty(action.TargetName))
+                {
+                    <div class="text-muted mt-1" data-testid="extended-action-target">For @action.TargetName</div>
+                }
                 @if (action.CalledCharacterId == Character.Id)
                 {
                     <div class="alert alert-warning py-1 px-2 mt-2 mb-0" data-testid="extended-action-called">
@@ -196,6 +200,25 @@
                                     Leave
                                 </button>
                             }
+                            @if (action.LeaderId == Character.Id)
+                            {
+                                @if (confirmComplete)
+                                {
+                                    <span class="d-inline-flex align-items-center gap-1" data-testid="extended-action-complete-confirm">
+                                        <span>Complete the ritual now: AV @action.RunningAV vs TV @action.TV</span>
+                                        <button class="btn btn-sm btn-success" disabled="@busy" @onclick="() => CompleteAsLeaderAsync(action)"
+                                                data-testid="extended-action-complete-yes">Yes</button>
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => confirmComplete = false"
+                                                data-testid="extended-action-complete-no">No</button>
+                                    </span>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-sm btn-success" disabled="@busy" @onclick="() => RequestComplete(action)"
+                                            data-testid="extended-action-complete"
+                                            title="Complete the ritual: its outcome is the cast's">Complete</button>
+                                }
+                            }
                         </div>
                     </div>
                 }
@@ -232,6 +255,7 @@
     private int stepDriveVitality;
     private int stepMaxDrives;
     private bool confirmLeave;
+    private bool confirmComplete;
     private const string FatChoice = "fat";
 
     // This component's hold on the circuit's shared subscriber; null when not listening
@@ -501,6 +525,48 @@
         {
             // Read again whether the leave went through or was refused: the unit of work may have settled a
             // broken concentration, and the service publishes that change too
+            await LoadAsync();
+            busy = false;
+        }
+    }
+
+    // Stage 8b (rule 5): the ritual's leader completes it. Confirm first (the outcome is the cast's), then the
+    // service delivers it as the power's and publishes the table update.
+    private Task RequestComplete(ExtendedAction action)
+    {
+        confirmComplete = true;
+        return Task.CompletedTask;
+    }
+
+    private async Task CompleteAsLeaderAsync(ExtendedAction action)
+    {
+        if (Character == null || busy)
+            return;
+        busy = true;
+        ClearMessages();
+        try
+        {
+            var characterId = Character.Id;
+            var (success, changeError) = await ChangeAsync(() => ActionService.CompleteAsLeaderAsync(action.Id, characterId));
+            if (!success)
+            {
+                if (changeError != null)
+                {
+                    stepError = changeError;
+                    stepErrorActionId = action.Id;
+                }
+                return;
+            }
+            confirmComplete = false;
+        }
+        catch (Exception ex)
+        {
+            stepError = UserErrors.Describe(ex);
+            stepErrorActionId = action.Id;
+        }
+        finally
+        {
+            // Read again whether it completed or was refused: the service publishes the change too
             await LoadAsync();
             busy = false;
         }

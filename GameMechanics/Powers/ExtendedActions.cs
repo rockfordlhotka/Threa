@@ -212,6 +212,37 @@ public static class ExtendedActions
         return action.Kind == ExtendedActionKind.Ritual && action.PowerHeld > 0 ? $"{line} {action.PowerHeld} power held." : line;
     }
 
+    /// <summary>What a ritual begun from a power's completion line says when its outcome isn't delivered itself
+    /// (stage 8b): a ritual that doesn't deliver in this stage (an attack, an area, a chain or a place delivery, or a
+    /// check against the target's defense or resistance), or a leader or target gone - the GM applies it, as stage
+    /// 8a reports.</summary>
+    public const string ReportedForGm = "reported for the GM to apply";
+
+    /// <summary>
+    /// The completion line for a ritual begun from a power (stage 8b): the outcome is the cast's - "Ward of the
+    /// Keep is complete: AV 23 vs TV 15, SV +8, 7 power: &lt;what landed&gt;." - with the power held and the parts
+    /// the cast resolver returns (<see cref="PowerCastResolver.Describe"/> style). <paramref name="what"/> null: the
+    /// outcome isn't delivered itself, so the line says it's <see cref="ReportedForGm"/> (rule 3). No parts but
+    /// delivered: the line ends at the power held (or at the SV, with none held).
+    /// </summary>
+    public static string RitualCompleteLine(ExtendedAction action, IReadOnlyList<string>? what)
+    {
+        var line = $"{action.Name} is complete: AV {action.RunningAV} vs TV {action.TV}, SV {Signed(OutcomeSV(action))}";
+        if (action.PowerHeld > 0)
+            line += $", {action.PowerHeld} power";
+        return what switch
+        {
+            null => $"{line}: {ReportedForGm}.",
+            { Count: > 0 } => $"{line}: {string.Join("; ", what)}.",
+            _ => $"{line}."
+        };
+    }
+
+    /// <summary>The begin line for a ritual started from a power (stage 8b): "Alia begins the ritual Ward of the
+    /// Keep."</summary>
+    public static string BeginLine(ExtendedAction action, string characterName) =>
+        $"{characterName} begins the {KindWord(action.Kind)} {action.Name}.";
+
     /// <summary>The abandoned line: "Ward of the Keep is abandoned."</summary>
     public static string AbandonLine(ExtendedAction action) => $"{action.Name} is abandoned.";
 

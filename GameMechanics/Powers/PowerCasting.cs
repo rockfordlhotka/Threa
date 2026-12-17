@@ -318,10 +318,29 @@ public static class PowerCasting
     public static bool IsResisted(PowerSettings power) =>
         IsAttack(power) && power.Check.Kind == PowerCheckKind.TargetResistance;
 
+    /// <summary>
+    /// Whether <paramref name="power"/> is a ritual (design/POWERS.md decision 59): its timing is an extended
+    /// action, so it isn't cast - it is begun as one (<c>ExtendedActionService.BeginRitualAsync</c>, stage 8b).
+    /// </summary>
+    public static bool IsRitual(PowerSettings power) => power.Ritual != null;
+
+    /// <summary>
+    /// Whether a ritual power delivers its own outcome when it completes (stage 8b's default): a Self or Other
+    /// delivery with a check that isn't against the target's defense or resistance. A ritual whose delivery is an
+    /// attack, an area, a chain or a place, or whose check is against the target's defense or resistance, can still
+    /// be begun (it's an extended action all the same), but its outcome is reported for the GM to apply, as stage
+    /// 8a reports.
+    /// </summary>
+    public static bool RitualDelivers(PowerSettings power) =>
+        power.Delivery.Kind is PowerDeliveryKind.Self or PowerDeliveryKind.Other
+        && power.Check.Kind is not (PowerCheckKind.TargetDefense or PowerCheckKind.TargetResistance);
+
     /// <summary>Why a power like this can't be cast on this path yet (a later stage builds it), or null.</summary>
     public static string? NotYet(CastablePower power)
     {
         var settings = power.Power;
+        if (IsRitual(settings))
+            return $"{power.Name} is a ritual: begin it as an extended action.";
         if (IsPlace(settings))
             return PlaceNotYet(power);
         if (IsMultiTarget(settings))
