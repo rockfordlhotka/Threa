@@ -1,0 +1,674 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Combat;
+using GameMechanics.Effects;
+using GameMechanics.Map;
+using GameMechanics.Messaging;
+using GameMechanics.Magic;
+using GameMechanics.Messaging.InMemory;
+using GameMechanics.Powers;
+using GameMechanics.Security;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Test;
+
+/// <summary>
+/// Powers that take a full round or longer can be attacks, areas, chains and places (design/POWERS.md "Built
+/// (stage 10c)"): such a cast starts as every full-round cast does - checked, paid once, a
+/// <see cref="FullRoundActionKind.Cast"/> payload carrying what the completion needs - and completes as the cast-now
+/// path does it when the casting completes (the exchange it starts, the targets it re-plans, the region it draws).
+/// And the color paid for `mana:any` sets the damage type (decision 51): the school that actually paid it decides
+/// the cast's SV damage type when it sets one (<see cref="PowerCasting.DamageTypeFor"/>).
+/// </summary>
+[TestClass]
+public class PowerFullRoundTests : TestBase
+{
+    private const long Start = 100_000;
+    private const double Mps = 1.5;
+    private static readonly string Fire = PowerPools.Mana("fire");
+    private readonly DeterministicDiceRoller _dice = new DeterministicDiceRoller().SetDefaults();
+
+    /// <summary>Records the map effects published (an area's blast, a chain's beams, a place's explosion).</summary>
+    private sealed class CapturedEffects : IMapEffectService
+    {
+        public List<MapEffectMessage> Published { get; } = [];
+        public void Publish(MapEffectMessage message) => Published.Add(message);
+        public IDisposable Subscribe(Guid tableId, Action<MapEffectMessage> onMessage) => throw new NotSupportedException();
+    }
+
+    private readonly CapturedEffects _effects = new();
+
+    protected override void ConfigureAdditionalServices(IServiceCollection services)
+    {
+        services.AddSingleton<IDiceRoller>(_dice);
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddGameMechanics();
+        services.AddInMemoryMessaging();
+        services.AddSingleton<IMapEffectService>(_effects);
+    }
+
+    private IDataPortal<CharacterEdit> Characters => Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+    private ITableDal Tables => Services!.GetRequiredService<ITableDal>();
+    private ISceneDal Scenes => Services!.GetRequiredService<ISceneDal>();
+    private PowerCastingService Casting => Services!.GetRequiredService<PowerCastingService>();
+    private ExchangePayments Payments => Services!.GetRequiredService<ExchangePayments>();
+    private ITargetingInteractionManager Targeting => Services!.GetRequiredService<ITargetingInteractionManager>();
+    private FullRoundActionCompleter Completer => Services!.GetRequiredService<FullRoundActionCompleter>();
+    private System.Security.Principal.IPrincipal Caller => Services!.GetRequiredService<ApplicationContext>().User;
+
+    private int _scorchedId;
+    private Guid _tableId;
+    private int _sceneId;
+
+    /// <summary>
+    /// A table at <see cref="Start"/>, the effect template "Scorched" (a debuff), the power skill "Bolt" (an attack at
+    /// Range 3, 2 fire mana, TV 8 against its target's defense, Energy damage with base 3 and Scorched on a hit, as
+    /// <paramref name="power"/> changes it) taking <paramref name="takes"/> (a full round by default), and the caster
+    /// Alia (player 42) with Fire Mana 5 and Bolt 3.
+    /// </summary>
+    private async Task<CharacterEdit> CasterAsync(Action<PowerSettings>? power = null,
+        ActionTakes takes = ActionTakes.FullRound, int takesRounds = 0,
+        IReadOnlyList<(string Skill, int Level)>? moreSkills = null, string skillId = "bolt", string skillName = "Bolt")
+    {
+        InitServices();
+        var scorched = await Services!.GetRequiredService<IEffectTemplateDal>().SaveTemplateAsync(new EffectTemplateDto
+        {
+            Name = "Scorched", EffectType = EffectType.Debuff, DurationType = DurationType.Rounds, DefaultDurationValue = 3,
+            StateJson = new EffectState().Serialize()
+        });
+        _scorchedId = scorched.Id;
+        var settings = new PowerSettings
+        {
+            PoolCosts = [new PowerPoolCost { Pool = Fire, Amount = 2 }],
+            Check = new PowerCheck { Kind = PowerCheckKind.TargetDefense, TV = 8 },
+            Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Attack, Range = 3 },
+            Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 3, EffectTemplateId = scorched.Id },
+            Lasting = new PowerLasting { Kind = PowerLastingKind.Instant },
+            Tags = [PowerTags.Magical]
+        };
+        power?.Invoke(settings);
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
+        {
+            Id = skillId, Name = skillName, Category = SkillCategory.Spell, PrimaryAttribute = "WIL", IsMagic = true,
+            Untrained = 7, Trained = 4, Power = settings, Takes = takes, TakesRounds = takesRounds
+        });
+
+        var table = Tables.GetBlank();
+        table.Name = "Keep";
+        table.GameMasterId = 42;
+        table.Status = TableStatus.Active;
+        table.StartTimeSeconds = Start;
+        table = await Tables.SaveTableAsync(table);
+        _tableId = table.Id;
+
+        var skills = new List<(string Skill, int Level)> { ("Fire Mana", 5), (skillName, 3) };
+        if (moreSkills != null)
+            skills.AddRange(moreSkills);
+        return await CharacterAsync("Alia", 42, [.. skills]);
+    }
+
+    private async Task<CharacterEdit> CharacterAsync(string name, int playerId, params (string Skill, int Level)[] skills)
+    {
+        var character = Characters.Create(playerId);
+        character.Name = name;
+        foreach (var (skillName, level) in skills)
+        {
+            var skill = await character.Skills.AddSkillAsync(skillName, Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+                Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+            skill.Level = level;
+        }
+        character = await character.SaveAsync();
+        await Tables.AddCharacterToTableAsync(new TableCharacter { TableId = _tableId, CharacterId = character.Id, PlayerId = playerId, CharacterName = name });
+        character = await Characters.FetchAsync(character.Id);
+        character.ActionPoints.Available = 6;
+        return await character.SaveAsync();
+    }
+
+    /// <summary>A character at no table (for the table-membership check).</summary>
+    private async Task<CharacterEdit> OffTableCharacterAsync(string name, int playerId)
+    {
+        var character = Characters.Create(playerId);
+        character.Name = name;
+        return await character.SaveAsync();
+    }
+
+    /// <summary>Puts up a 60 × 20 scene (1.5 m squares) with these tokens (positions in squares) and makes it the table's.</summary>
+    private async Task SceneAsync(params (int CharacterId, double X, double Y)[] tokens)
+    {
+        var scene = await Scenes.AddSceneAsync(new SceneDto
+        {
+            TableId = _tableId,
+            Name = "Field",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = 60, HeightSquares = 20, MetersPerSquare = Mps }
+            }
+        });
+        _sceneId = scene.Id;
+        foreach (var (id, x, y) in tokens)
+            await Scenes.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = id, Name = $"#{id}", X = x, Y = y });
+        await Tables.SetActiveSceneAsync(_tableId, scene.Id);
+    }
+
+    private async Task MoveTokenAsync(int characterId, double x, double y)
+    {
+        var token = (await Scenes.GetCharacterTokensAsync(_sceneId, [characterId])).Single();
+        await Scenes.MoveTokenAsync(token.Id, x, y);
+    }
+
+    private int BoltAS(CharacterEdit caster) => PowerCasting.Find(caster, "bolt")!.Skill.AbilityScore;
+
+    /// <summary>Queues the cast's 4dF+ so that its total (the AV) is <paramref name="total"/>.</summary>
+    private void CastTotal(CharacterEdit caster, int total, string skillId = "bolt") =>
+        _dice.Queue4dFPlusResults(total - PowerCasting.Find(caster, skillId)!.Skill.AbilityScore);
+
+    private static CastRequest Bolt(int? targetId, int fasterSteps = 0, string? anySchool = null) => new()
+    {
+        SkillId = "bolt",
+        TargetId = targetId,
+        FasterSteps = fasterSteps,
+        AnySchool = anySchool,
+        Cost = ActionCost.For(ActionCostType.TwoAP)
+    };
+
+    private static CastRequest Blast(CastArea? area = null, params int[] targetIds) => new()
+    {
+        SkillId = "blast",
+        Area = area,
+        TargetIds = targetIds,
+        Cost = ActionCost.For(ActionCostType.TwoAP)
+    };
+
+    private async Task<List<MapRegionDto>> PlacesAsync() =>
+        (await Scenes.GetSceneAsync(_sceneId)).Document.Regions.Where(r => r.Power != null).ToList();
+
+    // A server-made principal for one character (ThreaPrincipal.ForCharacter, which only GameMechanics makes)
+    private static System.Security.Principal.IPrincipal ServerPrincipal(int characterId) =>
+        new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new System.Security.Claims.Claim(ThreaPrincipal.CharacterClaim, characterId.ToString(System.Globalization.CultureInfo.InvariantCulture))],
+            "threa:server"));
+
+    private static string Broken(Csla.Core.BusinessBase target) => target.BrokenRulesCollection.ToString();
+
+    // ----- a full-round power attack (stage 10c) -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_PaidWhenItStarts_TheExchangeStartsWhenItCompletes()
+    {
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+
+        Assert.IsTrue(outcome.Started);
+        Assert.IsNull(outcome.InteractionId, "no exchange yet: the casting has not completed");
+        StringAssert.Contains(outcome.Message, "Alia begins casting Bolt on Bo (a full round)");
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(3, alia.Pool(Fire)!.Current, "the 2 mana paid when it started");
+        Assert.IsTrue(FullRoundActions.IsHolding(alia));
+        var action = FullRoundActions.Current(alia)!;
+        Assert.AreEqual(FullRoundActionKind.Cast, action.Payload.Kind);
+        Assert.AreEqual("bolt", action.Payload.Cast!.SkillId);
+        Assert.AreEqual(bo.Id, action.Payload.Cast.TargetId);
+
+        // The completion rolls (its total the AV) and starts the exchange, as the cast-now path does
+        CastTotal(alia, 12);
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "Alia's casting of Bolt on Bo completes");
+        var interaction = Targeting.GetActiveInteractionForDefender(bo.Id);
+        Assert.IsNotNull(interaction, "the completion started the exchange");
+        Assert.IsTrue(interaction.AttackerConfirmed);
+        Assert.AreEqual(TargetingActionType.PowerAttack, interaction.AttackerData.ActionType);
+        Assert.AreEqual(12, interaction.AttackerData.PowerAttack!.AV, "the roll's total is the AV");
+        Assert.AreEqual(DamageType.Energy, interaction.AttackerData.DamageType);
+        Assert.AreEqual(3, interaction.AttackerData.PowerAttack.DamageBonus);
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_HitAfterCompletion_LandsDamageAndEffect()
+    {
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        CastTotal(alia, 12);
+        bo = await Characters.FetchAsync(bo.Id);
+        await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        var id = Targeting.GetActiveInteractionForDefender(bo.Id)!.InteractionId;
+        var locked = await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 5 });
+        Assert.IsTrue(locked.Confirmed);
+        var hit = await Payments.ApplyHitAsync(Caller, id);
+
+        Assert.IsTrue(hit.Outcome!.Applied);
+        CollectionAssert.Contains(hit.Outcome.EffectsApplied.ToList(), "Scorched");
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.IsTrue(bo.Fatigue.PendingDamage + bo.Vitality.PendingDamage > 0, "the bolt's damage is pending");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_TargetDeadByCompletion_NothingHappens()
+    {
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // Bo dies between the cast starting and completing
+        bo = await Characters.FetchAsync(bo.Id);
+        bo.DiedAtGameTime = Start + 1;
+
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "Bo is dead: nothing happens");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_TargetMovedOutOfRangeByCompletion_NothingHappens()
+    {
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2)); // 3 m apart, within Range 3
+        await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // Bo walks away while the casting is still going
+        await MoveTokenAsync(bo.Id, 20, 2);
+        bo = await Characters.FetchAsync(bo.Id);
+
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "out of range");
+        StringAssert.Contains(done!.Line, "Nothing happens");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_FailedByCompletion_NoExchangeAndThePenalty()
+    {
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // The roll fails (total 5 against TV 8): the cast stays spent, the failure penalty goes on, no exchange
+        CastTotal(alia, 5);
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "completes");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+        Assert.IsTrue(alia.Effects.Any(e => e.Name == "Bolt failed"), "the failure penalty is on the caster");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_OneStepFaster_StillAnOptionNotANecessity()
+    {
+        // A full-round power cast one step down the ladder (+1 TV) comes out as one action, as it always could
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        CastTotal(alia, 12); // TV 9 now (8 + 1 step), total 12 still beats it
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id, fasterSteps: 1));
+
+        Assert.IsTrue(outcome.Succeeded == true, outcome.Message);
+        Assert.IsNotNull(outcome.InteractionId, "the exchange starts at once");
+        Assert.IsFalse(FullRoundActions.IsHolding(alia = await Characters.FetchAsync(alia.Id)), "not a full-round action");
+        var interaction = Targeting.GetInteraction(outcome.InteractionId!.Value)!;
+        Assert.AreEqual(12, interaction.AttackerData.PowerAttack!.AV);
+    }
+
+    [TestMethod]
+    public async Task Cast_TwoRoundsPowerOneStepFaster_StillATwoRoundCastDownToOne()
+    {
+        // A two-round power cast one step faster still takes a round: it starts as a full-round action of one round
+        var alia = await CasterAsync(takes: ActionTakes.Rounds, takesRounds: 2);
+        var bo = await CharacterAsync("Bo", 43);
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id, fasterSteps: 1));
+
+        Assert.IsTrue(outcome.Started);
+        StringAssert.Contains(outcome.Message, "(a full round)");
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(1, FullRoundActions.Current(alia)!.Payload.Rounds, "down from two rounds to one");
+    }
+
+    // ----- a full-round area (stage 10c) -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundArea_HitsWhoeverIsInTheAreaWhenItCompletes()
+    {
+        // Alia (2,2), Bo (6,2) - 6 m off, the area's 3 m radius centred on Bo; Cy well off at (14,2)
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        var cy = await CharacterAsync("Cy", 44);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 6, 2), (cy.Id, 14, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id)));
+        Assert.IsTrue(outcome.Started);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.AreEqual(bo.Id, action.Payload.Cast!.Area!.AtCharacterId);
+
+        // Cy steps into the area (beside Bo) while the casting is still going: the completion re-plans from the map,
+        // so it is Cy who is hit now, not whom the cast aimed at when it started
+        await MoveTokenAsync(cy.Id, 7.5, 2);
+        CastTotal(alia, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        cy = await Characters.FetchAsync(cy.Id);
+
+        var done = await Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [cy.Id] = cy });
+
+        StringAssert.Contains(done!.Line, "defend against AV 12");
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(bo.Id), "Bo is in the area at completion");
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(cy.Id), "Cy - in the area only at completion - is hit");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundArea_NobodyInTheAreaByCompletion_NoExchange()
+    {
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        var cy = await CharacterAsync("Cy", 44);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 6, 2), (cy.Id, 14, 2));
+
+        await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id)));
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // Bo dies while the casting is still going: no one is left in the area
+        bo = await Characters.FetchAsync(bo.Id);
+        bo.DiedAtGameTime = Start + 1;
+        CastTotal(alia, 12, "blast");
+
+        var done = await Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [cy.Id] = await Characters.FetchAsync(cy.Id) });
+
+        StringAssert.Contains(done!.Line, "no one is in the area");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+    }
+
+    // ----- a full-round chain (stage 10c) -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundChain_DropsTheLinkThatIsNoLongerValid()
+    {
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Chain, Range = 3, ChainJumps = 2, ChainMeters = 10 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        var cy = await CharacterAsync("Cy", 44);
+        var dee = await CharacterAsync("Dee", 45);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 6, 2), (cy.Id, 7.5, 2), (dee.Id, 14, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(null, bo.Id, cy.Id, dee.Id));
+        Assert.IsTrue(outcome.Started);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        CollectionAssert.AreEqual(new[] { bo.Id, cy.Id, dee.Id }, action.Payload.Cast!.TargetIds.ToArray());
+
+        // Cy (the second link) dies while the casting is still going: the chain ends at the first that isn't a valid link
+        cy = await Characters.FetchAsync(cy.Id);
+        cy.DiedAtGameTime = Start + 1;
+        CastTotal(alia, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        dee = await Characters.FetchAsync(dee.Id);
+
+        var done = await Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [cy.Id] = cy, [dee.Id] = dee });
+
+        StringAssert.Contains(done!.Line, "Bo defends against AV 12");
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(bo.Id), "the first link is reached");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(cy.Id), "the chain ended at Cy");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(dee.Id), "and the link after it is not reached");
+    }
+
+    // ----- a full-round place (stage 10c) -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlace_DrawsTheRegionWhenItCompletes()
+    {
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started);
+        Assert.AreEqual(0, (await PlacesAsync()).Count, "nothing is drawn when the cast only starts");
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        CastTotal(alia, 12, "field"); // SV 4
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        // The region is drawn when the casting completes: centred on Bo (where it was aimed), as the cast-now path draws it
+        var region = (await PlacesAsync()).Single();
+        Assert.AreEqual("Alia's Fire Field", region.Name);
+        Assert.AreEqual(MapRegionShape.Circle, region.Shape);
+        Assert.AreEqual(4, region.Points[0].X, 1e-9);
+        Assert.AreEqual(2, region.Radius, 1e-9, "3 m on 1.5 m squares");
+        Assert.AreEqual(alia.Id, region.Power!.CasterId);
+        // Its trigger does the power: the cast's SV 4 + the base 2, the power's own Energy damage
+        Assert.IsTrue(region.Triggers.All(t => t.DamageSV == 6 && t.DamageType == "Energy"), "SV 4 + base 2, Energy");
+        StringAssert.Contains(done!.Line, "Fire Field");
+    }
+
+    // ----- the color paid for `mana:any` sets the damage type (decision 51) -----
+
+    [TestMethod]
+    public async Task Cast_AnySchoolMana_PaidWithASchoolThatSetsADamageType_TheExchangeDealsThatType()
+    {
+        // 2 mana of any one school, the power's own Energy; paid with Life (whose color is Piercing)
+        var alia = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            takes: ActionTakes.OneAction, moreSkills: [("Life Mana", 5)]);
+        var bo = await CharacterAsync("Bo", 43);
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id, anySchool: "life"));
+
+        Assert.IsTrue(outcome.Succeeded == true, outcome.Message);
+        var interaction = Targeting.GetInteraction(outcome.InteractionId!.Value)!;
+        Assert.AreEqual(DamageType.Piercing, interaction.AttackerData.DamageType, "Life's color decides it");
+        var after = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(3, after.Pool(PowerPools.Mana("life"))!.Current, "the 2 any-one-school mana came from Life Mana");
+    }
+
+    [TestMethod]
+    public async Task Cast_AnySchoolMana_PaidWithASchoolWithoutADamageType_ThePowerOwnTypeStands()
+    {
+        // Paid with Dark (which sets no damage type): the power's own Energy stands
+        var alia = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            takes: ActionTakes.OneAction, moreSkills: [("Dark Mana", 5)]);
+        var bo = await CharacterAsync("Bo", 43);
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id, anySchool: "dark"));
+
+        Assert.IsTrue(outcome.Succeeded == true, outcome.Message);
+        var interaction = Targeting.GetInteraction(outcome.InteractionId!.Value)!;
+        Assert.AreEqual(DamageType.Energy, interaction.AttackerData.DamageType, "the power's own type");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAnySchoolMana_ThePaidSchoolRidesThePayloadAndDecidesTheCompletion()
+    {
+        // A full-round mana:any attack paid with Life: the color is carried in the payload and decides at completion
+        var alia = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            moreSkills: [("Life Mana", 5)]);
+        var bo = await CharacterAsync("Bo", 43);
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id, anySchool: "life"));
+        Assert.IsTrue(outcome.Started);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.AreEqual("life", action.Payload.Cast!.AnySchool, "the color paid rides the payload");
+
+        CastTotal(alia, 12);
+        bo = await Characters.FetchAsync(bo.Id);
+        await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        var interaction = Targeting.GetActiveInteractionForDefender(bo.Id);
+        Assert.IsNotNull(interaction);
+        Assert.AreEqual(DamageType.Piercing, interaction.AttackerData.DamageType, "Life's color decides it at completion");
+    }
+
+    [TestMethod]
+    public void DamageTypeFor_ThePaidSchoolSetsItWhenThePowerAsksAnySchoolMana()
+    {
+        var schools = new List<MagicSchoolDefinition>
+        {
+            new() { Id = "life", Name = "Life", DamageType = "Piercing" },
+            new() { Id = "dark", Name = "Dark", DamageType = null },
+        };
+        var anyMana = new PowerSettings
+        {
+            PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            Outcome = new PowerOutcome { DamageType = "Energy" }
+        };
+        var named = new PowerSettings
+        {
+            PoolCosts = [new PowerPoolCost { Pool = Fire, Amount = 2 }],
+            Outcome = new PowerOutcome { DamageType = "Energy" }
+        };
+        var noDamage = new PowerSettings
+        {
+            PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            Outcome = new PowerOutcome()
+        };
+
+        // mana:any paid with a school that sets one: the school's
+        Assert.AreEqual("Piercing", PowerCasting.DamageTypeFor(anyMana, "life", schools));
+        // mana:any paid with a school that sets none: the power's own
+        Assert.AreEqual("Energy", PowerCasting.DamageTypeFor(anyMana, "dark", schools));
+        // no mana:any: the power's own, whatever school's mana it was paid with
+        Assert.AreEqual("Energy", PowerCasting.DamageTypeFor(named, "life", schools));
+        // no school paid: the power's own
+        Assert.AreEqual("Energy", PowerCasting.DamageTypeFor(anyMana, null, schools));
+        // a power without SV damage: nothing to decide
+        Assert.IsNull(PowerCasting.DamageTypeFor(noDamage, "life", schools));
+
+        // The log line names the color when it decides it
+        Assert.AreEqual("life's color", PowerCasting.DamageColorNote(anyMana, "life", schools));
+        Assert.IsNull(PowerCasting.DamageColorNote(anyMana, "dark", schools), "a school without one decides nothing");
+        Assert.IsNull(PowerCasting.DamageColorNote(named, "life", schools), "no any-school mana");
+    }
+
+    // ----- the school's damage type: the edit rule, the migration, the table membership -----
+
+    [TestMethod]
+    public async Task School_TheDamageTypeOfItsColor_MustBeAGameDamageTypeOrNull()
+    {
+        InitServices(seedData: false);
+        var school = await Services!.GetRequiredService<IDataPortal<MagicSchoolDefinitionEdit>>().CreateAsync();
+        school.Id = "storm";
+        school.Name = "Storm";
+
+        school.DamageType = "Flame"; // not one of the game's
+        Assert.IsFalse(school.IsSavable);
+        StringAssert.Contains(Broken(school), "damage type");
+
+        school.DamageType = "Cutting";
+        Assert.IsTrue(school.IsSavable, Broken(school));
+
+        school.DamageType = null; // "the spell's own"
+        Assert.IsTrue(school.IsSavable, Broken(school));
+    }
+
+    [TestMethod]
+    public async Task EnsureSchema_SchoolDamageTypes_SetOnlyWhereAbsent_AndIdempotent()
+    {
+        InitServices(seedData: false);
+        var db = Services!.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>();
+        db.EnsureSchema();
+
+        // An old database: the four core schools without a DamageType, one with the GM's own value
+        async Task Execute(string sql)
+        {
+            using var connection = db.Open();
+            using var command = connection.CreateCommand(sql);
+            await command.ExecuteNonQueryAsync();
+        }
+        async Task<string?> DamageTypeOf(string schoolId)
+        {
+            using var connection = db.Open();
+            using var command = connection.CreateCommand(
+                $"SELECT json_extract(Json, '$.DamageType') FROM MagicSchools WHERE Id = '{schoolId}'");
+            return command.ExecuteScalar() as string;
+        }
+
+        await Execute(@"
+            DELETE FROM SchemaVersion WHERE Version >= 34;
+            UPDATE MagicSchools SET Json = json_remove(Json, '$.DamageType') WHERE Id IN ('fire','water','light','life');
+            UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', 'Cutting') WHERE Id = 'water';");
+
+        // A restart re-applies migration 34: the defaults set where absent, the GM's value kept
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual("Energy", await DamageTypeOf("fire"));
+        Assert.AreEqual("Cutting", await DamageTypeOf("water"), "the GM's value wins");
+        Assert.AreEqual("Energy", await DamageTypeOf("light"));
+        Assert.AreEqual("Piercing", await DamageTypeOf("life"));
+
+        // A re-run changes nothing (the property is no longer absent)
+        await Execute("DELETE FROM SchemaVersion WHERE Version >= 34;");
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        var services2 = new ServiceCollection();
+        services2.AddTestSqlite(DbPath!);
+        await using (var restarted2 = services2.BuildServiceProvider())
+            restarted2.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual("Cutting", await DamageTypeOf("water"), "a re-run changes nothing");
+        Assert.AreEqual("Energy", await DamageTypeOf("fire"));
+        Assert.AreEqual("Piercing", await DamageTypeOf("life"));
+    }
+
+    [TestMethod]
+    public async Task IsTableMember_AServerMadePrincipalForTheCharacterAtTheTable_IsAMember()
+    {
+        // The time system completes a full-round cast as its caster (ThreaPrincipal.ForCharacter), reading the
+        // map the caster reads and starting the cast's exchanges as the caster (design/POWERS.md "Built (stage 10c)")
+        var alia = await CasterAsync();
+        var cy = await OffTableCharacterAsync("Cy", 44);
+        var context = Services!.GetRequiredService<ApplicationContext>();
+
+        context.User = ServerPrincipal(alia.Id);
+        Assert.IsTrue(await AccessChecks.IsTableMemberAsync(context, _tableId), "Alia is at the table");
+
+        context.User = ServerPrincipal(cy.Id);
+        Assert.IsFalse(await AccessChecks.IsTableMemberAsync(context, _tableId), "Cy is at no table");
+    }
+}

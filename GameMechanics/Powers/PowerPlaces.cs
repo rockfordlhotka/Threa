@@ -81,7 +81,8 @@ public sealed class PowerPlaces
     /// shape has no area on the map or the scene has too many regions.
     /// </summary>
     public static MapRegionDto Draw(MapDocumentDto doc, MapTemplate template, double metersPerSquare, PowerSettings power,
-        string name, MapRegionPowerDto from, int? effectTemplateId, string? effectName, int? damageSV)
+        string name, MapRegionPowerDto from, int? effectTemplateId, string? effectName, int? damageSV,
+        string? dealtDamageType = null)
     {
         var mps = metersPerSquare > 0 ? metersPerSquare : GameRules.DefaultMetersPerSquare;
         MapRegionDto region;
@@ -97,7 +98,11 @@ public sealed class PowerPlaces
         region.Terrain = power.Delivery.PlaceTerrain;
         region.Darkness = power.Delivery.PlaceDarkness;
         region.Power = from;
-        var damageType = damageSV != null ? power.Outcome.DamageType?.Trim() : null;
+        // The damage type the trigger deals (decision 51, stage 10c): the color paid for `mana:any` sets it when it
+        // sets one; the power's own stands otherwise
+        var damageType = damageSV != null
+            ? (string.IsNullOrWhiteSpace(dealtDamageType) ? power.Outcome.DamageType : dealtDamageType)?.Trim()
+            : null;
         region.Triggers = Moments(power.Delivery.PlaceWhen).Select(when => new MapRegionTriggerDto
         {
             Id = Guid.NewGuid(),

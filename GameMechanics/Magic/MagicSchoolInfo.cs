@@ -56,6 +56,15 @@ public class MagicSchoolInfo : ReadOnlyBase<MagicSchoolInfo>
         private set => LoadProperty(DisplayOrderProperty, value);
     }
 
+    public static readonly PropertyInfo<string?> DamageTypeProperty = RegisterProperty<string?>(nameof(DamageType));
+    /// <summary>The damage type the school's color gives a power paid with its mana (decision 51, stage 10c), or
+    /// null for "the spell's own": the list shows it when the school sets one.</summary>
+    public string? DamageType
+    {
+        get => GetProperty(DamageTypeProperty);
+        private set => LoadProperty(DamageTypeProperty, value);
+    }
+
     public bool CanBeDeleted => !IsCore;
 
     [FetchChild]
@@ -68,5 +77,6 @@ public class MagicSchoolInfo : ReadOnlyBase<MagicSchoolInfo>
         LoadProperty(IsActiveProperty, dto.IsActive);
         LoadProperty(IsCoreProperty, dto.IsCore);
         LoadProperty(DisplayOrderProperty, dto.DisplayOrder);
+        LoadProperty(DamageTypeProperty, dto.DamageType);
     }
 }

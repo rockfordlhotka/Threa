@@ -119,13 +119,20 @@ public static class AccessChecks
     /// <summary>
     /// Whether the caller is a member of a table: an administrator, its game master, a player with a
     /// character at it, or its NPC agent. Unlike <see cref="CanReadTableAsync"/>, another table's
-    /// game master isn't (the battle map's readers: design/BATTLE_MAP.md "Server shape").
+    /// game master isn't (the battle map's readers: design/BATTLE_MAP.md "Server shape"). A server-made
+    /// principal for one character (<see cref="ThreaPrincipal.ForCharacter"/>) is a member of every table
+    /// that character is at: the time system completes a full-round cast as its caster (design/POWERS.md
+    /// "Built (stage 10c)"), reading the map the caster reads and starting the cast's exchanges as the caster.
     /// </summary>
     public static async Task<bool> IsTableMemberAsync(ApplicationContext applicationContext, Guid tableId)
     {
         var user = applicationContext.User;
         if (ThreaPrincipal.IsAdministrator(user))
             return true;
+        // A server-made principal for one character (ThreaPrincipal.ForCharacter): that character's tables only
+        if (ThreaPrincipal.ActingOnCharacterId(user) is { } acting)
+            return (await Dal<ITableDal>(applicationContext).GetTableCharactersAsync(tableId))
+                .Any(tc => tc.CharacterId == acting);
         if (ThreaPrincipal.AgentTableId(user) is { } agentTable)
             return agentTable == tableId;
         if (ThreaPrincipal.PlayerId(user) is not { } me)

@@ -8,7 +8,7 @@ mana ([Built (stage 2b)](#built-stage-2b-gathering-mana)), stage 2c, pools on it
 stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)](#built-stage-3a-casting-a-power)),
 stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)), stage 3c, a cast's
 action options ([Built (stage 3c)](#built-stage-3c-action-options)), stage 3d, items' powers
-([Built (stage 3d)](#built-stage-3d-items-powers)), stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)), stages 5a-5e, power attacks to reactions (their Built sections), stage 6, areas and chains ([Built (stage 6)](#built-stage-6-areas-and-chains)), stage 7, powers on a place ([Built (stage 7)](#built-stage-7-powers-on-a-place)), stage 8, extended actions and rituals ([Built (stage 8a)](#built-stage-8a-extended-actions), [Built (stage 8b)](#built-stage-8b-rituals-as-powers)), stage 9, enchanting ([Built (stage 9)](#built-stage-9-enchanting)), and stage 10, starter spells ([Built (stage 10)](#built-stage-10-starter-spells)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
+([Built (stage 3d)](#built-stage-3d-items-powers)), stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)), stages 5a-5e, power attacks to reactions (their Built sections), stage 6, areas and chains ([Built (stage 6)](#built-stage-6-areas-and-chains)), stage 7, powers on a place ([Built (stage 7)](#built-stage-7-powers-on-a-place)), stage 8, extended actions and rituals ([Built (stage 8a)](#built-stage-8a-extended-actions), [Built (stage 8b)](#built-stage-8b-rituals-as-powers)), stage 9, enchanting ([Built (stage 9)](#built-stage-9-enchanting)), stage 10, starter spells ([Built (stage 10)](#built-stage-10-starter-spells)), stage 10b, the seeded spells castable ([Built (stage 10b)](#built-stage-10b-the-seeded-spells-castable--any-one-school-mana-and-x-in-the-fail-penalty)), and stage 10c, full-round power attacks and the color's damage type ([Built (stage 10c)](#built-stage-10c-full-round-power-attacks-and-the-colors-damage-type)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
 stage that needs them. This replaces the old magic-system implementation plan (since deleted); its three "completed" phases were
 built before the targeted exchange, effect templates, chained effects, full-round actions and the battle map
 existed, and never reached the app.
@@ -918,8 +918,8 @@ that roll with the wielder's skill (built)**.
   check against a target, and the rule checks it for every rolled check). `NotYet` refuses an attack with no roll,
   healing, sustaining, or neither damage, an effect nor a reading (5d) (a resistance check came with
   5b); damage is refused on anything that isn't an attack (its target would have no defense). `AttackRefusal`: an attack
-  needs a target that isn't its caster, can't be subtle (its target sees it coming) and takes one action (a full round or
-  longer comes later).
+  needs a target that isn't its caster and can't be subtle (its target sees it coming); its casting time is no limit (a
+  full round or longer is cast as any full-round cast is, stage 10c).
 - **Base damage:** `PowerOutcome.BaseDamage` (decision 61, free like a weapon's; the skill editor's "Base damage" beside
   SV damage). Power poured in buys damage at +1 a point (decision 54; `BuysNow` now includes damage for an attack with SV
   damage, and range for an attack's reach); `PowerCasting.DamageBonus` is the base plus that.
@@ -944,7 +944,7 @@ that roll with the wielder's skill (built)**.
   behind a wall, as any attack.
 - **Since stage 12:** the NPC agent casts power attacks (`activate_power`): the exchange is waited for, as an `attack`'s
   is, and the target answers it as any target's does.
-- **Not yet:** cover against a power at range, map effects for a cast (a later polish); a sustained or full-round attack.
+- **Not yet:** cover against a power at range, map effects for a cast (a later polish); a sustained attack (a full-round one is cast as any full-round cast is, stage 10c).
 
 ## Built (stage 5b): resistance
 
@@ -1138,9 +1138,8 @@ prevented), and a subtle or hidden caster's visible effect still plays on the ma
   chain: at most its count), the GM's call, as a ranged attack without a map is.
 - **X buys range** for a circle's middle and a chain's first target, not a cone's or line's length.
 - **Not for an area or a chain yet:** sustaining (one concentration for many targets' effects: with places,
-  stage 7), healing like treatment (the caster's one concentration), and casting time (one action only; a full round or
-  longer later, as for one target's attack), and casting one as a reaction (stage 5e: a reaction is one defense or one
-  counter, `PowerReactions.IsReaction`). A subtle cast is refused for one that is rolled against its targets' defense
+  stage 7), healing like treatment (the caster's one concentration), and casting one as a reaction (stage 5e: a reaction is one defense or one
+  counter, `PowerReactions.IsReaction`). Casting time is no limit (a full round or longer is cast as any full-round cast is, stage 10c). A subtle cast is refused for one that is rolled against its targets' defense
   (they see it coming), as for one target.
 - **Each target's exchange** is built without the map's facts between the caster and that target (the area or the chain
   reached them, not the caster's line): no light or cover filled in and nothing read again at resolution;
@@ -1168,10 +1167,9 @@ prevented), and a subtle or hidden caster's visible effect still plays on the ma
   `areaAtCharacterId` for the aim; `targets`, comma-separated character ids, for a chain's targets in order or an area's
   without a map), through the same `CastRequest.Area`/`TargetIds` the Magic tab builds.
 - **Not yet:** casting from the battle map's own area tool (the Magic tab aims),
-  an area's size read from an RV scale (stage 5d's "Not yet"), an area or a chain that
-  takes a full round or longer, and an attacker's view of many exchanges at once (the Play page's and the GM's
+  an area's size read from an RV scale (stage 5d's "Not yet"), and an attacker's view of many exchanges at once (the Play page's and the GM's
   character modal follow one: a caster's page shows the last of its targets' exchanges; each resolves server-side all
-  the same).
+  the same). An area or a chain that takes a full round or longer is cast as any full-round cast is (stage 10c).
 
 ## Built (stage 7): powers on a place
 
@@ -1249,8 +1247,8 @@ rule open, the simplest reading is taken and marked **(default)** for Rocky to c
 - **Since stage 12:** the NPC agent casts places with `activate_power` (aimed as an area is: `areaX`/`areaY` or
   `areaAtCharacterId`).
 - **Not yet:** a place that moves with its caster; healing in a
-  place; a place that its targets defend against or resist; a place that takes a full round or longer to cast; a place
-  cast as a ritual (stage 8).
+  place; a place that its targets defend against or resist; a place
+  cast as a ritual (stage 8). A place that takes a full round or longer to cast is cast as any full-round cast is (stage 10c).
 
 ## Built (stage 8a): extended actions
 
@@ -1479,13 +1477,12 @@ spell's outcome resolves its template by name to the stored id.
   cast with's mana attribute as its primary, gestures and vocals (decision 36) and no components, and its casting TV
   and speed as the document gives them ("1 phase" an instant — one action, decision 37 — anything else a sorcery with
   its casting time in rounds).
-- **Its casting time, and the one limit it meets**: most of the seeded set's attacks, areas and chains take a full
-  round or longer as the document gives them, and the attack rule (`PowerCasting.AttackRefusal`) refuses to cast an
-  attack, an area or a chain that takes a full round or longer unless it is cast a step down the casting-time ladder
-  (+1 TV a step, decision 37). 36 of the set's 44 attacks, areas and chains touch it — 22 areas and 14 attacks: 31
-  take a full round (one step faster casts them) and 5 take longer (Water spout 2 rounds; Freeze, Melt, Lightning and
-  Disguise 3 rounds, two or three steps faster). Until full-round power attacks are built ("Not yet" in
-  "Built (stage 10b)"), the caster casts them one step faster (+1 TV); the seed and the rule are unchanged.
+- **Its casting time**: most of the seeded set's attacks, areas and chains take a full
+  round or longer as the document gives them — 36 of the set's 44 attacks, areas and chains: 22 areas and 14 attacks,
+  31 a full round and 5 longer (Water spout 2 rounds; Freeze, Melt, Lightning and Disguise 3 rounds). They are cast as
+  any full-round cast is ("Built (stage 10c)"): started and paid when the cast begins, and landed when the casting
+  completes. Casting a step down the ladder (+1 TV a step, decision 37) stays an option, no longer a necessity; the
+  seed is unchanged.
 - **Its cost as the document gives it**: colored mana as named pools (`PowerPools.Mana(school)`), `{n}` generic,
   `{X}` the power (decision 40, `VariableCost`); every X spell says what a point of power buys (`Pump.Buys`, the GM's
   words as its description). **(default)** `{M}` — the any-one-school cost (decision 51) — is stored as the pool
@@ -1531,14 +1528,79 @@ The seeded set's two costs that stage 10 stored as data now pay: `{M}` (decision
   school: [select]" listing the caster's schools whose pool can pay, preselecting the only one when there is one; the
   cost text shows `{M}` as "2 any one school" (`PowerCasting.DescribeCost`).
 - A seeded `{M}` spell is castable now (`PowerCasting.NotYet` never refused a pool cost): the tests cast the seeded
-  "Basic damage" end to end from the seed, its `{M}` paid from the school chosen — a step down the casting-time
-  ladder (+1 TV), as it must: it is a full-round attack, and full-round power attacks are not built yet
-  ("Built (stage 10)").
+  "Basic damage" end to end from the seed, its `{M}` paid from the school chosen. It is a full-round attack, cast as
+  any full-round cast is ("Built (stage 10c)"), no step faster needed.
 - **Since stage 12:** the NPC agent's cast tool (`activate_power`, `counter_power` and `take_step`'s `anySchool`)
   passes the school the agent named; what it doesn't name follows the no-choice rules above.
-- **Not yet:** decision 51's "the color paid can set what the spell does (its damage type)" — not built here, the
-  seeded any-color spells stand as Energy; full-round power attacks and areas — the 36 seeded attacks, areas and
-  chains that take a full round or longer are cast one step faster (+1 TV) until they are built ("Built (stage 10)").
+- **Since stage 10c:** decision 51's "the color paid can set what the spell does (its damage type)" is built (the
+  school paid for `{M}` sets the damage type, "Built (stage 10c)"), and the 36 seeded attacks, areas and chains that
+  take a full round or longer are cast as any full-round cast is — no step faster needed.
+
+## Built (stage 10c): full-round power attacks and the color's damage type
+
+Decisions 37, 51 and 61, and the two limits the seeded set had been waiting on: a power that takes a full round or
+longer can now be an attack, an area, a chain or a place, cast as any full-round cast is; and the color paid for
+`{M}` can set the spell's damage type. The foundation rule holds throughout: the completion runs the cast-now path's
+own code, extracted into shared helpers, never a second copy of it.
+
+- **Full-round power attacks, areas, chains and places:** the casting time is no limit. `PowerCasting.AttackRefusal`
+  no longer refuses an attack, an area or a chain that takes a full round or longer, and `CastOnPlaceAsync` no longer
+  refuses such a place; every other refusal stands (an attack on its caster, a subtle attack, ...). A power that takes
+  a full round or longer is cast as every full-round cast is (`CastOnCasterAsync`'s `rounds > 0` branch,
+  `FullRoundActionKind.Cast`, `CastPayload`): everything is checked when it starts (the target at the table, alive,
+  seen, the map's refusal, the effect, the pools, `AnySchool`) and everything but the pump is paid then, and the line
+  reads "X begins casting P on T (a full round): it lands when the casting completes." Casting a step down the
+  casting-time ladder (+1 TV a step, decision 37) stays an option, no longer a necessity. `CastPayload` carries what
+  the completion needs that it doesn't have yet - an area's or place's aim (the same inputs the cast-now path plans
+  from), a chain's picked targets in order, and the any-school choice actually paid - as new optional properties, so
+  stored casts stay readable.
+- **Completing it** (`PowerCastResolver.CompleteAsync`, run by `FullRoundActionCompleter` from the time system and
+  solo play): rolled as now, a failure's penalty as now. On a success the cast-now path's own work runs once the time
+  system's save commits, as a server-made principal for the caster (`ThreaPrincipal.ForCharacter`; the time system
+  runs as the server, not as the player, and `AccessChecks.IsTableMemberAsync` now reads that principal as a member
+  of every table the character is at, as it already does for an offer's landing):
+  - **A single-target attack:** the target is re-checked (gone, dead, or the map now out of its reach or sight:
+    "nothing happens"), then the targeted exchange is started exactly as the cast-now path builds it (AV the roll's
+    total, the damage bonus with X plus the pump, the effect, the duration points, the reach, the sustain link) -
+    the builder is shared (`PowerCastingService.AttackData`, started through `PowerCastStarter`). If it can't be
+    started, the line asks the GM to resolve it by hand, as the cast-now path does.
+  - **An area or a chain:** re-planned from the map **now** with the stored aim (`PowerCastStarter.ReplanManyAsync`:
+    who is in the area now; a chain's stored targets kept in order while each is still a valid next link, the chain
+    ending at the first that isn't), then per target what `StartManyAsync` does (the exchanges, the offers, the map
+    effect's playback). No one in the area now: "completes, but no one is in the area".
+  - **A place:** the region is drawn at completion as `CastOnPlaceAsync`'s success path does, re-validating the aim
+    now (in range and sight; refused, "nothing happens") and sharing its code; the trigger's damage is the resolved
+    type (`PowerPlaces.Draw`'s `dealtDamageType`).
+  The shared code is extracted into `PowerCastStarter` (picking and re-planning the targets, starting the exchange
+  and the offers) and used by the cast-now and the completion path alike - no duplicate code paths.
+- **The color paid for `{M}` sets the damage type (decision 51):** `MagicSchoolDefinition.DamageType` - a nullable
+  string holding a `GameMechanics.Combat.DamageType` name (Bashing, Cutting, Piercing, Projectile, Energy); null is
+  "the spell's own". When a power that deals SV damage (`Outcome.DamageType` set) costs `mana:any`, the school that
+  actually paid decides: that school's `DamageType` when it sets one, else the power's own
+  (`PowerCasting.DamageTypeFor`, the one helper, used everywhere the cast's damage type is read - the single attack's
+  `PowerAttackData`, each area or chain target's exchange, a place's trigger damage, the cast-now and the completion
+  paths, the paid school carried in `CastPayload.AnySchool`). The log line names the color when it decided
+  (`PowerCasting.DamageColorNote`, "SV 7 Piercing damage (life's color)"). Powers without `mana:any` are unchanged,
+  and an item's power can't have `mana:any` (already refused, stage 10b).
+- **The school's damage type is set and edited:** `MagicSchoolDefinitionEdit.DamageType`, ruled null or a valid
+  `DamageType` name (`DamageTypeNames.IsKnown`); the GM's school editor has a "Damage type of its color" select
+  ("(the spell's own)" plus the five types), and the school list shows it when one is set. **(default)** Migration 34
+  (`SchemaInitializer.AddSchoolDamageTypes`) sets the four core schools' stored JSON only where it is absent
+  (`json_set` where `json_extract(Json, '$.DamageType') IS NULL`, so the GM's own value wins and a re-run changes
+  nothing): fire Energy, water Energy, light Energy, life Piercing - each the majority damage type of that school's
+  seeded starter spells. The same values are in `MagicSchoolDal.GetHardcodedSchools` for a new database.
+- **The screens:** the Magic tab's cast screen no longer shows a full-round attack, area, chain or place as "not
+  castable yet" or forces a faster step (the "Faster by" select is the option it always was, defaulting to the full
+  round); where the any-school choice is shown it says what damage type each choice gives when the power deals damage
+  ("Life - Piercing damage"), and the NPC agent's `get_npc` power list carries it (`AgentPower.AnySchoolDamage`).
+- **Tests:** `PowerFullRoundTests` - a full-round attack starts paid and completes into an exchange with the right AV
+  and damage; a target dead or moved out of reach by completion gets nothing; a failed completion gives the fail
+  penalty; a full-round area hits whoever is in it at completion (not at start); a full-round chain drops a link that
+  is no longer valid; a full-round place is drawn at completion; the faster-step option still works; a `mana:any`
+  attack paid with a school that sets a DamageType deals that type, one without keeps the power's own; the school
+  edit rule rejects a bad name; migration 34 sets the defaults only where absent and is idempotent; and the
+  server-made principal counts as a table member. The seeded "Basic damage" is cast end to end from the seed without
+  a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag
 

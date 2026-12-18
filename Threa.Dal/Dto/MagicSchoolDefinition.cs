@@ -61,4 +61,12 @@ public class MagicSchoolDefinition
     /// Typical spell types associated with this school (for documentation).
     /// </summary>
     public string? TypicalSpellTypes { get; set; }
+
+    /// <summary>
+    /// The damage type this school's color gives a power paid with its mana (design/POWERS.md decision 51,
+    /// stage 10c): a <c>GameMechanics.Combat.DamageType</c> name (Bashing, Cutting, Piercing, Projectile,
+    /// Energy), or null for "the spell's own" - the power's own damage type stands. Only read for powers that
+    /// ask mana of any one school (<c>mana:any</c>); schools are stored as JSON, so no column.
+    /// </summary>
+    public string? DamageType { get; set; }
 }

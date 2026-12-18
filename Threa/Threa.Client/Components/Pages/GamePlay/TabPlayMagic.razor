@@ -12,6 +12,7 @@
 @inject GameMechanics.Map.MapQueries mapQueries
 @inject Csla.IDataPortal<GameMechanics.GamePlay.TableCharacterList> tableCharacterPortal
 @inject GameMechanics.Messaging.IActivityLogService activityLog
+@inject Csla.IDataPortal<GameMechanics.Magic.MagicSchoolInfoList> schoolInfoPortal
 @inject GameMechanics.Messaging.ITimeEventPublisher timeEventPublisher
 
 <div class="row">
@@ -446,9 +447,13 @@
                                     <option value="">(the school that can pay)</option>
                                     @foreach (var pool in AnySchoolChoices)
                                     {
-                                        <option value="@pool.SchoolId">@pool.Name (@pool.Current)</option>
+                                        <option value="@pool.SchoolId">@pool.Name (@pool.Current)@(AnySchoolDamageHint(pool.SchoolId))</option>
                                     }
                                 </select>
+                                @if (AnySchoolDamageNote != null)
+                                {
+                                    <div class="small text-muted mt-1" data-testid="power-any-school-damage">@AnySchoolDamageNote</div>
+                                }
                             </div>
                         }
                     </div>
@@ -748,6 +753,9 @@
             // The map may have changed since (tokens moved): read again whether the area or place as aimed catches the caster
             if (selected?.Power.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
                 await PreviewAreaAsync();
+            // Decision 51 (stage 10c): the schools' damage types, for the any-one-school choice's hint
+            if (selected != null && PowerCasting.AnyManaAmount(selected.Power) > 0)
+                await LoadSchoolInfosAsync();
         }
 
         // The others at the table a power can be cast on (not the dead, not NPCs hidden from the players)
@@ -961,6 +969,50 @@
             return PowerCasting.AnySchoolPools(Character, AnySchoolPayment.For(selected.Power, Request()));
         }
     }
+
+    // Decision 51 (stage 10c): the schools' damage types, read once for the cast screen's any-one-school choice:
+    // what each school's color gives the power's damage when it deals damage and asks mana of any one school
+    private GameMechanics.Magic.MagicSchoolInfoList? schoolInfos;
+
+    private async Task LoadSchoolInfosAsync()
+    {
+        if (schoolInfos != null)
+            return;
+        try
+        {
+            schoolInfos = await schoolInfoPortal.FetchAsync();
+        }
+        catch
+        {
+            schoolInfos = [];
+        }
+    }
+
+    // The hint after a school's name in the any-one-school choice: the damage type its color gives this power
+    // (" — Piercing damage"), or nothing when the power doesn't deal damage or the school sets no type
+    private string AnySchoolDamageHint(string? schoolId)
+    {
+        if (selected == null || schoolId == null
+            || string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType)
+            || schoolInfos == null)
+            return "";
+        var school = schoolInfos.FirstOrDefault(s => s.Id == schoolId);
+        return string.IsNullOrWhiteSpace(school?.DamageType)
+            ? ""
+            : $" — {school!.DamageType!.Trim()} damage";
+    }
+
+    // The note under the choice, when the power deals damage and asks mana of any one school: what the colors give
+    private string? AnySchoolDamageNote => selected != null
+        && !string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType)
+        && PowerCasting.AnyManaAmount(selected.Power) > 0
+        && schoolInfos != null
+        ? $"The color paid sets the damage type ({(string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType) ? "" : selected.Power.Outcome.DamageType.Trim())} otherwise): "
+            + string.Join("; ", schoolInfos
+                .Where(s => !string.IsNullOrWhiteSpace(s.DamageType))
+                .OrderBy(s => s.DisplayOrder)
+                .Select(s => $"{s.Name} — {s.DamageType!.Trim()}"))
+        : null;
 
     // Decision 51: settle the cast form's any-one-school choice when what's chosen or the pools changed (the
     // character reloaded, the generic payment moved onto another school's mana): a school chosen that is no

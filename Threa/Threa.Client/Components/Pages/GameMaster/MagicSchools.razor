@@ -43,6 +43,11 @@ else
                     <div class="d-flex align-items-center gap-2">
                         <div style="width: 24px; height: 24px; background-color: @context.ColorCode; border: 1px solid var(--color-card-border); border-radius: 4px;"></div>
                         <span class="item-meta">@context.ColorCode</span>
+                        @* Decision 51 (stage 10c): what the color gives a power paid with the school's mana *@
+                        @if (!string.IsNullOrWhiteSpace(context.DamageType))
+                        {
+                            <span class="item-meta" data-testid="school-damage-type">@context.DamageType damage</span>
+                        }
                     </div>
                 </TemplateColumn>
                 <PropertyColumn Title="Name" Property="@(p => p.Name)" Sortable="true" />

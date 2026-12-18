@@ -100,6 +100,25 @@ the table exists), and a table that still holds rows is logged as a warning nami
 the database's logger). Not reversible: rolling back to an earlier image after 33 has run needs the pre-deploy
 database backup restored too (the old image deletes from the dropped tables).
 
+#### Migration 34: The color's damage type
+
+**Applied to:** the `MagicSchools` table's stored JSON (powers stage 10c, design/POWERS.md decision 51)
+
+**Purpose:** A school's color can set the damage type of a power paid with its mana (`mana:any`, decision 51): the
+school's `DamageType` when it sets one, the power's own otherwise. The four core schools' defaults (Rocky: each the
+majority damage type of that school's seeded starter spells) are **(default)** fire Energy, water Energy, light
+Energy, life Piercing. `MagicSchoolDefinition.DamageType` is a nullable string; schools are stored as JSON, so no
+column. `MagicSchoolDal.GetHardcodedSchools` sets the same values for new databases.
+
+**Changes:**
+```sql
+UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', @DamageType)
+ WHERE Id = @Id AND json_extract(Json, '$.DamageType') IS NULL;  -- per core school id
+```
+
+**Note:** Only where the property is absent: the GM's own value wins (the school editor validates it - a `DamageType`
+name or nothing), and a re-run changes nothing. A school the GM added has no default here and is untouched.
+
 ## Adding New Migrations
 
 To add a new migration to a DAL class:

@@ -69,6 +69,7 @@ public static class ServiceCollectionExtensions
         // Casting a power (design/POWERS.md "Stage 3a")
         services.AddScoped<Powers.PowerPoolPayment>();
         services.AddScoped<Powers.PowerCastResolver>();
+        services.AddScoped<Powers.PowerCastStarter>();
         services.AddScoped<Powers.PowerCastingService>();
         services.AddScoped<Powers.PowerPlaces>();
         // Extended actions at a table (design/POWERS.md "Extended actions", stage 8a)

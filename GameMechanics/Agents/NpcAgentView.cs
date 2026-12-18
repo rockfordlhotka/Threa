@@ -138,7 +138,9 @@ public sealed record AgentPowerPool(string Kind, string Name, int Current, int M
 /// PowerPools' Kind; an any-one-school {M} cost draws on any school, so it names none), its cost in words
 /// (<see cref="PowerCasting.DescribeCost"/>), <c>TV</c> the number its check is against (null: no roll;
 /// <see cref="PowerCasting.DescribeCheck"/> says it in words; null also for a check against the target's
-/// defense or resistance, which has no fixed TV - task C finding 7), its speed (Instant, a reaction too, or
+/// defense or resistance, which has no fixed TV - task C finding 7), <c>AnySchoolDamage</c> what each school's
+/// color gives an any-one-school mana's damage when the power deals damage and asks mana of any one school
+/// (decision 51, stage 10c; null otherwise), its speed (Instant, a reaction too, or
 /// Sorcery), how long it takes (<see cref="Combat.ActionDuration.Rounds"/>: 0 one action, 1 a full round,
 /// N rounds), its delivery and reach (<see cref="PowerCasting.DescribeReach"/>) and what it does (its effect
 /// by name, its damage, its healing, what it dispels). <c>Ritual</c>: it is begun as an extended action,
@@ -153,6 +155,7 @@ public sealed record AgentPower(
     string Category,
     IReadOnlyList<string> Tags,
     IReadOnlyList<string> Schools,
+    IReadOnlyList<string>? AnySchoolDamage,
     string Cost,
     int? TV,
     string Check,
@@ -268,6 +271,7 @@ public class NpcAgentView
     private readonly RoundPhaseTracker _roundPhases;
     private readonly ISkillDal _skillDal;
     private readonly IEffectTemplateDal _templateDal;
+    private readonly IMagicSchoolDal _schools;
     private readonly Map.MapQueries _map;
     private readonly PowerCounterService _counters;
     private readonly ExtendedActionService _extendedActions;
@@ -283,6 +287,7 @@ public class NpcAgentView
         RoundPhaseTracker roundPhases,
         ISkillDal skillDal,
         IEffectTemplateDal templateDal,
+        Threa.Dal.IMagicSchoolDal schools,
         Map.MapQueries map,
         PowerCounterService counters,
         ExtendedActionService extendedActions,
@@ -297,6 +302,7 @@ public class NpcAgentView
         _roundPhases = roundPhases;
         _skillDal = skillDal;
         _templateDal = templateDal;
+        _schools = schools;
         _map = map;
         _counters = counters;
         _extendedActions = extendedActions;
@@ -433,6 +439,17 @@ public class NpcAgentView
                 : settings.Outcome.BaseDamage > 0
                     ? $"{settings.Outcome.DamageType}, {settings.Outcome.BaseDamage} base"
                     : settings.Outcome.DamageType;
+            // Decision 51 (stage 10c): what each school's color gives the damage of a power that asks mana of any
+            // one school and deals damage - the color's damage type when it sets one, the power's own otherwise
+            IReadOnlyList<string>? anySchoolDamage = null;
+            if (settings.Outcome.DamageType != null && PowerCasting.AnyManaAmount(settings) > 0)
+            {
+                var schools = await _schools.GetAllSchoolsAsync();
+                anySchoolDamage = [.. schools
+                    .Where(s => !string.IsNullOrWhiteSpace(s.DamageType))
+                    .OrderBy(s => s.DisplayOrder)
+                    .Select(s => $"{s.Name} — {s.DamageType!.Trim()} damage")];
+            }
             string? healing = settings.Outcome.Healing switch
             {
                 PowerHealing.AtOnceBySV => "heals by its SV, at once",
@@ -453,6 +470,7 @@ public class NpcAgentView
                     .Distinct()
                     .Select(id => id!)
                     .ToList(),
+                anySchoolDamage,
                 PowerCasting.DescribeCost(npc, settings),
                 // Task C finding 7: the TV is the number a fixed-TV check is against; a check against the
                 // target's defense or resistance has no fixed TV of its own (the Check says it in words)

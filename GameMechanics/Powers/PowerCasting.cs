@@ -172,7 +172,44 @@ public class CastPayload
     [JsonPropertyName("drivesMade")]
     public int DrivesMade { get; set; }
 
+    /// <summary>An area's, a chain's or a place's aim when the cast started (stage 10c): the same inputs the
+    /// cast-now path plans from (<see cref="CastArea"/>). Null for a cast on one target.</summary>
+    [JsonPropertyName("area")]
+    public CastAreaPayload? Area { get; set; }
+
+    /// <summary>A chain's targets in the order the chain reaches them, or an area's targets without a battle
+    /// map, when the cast started (stage 6): what the completion re-plans from. Empty for a cast on one target.</summary>
+    [JsonPropertyName("targetIds")]
+    public List<int> TargetIds { get; set; } = [];
+
+    /// <summary>The school the any-one-school mana (decision 51) was actually paid from when the cast started:
+    /// the one <see cref="PowerCasting.AnySchoolOf"/> settled on. Null without any-school mana. The school's
+    /// color decides the damage type when it sets one (decision 51, design/POWERS.md "Built (stage 10c)").</summary>
+    [JsonPropertyName("anySchool")]
+    public string? AnySchool { get; set; }
+
     public string Serialize() => JsonSerializer.Serialize(this);
+}
+
+/// <summary>A cast's area aim as a full-round cast stores it (stage 10c): the spot's squares, or the character
+/// whose token it is aimed at - the same inputs <see cref="CastOnCasterAsync"/> and the completion plan from.</summary>
+public class CastAreaPayload
+{
+    [JsonPropertyName("x")]
+    public double X { get; set; }
+
+    [JsonPropertyName("y")]
+    public double Y { get; set; }
+
+    [JsonPropertyName("atCharacterId")]
+    public int? AtCharacterId { get; set; }
+
+    /// <summary>The aim a request carries, as the payload stores it; null without one.</summary>
+    public static CastAreaPayload? From(CastArea? area) =>
+        area == null ? null : new CastAreaPayload { X = area.X, Y = area.Y, AtCharacterId = area.AtCharacterId };
+
+    /// <summary>The aim back, as the cast-now path has it.</summary>
+    public CastArea ToArea() => new(X, Y, AtCharacterId);
 }
 
 /// <summary>Why a power can't be cast (a rule's refusal, for the player to read); nothing was paid.</summary>
@@ -423,7 +460,7 @@ public static class PowerCasting
                 return $"{power.Name} is an attack: it needs a casting roll (its total is what the target defends against).";
             if (IsResisted(settings) && string.IsNullOrWhiteSpace(settings.Check.ResistWith))
                 return $"{power.Name} is resisted, but doesn't say with what.";
-                        if (settings.Outcome.Healing != PowerHealing.None)
+            if (settings.Outcome.Healing != PowerHealing.None)
                 return $"{power.Name} is an attack: an attack doesn't heal.";
             if (settings.Lasting.Kind == PowerLastingKind.Sustained)
                 return $"{power.Name} is a sustained attack: that comes in a later stage.";
@@ -450,16 +487,15 @@ public static class PowerCasting
 
     /// <summary>
     /// Why <paramref name="power"/>, an attack (<see cref="IsAttack"/>), can't be cast as <paramref name="request"/> asks
-    /// on its target, or null: never on the caster, not subtly (its target sees who attacks it), and only as one action
-    /// (an attack that takes a full round or longer comes in a later stage).
+    /// on its target, or null: never on the caster, not subtly (its target sees who attacks it). A cast that takes a
+    /// full round or longer is cast as any full-round cast is (stage 10c): started and paid now, rolled and landed
+    /// when the casting completes.
     /// </summary>
     public static string? AttackRefusal(CastablePower power, CastRequest request, bool targetIsCaster)
     {
         if (IsMultiTarget(power.Power))
         {
-            // An area or a chain (stage 6): one action, its targets picked as it is cast
-            if (PowerOptions.RoundsWith(power, request.FasterSteps) > 0)
-                return $"{power.Name} takes a full round or longer: casting an area or a chain that way comes in a later stage.";
+            // An area or a chain (stage 6): its targets picked as it is cast
             if (IsAttack(power.Power) && PowerOptions.IsSubtle(power.Power, request))
                 return $"{power.Name} is an attack, which its targets see coming: it can't be cast subtly.";
             return null;
@@ -470,8 +506,6 @@ public static class PowerCasting
             return $"{power.Name} is an attack: pick its target.";
         if (PowerOptions.IsSubtle(power.Power, request))
             return $"{power.Name} is an attack, which its target sees coming: it can't be cast subtly.";
-        if (PowerOptions.RoundsWith(power, request.FasterSteps) > 0)
-            return $"{power.Name} takes a full round or longer: casting such an attack comes in a later stage.";
         return null;
     }
 
@@ -484,6 +518,39 @@ public static class PowerCasting
     /// </summary>
     public static bool IsVisible(PowerSettings power) =>
         (power.Delivery?.PlaceDarkness ?? false) || (power.Outcome?.Visible ?? true);
+
+    /// <summary>
+    /// The damage type a cast's SV damage is (decision 51, design/POWERS.md "Built (stage 10c)"): a power that deals
+    /// SV damage (<see cref="PowerOutcome.DamageType"/> set) and asks for mana of any one school (<c>mana:any</c>) takes
+    /// the damage type of the school that actually paid it when that school sets one
+    /// (<see cref="MagicSchoolDefinition.DamageType"/>); otherwise the power's own. <paramref name="paidSchool"/> is the
+    /// school <see cref="AnySchoolOf"/> settled on; null without any-school mana, which leaves a power without
+    /// <c>mana:any</c> unchanged (its own damage type stands, whatever school's mana it was paid with).
+    /// </summary>
+    public static string? DamageTypeFor(PowerSettings power, string? paidSchool,
+        IReadOnlyList<MagicSchoolDefinition> schools)
+    {
+        var own = string.IsNullOrWhiteSpace(power.Outcome.DamageType) ? null : power.Outcome.DamageType.Trim();
+        if (own == null || AnyManaAmount(power) <= 0 || string.IsNullOrWhiteSpace(paidSchool))
+            return own;
+        var school = School(paidSchool, schools);
+        return string.IsNullOrWhiteSpace(school?.DamageType) ? own : school!.DamageType!.Trim();
+    }
+
+    /// <summary>The color that decided a cast's damage type for the log line ("life's color"), or null when the
+    /// power's own damage type stands (no any-school mana, none paid, or the paid school sets no damage type).</summary>
+    public static string? DamageColorNote(PowerSettings power, string? paidSchool,
+        IReadOnlyList<MagicSchoolDefinition> schools)
+    {
+        if (string.IsNullOrWhiteSpace(paidSchool) || AnyManaAmount(power) <= 0
+            || string.IsNullOrWhiteSpace(power.Outcome.DamageType))
+            return null;
+        var school = School(paidSchool, schools);
+        return string.IsNullOrWhiteSpace(school?.DamageType) ? null : $"{school!.Name.ToLowerInvariant()}'s color";
+    }
+
+    private static MagicSchoolDefinition? School(string schoolId, IReadOnlyList<MagicSchoolDefinition> schools) =>
+        schools.FirstOrDefault(s => string.Equals(s.Id, schoolId, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The damage a power attack's hit adds to its SV: the power's base (decision 61) and the power poured in
     /// that buys damage (decision 54, +1 a point); 0 for a power without SV damage.</summary>
