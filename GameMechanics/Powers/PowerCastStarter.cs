@@ -16,8 +16,9 @@ namespace GameMechanics.Powers;
 
 /// <summary>Whom an area or a chain reaches: its targets (as stored), the names of characters an area covers that the
 /// caller isn't shown (for the GM's line), and the area as placed, for its map effect. <see cref="NoMap"/>: the map
-/// wasn't there to plan from (a re-plan at a full-round cast's completion found no battle map up), so the targets are
-/// only whom the cast stored (task E finding 2: the completion tells the GM to resolve the cast by hand).</summary>
+/// wasn't there to plan from (a re-plan at a full-round cast's completion found no battle map up, or the cast started
+/// without one and stored no aim to re-plan from - task G finding 1), so the targets are only whom the cast stored
+/// (task E finding 2: the completion tells the GM to resolve the cast by hand).</summary>
 public sealed record PickedTargets(IReadOnlyList<Character> Targets, IReadOnlyList<string> Hidden, MapTemplate? Area,
     double MetersPerSquare, bool AimedAtCaster = false, bool NoMap = false);
 
@@ -200,8 +201,10 @@ public class PowerCastStarter
     /// ones the players aren't shown are the GM's line, as the cast's is), a chain's from its stored targets kept in
     /// order while each is still a valid next link (at the table, alive, seen by the caster as the cast picked them,
     /// the first within range, each next within a jump with a line between them): the chain ends at the first that
-    /// isn't. Never refuses: the cast is spent whatever it reaches (nothing is in the area, or the chain reached no
-    /// one, and the line says so).
+    /// isn't. An area the cast started without a map stored no aim (it named its targets then): it is not re-planned
+    /// on a map that may have gone up since - the stored targets are what it reaches (task G finding 1). Never
+    /// refuses: the cast is spent whatever it reaches (nothing is in the area, or the chain reached no one, and the
+    /// line says so).
     /// <paramref name="others"/> are the characters the time system has loaded with the completion (fresher than the
     /// stored rows where one is there). <paramref name="asUser"/> is the caller the read is made for - the cast's own
     /// rights, the server-made principal for its caster (design/POWERS.md "Built (stage 10c)") - passed explicitly
@@ -217,9 +220,18 @@ public class PowerCastStarter
         var chain = settings.Delivery.Kind == PowerDeliveryKind.Chain;
         var range = PowerCasting.RangeWith(settings, x);
 
-        // A character still a valid link: at the table the caster is at, and alive. The characters the time system
-        // loaded with the completion are checked first: one it holds that died since the cast started is out (its
-        // save is the batch's, not the stored row's yet)
+        // Whether the cast started with staff rights, read as the chain's map read reads them (task D finding 6:
+        // the rights are the cast's, scoped to the table the cast started at; task E finding 1: they come with the
+        // cast, passed explicitly, not the ambient caller's)
+        var staff = ThreaPrincipal.IsStaff(asUser)
+                    || ThreaPrincipal.ServerStaffTableId(asUser) == tableId
+                    || ThreaPrincipal.AgentTableId(asUser) == tableId;
+
+        // A character still a valid link: at the table the caster is at, alive, and - for a cast without the staff
+        // rights, a player's - an NPC the players aren't shown (task G finding 4: the GM hid it since the cast
+        // picked it, as CheckTargetAtTableAsync refuses one when the cast picks it; a staff cast may reach it, as it
+        // started seeing all). The characters the time system loaded with the completion are checked first: one it
+        // holds that died since the cast started is out (its save is the batch's, not the stored row's yet)
         async Task<Character?> LinkAsync(int id)
         {
             if (others != null && !others.ContainsKey(id))
@@ -230,6 +242,8 @@ public class PowerCastStarter
             if (row.DiedAtGameTime != null)
                 return null;
             if (others != null && others.TryGetValue(id, out var loaded) && loaded.DiedAtGameTime != null)
+                return null;
+            if (row.IsNpc && !row.VisibleToPlayers && !staff)
                 return null;
             return row;
         }
@@ -242,10 +256,7 @@ public class PowerCastStarter
             // staff rights scoped to the table the cast started at - task D finding 6, as SeesAllAsync reads them;
             // task E finding 1: the rights are the cast's, passed explicitly, not the ambient caller's)
             var facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, targetIds, asUser);
-            var onMap = !(ThreaPrincipal.IsStaff(asUser)
-                          || ThreaPrincipal.ServerStaffTableId(asUser) == tableId
-                          || ThreaPrincipal.AgentTableId(asUser) == tableId)
-                && await _mapQueries.PostureOfAsync(tableId, caster.Id, asUser) != null;
+            var onMap = !staff && await _mapQueries.PostureOfAsync(tableId, caster.Id, asUser) != null;
             var kept = new List<Character>();
             for (var i = 0; i < targetIds.Count; i++)
             {
@@ -276,10 +287,25 @@ public class PowerCastStarter
             return new PickedTargets(kept, [], null, 0);
         }
 
+        // An area the cast started without a map stored no aim (it named its targets then): the completion does
+        // not re-plan it on a map that may have gone up since - there is no aim to plan from (task G finding 1) -
+        // the stored targets are what it reaches, each still a valid link
+        if (aim is null)
+        {
+            var named = new List<Character>();
+            foreach (var id in targetIds.Distinct())
+            {
+                var row = await LinkAsync(id);
+                if (row != null)
+                    named.Add(row);
+            }
+            return new PickedTargets(named, [], null, 0, NoMap: true);
+        }
+
         // An area: from wherever it was aimed, who is in it now
         var plan = await _mapQueries.PlanAreaAsync(tableId, caster.Id, PowerCasting.TemplateKind(settings.Delivery.AreaShape),
             settings.Delivery.AreaMeters ?? 0, range,
-            aim is { AtCharacterId: null } spot ? new MapPoint(spot.X, spot.Y) : null, aim?.AtCharacterId, asUser);
+            aim is { AtCharacterId: null } spot ? new MapPoint(spot.X, spot.Y) : null, aim.AtCharacterId, asUser);
         if (!plan.Known)
         {
             // Without a battle map (it was taken down, or the caster's token is off the scene - task E finding 2),

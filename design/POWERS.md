@@ -1568,8 +1568,9 @@ own code, extracted into shared helpers, never a second copy of it.
   made for (`asUser`), which their access checks (`AccessChecks.IsTableMemberAsync`, `SeesAllAsync`) read instead of
   the shared context's user - the shared `ApplicationContext`'s user is never swapped (in Blazor that would push the
   auth state to the GM's circuit, and any concurrent portal call would run as the caster). The rights are the
-  same completion principal, carrying the staff rights a GM's or the NPC agent's cast started with
-  (`CastPayload.StaffRights`), scoped to the table the cast started at
+  same completion principal, carrying the staff rights the cast started with - this table's own GM's (by the
+  player's id, read as `MapQueries.SeesAllAsync` reads them, which `PowerCastingService.StartedWithStaff` reuses
+  rather than a GameMaster role anywhere) or its NPC agent's - scoped to the table the cast started at
   (`CastPayload.StaffTableId`, `ThreaPrincipal.ServerStaffTableId`): they read that table's map with them, and no
   token of any other, so a hidden NPC the cast reaches stays a target it reaches. The post-commit work runs in a scope of its own, apart from the caller's flow (the scope that
   made the cast may be disposed by then): the cast's exchanges run as the completion's principal, and a place's
@@ -1597,8 +1598,12 @@ own code, extracted into shared helpers, never a second copy of it.
     (with the staff rights when the cast started with them, so a hidden NPC it reaches stays a target it reaches -
     `PowerCastStarter.ReplanManyAsync`: who is in the area now; a chain's stored targets kept in order while each is
     still a valid next link - at the table, alive, seen by the caster as the cast picked them (the same rule
-    `PickTargetsAsync` uses, staff rights seeing all), the first within range and each next within a jump with a line
-    between them - the chain ending at the first that isn't), then per target what `StartManyAsync` does (the
+    `PickTargetsAsync` uses, staff rights seeing all - and for a cast without them, an NPC the players aren't shown
+    ending the chain there too, as `CheckTargetAtTableAsync` would have refused one when the cast picked it), the
+    first within range and each next within a jump with a line between them - the chain ending at the first that
+    isn't). An area or a chain that started without a map stored no aim (it named its targets then): the completion
+    does not re-plan it on a map that may have gone up since - there is no aim to plan from - it reaches the stored
+    targets, each still at the table and alive. Then per target what `StartManyAsync` does (the
     exchanges, the offers, the map effect's playback; the by-hand notes of targets the players are shown on the
     players' line only as the cast's own would be - a hidden caster's or a subtle cast's are the GM's only, and the
     hidden targets' are split onto the GM's line as `StartManyAsync` does). No one in the area now: "completes, but
@@ -1614,7 +1619,12 @@ own code, extracted into shared helpers, never a second copy of it.
     `dealtDamageType`); its post-commit start's trigger dispatch runs as the ambient the time system had, as the
     scene triggers do for whoever fires them and as the cast-now path runs it as the caller - not as the completion's
     principal for the caster, which reaches the caster alone - so the trigger acts on whoever is inside through the
-    data portal.
+    data portal. A place that started without a map stored no aim: a map that went up since gives it nothing to be
+    drawn at, and a GM note tells the GM to apply the cast by hand, never a silent "Nothing happens". And a failure
+    of the draw at completion - the scene changed, is full, or the write fails, any failure but a cancellation, not
+    only the rule's own - is caught as the map reads' failures are: the cast stays spent, the parts stay in the line,
+    the concentration drops, the GM applies it by hand, and the exception is logged, never thrown into the committed
+    save, which would roll the round's batch back.
   The shared code is extracted into `PowerCastStarter` (picking and re-planning the targets, starting the exchange
   and the offers) and used by the cast-now and the completion path alike - no duplicate code paths.
 - **The color paid for `{M}` sets the damage type (decision 51):** `MagicSchoolDefinition.DamageType` - a nullable
@@ -1623,8 +1633,11 @@ own code, extracted into shared helpers, never a second copy of it.
   actually paid decides: that school's `DamageType` when it sets one, else the power's own
   (`PowerCasting.DamageTypeFor`, the one helper, used everywhere the cast's damage type is read - the single attack's
   `PowerAttackData`, each area or chain target's exchange, a place's trigger damage, the cast-now and the completion
-  paths, the paid school carried in `CastPayload.AnySchool`). The log line names the color when it decided
-  (`PowerCasting.DamageColorNote`, "SV 7 Piercing damage (life's color)"). An inactive school's color sets nothing
+  paths, the paid school carried in `CastPayload.AnySchool`). The line names the color when it decided the type -
+  the single attack's and the area's and the chain's, cast now and at completion, as the place's line does
+  (`PowerCasting.DamageColorPhrase`, "Piercing damage (life's color)", from `DamageColorNote`'s "life's color").
+  A completion whose schools read fails falls back to the power's own damage type (logged, never thrown into the
+  committed save, which would roll the round's batch back). An inactive school's color sets nothing
   (the power's own type stands, as the screens - which list the active schools only - read it). Powers without
   `mana:any` are unchanged, and an item's power can't have `mana:any` (already refused, stage 10b).
 - **The school's damage type is set and edited:** `MagicSchoolDefinitionEdit.DamageType`, ruled null or one of the
@@ -1639,10 +1652,13 @@ own code, extracted into shared helpers, never a second copy of it.
 - **The screens:** the Magic tab's cast screen no longer shows a full-round attack, area, chain or place as "not
   castable yet" or forces a faster step (the "Faster by" select is the option it always was, defaulting to the full
   round); where the any-school choice is shown it says what damage type each choice gives when the power deals damage
-  ("Life - Piercing damage") - the schools' infos read again each time a power that asks any-school mana is picked
-  (a failed read left to be retried, not cached as none), the ids compared as `PowerCasting.DamageTypeFor` compares them
-  (case-insensitive), and only the active schools' colors listed; the NPC agent's `get_npc` power list carries it too
-  (`AgentPower.AnySchoolDamage`: the active schools only, the schools read once and only when a power needs it).
+  ("Life - Piercing damage") - the schools' infos read when a power that asks any-school mana is picked (not on
+  every parameter set, so a pick loads them once; a failed read left to be retried, not cached as none), the ids
+  compared as `PowerCasting.DamageTypeFor` compares them (case-insensitive), and only the active schools' colors
+  the caster could pay the `mana:any` cost from listed - the any-school choice's own list
+  (`PowerCasting.AnySchoolPools`), a school whose pool can't hold what it would pay not being a choice, so its
+  color says nothing; the NPC agent's `get_npc` power list carries it too (`AgentPower.AnySchoolDamage`: those
+  schools only, the schools read once and only when a power needs it).
 - **Tests:** `PowerFullRoundTests` - a full-round attack starts paid and completes into an exchange with the right AV
   and damage; a target dead or moved out of reach by completion gets nothing; a failed completion gives the fail
   penalty; a full-round area hits whoever is in it at completion (not at start); a full-round chain drops a link that
@@ -1669,7 +1685,14 @@ own code, extracted into shared helpers, never a second copy of it.
   review's findings: a sustained full-round place re-checks its effect's duration at completion - the duration gone
   while the casting was going, the completion is refused, the concentration drops and the GM is told; and a deleted
   effect refuses the attack's and the area's completion as the cast-now path refuses it at start (no exchange, the
-  GM resolves the cast by hand). The seeded
+  GM resolves the cast by hand). The sixth code review's findings: an area that started without a map still reaches
+  its named targets when the table gets a map before the completion, and a place with no stored aim is told to the
+  GM to apply by hand; a GameMaster-role user playing at another's table casts without the staff rights, which are
+  this table's GM's (by the player's id) or its agent's; a scene write or a schools read failing at completion is
+  caught - the completion never throws into the round, the place's draw falling back to a GM by-hand note and the
+  schools to the power's own damage type; a player's chain ends at an NPC hidden since the cast; the color that
+  decided the type is named in the attack's, area's and chain's lines, cast now and at completion; and the
+  any-school hints list only the schools the caster can pay from. The seeded
   "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag

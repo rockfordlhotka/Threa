@@ -458,9 +458,11 @@ public class PowerCastResolver
             effectName = template.Name;
         }
         // The schools are read only when the cast paid any-school mana (task D finding 8): without it the
-        // power's own damage type stands, whatever school's mana it was paid with
-        var schools = cast.AnySchool != null ? await _schools.GetAllSchoolsAsync() : [];
+        // power's own damage type stands, whatever school's mana it was paid with. A read failing falls back to
+        // the power's own type (task G finding 3), as the map reads' failures are handled
+        var schools = await SchoolsForColorAsync(cast.AnySchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, cast.AnySchool, schools);
+        var colorNote = PowerCasting.DamageColorNote(settings, cast.AnySchool, schools);
         var tableId = caster.TableIds.FirstOrDefault();
         if (tableId == Guid.Empty)
         {
@@ -474,6 +476,9 @@ public class PowerCastResolver
                 [$"GM: {caster.Name} isn't at a table anymore: resolve {caster.Name}'s {power.Name} on {target.Name} by hand (AV {roll.Total})."]);
         }
         parts.Add(PowerCastStarter.WhatMany(settings, roll, [target.Name]));
+        // The color named when it decided the damage type (task G finding 5), as the place's line names it
+        if (PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
+            parts.Add(colorPhrase);
 
         // The map facts read at completion ride the exchange, as the cast-now path's do (review finding 3):
         // the range, the cover and the sight between the two are read again when it resolves
@@ -597,6 +602,13 @@ public class PowerCastResolver
             effectName = template.Name;
         }
 
+        // The schools are read only when the cast paid any-school mana (task D finding 8): without it the
+        // power's own damage type stands, whatever school's mana it was paid with. A read failing falls back to
+        // the power's own type (task G finding 3), as the map reads' failures are handled
+        var manySchools = await SchoolsForColorAsync(cast.AnySchool, caster.Name, power.Name);
+        var damageType = PowerCasting.DamageTypeFor(settings, cast.AnySchool, manySchools);
+        var colorNote = PowerCasting.DamageColorNote(settings, cast.AnySchool, manySchools);
+
         // What it reaches now, read as the cast started reading the map (task E finding 1: in this flow and unit
         // of work - the time system's batch holds its write lock, and a second connection - a new scope, a
         // suppressed flow - would wait on it - with the cast's rights passed explicitly, the server-made
@@ -634,6 +646,9 @@ public class PowerCastResolver
             parts.Add(What(shownTargets));
         else if (hiddenNpc.Count == 0)
             parts.Add(chain ? "it reaches no one" : "no one is in the area");
+        // The color named when it decided the damage type (task G finding 5), as the place's line names it
+        if (PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
+            parts.Add(colorPhrase);
         // Nothing reached and a sustained power (review finding 2): the concentration drops, as nothing took the
         // power's effect (a sustained area or a chain can't be cast - PowerCasting.NotYet - so this is the
         // defensive path)
@@ -649,10 +664,6 @@ public class PowerCastResolver
         if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } told)
             parts.Add(told);
 
-        // The schools are read only when the cast paid any-school mana (task D finding 8): without it the
-        // power's own damage type stands, whatever school's mana it was paid with
-        var manySchools = cast.AnySchool != null ? await _schools.GetAllSchoolsAsync() : [];
-        var damageType = PowerCasting.DamageTypeFor(settings, cast.AnySchool, manySchools);
         // The map was taken down before the completion and the cast stored no targets to fall back on (task E
         // finding 2): "no one is in the area" alone would leave the GM to guess - a GM-only line tells them to
         // resolve the cast by hand (AV, SV, what it does), as the place's no-map note does
@@ -764,7 +775,8 @@ public class PowerCastResolver
 
         var damageSV = PowerPlaces.DamageSV(settings, roll.SuccessValue, cast.X + pumpedAmount);
         var paidSchool = cast.AnySchool;
-        var schools = paidSchool != null ? await _schools.GetAllSchoolsAsync() : [];
+        // A read failing falls back to the power's own damage type (task G finding 3), as the map reads' failures are handled
+        var schools = await SchoolsForColorAsync(paidSchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, paidSchool, schools);
         var colorNote = PowerCasting.DamageColorNote(settings, paidSchool, schools);
         // The line and the GM's notes name the cast's effect, as the cast-now path's do (task D finding 2)
@@ -775,6 +787,21 @@ public class PowerCastResolver
         var subtle = cast.Subtle;
         var casterHidden = Messaging.ActivityLogVisibility.HiddenFromPlayers(caster);
         var name = PowerPlaces.RegionName(caster.Name, power.Name, subtle);
+
+        // The place started without a battle map, so it stored no aim to re-plan from (task G finding 1): a map
+        // that went up since gives it nothing to be drawn at - the GM applies the cast by hand, as the no-map
+        // branch does, never a silent "Nothing happens"
+        if (cast.Area == null)
+        {
+            parts.Add($"{what} {lasts}");
+            if (sustainId != null)
+                parts.Add(SustainNote(power));
+            if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } toldNoAim)
+                parts.Add(toldNoAim);
+            return new CastCompletion(
+                Describe(caster.Name, power.Name, null, roll, parts, "completes"),
+                [$"GM: {caster.Name}'s {power.Name} started without a battle map and has no aim to be drawn at: apply it by hand ({PowerCastingService.PlaceShape(settings)}; {what} {lasts})."]);
+        }
 
         // Where it goes now, read as the cast started reading the map (task E finding 1: in this flow and unit of
         // work - the time system's batch holds its write lock, and a second connection - a new scope, a suppressed
@@ -873,10 +900,17 @@ public class PowerCastResolver
                     plan.Template!, plan.MetersPerSquare, subtle || casterHidden, plan.AimedAtCaster,
                     PowerCasting.IsVisible(settings))));
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // The scene changed since it was aimed (or is full): the cast stands, the GM applies it by hand
-            parts.Add($"it couldn't be drawn on the map ({ex.Message})");
+            // The scene changed since it was aimed, is full, or the write failed (task G finding 3: any failure
+            // but a cancellation, not only the rule's own): the cast stands, the GM applies it by hand - the
+            // exception is logged, never thrown into the (already committed) save, which would roll the round's
+            // batch back, as the map reads' failures are handled
+            _logger?.LogWarning(ex, "{Caster}'s {Power} couldn't be drawn at table {TableId}",
+                caster.Name, power.Name, tableId);
+            parts.Add(ex is InvalidOperationException
+                ? $"it couldn't be drawn on the map ({ex.Message})"
+                : "it couldn't be drawn on the map");
             // Nothing on the map to sustain: the concentration drops, and its note stays in the line, as the
             // other refusals' do (task C finding 7)
             if (DropSustain(caster, sustainId) is { } dropped)
@@ -890,6 +924,27 @@ public class PowerCastResolver
         if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } told2)
             parts.Add(told2);
         return new CastCompletion(Describe(caster.Name, power.Name, null, roll, parts, "completes"), []);
+    }
+
+    // The schools the cast's any-school color is read from at completion (task G finding 3): only when the cast
+    // paid any-school mana (task D finding 8), and a data failure falls back to the power's own damage type - the
+    // read failing, logged, never thrown into the committed save, which would roll the round's batch back, as the
+    // map reads' failures are handled
+    private async Task<IReadOnlyList<MagicSchoolDefinition>> SchoolsForColorAsync(string? paidSchool,
+        string casterName, string powerName)
+    {
+        if (paidSchool == null)
+            return [];
+        try
+        {
+            return await _schools.GetAllSchoolsAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger?.LogWarning(ex, "The schools couldn't be read at {Caster}'s {Power} completion: the power's own damage type stands",
+                casterName, powerName);
+            return [];
+        }
     }
 
     // A character's name for a note, or null when it is gone
@@ -1193,10 +1248,12 @@ public class PowerCastingService
             payment => PowerCasting.Refusal(caster, power, request, self, payment.SourceRefusal, payment.SourceName));
 
         // The any-one-school mana (decision 51) actually paid, and the damage type it sets (stage 10c): the color
-        // paid for `mana:any` decides the cast's SV damage type when it sets one (PowerCasting.DamageTypeFor)
+        // paid for `mana:any` decides the cast's SV damage type when it sets one (PowerCasting.DamageTypeFor),
+        // and names itself in the line when it decided (PowerCasting.DamageColorNote, task G finding 5)
         var paidSchool = PowerCasting.AnySchoolOf(caster, AnySchoolPayment.For(power.Power, request), request.AnySchool);
-        var damageType = PowerCasting.DamageTypeFor(power.Power, paidSchool,
-            paidSchool != null ? await _schools.GetAllSchoolsAsync() : []);
+        var schools = paidSchool != null ? await _schools.GetAllSchoolsAsync() : [];
+        var damageType = PowerCasting.DamageTypeFor(power.Power, paidSchool, schools);
+        var colorNote = PowerCasting.DamageColorNote(power.Power, paidSchool, schools);
 
         // Someone else is changed later, as stored: by the exchange its attack starts (stage 5a), or once its target has
         // answered the offer (stage 5c, decision 76)
@@ -1256,7 +1313,7 @@ public class PowerCastingService
                     AnySchool = paidSchool,
                     // Whether the cast started with staff rights (review finding 5): the completion re-plans
                     // with the equivalent rights, scoped to the table the cast started at (task D finding 6)
-                    StaffRights = table != null && StartedWithStaff(table.Id),
+                    StaffRights = table != null && await StartedWithStaff(table.Id),
                     StaffTableId = table?.Id ?? Guid.Empty
                 }
             };
@@ -1315,13 +1372,18 @@ public class PowerCastingService
         if (isAttack)
         {
             caster = await caster.SaveAsync();
+            var attackParts = parts.ToList();
+            if (roll.Succeeded)
+            {
+                attackParts.Add(PowerCasting.IsResisted(power.Power)
+                    ? $"{targetName} resists with {power.Power.Check.ResistWith!.Trim()} against AV {roll.Total}"
+                    : $"{targetName} defends against AV {roll.Total}");
+                // The color named when it decided the damage type (task G finding 5), as the place's line names it
+                if (PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
+                    attackParts.Add(colorPhrase);
+            }
             var attackOutcome = new PowerCastOutcome(
-                roll.Succeeded
-                    ? PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll,
-                        [.. parts, PowerCasting.IsResisted(power.Power)
-                            ? $"{targetName} resists with {power.Power.Check.ResistWith!.Trim()} against AV {roll.Total}"
-                            : $"{targetName} defends against AV {roll.Total}"])
-                    : PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, parts),
+                PowerCastResolver.Describe(caster.Name, power.Name, targetName, roll, attackParts),
                 Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle);
             return new CasterCast(attackOutcome, roll.Succeeded
                 ? new PendingAttack(table!.Id, caster.Name, targetId, targetName,
@@ -1451,7 +1513,7 @@ public class PowerCastingService
                     // the cast started at (task D finding 6)
                     Area = CastAreaPayload.From(request.Area),
                     AnySchool = paidSchool,
-                    StaffRights = StartedWithStaff(table.Id),
+                    StaffRights = await StartedWithStaff(table.Id),
                     StaffTableId = table.Id
                 }
             };
@@ -1685,10 +1747,12 @@ public class PowerCastingService
             payment => PowerCasting.Refusal(caster, power, request, targetIsCaster: false, payment.SourceRefusal, payment.SourceName));
 
         // The any-one-school mana (decision 51) actually paid, and the damage type it sets (stage 10c): the color
-        // paid for `mana:any` decides each target's exchange damage type when it sets one
+        // paid for `mana:any` decides each target's exchange damage type when it sets one, and names itself in
+        // the line when it decided (PowerCasting.DamageColorNote, task G finding 5)
         var paidSchool = PowerCasting.AnySchoolOf(caster, AnySchoolPayment.For(settings, request), request.AnySchool);
-        var damageType = PowerCasting.DamageTypeFor(settings, paidSchool,
-            paidSchool != null ? await _schools.GetAllSchoolsAsync() : []);
+        var schools = paidSchool != null ? await _schools.GetAllSchoolsAsync() : [];
+        var damageType = PowerCasting.DamageTypeFor(settings, paidSchool, schools);
+        var colorNote = PowerCasting.DamageColorNote(settings, paidSchool, schools);
 
         // Its targets, checked with the reach the X asked for buys
         var picked = await _starter.PickTargetsAsync(caster, power, request, table, request.X);
@@ -1735,7 +1799,7 @@ public class PowerCastingService
                     Area = CastAreaPayload.From(request.Area),
                     TargetIds = [.. request.TargetIds],
                     AnySchool = paidSchool,
-                    StaffRights = StartedWithStaff(table.Id),
+                    StaffRights = await StartedWithStaff(table.Id),
                     StaffTableId = table.Id
                 }
             };
@@ -1810,6 +1874,9 @@ public class PowerCastingService
                 parts.Add(What(shownTargets));
             else if (hiddenNpc.Count == 0)
                 parts.Add(chain ? "it reaches no one" : "it catches no one");
+            // The color named when it decided the damage type (task G finding 5), as the place's line names it
+            if (PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
+                parts.Add(colorPhrase);
             // An area can catch its own caster (design/POWERS.md "Built (stage 6)": a warning, never a refusal)
             if (picked.Targets.Any(t => t.Id == caster.Id))
                 parts.Add(PowerCasting.CaughtWarning(caster.Name, power.Name));
@@ -1958,13 +2025,12 @@ public class PowerCastingService
         }
     }
 
-    // Whether the cast starts with staff rights - the table's GM's or an administrator's, or its NPC agent's
-    // (the agent acts for the GM), as PowerCastStarter.PickTargetsAsync's staff check is (stage 10c, review
-    // finding 5): the payload carries it, and the completion re-plans an area's, a chain's or a place's aim with
-    // the equivalent rights, so a hidden NPC the cast reaches stays a target it reaches
-    private bool StartedWithStaff(Guid tableId) =>
-        ThreaPrincipal.IsStaff(_applicationContext.User)
-        || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId;
+    // Whether the cast starts with staff rights: this table's GM's (or an administrator's) or its NPC agent's
+    // (the agent acts for the GM) - read as MapQueries.SeesAllAsync reads them at the cast (task G finding 2:
+    // this table's own GM or its agent only, not every GM-role user everywhere). The payload carries it, and the
+    // completion re-plans an area's, a chain's or a place's aim with the equivalent rights, so a hidden NPC the
+    // cast reaches stays a target it reaches
+    private Task<bool> StartedWithStaff(Guid tableId) => _mapQueries.SeesAllAsync(tableId);
 
     // The cast's action (counted; with its boost) and its generic points (a cost that isn't an action)
     private static void PayActionOf(CharacterEdit caster, CastablePower power, CastRequest request)

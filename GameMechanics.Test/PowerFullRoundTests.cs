@@ -114,18 +114,33 @@ public class PowerFullRoundTests : TestBase
     /// and the completion catches it as <c>MapNowAsync</c> catches its own. False in every other test.</summary>
     private bool _failSceneRead;
 
-    /// <summary>The scene DAL whose scene reads fail while <see cref="_failSceneRead"/> (task D finding 4):
-    /// what the map query reads the map with - <c>ReplanManyAsync</c> and <c>PlanAreaAsync</c> read the active
-    /// scene through it, and its failure is the map read's failure they catch. Everything else goes through
-    /// to the real scene DAL.</summary>
+    /// <summary>The scene write that fails (task G finding 3's test): the place's draw at completion throws
+    /// a failure that is no rule's own, and the completion catches it as any failure but a cancellation.
+    /// False in every other test.</summary>
+    private bool _failSceneWrite;
+
+    /// <summary>The schools' read that fails (task G finding 3's test): the completion's school read throws,
+    /// and the completion falls back to the power's own damage type. False in every other test.</summary>
+    private bool _failSchoolRead;
+
+    /// <summary>The scene DAL whose scene reads fail while <see cref="_failSceneRead"/> (task D finding 4)
+    /// and whose scene write fails while <see cref="_failSceneWrite"/> (task G finding 3): what the map query
+    /// reads the map with - <c>ReplanManyAsync</c> and <c>PlanAreaAsync</c> read the active scene through it,
+    /// and its failure is the map read's failure they catch - and what the place's draw writes the region
+    /// through. Everything else goes through to the real scene DAL.</summary>
     private sealed class FailingSceneDal : Threa.Dal.Sqlite.SceneDal, ISceneDal
     {
         private readonly Func<bool> _fail;
+        private readonly Func<bool> _failWrite;
 
-        public FailingSceneDal(Threa.Dal.Sqlite.SqliteDatabase db, Func<bool> fail) : base(db) => _fail = fail;
+        public FailingSceneDal(Threa.Dal.Sqlite.SqliteDatabase db, Func<bool> fail, Func<bool> failWrite) : base(db)
+        {
+            _fail = fail;
+            _failWrite = failWrite;
+        }
 
         // The re-implementation of the interface: while the test asks for it, the map query's read of the
-        // scene fails; the other members are the real DAL's
+        // scene fails and the place's draw's write fails; the other members are the real DAL's
         Task<SceneDto> ISceneDal.GetSceneAsync(int id) => _fail()
             ? throw new InvalidOperationException("The scene couldn't be read.")
             : base.GetSceneAsync(id);
@@ -133,6 +148,27 @@ public class PowerFullRoundTests : TestBase
         Task<List<SceneTokenDto>> ISceneDal.GetTokensAsync(int sceneId) => _fail()
             ? throw new InvalidOperationException("The scene couldn't be read.")
             : base.GetTokensAsync(sceneId);
+
+        Task ISceneDal.SaveSceneDocumentAsync(SceneDto scene) => _failWrite()
+            ? throw new Exception("The scene couldn't be written.")
+            : base.SaveSceneDocumentAsync(scene);
+    }
+
+    /// <summary>The schools' DAL whose read fails while <see cref="_failSchoolRead"/> (task G finding 3):
+    /// what the completion's color read uses - <c>_schools.GetAllSchoolsAsync()</c> - fails, and the
+    /// completion falls back to the power's own damage type. Everything else goes through to the real
+    /// school DAL.</summary>
+    private sealed class FailingSchoolDal : Threa.Dal.Sqlite.MagicSchoolDal, IMagicSchoolDal
+    {
+        private readonly Func<bool> _fail;
+
+        public FailingSchoolDal(Threa.Dal.Sqlite.SqliteDatabase db, Func<bool> fail) : base(db) => _fail = fail;
+
+        // The re-implementation of the interface: while the test asks for it, the schools' read fails;
+        // the other members are the real DAL's
+        Task<List<MagicSchoolDefinition>> IMagicSchoolDal.GetAllSchoolsAsync() => _fail()
+            ? throw new InvalidOperationException("The schools couldn't be read.")
+            : base.GetAllSchoolsAsync();
     }
 
     protected override void ConfigureAdditionalServices(IServiceCollection services)
@@ -147,9 +183,13 @@ public class PowerFullRoundTests : TestBase
         services.AddSingleton<ITargetingInteractionManager>(sp =>
             new RefusingTargetingManager(sp.GetRequiredService<TargetingInteractionManager>(),
                 id => _refuseExchangeForDefender == id));
-        // The same for the scene reads that fail (task D finding 4)
+        // The same for the scene reads and the scene write that fail (task D finding 4, task G finding 3)
         services.AddTransient<ISceneDal>(sp =>
-            new FailingSceneDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>(), () => _failSceneRead));
+            new FailingSceneDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>(), () => _failSceneRead,
+                () => _failSceneWrite));
+        // The same for the schools' read that fails (task G finding 3)
+        services.AddTransient<IMagicSchoolDal>(sp =>
+            new FailingSchoolDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>(), () => _failSchoolRead));
     }
 
     private IDataPortal<CharacterEdit> Characters => Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
@@ -1088,8 +1128,13 @@ public class PowerFullRoundTests : TestBase
     {
         // Review finding 7: what an NPC agent's powers list as each school's color gives an any-one-school
         // mana's damage - only the active schools' (a school the GM retired is not listed, as the Magic tab's
-        // note doesn't list it either)
-        InitServices();
+        // note doesn't list it either). Task G finding 6: and only the schools this caster could pay the
+        // mana:any cost from (the any-school choice's own list): Brigand pays from Fire and Life, so the
+        // active schools' colors he can't pay from - Water's and Light's - say nothing here either
+        var brigand = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            skillId: "anyblast", skillName: "Any Blast", name: "Brigand", npc: true,
+            moreSkills: [("Life Mana", 5)]);
+        // A school the GM retired, saved into the caster's database (CasterAsync's own) so that it is in it
         await Services!.GetRequiredService<IMagicSchoolDal>().SaveSchoolAsync(new MagicSchoolDefinition
         {
             Id = "storm",
@@ -1103,8 +1148,6 @@ public class PowerFullRoundTests : TestBase
             DisplayOrder = 90,
             DamageType = "Cutting"
         });
-        var brigand = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
-            skillId: "anyblast", skillName: "Any Blast", name: "Brigand", npc: true);
 
         var detail = await Services!.GetRequiredService<NpcAgentView>().GetNpcAsync(_tableId, brigand.Id);
         var power = detail.Powers!.Single(p => p.Id == "anyblast");
@@ -1112,6 +1155,10 @@ public class PowerFullRoundTests : TestBase
 
         CollectionAssert.Contains(anySchoolDamage.ToArray(), "Fire — Energy damage");
         CollectionAssert.Contains(anySchoolDamage.ToArray(), "Life — Piercing damage");
+        // Task G finding 6: an active school his pools can't pay from is not a choice, so its color says
+        // nothing here either
+        Assert.IsFalse(anySchoolDamage.Any(damage => damage.Contains("Water")), "Water: active, but not payable by Brigand");
+        Assert.IsFalse(anySchoolDamage.Any(damage => damage.Contains("Light")), "Light: active, but not payable by Brigand");
         Assert.IsFalse(anySchoolDamage.Any(damage => damage.Contains("Storm")), "the retired school is not listed");
     }
 
@@ -1526,7 +1573,12 @@ public class PowerFullRoundTests : TestBase
         await SceneAsync((alia.Id, 2, 2), (bo.Id, 6, 2), (grim.Id, 7.5, 2), (dee.Id, 14, 2));
 
         // The cast is the player's own (no staff rights: a staff cast's completion sees all, as it started
-        // seeing), so it is started as the player, not as the GM the tests sign in as
+        // seeing), so it is started as the player, not as the GM the tests sign in as. Task G finding 2 reads
+        // the staff rights as this table's GM's (by the player's id, as MapQueries.SeesAllAsync does), not a
+        // role's anywhere: the table's GM is player 99, who is at no table, so player 42's cast is a player's
+        var table = await Tables.GetTableAsync(_tableId);
+        table.GameMasterId = 99;
+        await Tables.SaveTableAsync(table);
         SignIn(42, GameMechanics.Player.Roles.Player);
         var outcome = await Casting.CastAsync(alia.Id, Blast(null, bo.Id, grim.Id, dee.Id));
         Assert.IsTrue(outcome.Started, outcome.Message);
@@ -1937,5 +1989,261 @@ public class PowerFullRoundTests : TestBase
         var note = done.GmNotes.Single();
         StringAssert.Contains(note, "its effect has been deleted");
         StringAssert.Contains(note, "resolve it by hand (AV 12)");
+    }
+
+    // ----- the sixth code review's findings (task G) -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundAreaNoMap_TheTableGetsAMapByCompletion_ItStillReachesItsNamedTargets()
+    {
+        // Task G finding 1: the area started without a map (no aim stored, the targets named) and the table
+        // gets a map before the completion: the completion does not re-plan it on that map - there is no aim
+        // to plan from - it reaches the targets the cast stored, each still at the table and alive
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        var cy = await CharacterAsync("Cy", 44);
+
+        // No map up: the caster names whom the area catches - the cast stores the targets and no aim
+        var outcome = await Casting.CastAsync(alia.Id, Blast(null, bo.Id, cy.Id));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.IsNull(action.Payload.Cast!.Area, "the cast stored no aim: it started without a map");
+        Assert.AreEqual(2, action.Payload.Cast!.TargetIds.Count, "the two targets it named are stored");
+
+        // The table gets a map while the casting is still going
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 6, 2), (cy.Id, 7.5, 2));
+
+        CastTotal(alia, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        cy = await Characters.FetchAsync(cy.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [cy.Id] = cy });
+
+        // The cast reaches the targets it stored - not re-planned on the map (which gives it no aim to plan from)
+        StringAssert.Contains(done!.Line, "Bo and Cy defend against AV 12");
+        Assert.AreEqual(0, done.GmNotes.Count, "no by-hand note: the cast reached its stored targets");
+        await WaitForExchangesAsync(bo.Id, cy.Id);
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(bo.Id), "the cast reaches the target it stored");
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(cy.Id), "and the one after it");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlaceNoAim_TheTableGetsAMapByCompletion_TheGmIsToldToApplyItByHand()
+    {
+        // Task G finding 1, for a place: it started without an aim (no map, none asked for) and the table gets
+        // a map before the completion: there is still nothing to draw the place at - a GM note tells the GM to
+        // apply the cast by hand, never a silent "Nothing happens"
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+
+        // No map up and no aim asked for: the place starts with no stored aim
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.IsNull(action.Payload.Cast!.Area, "the place stored no aim: it started without one");
+
+        // The table gets a map while the casting is still going
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        CastTotal(alia, 12, "field");
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        Assert.IsFalse(done!.Line.Contains("Nothing happens"), "not a silent refusal");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "started without a battle map");
+        StringAssert.Contains(note, "apply it by hand");
+        Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundStaffRights_TheTableOwnGmOrItsAgentOnly()
+    {
+        // Task G finding 2: the staff rights a cast starts with are this table's GM's (by the player's id, as
+        // MapQueries.SeesAllAsync reads them) or its agent's - not a GameMaster role anywhere. A user with the
+        // GameMaster role playing at another's table casts without them
+        var alia = await CasterAsync(); // the table's GM is player 42
+        var bo = await CharacterAsync("Bo", 43);
+        var gus = await CharacterAsync("Gus", 77, new List<(string Skill, int Level)> { ("Bolt", 3), ("Fire Mana", 5) });
+
+        // A GameMaster-role user playing at another's table (the table's GM is 42, not 77): no staff rights
+        SignIn(77, GameMechanics.Player.Roles.GameMaster);
+        var gusCast = await Casting.CastAsync(gus.Id, Bolt(bo.Id));
+        Assert.IsTrue(gusCast.Started, gusCast.Message);
+        gus = await Characters.FetchAsync(gus.Id);
+        Assert.IsFalse(FullRoundActions.Current(gus)!.Payload.Cast!.StaffRights,
+            "a GameMaster-role user at another's table casts without the staff rights");
+
+        // The table's own GM (player 42, by the player's id - not the Administrator role): the staff rights
+        SignIn(42, GameMechanics.Player.Roles.GameMaster);
+        var aliaCast = await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        Assert.IsTrue(aliaCast.Started, aliaCast.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsTrue(FullRoundActions.Current(alia)!.Payload.Cast!.StaffRights,
+            "the table's own GM casts with the staff rights");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlace_TheSceneWriteFailingAtCompletion_TheGmIsToldAndNothingThrows()
+    {
+        // Task G finding 3: the place's draw failing at completion - any failure but a cancellation, not only
+        // the rule's own InvalidOperationException - is caught as the map reads' failures are: the cast stays
+        // spent, the parts stay in the line, the GM applies it by hand, and CompleteAsync never throws (an
+        // exception escaping would roll the round's batch back)
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        alia.Effects.RemoveEffect(alia.Effects.Single(e => e.EffectType == EffectType.Concentration).Id);
+
+        // The scene's write fails while the casting is still going (a failure that is no rule's own)
+        _failSceneWrite = true;
+        try
+        {
+            CastTotal(alia, 12, "field");
+            bo = await Characters.FetchAsync(bo.Id);
+            var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+            StringAssert.Contains(done!.Line, "it couldn't be drawn on the map");
+            StringAssert.Contains(done.Line, "nothing to sustain", "the concentration dropped");
+            Assert.IsFalse(alia.Effects.Any(e => e.Name == "Sustaining: Fire Field"), "the concentration dropped");
+            Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
+            var note = done.GmNotes.Single();
+            StringAssert.Contains(note, "apply Alia's Fire Field by hand");
+        }
+        finally
+        {
+            _failSceneWrite = false;
+        }
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAnySchoolMana_TheSchoolsReadFailingAtCompletion_ThePowerOwnTypeStands()
+    {
+        // Task G finding 3: the schools' read failing at completion falls back to the power's own damage type
+        // (logged), and the completion never throws - the round it completes in stands
+        var alia = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            moreSkills: [("Life Mana", 5)]);
+        var bo = await CharacterAsync("Bo", 43);
+
+        // Paid with Life (whose color sets Piercing): the cast starts fine
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id, anySchool: "life"));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.AreEqual("life", action.Payload.Cast!.AnySchool, "the color paid rides the payload");
+
+        // Everyone is fetched before the schools' read is made to fail (fetching a character reads the
+        // schools too, to sync its pools), so only the completion's own color read fails
+        CastTotal(alia, 12);
+        bo = await Characters.FetchAsync(bo.Id);
+
+        _failSchoolRead = true;
+        try
+        {
+            var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+            // The completion stands - it never throws into the round: the line is the attack's, and the color
+            // that would have decided the type is not named, for the power's own damage type stands
+            StringAssert.Contains(done!.Line, "Bo defends against AV 12");
+            Assert.IsFalse(done.Line.Contains("life's color"), "the color decided nothing: nothing to name");
+        }
+        finally
+        {
+            _failSchoolRead = false;
+        }
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundChainByAPlayer_TheNpcHiddenDuringTheCastingEndsTheChainThere()
+    {
+        // Task G finding 4: the chain started without a map (a player's chain names its targets) and the GM
+        // hides an NPC while the casting is going: the player's chain ends at it, as the cast would have
+        // refused it (CheckTargetAtTableAsync refuses a hidden NPC for one without the staff rights)
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Chain, Range = 3, ChainJumps = 2, ChainMeters = 10 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        var grim = await CharacterAsync("Grim", 44, npc: true);
+        var dee = await CharacterAsync("Dee", 45);
+
+        // The table's GM is player 99 (at no table), so Alia - a player, not the GM - casts without the staff
+        // rights (task G finding 2 reads them as this table's GM's, by the player's id)
+        var table = await Tables.GetTableAsync(_tableId);
+        table.GameMasterId = 99;
+        await Tables.SaveTableAsync(table);
+        SignIn(42, GameMechanics.Player.Roles.Player);
+        var outcome = await Casting.CastAsync(alia.Id, Blast(null, bo.Id, grim.Id, dee.Id));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.IsFalse(action.Payload.Cast!.StaffRights, "a player's cast starts without the staff rights");
+
+        // The GM hides Grim while the casting is still going (done as an administrator)
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster, GameMechanics.Player.Roles.Player);
+        grim = await Characters.FetchAsync(grim.Id);
+        grim.VisibleToPlayers = false;
+        grim = await grim.SaveAsync();
+
+        CastTotal(alia, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        dee = await Characters.FetchAsync(dee.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [grim.Id] = grim, [dee.Id] = dee });
+
+        StringAssert.Contains(done!.Line, "Bo defends against AV 12");
+        await WaitForExchangesAsync(bo.Id);
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(bo.Id), "the first link is reached");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(grim.Id), "the chain ended at the NPC hidden since the cast");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(dee.Id), "and the link after it is not reached");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAnySchoolManaTheColorDecided_TheCompletionLineNamesTheColor()
+    {
+        // Task G finding 5: the color named when it decided the damage type appears in the attack's line at
+        // completion, as the place's line names it - "Piercing damage (life's color)"
+        var alia = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            moreSkills: [("Life Mana", 5)]);
+        var bo = await CharacterAsync("Bo", 43);
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id, anySchool: "life"));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        CastTotal(alia, 12);
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "Bo defends against AV 12");
+        StringAssert.Contains(done.Line, "Piercing damage (life's color)", "the color that decided the type is named in the line");
     }
 }

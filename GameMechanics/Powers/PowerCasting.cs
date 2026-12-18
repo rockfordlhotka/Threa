@@ -568,6 +568,16 @@ public static class PowerCasting
         return string.IsNullOrWhiteSpace(school?.DamageType) ? null : $"{school!.Name.ToLowerInvariant()}'s color";
     }
 
+    /// <summary>What an attack's, an area's or a chain's log line says of its damage when the color paid for
+    /// `mana:any` decided its type (task G finding 5), as the place's line names it
+    /// (<see cref="PowerCastingService.PlaceWhat"/>): "Piercing damage (life's color)". Null when the color decided
+    /// nothing - no any-school mana, none paid, or the paid school sets no damage type - and the line stays as it
+    /// was.</summary>
+    public static string? DamageColorPhrase(string? damageType, string? colorNote) =>
+        colorNote == null || string.IsNullOrWhiteSpace(damageType)
+            ? null
+            : $"{damageType.Trim()} damage ({colorNote})";
+
     // Only an active school's color decides (task C finding 5): the screens list the active schools only, so an
     // inactive school's color sets nothing here either - the power's own damage type stands
     private static MagicSchoolDefinition? School(string schoolId, IReadOnlyList<MagicSchoolDefinition> schools) =>

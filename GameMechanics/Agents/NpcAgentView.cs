@@ -452,10 +452,18 @@ public class NpcAgentView
             IReadOnlyList<string>? anySchoolDamage = null;
             if (schools != null && !string.IsNullOrWhiteSpace(settings.Outcome.DamageType) && PowerCasting.AnyManaAmount(settings) > 0)
             {
-                // Null when no active school sets a damage type (task E finding 5): the color paid sets nothing,
-                // and an empty list would say there is nothing to say
+                // Only the schools this caster could pay the mana:any cost from (task G finding 6: the same list
+                // the any-school choice offers, PowerCasting.AnySchoolPools) - a school whose pool can't hold what
+                // it would pay is not a choice, so its color says nothing here. Null when no such school sets a
+                // damage type (task E finding 5): the color paid sets nothing, and an empty list would say there
+                // is nothing to say
+                var payable = PowerCasting
+                    .AnySchoolPools(npc, AnySchoolPayment.For(settings, new CastRequest { SkillId = power.Skill.Id }))
+                    .Select(p => p.SchoolId)
+                    .Where(id => id != null)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var colors = schools
-                    .Where(s => !string.IsNullOrWhiteSpace(s.DamageType))
+                    .Where(s => !string.IsNullOrWhiteSpace(s.DamageType) && payable.Contains(s.Id))
                     .OrderBy(s => s.DisplayOrder)
                     .Select(s => $"{s.Name} — {s.DamageType!.Trim()} damage")
                     .ToList();

@@ -753,9 +753,6 @@
             // The map may have changed since (tokens moved): read again whether the area or place as aimed catches the caster
             if (selected?.Power.Delivery.Kind is PowerDeliveryKind.Area or PowerDeliveryKind.Place)
                 await PreviewAreaAsync();
-            // Decision 51 (stage 10c): the schools' damage types, for the any-one-school choice's hint
-            if (selected != null && PowerCasting.AnyManaAmount(selected.Power) > 0)
-                await LoadSchoolInfosAsync();
         }
 
         // The others at the table a power can be cast on (not the dead, not NPCs hidden from the players)
@@ -862,8 +859,9 @@
         targetsTableId = null;
         await OnParametersSetAsync();
         selected = power;
-        // Decision 51 (stage 10c, review finding 6): the schools' damage types, for the any-one-school
-        // choice's hint - OnParametersSetAsync ran before the pick, so the first pick loads them here
+        // Decision 51 (stage 10c): the schools' damage types, for the any-one-school choice's hint - read when
+        // a power is picked, not on every OnParametersSetAsync (task G finding 7: one load per pick, no double
+        // load; a failed read is left to the next pick to retry)
         if (PowerCasting.AnyManaAmount(power.Power) > 0)
             await LoadSchoolInfosAsync();
         targetId = Character?.Id ?? 0;
@@ -977,7 +975,8 @@
     // Decision 51 (stage 10c): the schools' damage types for the cast screen's any-one-school choice:
     // what each school's color gives the power's damage when it deals damage and asks mana of any one school.
     // Read again each time a power that asks any-school mana is picked (task F finding 5), so a school the GM
-    // has changed since shows its new type
+    // has changed since shows its new type - and read when a power is picked, not on every OnParametersSetAsync
+    // (task G finding 7)
     private GameMechanics.Magic.MagicSchoolInfoList? schoolInfos;
 
     private async Task LoadSchoolInfosAsync()
@@ -1009,9 +1008,11 @@
             : $" — {school!.DamageType!.Trim()} damage";
     }
 
-    // The note under the choice, when the power deals damage and asks mana of any one school: what the colors give.
-    // Null when no active school sets a damage type (task E finding 5): the color paid sets nothing, and a note
-    // ending in an empty list would say nothing
+    // The note under the choice, when the power deals damage and asks mana of any one school: what the colors
+    // give - the schools the caster could pay the mana:any cost from only (task G finding 6: the dropdown's own
+    // list, AnySchoolChoices; a school whose pool can't hold what it would pay is not a choice, so its color
+    // says nothing here). Null when no such school sets a damage type (task E finding 5): the color paid sets
+    // nothing, and a note ending in an empty list would say nothing
     private string? AnySchoolDamageNote
     {
         get
@@ -1019,8 +1020,12 @@
             if (selected == null || string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType)
                 || PowerCasting.AnyManaAmount(selected.Power) <= 0 || schoolInfos == null)
                 return null;
+            var payable = AnySchoolChoices
+                .Select(p => p.SchoolId)
+                .Where(id => id != null)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var colors = schoolInfos
-                .Where(s => s.IsActive && !string.IsNullOrWhiteSpace(s.DamageType))
+                .Where(s => s.IsActive && !string.IsNullOrWhiteSpace(s.DamageType) && payable.Contains(s.Id))
                 .OrderBy(s => s.DisplayOrder)
                 .Select(s => $"{s.Name} — {s.DamageType!.Trim()}")
                 .ToList();

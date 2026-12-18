@@ -809,8 +809,9 @@ public sealed class MapQueries
 
     // The table's GM (or an administrator) and its NPC agent see every token. `asUser`: the caller the read
     // is made for instead of the ambient one (a full-round cast's completion, reading with the rights the
-    // cast started with in the time system's own flow and unit of work)
-    private async Task<bool> SeesAllAsync(Guid tableId, IPrincipal? asUser = null)
+    // cast started with in the time system's own flow and unit of work). Internal: the cast's start reads the
+    // rights this way too (PowerCastingService.StartedWithStaff, task G finding 2 - one rule, not a copy)
+    internal async Task<bool> SeesAllAsync(Guid tableId, IPrincipal? asUser = null)
     {
         var user = asUser ?? _applicationContext.User;
         return await AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId, asUser)
