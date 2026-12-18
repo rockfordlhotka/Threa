@@ -231,6 +231,78 @@ public class PowerSuppressionTests : TestBase
             "only the null field's psionic: the anti-magic field is itself suppressed");
     }
 
+    // ----- the reason a screen says with a suppressed effect (task B's "(suppressed)" title) -----
+
+    [TestMethod]
+    public void SuppressionReason_TagSuppressed_NamesTheTagAndTheEffect()
+    {
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Haste", MagicalBuff(2));
+        Assert.IsNull(PowerSuppression.SuppressionReason(c, c.Effects.Single(e => e.Name == "Haste")),
+            "an effect that isn't suppressed has no reason");
+
+        PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical));
+        var haste = c.Effects.Single(e => e.Name == "Haste");
+        Assert.AreEqual("magic is suppressed here (Anti-magic field)",
+            PowerSuppression.SuppressionReason(c, haste),
+            "the tag suppressed by which effect");
+    }
+
+    [TestMethod]
+    public void SuppressionReason_SourceCutOff_NamesTheSource()
+    {
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Plane-touched", new EffectState
+        {
+            AttributeModifiers = new() { ["STR"] = 2 },
+            PowerSources = ["solara"]
+        });
+        Assert.IsNull(PowerSuppression.SuppressionReason(c, c.Effects.Single(e => e.Name == "Plane-touched")));
+
+        c.CutOffFromSource("solara", null);
+        Assert.AreEqual("draws on solara, which is cut off",
+            PowerSuppression.SuppressionReason(c, c.Effects.Single(e => e.Name == "Plane-touched")),
+            "the source cut off");
+    }
+
+    [TestMethod]
+    public void SuppressionReason_BothTagsAndSource_SaysBoth()
+    {
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Warded flight", new EffectState
+        {
+            AttributeModifiers = new() { ["STR"] = 2 },
+            PowerTags = [PowerTags.Magical],
+            PowerSources = ["solara"]
+        });
+        PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical));
+        c.CutOffFromSource("solara", null);
+
+        Assert.AreEqual("magic is suppressed here (Anti-magic field); draws on solara, which is cut off",
+            PowerSuppression.SuppressionReason(c, c.Effects.Single(e => e.Name == "Warded flight")));
+    }
+
+    [TestMethod]
+    public void SuppressionReason_SelfSuppressingShell_None()
+    {
+        var (c, portal) = NewCharacter();
+        // An anti-magic shell that is itself a spell: magical, suppressing magic - it still works, so it has
+        // no reason, even while magic is otherwise suppressed
+        PutOn(c, portal, "Anti-magic shell", new EffectState
+        {
+            Suppresses = [PowerTags.Magical],
+            PowerTags = [PowerTags.Magical],
+            AttributeModifiers = new() { ["STR"] = 1 }
+        });
+        PutOn(c, portal, "Haste", MagicalBuff(2));
+
+        Assert.IsNull(PowerSuppression.SuppressionReason(c, c.Effects.Single(e => e.Name == "Anti-magic shell")),
+            "a suppression doesn't suppress what it carries: it isn't suppressed, so it has no reason");
+        Assert.AreEqual("magic is suppressed here (Anti-magic shell)",
+            PowerSuppression.SuppressionReason(c, c.Effects.Single(e => e.Name == "Haste")),
+            "the shell is the effect Haste is suppressed by");
+    }
+
     // ----- a table, a power and a cast -----
 
     private int _templateId;

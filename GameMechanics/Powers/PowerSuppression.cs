@@ -103,6 +103,37 @@ public static class PowerSuppression
     }
 
     /// <summary>
+    /// Why <paramref name="effect"/> on <paramref name="character"/> is suppressed now, for a screen to say it
+    /// ("magic is suppressed here (Anti-magic field)." / "draws on solara, which is cut off."; both when both),
+    /// or null when it is not suppressed: the tag suppressed by which effect, or the source cut off. The same
+    /// reading <see cref="IsEffectSuppressed"/> makes (the effect's own suppression of a tag it carries doesn't
+    /// count against it).
+    /// </summary>
+    public static string? SuppressionReason(CharacterEdit character, EffectRecord effect)
+    {
+        var state = EffectState.Deserialize(effect.BehaviorState);
+        if (!IsSuppressed(character, state.PowerTags, state.PowerSources, state.Suppresses))
+            return null;
+        var reasons = new List<string>();
+        var suppressed = SuppressedTags(character);
+        foreach (var tag in state.PowerTags ?? [])
+        {
+            if (!suppressed.Contains(tag))
+                continue;
+            if ((state.Suppresses ?? []).Any(s => string.Equals(s, tag, StringComparison.OrdinalIgnoreCase)))
+                continue; // it suppresses what it carries: not why it is suppressed
+            var by = SuppressorName(character, tag);
+            reasons.Add($"{Noun(tag)} is suppressed here{(by == null ? "" : $" ({by})")}");
+        }
+        foreach (var sourceId in state.PowerSources ?? [])
+        {
+            if (character.IsCutOffFrom(sourceId))
+                reasons.Add($"draws on {sourceId}, which is cut off");
+        }
+        return reasons.Count > 0 ? string.Join("; ", reasons) : null;
+    }
+
+    /// <summary>
     /// The outside sources a power's costs draw on (their ids, from the <c>source:&lt;id&gt;</c> costs), or null
     /// for none: what an effect a power puts on records (<see cref="EffectState.PowerSources"/>), and what a
     /// cut-off pauses.

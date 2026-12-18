@@ -59,6 +59,9 @@
                             @foreach (var power in powers)
                             {
                                 var notYet = PowerCasting.NotYet(power);
+                                @* Stage 11 (design/POWERS.md "Built (stage 11)"): a suppressed power can't be
+                                   activated now; the button says why, as the not-yet-castable ones do *@
+                                var suppression = PowerSuppression.Refusal(Character, power.Name, power.Power);
                                 <tr>
                                     <td>@power.Name <span class="text-muted small">(@power.Skill.Level)</span></td>
                                     <td>@PowerCasting.DescribeCost(Character, power.Power)</td>
@@ -69,16 +72,16 @@
                                         <div class="d-flex flex-wrap gap-1">
                                             @if (PowerCasting.IsRitual(power.Power))
                                             {
-                                                <button class="btn btn-sm btn-primary" disabled="@busy"
-                                                        title="@($"Begin the ritual {power.Name}")"
+                                                <button class="btn btn-sm btn-primary" disabled="@(busy || suppression != null)"
+                                                        title="@(suppression ?? $"Begin the ritual {power.Name}")"
                                                         @onclick="() => BeginSelect(power)" data-testid="power-begin-ritual">
                                                     Begin ritual
                                                 </button>
                                             }
                                             else
                                             {
-                                                <button class="btn btn-sm btn-primary" disabled="@(busy || notYet != null)"
-                                                        title="@(notYet ?? $"Cast {power.Name}")"
+                                                <button class="btn btn-sm btn-primary" disabled="@(busy || notYet != null || suppression != null)"
+                                                        title="@(suppression ?? notYet ?? $"Cast {power.Name}")"
                                                         @onclick="() => Select(power)" data-testid="power-cast">
                                                     Cast
                                                 </button>

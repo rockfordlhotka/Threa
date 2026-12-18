@@ -303,6 +303,20 @@
                 <option value="@PowerHealing.LikeMedical">Like medical treatment</option>
             </select>
         </div>
+        @* Stage 11 (design/POWERS.md "Built (stage 11)"): the power's dispel - what it removes when it lands *@
+        <div class="mt-2" data-testid="power-dispel">
+            <label class="small mb-0 d-block">Dispels</label>
+            <div class="d-flex gap-3">
+                @foreach (var tag in PowerTags.All)
+                {
+                    <label class="mb-0">
+                        <input type="checkbox" checked="@Power.HasDispelTag(tag)" @onchange="e => SetDispelTag(tag, e.Value is true)"
+                               data-testid="power-dispel-tag" /> @tag
+                    </label>
+                }
+            </div>
+            <div class="small text-muted">Removes effects with these tags from its target when it lands.</div>
+        </div>
     </td>
 </tr>
 
@@ -534,6 +548,12 @@
     private Task SetTag(string tag, bool on)
     {
         Power.SetTag(tag, on);
+        return Changed();
+    }
+
+    private Task SetDispelTag(string tag, bool on)
+    {
+        Power.SetDispelTag(tag, on);
         return Changed();
     }
 

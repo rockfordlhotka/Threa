@@ -104,6 +104,27 @@ public class PowerSettingsTests : TestBase
     }
 
     [TestMethod]
+    public async Task Save_SpellWithDispelTags_FetchedBackTheSame()
+    {
+        // Stage 11 (design/POWERS.md "Built (stage 11)"): the skill editor's Dispels boxes give and take the
+        // power's dispel tags (PowerSettingsEdit.SetDispelTag); they are saved with the settings
+        var skill = await NewSpellAsync();
+        var power = skill.Power;
+        power.SetDispelTag(PowerTags.Magical, true);
+        power.SetDispelTag(PowerTags.Powered, true);
+        power.SetDispelTag(PowerTags.Magical, false);
+        CollectionAssert.AreEqual(new[] { PowerTags.Powered }, power.DispelTags.ToArray());
+        Assert.IsTrue(skill.IsSavable, Broken(skill) + Broken(power));
+
+        skill = await skill.SaveAsync();
+        var loaded = await Skills.FetchAsync("ember-dart");
+
+        CollectionAssert.AreEqual(new[] { PowerTags.Powered }, loaded.Power.DispelTags.ToArray());
+        Assert.IsTrue(loaded.Power.HasDispelTag(PowerTags.Powered));
+        Assert.IsFalse(loaded.Power.HasDispelTag(PowerTags.Magical));
+    }
+
+    [TestMethod]
     public async Task Category_MadeASpell_GetsTheMagicalTag()
     {
         var skill = await NewSpellAsync();

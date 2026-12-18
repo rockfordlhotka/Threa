@@ -96,6 +96,22 @@
     <div class="small text-muted">A caster can still cast by skipping what's blocked, at +@GameMechanics.GameRules.PowerOptionTV TV each.</div>
 </div>
 
+@* Powers stage 11: tags it suppresses on its character (an anti-magic condition's magical, a null field's
+   psionic, an EMP's powered); whoever carries it has those tags' powers suppressed and their effects pause *@
+<div class="mb-3" data-testid="effect-suppresses">
+    <label class="form-label mb-0">Suppresses</label>
+    <div class="d-flex gap-3">
+        @foreach (var tag in GameMechanics.Powers.PowerTags.All)
+        {
+            <label class="mb-0">
+                <input type="checkbox" checked="@Form.Suppresses.Contains(tag)" disabled="@Disabled"
+                       @onchange="e => SetSuppresses(tag, e.Value is true)" /> @tag
+            </label>
+        }
+    </div>
+    <div class="small text-muted">Powers with this tag can't be used, and their effects pause, on whoever has this effect: anti-magic, a null field, an EMP. Put it on a place to make a field.</div>
+</div>
+
 @* Stage 25: the battle map effect played at the character's token when it's put on them *@
 @if (ShowMapEffect)
 {
@@ -385,6 +401,15 @@
             Form.BlocksRequirements.Add(requirement);
         else
             Form.BlocksRequirements.Remove(requirement);
+        return ChangedAsync();
+    }
+
+    private Task SetSuppresses(string tag, bool on)
+    {
+        if (on)
+            Form.Suppresses.Add(tag);
+        else
+            Form.Suppresses.Remove(tag);
         return ChangedAsync();
     }
 }

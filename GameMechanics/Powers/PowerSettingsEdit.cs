@@ -349,6 +349,17 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
     /// <summary>The tags the power removes effects with when it lands (<see cref="PowerTags"/>).</summary>
     public IReadOnlyList<string> DispelTags => SplitTags(DispelTagsText);
 
+    public bool HasDispelTag(string tag) => DispelTags.Contains(tag);
+
+    /// <summary>Gives the power's dispel a tag or takes it away (design/POWERS.md "Built (stage 11)").</summary>
+    public void SetDispelTag(string tag, bool on)
+    {
+        var tags = DispelTags.Where(t => t != tag).ToList();
+        if (on)
+            tags.Add(tag);
+        DispelTagsText = JoinTags(tags);
+    }
+
     /// <summary>
     /// Back to fresh settings: for a skill that stops being a power, so settings it no longer shows (or saves) can't
     /// hold it back with their rules.

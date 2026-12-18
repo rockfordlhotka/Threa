@@ -1,0 +1,23 @@
+@* "(suppressed)" beside a character's effect that is suppressed now (design/POWERS.md "Built (stage 11)"):
+   muted, with the reason as its title - the tag suppressed by which effect, or the source cut off. A suppressed
+   effect stays on but does nothing until the suppression lifts. Nothing shows while it isn't suppressed. *@
+
+@using GameMechanics
+@using GameMechanics.Powers
+
+@if (reason != null)
+{
+    <small class="text-muted fst-italic ms-1" title="@reason" data-testid="effect-suppressed-note">(suppressed)</small>
+}
+
+@code {
+    /// <summary>The effect on the character (one of its <see cref="CharacterEdit.Effects"/>).</summary>
+    [Parameter, EditorRequired] public EffectRecord Effect { get; set; } = default!;
+
+    /// <summary>The character it is on, to read suppression against (null: nothing shows).</summary>
+    [Parameter] public CharacterEdit? Character { get; set; }
+
+    private string? reason => Character == null
+        ? null
+        : PowerSuppression.SuppressionReason(Character, Effect);
+}

@@ -1528,8 +1528,8 @@ The seeded set's two costs that stage 10 stored as data now pay: `{M}` (decision
 
 Suppression by tag, outside sources cut off, and dispel ("The shared model" → "Suppression", decisions 12 and 23):
 an effect remembers the power that put it on, a tag suppressed on a character pauses what carries it, and a dispel
-power removes the effects its tags name. The mechanics and tests only — no screens (the skill editor's dispel tags
-come with task B; the Magic tab's reason shows a refusal as it stands).
+power removes the effects its tags name. The screens with it: the effect form's and the skill editor's new boxes,
+the effects lists' "(suppressed)", and the refusals where a suppressed power is activated.
 
 - **Effects remember what put them on:** `EffectState.PowerTags` and `EffectState.PowerSources` (lists, null when
   none) record the power's tags (`PowerTags`) and the outside sources its cost drew on (`source:<id>` costs) in the
@@ -1579,8 +1579,19 @@ come with task B; the Magic tab's reason shows a refusal as it stands).
   effect: the cast's own roll (and the target's resistance, stage 5b, if the power has one) decides. It may also
   put on an effect template as usual — what it removes goes first, so the effect it puts on stays whatever its
   tags are. **(default)** Dispel doesn't end a place (the GM ends it) and doesn't remove an enchantment from an item.
-- **Not yet:** the screens (this task is the mechanics and tests only: the skill editor's dispel tags, task B);
-  freezing a suppressed effect's clock; ending a place by dispel; the NPC agent (stage 12).
+- **Where:** the effect form's "Blocks casting's" boxes have their neighbour, "Suppresses" - one checkbox per tag
+  (`EffectFormFields`, so the `/gamemaster/effects` template library and the GM's effect form on a character both
+  own it); the skill editor's power section's outcome has "Dispels" - one checkbox per tag (`PowerSettingsEditor`,
+  `PowerSettingsEdit.SetDispelTag`). A suppressed effect shows "(suppressed)" - muted, its
+  title the reason, `PowerSuppression.SuppressionReason` (the tag suppressed by which effect, or the source cut
+  off): the Play page's Active Effects (`TabStatus`) and header icons (`PlayView.EffectTooltip`), the GM's
+  character modal's effects card (`CharacterDetailGmActions`, which also shows an effect's tags as small badges)
+  and `EffectManagementModal` (its tags there too). The Magic tab's cast list disables a suppressed power's Cast
+  and Begin ritual buttons with the reason as their title (the cast screen's refusal flows from
+  `PowerCasting.Refusal`); the implant screen disables a suppressed item power's Activate button the same way, and
+  marks one that is on "(suppressed)" (`ActivateImplantMode`; the inventory's Use and the switch screens' refusals
+  flow from `ItemActivationService.RefusalAsync`).
+- **Not yet:** freezing a suppressed effect's clock; ending a place by dispel; the NPC agent (stage 12).
 
 ## Stages (one PR each)
 
