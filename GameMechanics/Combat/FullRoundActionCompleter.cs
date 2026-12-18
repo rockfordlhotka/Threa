@@ -9,9 +9,12 @@ namespace GameMechanics.Combat;
 /// Carries out a full-round (or N-round) action when its concentration completes at the end of its last round
 /// (design/ACTIONS.md "How Long an Action Takes"; <see cref="FullRoundActions"/>). The time system
 /// (<c>TimeAdvancementService</c>) and solo play's local clock call it, once, on the character in memory, and
-/// save the character themselves. A sprint and a rest need nothing more (<c>ConcentrationBehavior</c> put a rest's
-/// FAT in the pending pool); a plain action takes effect; a skill or attribute check is rolled
-/// (<see cref="CombatService.CompleteFullRoundCheck"/>); an item use or toggle happens
+/// save the character themselves - each inside a unit of work shared with the save (the time system's batch,
+/// solo play's rounds and the save after them): a completed cast schedules its post-commit work - the exchange
+/// it starts, the offer, the place's start - on that unit, so it runs once the save commits, never before it
+/// (the work reads the characters as stored when it starts). A sprint and a rest need nothing more
+/// (<c>ConcentrationBehavior</c> put a rest's FAT in the pending pool); a plain action takes effect; a skill or
+/// attribute check is rolled (<see cref="CombatService.CompleteFullRoundCheck"/>); an item use or toggle happens
 /// (<see cref="ItemActivationService.CompleteAsync"/>); a power is cast and lands (<see cref="PowerCastResolver.CompleteAsync"/>).
 /// </summary>
 public class FullRoundActionCompleter

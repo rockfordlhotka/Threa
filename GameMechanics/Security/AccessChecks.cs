@@ -124,10 +124,12 @@ public static class AccessChecks
     /// character at it, or its NPC agent. Unlike <see cref="CanReadTableAsync"/>, another table's
     /// game master isn't (the battle map's readers: design/BATTLE_MAP.md "Server shape"). A server-made
     /// principal for a cast's completion (<see cref="ThreaPrincipal.ForCastCompletion"/>) - and only that
-    /// one - is a member of every table its character is at: the time system completes a full-round cast
-    /// as its caster (design/POWERS.md "Built (stage 10c)"), reading the map the caster reads and starting
-    /// the cast's exchanges as the caster. A plain <see cref="ThreaPrincipal.ForCharacter"/> isn't (it
-    /// reads and changes its one character and nothing else).
+    /// one - is a member of the table the cast started at, the one its claim carries, only: the time
+    /// system completes a full-round cast as its caster (design/POWERS.md "Built (stage 10c)"), reading
+    /// the map the cast reads and starting the cast's exchanges as the caster - at the table the cast
+    /// started at, never at another the caster is listed at by then. A plain
+    /// <see cref="ThreaPrincipal.ForCharacter"/> isn't (it reads and changes its one character and
+    /// nothing else).
     /// <paramref name="asUser"/>: the caller the check is made for instead of the ambient one - a full-round
     /// cast's completion reads the map in the time system's own flow and unit of work, with the rights the
     /// cast started with passed to it explicitly (the shared context's user is never swapped).
@@ -137,10 +139,11 @@ public static class AccessChecks
         var user = asUser ?? applicationContext.User;
         if (ThreaPrincipal.IsAdministrator(user))
             return true;
-        // A server-made principal for a cast's completion (ThreaPrincipal.ForCastCompletion): its caster's tables only
-        if (ThreaPrincipal.IsCastCompletion(user) && ThreaPrincipal.ActingOnCharacterId(user) is { } acting)
-            return (await Dal<ITableDal>(applicationContext).GetTableCharactersAsync(tableId))
-                .Any(tc => tc.CharacterId == acting);
+        // A server-made principal for a cast's completion (ThreaPrincipal.ForCastCompletion): a member of
+        // the table the cast started at only - the one its claim carries - never another table its caster
+        // is listed at by then
+        if (ThreaPrincipal.IsCastCompletion(user))
+            return ThreaPrincipal.CastTableId(user) == tableId;
         if (ThreaPrincipal.AgentTableId(user) is { } agentTable)
             return agentTable == tableId;
         if (ThreaPrincipal.PlayerId(user) is not { } me)

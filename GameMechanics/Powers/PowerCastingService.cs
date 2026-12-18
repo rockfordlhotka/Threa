@@ -511,8 +511,9 @@ public class PowerCastResolver
             PowerCastingService.AttackData(power, roll, cast.X + pumpedAmount, cast.X, caster.Id, mapFacts, target.Name,
                 now, effectName, damageType));
         // The exchange starts and the post-commit scope runs as the cast completion's principal for the caster,
-        // with the staff rights it may read the map with scoped to the table the cast started at
-        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId);
+        // scoped to the table the cast started at: the staff rights it may read the map with, and its table
+        // membership, scoped to that table
+        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId, tableId);
         // The by-hand note keeps a hidden target, a hidden caster and a subtle cast on the GM's line, as the
         // cast-now path keeps them: it is the GM's only when the caster is hidden from the
         // players, the cast is subtle, or the target is an NPC the players aren't shown
@@ -537,9 +538,12 @@ public class PowerCastResolver
     /// <see cref="Task.Run(Func{Task})"/> - neither the caller's unit of work nor its flow
     /// comes along), fire-and-forget (AfterCommit is synchronous): a failure is logged and told to the GM on
     /// the table's GM-only channel, never thrown into the (already committed)
-    /// save or left unobserved. <paramref name="failureLine"/> is built when a failure happens and covers only
+    /// save or left unobserved - not even by the failure line's own telling, which is logged when it fails.
+    /// <paramref name="failureLine"/> is built when a failure happens and covers only
     /// what the work hadn't started by then (an area's or a chain's line names only the targets left: what
-    /// started is said per target as it starts, and the map effect's playback failure is caught on its own). The scope runs as <paramref name="principal"/>: the cast completion's principal
+    /// started is said per target as it starts, the map effect's playback failure is caught on its own, and
+    /// when every target was dealt with the line says only that a follow-up note failed - there is nothing
+    /// left to resolve by hand). The scope runs as <paramref name="principal"/>: the cast completion's principal
     /// for the caster for the work that changes the caster alone - an exchange's starts - and
     /// the ambient the time system had for a place's trigger dispatch (it acts on whoever is
     /// inside the place through the data portal, as the scene triggers do for whoever fires them, and only the
@@ -567,9 +571,19 @@ public class PowerCastResolver
             }
             catch (Exception ex)
             {
-                var line = failureLine();
-                _logger?.LogWarning(ex, "{FailureLine}", line);
-                PublishLine(tableId, line, gmOnly: true);
+                // The failure line's own telling can fail too (the log's publisher throwing): it is logged,
+                // never thrown into the fire-and-forget task - RunInScopeAsync never throws
+                try
+                {
+                    var line = failureLine();
+                    _logger?.LogWarning(ex, "{FailureLine}", line);
+                    PublishLine(tableId, line, gmOnly: true);
+                }
+                catch (Exception lineEx)
+                {
+                    _logger?.LogWarning(lineEx,
+                        "A full-round cast completion's failure line couldn't be logged or published.");
+                }
             }
         }
     }
@@ -644,10 +658,11 @@ public class PowerCastResolver
         // of work - the time system's batch holds its write lock, and a second connection - a new scope, a
         // suppressed flow - would wait on it - with the cast's rights passed explicitly, the server-made
         // principal for its caster, carrying the staff rights the cast started with scoped to the table it
-        // started at). The map read failing: the cast stays spent, the parts - the pump paid -
+        // started at, and its membership scoped to that table too). The map read failing: the cast stays
+        // spent, the parts - the pump paid -
         // stay in the line, the sustained concentration drops, and the GM resolves the cast by hand, as
         // MapNowAsync catches its own read's failure
-        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId);
+        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId, tableId);
         PickedTargets replan;
         try
         {
@@ -695,8 +710,9 @@ public class PowerCastResolver
             parts.Add(chain ? "it reaches no one"
                 : replan.NoAim ? "none of its targets can be reached"
                 : "no one is in the area");
-        // The color named when it decided the damage type, as the place's line names it
-        if (PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
+        // The color named when it decided the damage type, as the place's line names it - and only when the
+        // cast reaches someone: with no one reached there is nothing the color decided for
+        if (replan.Targets.Count > 0 && PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
             parts.Add(colorPhrase);
         // Nothing reached and a sustained power: the concentration drops, as nothing took the
         // power's effect (a sustained area or a chain can't be cast - PowerCasting.NotYet - so this is the
@@ -731,7 +747,10 @@ public class PowerCastResolver
         // The targets the post-commit work hasn't dealt with yet, in order: the work says what a target's exchange
         // or offer came to - started, or reported as one that couldn't be - and a failure it reports (one the
         // per-target starts and the map effect's playback don't catch) names only these, never the targets it had
-        // dealt with before failing: a start that failed is already reported per target, never named twice
+        // dealt with before failing: a start that failed is already reported per target, never named twice. When
+        // the list is empty at a failure - every target dealt with - there is nothing left to resolve by hand:
+        // the failure is the follow-up's own (a note's publishing), and the line says only that a follow-up note
+        // failed
         var unstarted = new List<string>(replan.Targets.Select(t => t.Name));
         // The exchanges start and the post-commit scope runs as the cast completion's principal for the caster
         // - the same one the completion's map reads were made with
@@ -740,7 +759,9 @@ public class PowerCastResolver
         // hidden targets' are split onto the GM's line as StartManyAsync does (many.HiddenTargets)
         var notesGmOnly = casterHidden || cast.Subtle;
         _unitOfWork.AfterCommit(() => RunAfterCommit(many.TableId, principal,
-            () => $"{caster.Name}'s {power.Name} didn't reach {(unstarted.Count == 0 ? "anyone" : PowerCasting.JoinNames(unstarted))} (GM: resolve it by hand, AV {roll.Total}).",
+            () => unstarted.Count == 0
+                ? $"{caster.Name}'s {power.Name} started, but a follow-up note failed (GM: check the table's log)."
+                : $"{caster.Name}'s {power.Name} didn't reach {PowerCasting.JoinNames(unstarted)} (GM: resolve it by hand, AV {roll.Total}).",
             async services =>
             {
                 var starter = services.GetRequiredService<PowerCastStarter>();
@@ -879,11 +900,12 @@ public class PowerCastResolver
         // Where it goes now, read as the cast started reading the map (in this flow and unit of
         // work - the time system's batch holds its write lock, and a second connection - a new scope, a suppressed
         // flow - would wait on it - with the cast's rights passed explicitly, the server-made principal for its
-        // caster, carrying the staff rights the cast started with scoped to the table it started at). The map read
+        // caster, carrying the staff rights the cast started with scoped to the table it started at, and its
+        // membership scoped to that table too). The map read
         // failing: the cast stays spent, the parts - the pump paid - stay in the line, the
         // sustained concentration drops, and the GM resolves the cast by hand, as MapNowAsync catches its own
         // read's failure
-        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId);
+        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId, tableId);
         Task<MapAreaPlan> PlanAsync(int x) => _mapQueries.PlanAreaAsync(tableId, caster.Id,
             PowerCasting.TemplateKind(settings.Delivery.AreaShape), settings.Delivery.AreaMeters ?? 0,
             PowerCasting.RangeWith(settings, x),
@@ -1090,9 +1112,14 @@ public class PowerCastResolver
     /// no weaker than the cast-now path's, and a target the players can't see is not let off unchecked because
     /// the completion reads as the caster alone), and when the ambient can't read the map (a caller the table
     /// doesn't know), as the cast's own read gives it, so the completion never loses the caster's own map read.
+    /// A cast that started without the staff rights, though, is never told of a token the players aren't shown
+    /// the refusal's distance or position: when the cast's own facts say the target isn't known or seen by the
+    /// caster's side, the ambient read decides only that it is refused, and the text is the cast's own facts'
+    /// where they say anything and the generic "can't be seen" wording where they say nothing.
     /// Both reads run in this flow and unit of work (the time system's batch holds its write lock, and a second
     /// connection would wait on it); the cast's own read carries its rights explicitly - the staff rights the
-    /// cast started with scoped to the table it started at - instead of swapping the shared context's user.</summary>
+    /// cast started with scoped to the table it started at, and its membership scoped to that table too -
+    /// instead of swapping the shared context's user.</summary>
     private async Task<(MapTargetFacts? Facts, string? Refusal)> MapNowAsync(CharacterEdit caster, CastPayload cast,
         CastablePower power, CharacterEdit target, int x)
     {
@@ -1105,7 +1132,7 @@ public class PowerCastResolver
         try
         {
             facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, target.Id,
-                ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId));
+                ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId, tableId));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1114,11 +1141,22 @@ public class PowerCastResolver
                 caster.Name, power.Name);
         }
         // The range/sight refusal: read as the ambient caller reads it; when the ambient can't read the map, as
-        // the cast's own read gives it
+        // the cast's own read gives it. A cast that started without the staff rights, and the cast's own facts
+        // say the target isn't known or seen by the caster's side (its token hidden from the players, or out of
+        // its side's sight): the refusal never tells of that token - never its distance or position - the
+        // ambient read deciding only that it is refused; the cast's own facts give the text where they say
+        // anything (a target the caster's side doesn't see: "You can't see ..."), and the generic "can't be
+        // seen" wording where they say nothing (an unknown token, or its read failing)
         try
         {
-            return (facts, PowerCasting.MapRefusal(await _mapQueries.GetFactsAsync(tableId, caster.Id, target.Id),
-                power, target.Name, x));
+            var refusal = PowerCasting.MapRefusal(await _mapQueries.GetFactsAsync(tableId, caster.Id, target.Id),
+                power, target.Name, x);
+            if (refusal != null && !cast.StaffRights && facts is not { Known: true, CanSee: true })
+            {
+                var own = facts != null ? PowerCasting.MapRefusal(facts, power, target.Name, x) : null;
+                refusal = own ?? $"You can't see {target.Name}.";
+            }
+            return (facts, refusal);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -2006,8 +2044,9 @@ public class PowerCastingService
                 parts.Add(What(shownTargets));
             else if (hiddenNpc.Count == 0)
                 parts.Add(chain ? "it reaches no one" : "it catches no one");
-            // The color named when it decided the damage type, as the place's line names it
-            if (PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
+            // The color named when it decided the damage type, as the place's line names it - and only when the
+            // cast reaches someone: with no one reached there is nothing the color decided for
+            if (picked.Targets.Count > 0 && PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
                 parts.Add(colorPhrase);
             // An area can catch its own caster (design/POWERS.md "Built (stage 6)": a warning, never a refusal)
             if (picked.Targets.Any(t => t.Id == caster.Id))

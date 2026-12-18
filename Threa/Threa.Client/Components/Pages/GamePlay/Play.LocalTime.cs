@@ -60,18 +60,25 @@ public partial class Play
         localCurrentRound += count;
         localTimeSeconds += count * GameMechanics.GameRules.SecondsPerRound;
 
-        // Process game mechanics for each round (AP recovery, pending pools, effects)
-        for (int i = 0; i < count; i++)
+        // The rounds' processing and the save in one unit of work, as the time system runs a batch at a
+        // table: a full-round cast completing here schedules its post-commit work - the exchange it starts,
+        // the offer, the place's start - on the unit, and it runs once the unit commits, after the save,
+        // never before it (that work reads the characters as stored when it starts)
+        await UnitOfWork.RunAsync(async () =>
         {
-            var outcome = character.EndOfRound(effectPortal, Dice);
-            foreach (var change in outcome.Describe(character.Name))
-                AddLogEntry(change, ActivityCategory.Health);
-            await FireLocalItemTriggersAsync();
-            await CompleteLocalConcentrationAsync();
-        }
+            // Process game mechanics for each round (AP recovery, pending pools, effects)
+            for (int i = 0; i < count; i++)
+            {
+                var outcome = character.EndOfRound(effectPortal, Dice);
+                foreach (var change in outcome.Describe(character.Name))
+                    AddLogEntry(change, ActivityCategory.Health);
+                await FireLocalItemTriggersAsync();
+                await CompleteLocalConcentrationAsync();
+            }
 
-        AddLogEntry($"Advanced {count} round(s) (Round {localCurrentRound})", ActivityCategory.Time);
-        await SaveCharacterAsync();
+            AddLogEntry($"Advanced {count} round(s) (Round {localCurrentRound})", ActivityCategory.Time);
+            await SaveCharacterAsync();
+        });
         StateHasChanged();
     }
 
@@ -106,25 +113,32 @@ public partial class Play
             return;
         var (skipUnit, skipCount) = (skip.Unit, skip.Count);
 
-        // Process game mechanics (AP recovery, VIT/FAT recovery, effect expiration) as the rounds the skip
-        // covers, stopping where a concentration completes to carry it out (a pre-use skill's roll), as at a table
-        long target = character.CurrentGameTimeSeconds + GameMechanics.CharacterEdit.SkipSeconds(skipUnit, skipCount);
-        while (true)
+        // The skip's processing and the save in one unit of work, as the time system runs a batch at a
+        // table: a full-round cast completing here schedules its post-commit work - the exchange it starts,
+        // the offer, the place's start - on the unit, and it runs once the unit commits, after the save,
+        // never before it (that work reads the characters as stored when it starts)
+        await UnitOfWork.RunAsync(async () =>
         {
-            var advance = character.AdvanceTime(target, effectPortal, Dice);
-            foreach (var happened in advance.Events)
-                foreach (var change in happened.Outcome.Describe(character.Name))
-                    AddLogEntry(change, ActivityCategory.Health);
-            await FireLocalItemTriggersAsync();
-            await CompleteLocalConcentrationAsync();
-            if (character.IsDead || character.CurrentGameTimeSeconds >= target)
-                break;
-        }
+            // Process game mechanics (AP recovery, VIT/FAT recovery, effect expiration) as the rounds the skip
+            // covers, stopping where a concentration completes to carry it out (a pre-use skill's roll), as at a table
+            long target = character.CurrentGameTimeSeconds + GameMechanics.CharacterEdit.SkipSeconds(skipUnit, skipCount);
+            while (true)
+            {
+                var advance = character.AdvanceTime(target, effectPortal, Dice);
+                foreach (var happened in advance.Events)
+                    foreach (var change in happened.Outcome.Describe(character.Name))
+                        AddLogEntry(change, ActivityCategory.Health);
+                await FireLocalItemTriggersAsync();
+                await CompleteLocalConcentrationAsync();
+                if (character.IsDead || character.CurrentGameTimeSeconds >= target)
+                    break;
+            }
 
-        string timeDesc = skip.Description;
+            string timeDesc = skip.Description;
 
-        AddLogEntry($"Advanced time by {timeDesc}", ActivityCategory.Time);
-        await SaveCharacterAsync();
+            AddLogEntry($"Advanced time by {timeDesc}", ActivityCategory.Time);
+            await SaveCharacterAsync();
+        });
         StateHasChanged();
     }
 
@@ -150,6 +164,11 @@ public partial class Play
     // What a full-round action does when it completes (a check rolled, an item used or switched on), as at a table
     [Inject] private GameMechanics.Combat.FullRoundActionCompleter FullRoundCompleter { get; set; } = default!;
 
+    // The unit of work the local clock's rounds share with the save: the rounds' processing and the save run
+    // inside one unit, as the time system runs a batch at a table, so a completed cast's post-commit work
+    // (its exchange, its offer, its place's start) runs once the save commits, never before it
+    [Inject] private Threa.Dal.IUnitOfWork UnitOfWork { get; set; } = default!;
+
     // The injected roller for solo play's rounds (CLAUDE.md: everything that rolls takes it)
     [Inject] private GameMechanics.IDiceRoller Dice { get; set; } = default!;
 
@@ -159,7 +178,9 @@ public partial class Play
     /// A full-round action took effect at the end of the round (a rest's recovery is already in the pool):
     /// one that isn't a sprint or a rest is carried out and logged (<see cref="GameMechanics.Combat.FullRoundActionCompleter"/>:
     /// a check rolled, an item used or switched on). A mana gathering that finished is logged. Solo play carries out no
-    /// other deferred action.
+    /// other deferred action. The page runs a round's processing and the save after it inside one unit of work, so
+    /// a cast completing here schedules its post-commit work (its exchange, its offer, its place's start) on
+    /// that unit: it runs once the save commits, never before it.
     /// </summary>
     private async Task CompleteLocalConcentrationAsync()
     {

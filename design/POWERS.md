@@ -1565,8 +1565,9 @@ own code, extracted into shared helpers, never a second copy of it.
   system's save commits, as a server-made principal for the cast's completion - `ThreaPrincipal.ForCastCompletion`,
   a principal for a cast's completion, for its caster, made only by the time system's completion (the time system
   runs as the server, not as the player). It is the one principal `AccessChecks.IsTableMemberAsync` reads as a member
-  of every table the character is at - a plain `ThreaPrincipal.ForCharacter` is not, it reads and changes its one
-  character only - reading the map the caster reads and starting the cast's exchanges as the caster. The completion's
+  of the table the cast started at only - the one its claim carries (`ThreaPrincipal.CastTableClaim`), never another
+  table the caster is listed at by then - a plain `ThreaPrincipal.ForCharacter` is not, it reads and changes its one
+  character only - reading the map the cast reads and starting the cast's exchanges as the caster. The completion's
   map reads run in the time system's own flow and unit of work - its batch holds the write lock up front, and a
   second connection (a new scope, a suppressed flow) would wait on it until SQLITE_BUSY - with the rights the cast
   started with passed to them explicitly: the `MapQueries` methods the completion uses take the caller the read is
@@ -1591,10 +1592,17 @@ own code, extracted into shared helpers, never a second copy of it.
   made the cast may be disposed by then): the cast's exchanges run as the completion's principal, and a place's
   trigger dispatch as the ambient the time system had - the time system's own user, with its rights - so work that
   loads and saves characters through the data portal is authorized, not anonymously - and a failure is logged and
-  told to the GM on the table's GM-only channel, never thrown into the committed save or left unobserved. It runs
+  told to the GM on the table's GM-only channel, never thrown into the committed save or left unobserved - not even
+  by the failure line's own telling, which is logged when it fails (the post-commit work never throws into the
+  fire-and-forget task). The failure line covers only what the work hadn't started by then: an area's or a chain's
+  names only the targets it hadn't dealt with (never one a failed start already reported), and when every target was
+  dealt with by then the failure is the follow-up's own and the line says only that a follow-up note failed - never
+  a by-hand request for a cast that started. It runs
   asynchronously, after the commit: the completion's exchanges, offers and the place's start follow the time system's
   save the way the cast-now path's follow its own save, and nothing waits for them - a following round's batch can run
-  before they exist, and an exchange reads the characters as stored when it starts. An effect deleted or taken out of
+  before they exist, and an exchange reads the characters as stored when it starts. Solo play runs its completion and
+  its save inside one unit of work the same way - the rounds' processing and the save after them, as the time system
+  runs a batch - so there too the exchanges, offers and the place's start follow the save, never preceding it. An effect deleted or taken out of
   use since the cast started refuses the completion as the cast-now path refuses such a cast when it starts - "its
   effect has been deleted: nothing happens", no exchange or region started - and the attack's, the area's and the
   place's notes ask the GM to resolve the cast by hand. A sustained power whose
@@ -1603,7 +1611,11 @@ own code, extracted into shared helpers, never a second copy of it.
     for a cast that started without the staff rights - now an NPC the players aren't shown, as a chain's links and
     the start's target check treat one: "nothing happens", the line not naming the NPC and the GM-only note doing
     it, the parts - the pump paid - staying in the line) - the refusal read as the cast-now path's, with the time
-    system's own ambient user, and when the ambient can't read the map, as the cast started reading it - then the
+    system's own ambient user, and when the ambient can't read the map, as the cast started reading it - and a cast
+    that started without the staff rights is never told of a token the players aren't shown the refusal's distance or
+    position: when the cast's own facts say the target isn't known or seen by the caster's side, the ambient read
+    decides only that it is refused, and the text is the cast's own facts' where they say anything and the generic
+    "can't be seen" wording where they say nothing - then the
     targeted exchange is started exactly as
     the cast-now path builds it (AV the roll's
     total, the damage bonus with X plus the pump, the effect, the duration points, the reach, the sustain link, and
@@ -1633,7 +1645,9 @@ own code, extracted into shared helpers, never a second copy of it.
     caught on its own - logged, the GM told the area's (or the chain's) map effect couldn't be shown - so the
     exchanges it follows are never taken down with it nor reported as unreached; a failure the post-commit work
     still reports names only the targets it hadn't dealt with by then (what each target's exchange or offer came
-    to is said per target as it is dealt with - started, or reported as one that couldn't be - never twice). No one in the area now: "completes, but
+    to is said per target as it is dealt with - started, or reported as one that couldn't be - never twice), and when
+    every target was dealt with by then says only that a follow-up note failed - never asking to resolve a cast that
+    started by hand. No one in the area now: "completes, but
     no one is in the area" - and a GM-only line goes with it: resolve the cast by hand (AV, SV, what it does), as
     the place's no-map note does, with the real reason: the aim was there but the map was taken
     down before the completion and the cast stored no targets to fall back on, or the cast
@@ -1680,7 +1694,9 @@ own code, extracted into shared helpers, never a second copy of it.
   `PowerAttackData`, each area or chain target's exchange, a place's trigger damage, the cast-now and the completion
   paths, the paid school carried in `CastPayload.AnySchool`). The line names the color when it decided the type -
   the single attack's and the area's and the chain's, cast now and at completion, as the place's line does
-  (`PowerCasting.DamageColorPhrase`, "Piercing damage (life's color)", from `DamageColorNote`'s "life's color").
+  (`PowerCasting.DamageColorPhrase`, "Piercing damage (life's color)", from `DamageColorNote`'s "life's color") - and
+  the area's and the chain's only when the cast reaches someone: with no one reached there is nothing the color
+  decided for (the single attack always has its one target).
   A completion whose schools read fails falls back to the power's own damage type (logged, never thrown into the
   committed save, which would roll the round's batch back), and the cast-now path's read is the same guarded one
   (`PowerCastResolver.SchoolsForColorAsync`), read only when the power sets a damage type and the cast paid
@@ -1790,6 +1806,20 @@ own code, extracted into shared helpers, never a second copy of it.
   GM told to apply the cast by hand, and the table read the place's clock comes from caught too; a caster listed
   at two tables completing at the table the cast started at - the one the payload stores - not the first one
   listed; and the map facts read at completion logged when the read fails, as the other completion reads are.
+  The fourteenth review's findings: solo play runs its rounds' processing and the save inside one unit of work, so a
+  completing cast's exchange starts only after the caster is saved (`SoloPlay_FullRoundCastCompleting_TheExchangeStartsOnlyAfterTheCasterIsSaved`:
+  as the exchange starts, the stored character already carries the completion); the area's and the chain's
+  post-commit failure line asks to resolve the cast by hand only for the targets it hadn't dealt with, saying only
+  that a follow-up note failed when every target was dealt with; the post-commit work's failure line is never thrown
+  into the fire-and-forget task (its own telling logged when it fails); the damage-color phrase stands in the area's
+  and the chain's lines only when the cast reaches someone, cast now and at completion; the completion principal's
+  table membership is scoped to the cast's table - the claim it carries - never another table the caster is listed at
+  (`IsTableMember_TheCastCompletionPrincipal_IsAMemberForTheCastTableOnly`); the completion's range/sight refusal
+  never states the distance or position of a token the players aren't shown - a cast without the staff rights, the
+  cast's own facts saying the target isn't known or seen by the caster's side: the ambient read decides only that it
+  is refused, the generic "can't be seen" wording standing
+  (`Cast_FullRoundAttack_TargetHiddenFromPlayersByCompletion_TheRefusalStatesNoDistance`); and
+  `MagicSchoolDal.GetHardcodedSchools`'s doc comment says migration 34 sets the five core schools' defaults.
   The seeded "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag

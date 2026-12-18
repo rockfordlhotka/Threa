@@ -71,29 +71,40 @@ public static class ThreaPrincipal
 
     /// <summary>
     /// Claim of a server-made principal for a cast's completion (<see cref="ForCastCompletion"/>): it may
-    /// read and change the cast's caster, read the map of the tables the caster is at, and - carrying the
+    /// read and change the cast's caster, read the map of the table the cast started at, and - carrying the
     /// staff claim too, when the cast started with staff rights - read the map with those rights.
     /// </summary>
     public const string CastCompletionClaim = "threa:cast_completion";
 
     /// <summary>
+    /// Claim of a server-made principal for a cast's completion (<see cref="ForCastCompletion"/>): the id
+    /// of the table the cast started at. The principal is a member of that table only
+    /// (<see cref="AccessChecks.IsTableMemberAsync"/>): the completion reads the map of the table the cast
+    /// started at and starts its exchanges there, never at another table the caster is listed at by then.
+    /// </summary>
+    public const string CastTableClaim = "threa:cast_table";
+
+    /// <summary>
     /// A principal for a cast's completion, for its caster: a server-made principal the time system's
     /// completion makes only for itself - a cast's completion (design/POWERS.md "Built (stage 10c)"). It
-    /// may read and change the caster only (as <see cref="ForCharacter"/>) and is a member of every table
-    /// the caster is at (<see cref="AccessChecks.IsTableMemberAsync"/>: the completion's map reads and the
-    /// exchanges it starts), reading the map with the staff rights the cast started with when
-    /// <paramref name="staffRights"/> (the cast started with the table's GM's or an administrator's rights,
-    /// or with its NPC agent's - the agent acts for the GM), so a hidden NPC the cast reaches stays a
-    /// target it reaches at completion, as it was when the cast started. The staff rights are scoped to
-    /// the table the cast started at (<paramref name="staffTableId"/>) - they see every
-    /// token of that table's map and no token of any other. Never make one for anything else.
+    /// may read and change the caster only (as <see cref="ForCharacter"/>) and is a member of the table
+    /// the cast started at (<paramref name="tableId"/>, carried as <see cref="CastTableClaim"/>) only
+    /// (<see cref="AccessChecks.IsTableMemberAsync"/>: the completion's map reads and the exchanges it
+    /// start) - never another table the caster is listed at by then - reading the map with the staff
+    /// rights the cast started with when <paramref name="staffRights"/> (the cast started with the table's
+    /// GM's or an administrator's rights, or with its NPC agent's - the agent acts for the GM), so a hidden
+    /// NPC the cast reaches stays a target it reaches at completion, as it was when the cast started. The
+    /// staff rights are scoped to the table the cast started at (<paramref name="staffTableId"/>) - they
+    /// see every token of that table's map and no token of any other. Never make one for anything else.
     /// </summary>
-    internal static ClaimsPrincipal ForCastCompletion(int characterId, bool staffRights, Guid staffTableId)
+    internal static ClaimsPrincipal ForCastCompletion(int characterId, bool staffRights, Guid staffTableId,
+        Guid tableId)
     {
         var claims = new List<Claim>
         {
             new Claim(CharacterClaim, characterId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-            new Claim(CastCompletionClaim, "1")
+            new Claim(CastCompletionClaim, "1"),
+            new Claim(CastTableClaim, tableId.ToString("D"))
         };
         if (staffRights)
         {
@@ -109,6 +120,15 @@ public static class ThreaPrincipal
     public static Guid? ServerStaffTableId(IPrincipal? principal) =>
         principal is ClaimsPrincipal { Identity.IsAuthenticated: true } p
         && Guid.TryParse(p.FindFirst(CastStaffTableClaim)?.Value, out var id)
+            ? id
+            : null;
+
+    /// <summary>The table a server-made principal for a cast's completion's membership is scoped to
+    /// (<see cref="ForCastCompletion"/>, <see cref="CastTableClaim"/>), or null when it carries no
+    /// table with it.</summary>
+    public static Guid? CastTableId(IPrincipal? principal) =>
+        principal is ClaimsPrincipal { Identity.IsAuthenticated: true } p
+        && Guid.TryParse(p.FindFirst(CastTableClaim)?.Value, out var id)
             ? id
             : null;
 

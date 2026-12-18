@@ -61,17 +61,25 @@ public class PowerFullRoundTests : TestBase
     /// Null in every other test, and none is refused then.</summary>
     private int? _refuseExchangeForDefender;
 
-    /// <summary>The targeting manager with one exchange refused: everything else goes
-    /// through to the real manager.</summary>
+    /// <summary>Runs when an exchange is started, if a test asks for it: a test watching when a cast's
+    /// completion starts its exchange against the save it must wait for. Null in every other test, and
+    /// no start is watched then.</summary>
+    private Func<int, Task>? _onExchangeStart;
+
+    /// <summary>The targeting manager with one exchange refused, and an exchange start watched when a
+    /// test asks for it: everything else goes through to the real manager.</summary>
     private sealed class RefusingTargetingManager : ITargetingInteractionManager
     {
         private readonly TargetingInteractionManager _inner;
         private readonly Func<int, bool> _refuse;
+        private readonly Func<int, Task> _watchStart;
 
-        public RefusingTargetingManager(TargetingInteractionManager inner, Func<int, bool> refuse)
+        public RefusingTargetingManager(TargetingInteractionManager inner, Func<int, bool> refuse,
+            Func<int, Task> watchStart)
         {
             _inner = inner;
             _refuse = refuse;
+            _watchStart = watchStart;
         }
 
         public event EventHandler<TargetingChangedEventArgs>? InteractionChanged
@@ -80,12 +88,17 @@ public class PowerFullRoundTests : TestBase
             remove => _inner.InteractionChanged -= value;
         }
 
-        public Task<(TargetingInteraction Interaction, int QueuePosition)> StartInteractionAsync(
+        public async Task<(TargetingInteraction Interaction, int QueuePosition)> StartInteractionAsync(
             Guid tableId, int attackerId, string attackerName, int defenderId, string defenderName,
-            TargetingAttackerData attackerData) =>
-            _refuse(defenderId)
-                ? throw new InvalidOperationException("The exchange can't be started here.")
-                : _inner.StartInteractionAsync(tableId, attackerId, attackerName, defenderId, defenderName, attackerData);
+            TargetingAttackerData attackerData)
+        {
+            if (_refuse(defenderId))
+                throw new InvalidOperationException("The exchange can't be started here.");
+            // A test watching when an exchange starts sees it as it starts
+            await _watchStart(defenderId);
+            return await _inner.StartInteractionAsync(tableId, attackerId, attackerName, defenderId, defenderName,
+                attackerData);
+        }
 
         public TargetingInteraction? GetInteraction(Guid interactionId) => _inner.GetInteraction(interactionId);
 
@@ -211,10 +224,12 @@ public class PowerFullRoundTests : TestBase
         services.AddInMemoryMessaging();
         services.AddSingleton<IMapEffectService>(_effects);
         // Registered after the real one, so it is what every consumer gets (the refusal reads the field at
-        // call time: none is refused unless a test asks for it)
+        // call time: none is refused unless a test asks for it; the watch reads it at call time too: no start
+        // is watched unless a test asks for it)
         services.AddSingleton<ITargetingInteractionManager>(sp =>
             new RefusingTargetingManager(sp.GetRequiredService<TargetingInteractionManager>(),
-                id => _refuseExchangeForDefender == id));
+                id => _refuseExchangeForDefender == id,
+                id => _onExchangeStart is { } watch ? watch(id) : Task.CompletedTask));
         // The same for the scene reads, the scene's tokens read that fails from the call asked for, and
         // the scene write that fails
         services.AddTransient<ISceneDal>(sp =>
@@ -379,16 +394,18 @@ public class PowerFullRoundTests : TestBase
             "threa:server"));
 
     // A cast completion's principal for one character (ThreaPrincipal.ForCastCompletion, which only
-    // GameMechanics makes): the claims it carries, the staff rights
-    // scoped to the table the cast started at
-    private static System.Security.Principal.IPrincipal CastCompletionPrincipal(int characterId, bool staffRights = false,
-        Guid? staffTableId = null)
+    // GameMechanics makes): the claims it carries, the cast's table its membership is scoped to, and the
+    // staff rights scoped to the table the cast started at
+    private static System.Security.Principal.IPrincipal CastCompletionPrincipal(int characterId, Guid? castTableId,
+        bool staffRights = false, Guid? staffTableId = null)
     {
         var claims = new List<System.Security.Claims.Claim>
         {
             new(ThreaPrincipal.CharacterClaim, characterId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             new(ThreaPrincipal.CastCompletionClaim, "1")
         };
+        if (castTableId is { } castTable)
+            claims.Add(new(ThreaPrincipal.CastTableClaim, castTable.ToString("D")));
         if (staffRights)
         {
             claims.Add(new System.Security.Claims.Claim(ThreaPrincipal.ServerStaffClaim, "1"));
@@ -910,16 +927,17 @@ public class PowerFullRoundTests : TestBase
     }
 
     [TestMethod]
-    public async Task IsTableMember_TheCastCompletionPrincipal_IsAMemberForItsCastersTablesOnly()
+    public async Task IsTableMember_TheCastCompletionPrincipal_IsAMemberForTheCastTableOnly()
     {
-        // The cast completion's principal (ThreaPrincipal.ForCastCompletion) - and only it -
-        // is a member of every table its caster is at: the time system completes a full-round cast as its
-        // caster (design/POWERS.md "Built (stage 10c)"), reading the map the caster reads and starting the
-        // cast's exchanges as the caster. A plain server-made principal (ThreaPrincipal.ForCharacter) reads
-        // and changes its one character and nothing else: it is not a member, and it can't read the map
+        // The cast completion's principal (ThreaPrincipal.ForCastCompletion) - and only it - is a member
+        // of the table the cast started at, the one its claim carries: the time system completes a
+        // full-round cast as its caster (design/POWERS.md "Built (stage 10c)"), reading the map the cast
+        // reads and starting the cast's exchanges as the caster - at the table the cast started at, never
+        // at another table the caster is listed at by then. A plain server-made principal
+        // (ThreaPrincipal.ForCharacter) reads and changes its one character and nothing else: it is not a
+        // member, and it can't read the map
         var alia = await CasterAsync();
         var bo = await CharacterAsync("Bo", 43);
-        var cy = await OffTableCharacterAsync("Cy", 44);
         await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
         var context = Services!.GetRequiredService<ApplicationContext>();
         var maps = Services!.GetRequiredService<MapQueries>();
@@ -930,14 +948,33 @@ public class PowerFullRoundTests : TestBase
         await Assert.ThrowsAsync<Csla.Security.SecurityException>(
             () => maps.GetFactsAsync(_tableId, alia.Id, bo.Id));
 
-        context.User = CastCompletionPrincipal(alia.Id);
+        // The cast's completion principal: a member of the table the cast started at - the one its claim
+        // carries - reading the map the caster reads there
+        context.User = CastCompletionPrincipal(alia.Id, _tableId);
         Assert.IsTrue(await AccessChecks.IsTableMemberAsync(context, _tableId),
-            "the cast's completion is a member for its caster's table");
+            "the cast's completion is a member of the table the cast started at");
         Assert.IsTrue((await maps.GetFactsAsync(_tableId, alia.Id, bo.Id)).Known,
             "and reads the map the caster reads");
 
-        context.User = CastCompletionPrincipal(cy.Id);
-        Assert.IsFalse(await AccessChecks.IsTableMemberAsync(context, _tableId), "Cy is at no table");
+        // Another table the caster is listed at is not the cast's table: the completion's membership does
+        // not reach it, whoever asks - the cast belongs to the table it started at
+        var elsewhere = Tables.GetBlank();
+        elsewhere.Name = "Elsewhere";
+        elsewhere.GameMasterId = 42;
+        elsewhere.Status = TableStatus.Active;
+        elsewhere.StartTimeSeconds = Start;
+        elsewhere = await Tables.SaveTableAsync(elsewhere);
+        await Tables.AddCharacterToTableAsync(new TableCharacter
+        { TableId = elsewhere.Id, CharacterId = alia.Id, PlayerId = 42, CharacterName = "Alia" });
+        Assert.IsFalse(await AccessChecks.IsTableMemberAsync(context, elsewhere.Id),
+            "the completion is not a member of another table its caster is listed at");
+        await Assert.ThrowsAsync<Csla.Security.SecurityException>(
+            () => maps.GetFactsAsync(elsewhere.Id, alia.Id, bo.Id));
+
+        // A completion principal carrying no cast table is a member of no table
+        context.User = CastCompletionPrincipal(alia.Id, null);
+        Assert.IsFalse(await AccessChecks.IsTableMemberAsync(context, _tableId),
+            "a completion principal without the cast table claim is not a member");
     }
 
     [TestMethod]
@@ -955,7 +992,7 @@ public class PowerFullRoundTests : TestBase
 
         // A cast that started at this table with the GM's rights: its completion's staff claim sees every
         // token of this table's map, the hidden one too
-        context.User = CastCompletionPrincipal(alia.Id, staffRights: true, staffTableId: _tableId);
+        context.User = CastCompletionPrincipal(alia.Id, _tableId, staffRights: true, staffTableId: _tableId);
         Assert.IsTrue((await maps.GetFactsAsync(_tableId, alia.Id, grim.Id)).Known,
             "the staff claim scoped to the cast's table sees every token of it");
 
@@ -967,7 +1004,7 @@ public class PowerFullRoundTests : TestBase
         elsewhere.Status = TableStatus.Active;
         elsewhere.StartTimeSeconds = Start;
         elsewhere = await Tables.SaveTableAsync(elsewhere);
-        context.User = CastCompletionPrincipal(alia.Id, staffRights: true, staffTableId: elsewhere.Id);
+        context.User = CastCompletionPrincipal(alia.Id, _tableId, staffRights: true, staffTableId: elsewhere.Id);
         Assert.IsFalse((await maps.GetFactsAsync(_tableId, alia.Id, grim.Id)).Known,
             "the staff claim scoped to another table sees no token of this one beyond a member's");
     }
@@ -1051,6 +1088,53 @@ public class PowerFullRoundTests : TestBase
         StringAssert.Contains(done.Line, "Nothing happens");
         Assert.IsFalse(done.Line.Contains("waiting for"), "the cast is refused, not left waiting for Bo");
         Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_TargetHiddenFromPlayersByCompletion_TheRefusalStatesNoDistance()
+    {
+        // A player's full-round attack on an NPC the GM hides while the casting is going, moved out of
+        // range too: the cast started without the staff rights and the cast's own facts know nothing of a
+        // token the players aren't shown, so the completion's refusal never states the token's distance or
+        // position - the ambient (GM) read decides only that it is refused (no weaker than the cast-now
+        // path's), and the line says the generic "can't be seen"
+        var alia = await CasterAsync();
+        var grim = await CharacterAsync("Grim", 44, npc: true);
+        await SceneAsync((alia.Id, 2, 2), (grim.Id, 4, 2));
+
+        // The table's GM is player 99 (at no table), so Alia - a player, not the GM - casts without the
+        // staff rights (the one rule at both ends: this table's GM by the player's id, or its agent)
+        var table = await Tables.GetTableAsync(_tableId);
+        table.GameMasterId = 99;
+        await Tables.SaveTableAsync(table);
+        SignIn(42, GameMechanics.Player.Roles.Player);
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(grim.Id));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.IsFalse(action.Payload.Cast!.StaffRights, "a player's cast starts without the staff rights");
+
+        // The GM hides Grim and moves it out of range while the casting is still going
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster,
+            GameMechanics.Player.Roles.Player);
+        grim = await Characters.FetchAsync(grim.Id);
+        grim.VisibleToPlayers = false;
+        grim = await grim.SaveAsync();
+        await MoveTokenAsync(grim.Id, 20, 2);
+
+        CastTotal(alia, 12);
+        grim = await Characters.FetchAsync(grim.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [grim.Id] = grim });
+
+        // Refused - the ambient read decides that - but the line never states the hidden token's distance
+        // or position: the cast's own facts say nothing of it, so the generic "can't be seen" wording stands
+        StringAssert.Contains(done!.Line, "can't see");
+        StringAssert.Contains(done.Line, "Nothing happens");
+        Assert.IsFalse(done.Line.Contains("out of range"), "the line doesn't state the token's range");
+        Assert.IsFalse(done.Line.Contains("m away"), "the line doesn't state the token's distance");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(grim.Id), "no exchange");
     }
 
     [TestMethod]
@@ -1140,7 +1224,7 @@ public class PowerFullRoundTests : TestBase
         // The facts are the caster's side's - Bo unseen in the dark - not the ambient's (the GM's), which see him
         var mapQueries = Services!.GetRequiredService<MapQueries>();
         var ambient = await mapQueries.GetFactsAsync(_tableId, alia.Id, bo.Id);
-        var castSide = await mapQueries.GetFactsAsync(_tableId, alia.Id, bo.Id, CastCompletionPrincipal(alia.Id));
+        var castSide = await mapQueries.GetFactsAsync(_tableId, alia.Id, bo.Id, CastCompletionPrincipal(alia.Id, _tableId));
         Assert.IsTrue(ambient.CanSee, "the ambient read (the GM's, seeing every token) sees Bo");
         Assert.IsFalse(castSide.CanSee, "the caster's side sees nothing of Bo in the dark");
         Assert.AreEqual(castSide.Meters, interaction.AttackerData.Map!.Meters, 1e-9);
@@ -3120,6 +3204,72 @@ public class PowerFullRoundTests : TestBase
         Assert.IsTrue(note.GmOnly, "the note is the GM's only");
         Assert.IsFalse(lines.Any(l => l.Message.Contains("didn't reach")),
             "the started exchanges are not reported as unreached");
+    }
+
+    // ----- solo play: the completion's post-commit work waits for the caster's save -----
+
+    [TestMethod]
+    public async Task SoloPlay_FullRoundCastCompleting_TheExchangeStartsOnlyAfterTheCasterIsSaved()
+    {
+        // Solo play (the Play page's own clock, no table on the page) carries out a completed full-round
+        // cast and saves the caster after - the rounds' processing and the save inside one unit of work,
+        // as the time system runs a batch at a table: the completion's post-commit work - the exchange it
+        // starts, the offer, the place's start - runs once that save commits, never before it (the page
+        // runs it so: this is the flow it runs). The exchange here starts only after the caster's save
+        // committed: as it starts, the stored character already carries the completion (the held AP
+        // released with it, the pump paid)
+        var alia = await CasterAsync(p => p.Pump = new PowerPump { Fatigue = true, Buys = PowerPumpBuys.Duration });
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "bolt",
+            TargetId = bo.Id,
+            Pump = 2,
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.AreEqual(0, alia.ActionPoints.Available, "the casting holds the round's AP");
+        Assert.AreEqual(4, alia.ActionPoints.Locked, "the held AP is there to release");
+
+        // The local clock's round: the completion and the save in one unit of work, as the page runs them
+        var order = new List<string>();
+        var stored = Services!.GetRequiredService<ICharacterDal>();
+        var lockedAtStart = -1;
+        _onExchangeStart = async _ =>
+        {
+            order.Add("exchange");
+            // What the stored caster says as the exchange starts: the completion's release of the held AP
+            // is saved with the caster, so its absence here is the save having committed before the start
+            lockedAtStart = (await stored.GetCharacterAsync(alia.Id)).ActionPointLocked;
+        };
+        var unit = Services!.GetRequiredService<IUnitOfWork>();
+        await unit.RunAsync(async () =>
+        {
+            CastTotal(alia, 12);
+            bo = await Characters.FetchAsync(bo.Id);
+            var done = await Completer.CompleteAsync(alia, action.Payload,
+                new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+            order.Add("completed");
+            StringAssert.Contains(done!.Line, "completes");
+            StringAssert.Contains(done.Line, "pumped", "the pump paid stays in the line");
+            Assert.AreEqual(0, alia.ActionPoints.Locked, "the completion released the held AP");
+            // The caster is saved in the same unit
+            alia = await Characters.UpdateAsync(alia);
+            order.Add("saved");
+            // The unit has not committed yet: the exchange cannot have started
+            Assert.IsFalse(order.Contains("exchange"), "the exchange hasn't started: the save hasn't committed");
+        });
+        await WaitForExchangesAsync(bo.Id);
+
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(bo.Id), "the exchange starts");
+        Assert.AreEqual(0, lockedAtStart,
+            "the exchange starts only after the caster is saved: as it starts, the stored character carries the completion");
+        Assert.IsTrue(order.IndexOf("exchange") > order.IndexOf("saved"),
+            $"the exchange starts after the save: {string.Join(", ", order)}");
     }
 
     [TestMethod]
