@@ -430,7 +430,7 @@ public class NpcAgentView
         // Decision 51 (stage 10c): the schools' colors' damage types, for the powers that deal damage and ask
         // mana of any one school - read once before the loop, and only when some power needs it (review
         // finding 9); only the active schools are listed (review finding 7)
-        var schools = powers.Any(p => p.Power.Outcome.DamageType != null && PowerCasting.AnyManaAmount(p.Power) > 0)
+        var schools = powers.Any(p => !string.IsNullOrWhiteSpace(p.Power.Outcome.DamageType) && PowerCasting.AnyManaAmount(p.Power) > 0)
             ? (await _schools.GetAllSchoolsAsync()).Where(s => s.IsActive).ToList()
             : null;
         foreach (var power in powers)
@@ -450,7 +450,7 @@ public class NpcAgentView
             // one school and deals damage - the color's damage type when it sets one, the power's own otherwise
             // (the schools read once above, review finding 9)
             IReadOnlyList<string>? anySchoolDamage = null;
-            if (schools != null && settings.Outcome.DamageType != null && PowerCasting.AnyManaAmount(settings) > 0)
+            if (schools != null && !string.IsNullOrWhiteSpace(settings.Outcome.DamageType) && PowerCasting.AnyManaAmount(settings) > 0)
             {
                 // Null when no active school sets a damage type (task E finding 5): the color paid sets nothing,
                 // and an empty list would say there is nothing to say

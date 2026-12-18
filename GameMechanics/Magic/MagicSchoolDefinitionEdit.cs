@@ -161,8 +161,10 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
         base.AddBusinessRules();
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Required(IdProperty) { MessageText = "A school needs an id." });
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Required(NameProperty) { MessageText = "A school needs a name." });
-        // Decision 51 (stage 10c): the color's damage type is one of the game's damage types (or a name the
-        // game's parser reads as one), or nothing ("the spell's own") - a name that is none of them is a typo
+        // Decision 51 (stage 10c): the color's damage type is one of the game's five damage type names only -
+        // case-insensitive, and nothing else (DamageTypeNames.IsKnown: no synonyms, no enum's numeric value) -
+        // or nothing ("the spell's own"); the canonical name is what is stored ("Energy", not "energy"). A
+        // name that is none of the five is a typo
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Lambda(DamageTypeProperty, context =>
         {
             if (context.Target is MagicSchoolDefinitionEdit school

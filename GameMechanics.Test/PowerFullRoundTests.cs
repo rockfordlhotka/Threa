@@ -1822,4 +1822,120 @@ public class PowerFullRoundTests : TestBase
         StringAssert.Contains(sustained.Description, "Sustaining Fire Field on a place",
             "the place's sustain names a place, as the cast-now path's does");
     }
+    // ----- the fifth code review's findings (task F) -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundSustainedPlace_EffectDurationGoneByCompletion_RefusedAndTheSustainDropped()
+    {
+        // Task F finding 1: a sustained full-round place re-checks its effect's duration at completion, as the
+        // cast-now path checks it when the cast starts (CastOnPlaceAsync): the GM takes the effect's duration
+        // out while the casting is going, so what the place's trigger would put on outlasts the place - the
+        // completion is refused, the concentration drops, the parts stay in the line, and the GM is told
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        // The full-round action's concentration completes and goes as the casting completes, as the time system
+        // has it (the sustained concentration OnCaster makes at completion is then the character's one)
+        alia.Effects.RemoveEffect(alia.Effects.Single(e => e.EffectType == EffectType.Concentration).Id);
+
+        // The GM takes the effect's duration out while the casting is still going: an effect with none would
+        // outlast the sustained place
+        await Services!.GetRequiredService<IEffectTemplateDal>().SaveTemplateAsync(new EffectTemplateDto
+        {
+            Id = _scorchedId,
+            Name = "Scorched", EffectType = EffectType.Debuff, DurationType = DurationType.Permanent,
+            DefaultDurationValue = null, StateJson = new EffectState().Serialize()
+        });
+
+        CastTotal(alia, 12, "field");
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "has no duration of its own", "the line says why it is refused");
+        StringAssert.Contains(done.Line, "nothing happens");
+        StringAssert.Contains(done.Line, "nothing to sustain", "the drop note stays in the line");
+        Assert.IsFalse(alia.Effects.Any(e => e.Name == "Sustaining: Fire Field"), "the concentration dropped");
+        Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "sustained place whose effect, Scorched, has no duration of its own");
+        StringAssert.Contains(note, "gives the effect a duration");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_EffectDeletedByCompletion_RefusedAndTheGmTold()
+    {
+        // Task F finding 2: the cast-now path refuses a cast whose effect has been deleted when it starts; at
+        // completion the attack treats an inactive or missing template the same way - the completion is
+        // refused ("its effect has been deleted"), no exchange carries the gone effect, and the GM resolves
+        // the cast by hand
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // The GM deletes the effect template while the casting is still going
+        await Services!.GetRequiredService<IEffectTemplateDal>().DeleteTemplateAsync(_scorchedId);
+
+        CastTotal(alia, 12);
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "its effect has been deleted");
+        StringAssert.Contains(done.Line, "nothing happens");
+        Assert.IsFalse(done.Line.Contains("defends"), "no exchange starts, so nothing says the target defends");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "its effect has been deleted");
+        StringAssert.Contains(note, "resolve it on Bo by hand (AV 12)");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundArea_EffectDeletedByCompletion_RefusedAndTheGmTold()
+    {
+        // Task F finding 2, for the area: the completion is refused before the map is re-read - no exchange
+        // carries an effect that is gone, and the GM resolves the cast by hand, as the cast-now path refuses
+        // such a cast when it starts
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id)));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // The GM deletes the effect template while the casting is still going
+        await Services!.GetRequiredService<IEffectTemplateDal>().DeleteTemplateAsync(_scorchedId);
+
+        CastTotal(alia, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "its effect has been deleted");
+        StringAssert.Contains(done.Line, "nothing happens");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "its effect has been deleted");
+        StringAssert.Contains(note, "resolve it by hand (AV 12)");
+    }
 }

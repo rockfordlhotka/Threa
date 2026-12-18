@@ -974,22 +974,22 @@
         }
     }
 
-    // Decision 51 (stage 10c): the schools' damage types, read once for the cast screen's any-one-school choice:
-    // what each school's color gives the power's damage when it deals damage and asks mana of any one school
+    // Decision 51 (stage 10c): the schools' damage types for the cast screen's any-one-school choice:
+    // what each school's color gives the power's damage when it deals damage and asks mana of any one school.
+    // Read again each time a power that asks any-school mana is picked (task F finding 5), so a school the GM
+    // has changed since shows its new type
     private GameMechanics.Magic.MagicSchoolInfoList? schoolInfos;
 
     private async Task LoadSchoolInfosAsync()
     {
-        if (schoolInfos != null)
-            return;
         try
         {
             schoolInfos = await schoolInfoPortal.FetchAsync();
         }
         catch
         {
-            // Left null (review finding 6): a failed read is not cached as an empty list, so the next
-            // pick tries again
+            // A failed read changes nothing (review finding 6): what was read before stands - nothing the
+            // first time - and the next pick tries again
         }
     }
 

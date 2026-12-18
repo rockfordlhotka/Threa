@@ -1575,7 +1575,13 @@ own code, extracted into shared helpers, never a second copy of it.
   made the cast may be disposed by then): the cast's exchanges run as the completion's principal, and a place's
   trigger dispatch as the ambient the time system had - the time system's own user, with its rights - so work that
   loads and saves characters through the data portal is authorized, not anonymously - and a failure is logged and
-  told to the GM on the table's GM-only channel, never thrown into the committed save or left unobserved. A sustained power whose
+  told to the GM on the table's GM-only channel, never thrown into the committed save or left unobserved. It runs
+  asynchronously, after the commit: the completion's exchanges, offers and the place's start follow the time system's
+  save the way the cast-now path's follow its own save, and nothing waits for them - a following round's batch can run
+  before they exist, and an exchange reads the characters as stored when it starts. An effect deleted or taken out of
+  use since the cast started refuses the completion as the cast-now path refuses such a cast when it starts - "its
+  effect has been deleted: nothing happens", no exchange or region started - and the attack's and the area's notes
+  ask the GM to resolve the cast by hand. A sustained power whose
   completion is refused drops its concentration, and the parts - the pump paid - stay in the line:
   - **A single-target attack:** the target is re-checked (gone, dead, or the map now out of its reach or sight:
     "nothing happens") - the refusal read as the cast-now path's, with the time system's own ambient user, and when
@@ -1600,7 +1606,10 @@ own code, extracted into shared helpers, never a second copy of it.
     to fall back on, a GM-only line goes with it: resolve the cast by hand (AV, SV, what it does), as the place's
     no-map note does.
   - **A place:** the region is drawn at completion as `CastOnPlaceAsync`'s success path does, re-validating the aim
-    now (in range and sight; refused, "nothing happens") and sharing its code - the line and the GM's notes naming
+    now (in range and sight; refused, "nothing happens"), re-checking the cast-now path's own start check - a
+    sustained place whose effect template has no duration of its own, the GM having taken it out while the casting
+    was going, is refused: the effect would outlast the place, the concentration drops, and the GM is told to give
+    the effect a duration or apply the cast by hand - and sharing its code - the line and the GM's notes naming
     its effect, as the cast-now path's do; the trigger's damage is the resolved type (`PowerPlaces.Draw`'s
     `dealtDamageType`); its post-commit start's trigger dispatch runs as the ambient the time system had, as the
     scene triggers do for whoever fires them and as the cast-now path runs it as the caller - not as the completion's
@@ -1630,8 +1639,8 @@ own code, extracted into shared helpers, never a second copy of it.
 - **The screens:** the Magic tab's cast screen no longer shows a full-round attack, area, chain or place as "not
   castable yet" or forces a faster step (the "Faster by" select is the option it always was, defaulting to the full
   round); where the any-school choice is shown it says what damage type each choice gives when the power deals damage
-  ("Life - Piercing damage") - the schools' infos loaded when a power that asks any-school mana is picked (a failed
-  read left to be retried, not cached as none), the ids compared as `PowerCasting.DamageTypeFor` compares them
+  ("Life - Piercing damage") - the schools' infos read again each time a power that asks any-school mana is picked
+  (a failed read left to be retried, not cached as none), the ids compared as `PowerCasting.DamageTypeFor` compares them
   (case-insensitive), and only the active schools' colors listed; the NPC agent's `get_npc` power list carries it too
   (`AgentPower.AnySchoolDamage`: the active schools only, the schools read once and only when a power needs it).
 - **Tests:** `PowerFullRoundTests` - a full-round attack starts paid and completes into an exchange with the right AV
@@ -1656,7 +1665,11 @@ own code, extracted into shared helpers, never a second copy of it.
   system's unit of work (the reads run in its flow and unit, the cast's rights passed to them explicitly, never a
   second connection waiting on the batch's write lock); an area whose map was taken down before the completion, with
   no stored targets to fall back on, tells the GM to resolve it by hand; a caster off every table by completion gets
-  no "defends" in the line; and a full-round place's sustained concentration names "a place". The seeded
+  no "defends" in the line; and a full-round place's sustained concentration names "a place". The fifth code
+  review's findings: a sustained full-round place re-checks its effect's duration at completion - the duration gone
+  while the casting was going, the completion is refused, the concentration drops and the GM is told; and a deleted
+  effect refuses the attack's and the area's completion as the cast-now path refuses it at start (no exchange, the
+  GM resolves the cast by hand). The seeded
   "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag

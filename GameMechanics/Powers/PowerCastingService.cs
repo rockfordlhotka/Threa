@@ -428,7 +428,8 @@ public class PowerCastResolver
     /// it - review finding 3, the color paid for `mana:any` the damage type), once the time system's save commits,
     /// as the caster's server-made principal. One it can't be started leaves the cast spent, and a line asks the
     /// GM to resolve it by hand, as the cast-now path does; a completion refused before the exchange starts drops
-    /// the sustained concentration and keeps its parts in the line (review finding 2).
+    /// the sustained concentration and keeps its parts in the line (review finding 2) - as its effect deleted
+    /// since the cast started does (task F finding 2: the cast-now path refuses such a cast when it starts).
     /// </summary>
     private async Task<CastCompletion> CompleteAttackAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
         CharacterEdit target, CastRoll roll, List<string> parts, long now, int pumpedAmount, Guid? sustainId,
@@ -438,9 +439,24 @@ public class PowerCastResolver
             return new CastCompletion(Describe(caster.Name, power.Name, target.Name, roll, parts, "completes"), []);
 
         var settings = power.Power;
-        string? effectName = settings.Outcome.EffectTemplateId is int templateId
-            ? (await _templateDal.GetTemplateAsync(templateId))?.Name
-            : null;
+        // Its effect: still there, as the cast-now path checks when the cast starts - deleted or taken out of
+        // use while the casting was going (task F finding 2), the completion is refused as the place's
+        // completion refuses it, and the GM resolves the cast by hand
+        string? effectName = null;
+        if (settings.Outcome.EffectTemplateId is int templateId)
+        {
+            var template = await _templateDal.GetTemplateAsync(templateId);
+            if (template is not { IsActive: true })
+            {
+                parts.Add("its effect has been deleted: nothing happens");
+                if (DropSustain(caster, sustainId) is { } dropped)
+                    parts.Add(dropped);
+                return new CastCompletion(
+                    Describe(caster.Name, power.Name, target.Name, roll, parts, "completes"),
+                    [$"GM: {caster.Name}'s {power.Name} can't land: its effect has been deleted - resolve it on {target.Name} by hand (AV {roll.Total})."]);
+            }
+            effectName = template.Name;
+        }
         // The schools are read only when the cast paid any-school mana (task D finding 8): without it the
         // power's own damage type stands, whatever school's mana it was paid with
         var schools = cast.AnySchool != null ? await _schools.GetAllSchoolsAsync() : [];
@@ -537,6 +553,8 @@ public class PowerCastResolver
     /// chain that reaches no one: the line says so, the cast stays spent - and when the map was taken down before
     /// the completion and the cast stored no targets to fall back on, the GM is told to resolve the cast by hand
     /// (task E finding 2); a sustained power that reaches no one drops its concentration (review finding 2).
+    /// Its effect deleted since the cast started refuses the completion before the map is re-read, as the
+    /// cast-now path refuses such a cast when it starts (task F finding 2).
     /// </summary>
     private async Task<CastCompletion> CompleteManyAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
         IReadOnlyDictionary<int, CharacterEdit>? others, CastRoll roll, List<string> parts, long now, int pumpedAmount,
@@ -557,6 +575,26 @@ public class PowerCastResolver
             return new CastCompletion(
                 Describe(caster.Name, power.Name, null, roll, parts, "completes"),
                 [$"GM: {caster.Name} isn't at a table anymore: resolve {caster.Name}'s {power.Name} by hand."]);
+        }
+
+        // Its effect: still there, as the cast-now path checks when the cast starts - deleted or taken out of
+        // use while the casting was going (task F finding 2), the completion is refused as the place's
+        // completion refuses it, before the map is re-read: no exchange carries an effect that is gone, and
+        // the GM resolves the cast by hand
+        string? effectName = null;
+        if (settings.Outcome.EffectTemplateId is int templateId2)
+        {
+            var template = await _templateDal.GetTemplateAsync(templateId2);
+            if (template is not { IsActive: true })
+            {
+                parts.Add("its effect has been deleted: nothing happens");
+                if (DropSustain(caster, sustainId) is { } dropped)
+                    parts.Add(dropped);
+                return new CastCompletion(
+                    Describe(caster.Name, power.Name, null, roll, parts, "completes"),
+                    [$"GM: {caster.Name}'s {power.Name} can't land: its effect has been deleted - resolve it by hand (AV {roll.Total})."]);
+            }
+            effectName = template.Name;
         }
 
         // What it reaches now, read as the cast started reading the map (task E finding 1: in this flow and unit
@@ -611,9 +649,6 @@ public class PowerCastResolver
         if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } told)
             parts.Add(told);
 
-        string? effectName = settings.Outcome.EffectTemplateId is int templateId2
-            ? (await _templateDal.GetTemplateAsync(templateId2))?.Name
-            : null;
         // The schools are read only when the cast paid any-school mana (task D finding 8): without it the
         // power's own damage type stands, whatever school's mana it was paid with
         var manySchools = cast.AnySchool != null ? await _schools.GetAllSchoolsAsync() : [];
@@ -673,7 +708,8 @@ public class PowerCastResolver
     /// its trigger doing the power to whoever is in it - and once the save commits the region's explosion plays and
     /// whoever is in it is acted on. Refused now: nothing happens, the cast stays spent; a sustained place whose
     /// completion is refused drops its concentration, and the parts - the pump paid - stay in the line (review
-    /// finding 2). Without a map: the GM applies it by hand.
+    /// finding 2). A sustained place also re-checks its effect's duration (task F finding 1), as the cast-now
+    /// path checks it when the cast starts. Without a map: the GM applies it by hand.
     /// </summary>
     private async Task<CastCompletion> CompletePlaceAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
         CastRoll roll, List<string> parts, Guid? sustainId, long now, int pumpedAmount)
@@ -696,7 +732,9 @@ public class PowerCastResolver
 
         // The effect re-read now, as the cast-now path reads it (task D finding 2): its name is what the place's
         // trigger puts on and names, and what the line and the GM's notes say; deleted since it started, the
-        // place has nothing to put on
+        // place has nothing to put on. A sustained place re-checks its effect's duration too (task F finding 1),
+        // as the cast-now path checks it when the cast starts: the GM may have taken the duration out while the
+        // casting was going, and an effect with none would outlast the place
         string? effectName = null;
         if (settings.Outcome.EffectTemplateId is int templateId)
         {
@@ -707,6 +745,19 @@ public class PowerCastResolver
                 if (DropSustain(caster, sustainId) is { } dropped)
                     parts.Add(dropped);
                 return new CastCompletion(Describe(caster.Name, power.Name, null, roll, parts, "completes"), []);
+            }
+            if (settings.Lasting.Kind == PowerLastingKind.Sustained
+                && EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue) == null)
+            {
+                // The effect would outlast the sustained place (the cast-now path's own check, CastOnPlaceAsync,
+                // repeated now): the completion is refused as the other refusals' are - the concentration drops,
+                // the parts stay in the line, and the GM is told
+                parts.Add($"its effect, {template.Name}, has no duration of its own: it would outlast the place - nothing happens");
+                if (DropSustain(caster, sustainId) is { } dropped)
+                    parts.Add(dropped);
+                return new CastCompletion(
+                    Describe(caster.Name, power.Name, null, roll, parts, "completes"),
+                    [$"GM: {caster.Name}'s {power.Name} is a sustained place whose effect, {template.Name}, has no duration of its own: it would outlast the place. The GM gives the effect a duration in the skill editor, or applies the cast by hand."]);
             }
             effectName = template.Name;
         }
