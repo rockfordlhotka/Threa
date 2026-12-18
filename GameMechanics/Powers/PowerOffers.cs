@@ -615,10 +615,10 @@ internal static class AsCharacter
         RunAsAsync(scopes, ThreaPrincipal.ForCharacter(characterId), work);
 
     /// <summary>
-    /// As <see cref="RunAsync"/>, for a principal the caller makes itself: a full-round cast's completion
-    /// reads the map as the rights the cast started with - the caster's own (<see
-    /// cref="ThreaPrincipal.ForCharacter"/>) or, when the cast started with staff rights, <see
-    /// cref="ThreaPrincipal.ForCharacterWithStaff"/> (design/POWERS.md "Built (stage 10c)").
+    /// As <see cref="RunAsync"/>, for a principal the caller makes itself: a full-round cast's completion reads
+    /// the map with the rights the cast started with - the cast completion's principal for its caster, <see
+    /// cref="ThreaPrincipal.ForCastCompletion"/>, carrying the staff rights when the cast started with them
+    /// (design/POWERS.md "Built (stage 10c)").
     /// </summary>
     public static async Task<T> RunAsAsync<T>(IServiceScopeFactory scopes, IPrincipal principal, Func<IServiceProvider, Task<T>> work)
     {

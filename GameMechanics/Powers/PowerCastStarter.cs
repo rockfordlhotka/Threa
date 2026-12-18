@@ -196,9 +196,10 @@ public class PowerCastStarter
     /// What an area's or a chain's cast that took a full round or longer reaches now, from the map as it stands when
     /// the casting completes (the aim the cast stored): an area's from wherever it was aimed (who is in it now; the
     /// ones the players aren't shown are the GM's line, as the cast's is), a chain's from its stored targets kept in
-    /// order while each is still a valid next link (at the table, alive, seen, the first within range, each next
-    /// within a jump with a line between them): the chain ends at the first that isn't. Never refuses: the cast is
-    /// spent whatever it reaches (nothing is in the area, or the chain reached no one, and the line says so).
+    /// order while each is still a valid next link (at the table, alive, seen by the caster as the cast picked them,
+    /// the first within range, each next within a jump with a line between them): the chain ends at the first that
+    /// isn't. Never refuses: the cast is spent whatever it reaches (nothing is in the area, or the chain reached no
+    /// one, and the line says so).
     /// <paramref name="others"/> are the characters the time system has loaded with the completion (fresher than the
     /// stored rows where one is there). Runs as the caller it is given (the caster's server-made principal).
     /// </summary>
@@ -228,17 +229,30 @@ public class PowerCastStarter
 
         if (chain)
         {
+            // What the caster sees of each one, read once as the cast picked them (task C finding 3): the chain
+            // ends at the first target the caster can't see, by the same rule PickTargetsAsync uses - staff
+            // rights see all (the cast started with them: the completion reads with the equivalent rights)
+            var facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, targetIds);
+            var user = _applicationContext.User;
+            var onMap = !(ThreaPrincipal.IsStaff(user) || ThreaPrincipal.IsServerStaff(user)
+                          || ThreaPrincipal.AgentTableId(user) == tableId)
+                && await _mapQueries.PostureOfAsync(tableId, caster.Id) != null;
             var kept = new List<Character>();
             for (var i = 0; i < targetIds.Count; i++)
             {
                 var row = await LinkAsync(targetIds[i]);
                 if (row == null)
                     break; // the chain ends at the first that isn't a valid link anymore
+                var fact = facts[targetIds[i]];
+                // The caster sees each one it aims: a target the map can't say of, with a token on the scene,
+                // isn't seen (a token not shown to the players, as PickTargetsAsync reads it)
+                if (fact is { Known: true, CanSee: false }
+                    || onMap && !fact.Known && await _mapQueries.HasTokenAsync(tableId, targetIds[i]))
+                    break;
                 if (i == 0)
                 {
                     // The first as any power cast on someone else: seen, a line of sight, within range
-                    var facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, targetIds[i]);
-                    if (PowerCasting.MapRefusal(facts, power, row.Name, x) is not null)
+                    if (PowerCasting.MapRefusal(fact, power, row.Name, x) is not null)
                         break;
                 }
                 else

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using Csla;
@@ -451,14 +452,22 @@ public class PowerCastResolver
         var attack = new PendingAttack(tableId, caster.Name, target.Id, target.Name,
             PowerCastingService.AttackData(power, roll, cast.X + pumpedAmount, cast.X, caster.Id, mapFacts, target.Name,
                 now, effectName, damageType));
-        _unitOfWork.AfterCommit(() => RunAfterCommit(tableId,
+        // The exchange starts and the post-commit scope runs as the cast completion's principal for the caster
+        // (task C findings 2 and 4)
+        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights);
+        // The by-hand note keeps a hidden target, a hidden caster and a subtle cast on the GM's line, as the
+        // cast-now path keeps them (task C finding 1): it is the GM's only when the caster is hidden from the
+        // players, the cast is subtle, or the target is an NPC the players aren't shown
+        var noteGmOnly = cast.Subtle || Messaging.ActivityLogVisibility.HiddenFromPlayers(caster)
+            || !ReferenceEquals(target, caster) && target.IsNpc && !target.VisibleToPlayers;
+        _unitOfWork.AfterCommit(() => RunAfterCommit(tableId, principal,
             $"{caster.Name}'s {power.Name} didn't reach {target.Name} (GM: resolve it by hand, AV {roll.Total}).",
             async services =>
             {
                 var starter = services.GetRequiredService<PowerCastStarter>();
-                var started = await starter.StartAttackCoreAsync(caster.Id, attack, ThreaPrincipal.ForCharacter(caster.Id));
+                var started = await starter.StartAttackCoreAsync(caster.Id, attack, principal);
                 if (started.Note != null)
-                    PublishLine(attack.TableId, started.Note, gmOnly: false);
+                    PublishLine(attack.TableId, started.Note, gmOnly: noteGmOnly);
             }));
         return new CastCompletion(Describe(caster.Name, power.Name, target.Name, roll, parts, "completes"), []);
     }
@@ -468,9 +477,12 @@ public class PowerCastResolver
     /// made the cast may be disposed by then - review finding 4), apart from the caller's async flow (as
     /// <see cref="AsCharacter"/> does), fire-and-forget (AfterCommit is synchronous): a failure is logged and
     /// told to the GM on the table's GM-only channel (<paramref name="failureLine"/>), never thrown into the
-    /// (already committed) save or left unobserved.
+    /// (already committed) save or left unobserved. The scope runs as the cast completion's principal for the
+    /// caster (<paramref name="principal"/>: task C finding 2), so the work that loads and saves characters
+    /// through the data portal - a place's trigger acting on whoever is inside it - is authorized as the
+    /// completion's principal, not anonymously.
     /// </summary>
-    private void RunAfterCommit(Guid tableId, string failureLine, Func<IServiceProvider, Task> work)
+    private void RunAfterCommit(Guid tableId, IPrincipal principal, string failureLine, Func<IServiceProvider, Task> work)
     {
         _ = RunInScopeAsync();
 
@@ -479,6 +491,7 @@ public class PowerCastResolver
             try
             {
                 await using var scope = _scopes.CreateAsyncScope();
+                scope.ServiceProvider.GetRequiredService<ApplicationContext>().User = principal;
                 await work(scope.ServiceProvider);
             }
             catch (Exception ex)
@@ -559,14 +572,21 @@ public class PowerCastResolver
         var many = _starter.BuildMany(tableId, caster, power, replan, roll, cast.X + pumpedAmount, cast.X, cast.Subtle,
             casterHidden, effectName, now, damageType);
         var reached = replan.Targets.Count == 0 ? "anyone" : Names(replan.Targets);
-        _unitOfWork.AfterCommit(() => RunAfterCommit(many.TableId,
+        // The exchanges start and the post-commit scope runs as the cast completion's principal for the caster
+        // (task C findings 2 and 4)
+        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights);
+        // The by-hand notes of targets the players are shown stay on the players' line only as the cast's own
+        // would (task C finding 1): a hidden caster's or a subtle cast's notes are the GM's only, and the
+        // hidden targets' are split onto the GM's line as StartManyAsync does (many.HiddenTargets)
+        var notesGmOnly = casterHidden || cast.Subtle;
+        _unitOfWork.AfterCommit(() => RunAfterCommit(many.TableId, principal,
             $"{caster.Name}'s {power.Name} didn't reach {reached} (GM: resolve it by hand, AV {roll.Total}).",
             async services =>
             {
                 var starter = services.GetRequiredService<PowerCastStarter>();
-                var started = await starter.StartManyAsync(caster.Id, many, ThreaPrincipal.ForCharacter(caster.Id));
+                var started = await starter.StartManyAsync(caster.Id, many, principal);
                 foreach (var note in started.Notes)
-                    PublishLine(many.TableId, note, gmOnly: false);
+                    PublishLine(many.TableId, note, gmOnly: notesGmOnly);
                 foreach (var note in started.GmNotes)
                     PublishLine(many.TableId, note, gmOnly: true);
             }));
@@ -692,9 +712,11 @@ public class PowerCastResolver
             if (casterInside)
                 parts.Add(PowerCasting.CaughtWarning(caster.Name, power.Name));
             // The place started once the time system's save commits, as the cast-now path starts it, in a scope of
-            // its own (review finding 4): a failure is logged and told to the GM, never thrown into the
-            // (already committed) save or left unobserved
-            _unitOfWork.AfterCommit(() => RunAfterCommit(tableId,
+            // its own (review finding 4) as the cast completion's principal for the caster (task C findings 2 and
+            // 4: its trigger loads and saves whoever is inside the place through the data portal): a failure is
+            // logged and told to the GM, never thrown into the (already committed) save or left unobserved
+            var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights);
+            _unitOfWork.AfterCommit(() => RunAfterCommit(tableId, principal,
                 $"{caster.Name}'s {power.Name} didn't reach the place it was aimed at (GM: resolve it by hand, AV {roll.Total}).",
                 async services => await services.GetRequiredService<PowerPlaces>().StartAsync(tableId, sceneId, region,
                     plan.Template!, plan.MetersPerSquare, subtle || casterHidden, plan.AimedAtCaster,
@@ -704,9 +726,10 @@ public class PowerCastResolver
         {
             // The scene changed since it was aimed (or is full): the cast stands, the GM applies it by hand
             parts.Add($"it couldn't be drawn on the map ({ex.Message})");
-            // Nothing on the map to sustain: the concentration drains nothing (the GM's by hand)
-            if (DropSustain(caster, sustainId) != null)
-                sustainId = null;
+            // Nothing on the map to sustain: the concentration drops, and its note stays in the line, as the
+            // other refusals' do (task C finding 7)
+            if (DropSustain(caster, sustainId) is { } dropped)
+                parts.Add(dropped);
             return new CastCompletion(
                 Describe(caster.Name, power.Name, null, roll, parts, "completes"),
                 [$"GM: apply {caster.Name}'s {power.Name} by hand ({what} {lasts})."]);
@@ -736,16 +759,14 @@ public class PowerCastResolver
     /// 1 and 5): the shared <see cref="ApplicationContext"/> user is never swapped - in Blazor that would push
     /// the auth state to the GM's circuit, and any concurrent portal call would run as the caster - so each map
     /// read the completion needs is a new scope apart from the caller's async flow (<see cref="AsCharacter"/>;
-    /// the time system runs as the server, not as the player), with the caster's own principal (<see
-    /// cref="ThreaPrincipal.ForCharacter"/>) or, when the cast started with staff rights, <see
-    /// cref="ThreaPrincipal.ForCharacterWithStaff"/>: a hidden NPC the cast reaches stays a target it reaches,
-    /// as it was when the cast started. The map's own checks read the caster's table membership either way
-    /// (design/POWERS.md "Built (stage 10c)").
+    /// the time system runs as the server, not as the player), with the cast completion's principal for the
+    /// caster (<see cref="ThreaPrincipal.ForCastCompletion"/>, carrying the staff rights when the cast started
+    /// with them - task C finding 4): a hidden NPC the cast reaches stays a target it reaches, as it was when
+    /// the cast started. It is the only principal the map's checks read as a member of every table its caster
+    /// is at (design/POWERS.md "Built (stage 10c)").
     /// </summary>
     private Task<T> AsCastReaderAsync<T>(CharacterEdit caster, CastPayload cast, Func<IServiceProvider, Task<T>> work) =>
-        AsCharacter.RunAsAsync(_scopes,
-            cast.StaffRights ? ThreaPrincipal.ForCharacterWithStaff(caster.Id) : ThreaPrincipal.ForCharacter(caster.Id),
-            work);
+        AsCharacter.RunAsAsync(_scopes, ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights), work);
 
     // A line for the table once the time system's save commits (a full-round cast's own follow-up)
     private void PublishLine(Guid tableId, string message, bool gmOnly)

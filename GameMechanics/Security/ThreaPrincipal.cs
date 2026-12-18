@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Security.Claims;
 using System.Security.Principal;
 using GameMechanics.Player;
@@ -53,29 +54,47 @@ public static class ThreaPrincipal
 
     /// <summary>
     /// Claim of a server-made principal that reads with the staff rights a cast started with
-    /// (<see cref="ForCharacterWithStaff"/>): the time system completes a full-round cast as the server, and
+    /// (<see cref="ForCastCompletion"/>): the time system completes a full-round cast as the server, and
     /// the cast's completion re-plans an area, a chain or a place's aim with the rights the cast itself
     /// started with (design/POWERS.md "Built (stage 10c)").
     /// </summary>
     public const string ServerStaffClaim = "threa:server_staff";
 
     /// <summary>
-    /// A principal that may read and change character <paramref name="characterId"/> only (as
-    /// <see cref="ForCharacter"/>) and reads the map with the staff rights a cast started with: the cast
-    /// started with the table's GM's or an administrator's rights, or with its NPC agent's (the agent acts
-    /// for the GM), so a hidden NPC the cast reaches stays a target it reaches at completion, as it was when
-    /// the cast started (design/POWERS.md "Built (stage 10c)"). Only GameMechanics makes one, for a cast's
-    /// completion's map reads.
+    /// Claim of a server-made principal for a cast's completion (<see cref="ForCastCompletion"/>): it may
+    /// read and change the cast's caster, read the map of the tables the caster is at, and - carrying the
+    /// staff claim too, when the cast started with staff rights - read the map with those rights.
     /// </summary>
-    internal static ClaimsPrincipal ForCharacterWithStaff(int characterId) =>
-        new(new ClaimsIdentity(
-        [
+    public const string CastCompletionClaim = "threa:cast_completion";
+
+    /// <summary>
+    /// A principal for a cast's completion, for its caster: a server-made principal the time system's
+    /// completion makes only for itself - a cast's completion (design/POWERS.md "Built (stage 10c)"). It
+    /// may read and change the caster only (as <see cref="ForCharacter"/>) and is a member of every table
+    /// the caster is at (<see cref="AccessChecks.IsTableMemberAsync"/>: the completion's map reads and the
+    /// exchanges it starts), reading the map with the staff rights the cast started with when
+    /// <paramref name="staffRights"/> (the cast started with the table's GM's or an administrator's rights,
+    /// or with its NPC agent's - the agent acts for the GM), so a hidden NPC the cast reaches stays a
+    /// target it reaches at completion, as it was when the cast started. Never make one for anything else.
+    /// </summary>
+    internal static ClaimsPrincipal ForCastCompletion(int characterId, bool staffRights)
+    {
+        var claims = new List<Claim>
+        {
             new Claim(CharacterClaim, characterId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-            new Claim(ServerStaffClaim, "1")
-        ], "threa:server"));
+            new Claim(CastCompletionClaim, "1")
+        };
+        if (staffRights)
+            claims.Add(new Claim(ServerStaffClaim, "1"));
+        return new(new ClaimsIdentity(claims, "threa:server"));
+    }
+
+    /// <summary>Whether this is a server-made principal for a cast's completion (<see cref="ForCastCompletion"/>).</summary>
+    public static bool IsCastCompletion(IPrincipal? principal) =>
+        principal is ClaimsPrincipal { Identity.IsAuthenticated: true } p && p.FindFirst(CastCompletionClaim) != null;
 
     /// <summary>Whether this is a server-made principal reading with the staff rights a cast started with
-    /// (<see cref="ForCharacterWithStaff"/>).</summary>
+    /// (<see cref="ForCastCompletion"/>).</summary>
     public static bool IsServerStaff(IPrincipal? principal) =>
         principal is ClaimsPrincipal { Identity.IsAuthenticated: true } p && p.FindFirst(ServerStaffClaim) != null;
 

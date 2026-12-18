@@ -179,6 +179,11 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
         if (string.IsNullOrWhiteSpace(ManaSkillId))
             using (BypassPropertyChecks)
                 ManaSkillId = ManaSkills.IdFor(Id);
+        // The canonical name is stored (task C finding 6): "energy" reads as Energy, but "Energy" is what is saved
+        if (DamageType is { } damageType
+            && GameMechanics.Combat.DamageTypeNames.IsKnown(damageType))
+            using (BypassPropertyChecks)
+                DamageType = System.Enum.Parse<GameMechanics.Combat.DamageType>(damageType.Trim(), ignoreCase: true).ToString();
         await unitOfWork.RunAsync(async () =>
         {
             await dal.SaveSchoolAsync(ToDto());

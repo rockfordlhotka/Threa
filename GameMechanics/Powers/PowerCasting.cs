@@ -532,9 +532,11 @@ public static class PowerCasting
     /// The damage type a cast's SV damage is (decision 51, design/POWERS.md "Built (stage 10c)"): a power that deals
     /// SV damage (<see cref="PowerOutcome.DamageType"/> set) and asks for mana of any one school (<c>mana:any</c>) takes
     /// the damage type of the school that actually paid it when that school sets one
-    /// (<see cref="MagicSchoolDefinition.DamageType"/>); otherwise the power's own. <paramref name="paidSchool"/> is the
-    /// school <see cref="AnySchoolOf"/> settled on; null without any-school mana, which leaves a power without
-    /// <c>mana:any</c> unchanged (its own damage type stands, whatever school's mana it was paid with).
+    /// (<see cref="MagicSchoolDefinition.DamageType"/>); otherwise the power's own. An inactive school's color sets
+    /// nothing (the power's own type stands, as the screens - which list the active schools only - read it).
+    /// <paramref name="paidSchool"/> is the school <see cref="AnySchoolOf"/> settled on; null without any-school mana,
+    /// which leaves a power without <c>mana:any</c> unchanged (its own damage type stands, whatever school's mana it
+    /// was paid with).
     /// </summary>
     public static string? DamageTypeFor(PowerSettings power, string? paidSchool,
         IReadOnlyList<MagicSchoolDefinition> schools)
@@ -558,8 +560,10 @@ public static class PowerCasting
         return string.IsNullOrWhiteSpace(school?.DamageType) ? null : $"{school!.Name.ToLowerInvariant()}'s color";
     }
 
+    // Only an active school's color decides (task C finding 5): the screens list the active schools only, so an
+    // inactive school's color sets nothing here either - the power's own damage type stands
     private static MagicSchoolDefinition? School(string schoolId, IReadOnlyList<MagicSchoolDefinition> schools) =>
-        schools.FirstOrDefault(s => string.Equals(s.Id, schoolId, StringComparison.OrdinalIgnoreCase));
+        schools.FirstOrDefault(s => s.IsActive && string.Equals(s.Id, schoolId, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The damage a power attack's hit adds to its SV: the power's base (decision 61) and the power poured in
     /// that buys damage (decision 54, +1 a point); 0 for a power without SV damage.</summary>

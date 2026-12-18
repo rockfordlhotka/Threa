@@ -1556,32 +1556,42 @@ own code, extracted into shared helpers, never a second copy of it.
   staff rights - as new optional properties, so stored casts stay readable.
 - **Completing it** (`PowerCastResolver.CompleteAsync`, run by `FullRoundActionCompleter` from the time system and
   solo play): rolled as now, a failure's penalty as now. On a success the cast-now path's own work runs once the time
-  system's save commits, as a server-made principal for the caster (`ThreaPrincipal.ForCharacter`; the time system
-  runs as the server, not as the player, and `AccessChecks.IsTableMemberAsync` now reads that principal as a member
-  of every table the character is at, as it already does for an offer's landing). The completion's map reads run in
-  DI scopes of their own as the rights the cast started with (`AsCharacter.RunAsAsync`: the shared
+  system's save commits, as a server-made principal for the cast's completion - `ThreaPrincipal.ForCastCompletion`,
+  a principal for a cast's completion, for its caster, made only by the time system's completion (the time system
+  runs as the server, not as the player). It is the one principal `AccessChecks.IsTableMemberAsync` reads as a member
+  of every table the character is at - a plain `ThreaPrincipal.ForCharacter` is not, it reads and changes its one
+  character only - reading the map the caster reads and starting the cast's exchanges as the caster. The completion's
+  map reads run in DI scopes of their own as the rights the cast started with (`AsCharacter.RunAsAsync`: the shared
   `ApplicationContext`'s user is never swapped - in Blazor that would push the auth state to the GM's circuit, and
-  any concurrent portal call would run as the caster) - the caster's own principal, or with the staff rights a GM's
-  or the NPC agent's cast started with (`ThreaPrincipal.ForCharacterWithStaff`, carried in `CastPayload.StaffRights`),
-  so a hidden NPC the cast reaches stays a target it reaches. The post-commit work runs the same way, in a scope of
-  its own (the scope that made the cast may be disposed by then), and a failure is logged and told to the GM on the
-  table's GM-only channel, never thrown into the committed save or left unobserved. A sustained power whose
+  any concurrent portal call would run as the caster) - the same completion principal, carrying the staff rights a
+  GM's or the NPC agent's cast started with (`CastPayload.StaffRights`), so a hidden NPC the cast reaches stays a
+  target it reaches. The post-commit work runs the same way, in a scope of its own - set to the same principal, so
+  work that loads and saves characters through the data portal is authorized as the completion's, not anonymously
+  (the scope that made the cast may be disposed by then) - and a failure is logged and told to the GM on the table's
+  GM-only channel, never thrown into the committed save or left unobserved. A sustained power whose
   completion is refused drops its concentration, and the parts - the pump paid - stay in the line:
   - **A single-target attack:** the target is re-checked (gone, dead, or the map now out of its reach or sight:
     "nothing happens"), then the targeted exchange is started exactly as the cast-now path builds it (AV the roll's
     total, the damage bonus with X plus the pump, the effect, the duration points, the reach, the sustain link, and
     the map facts read at completion - the range, the cover and the sight between the two - riding it, as the
     cast-now path's do) - the builder is shared (`PowerCastingService.AttackData`, started through
-    `PowerCastStarter`). If it can't be started, the line asks the GM to resolve it by hand, as the cast-now path does.
+    `PowerCastStarter`). If it can't be started, the line asks the GM to resolve it by hand, as the cast-now path
+    does - the GM's only when the cast-now path would keep it off the players' (a hidden caster, a subtle cast, or
+    a target the players aren't shown).
   - **An area or a chain:** re-planned from the map **now** with the stored aim, read as the cast started reading it
     (with the staff rights when the cast started with them, so a hidden NPC it reaches stays a target it reaches -
     `PowerCastStarter.ReplanManyAsync`: who is in the area now; a chain's stored targets kept in order while each is
-    still a valid next link, the chain ending at the first that isn't), then per target what `StartManyAsync` does
-    (the exchanges, the offers, the map effect's playback). No one in the area now: "completes, but no one is in the
-    area".
+    still a valid next link - at the table, alive, seen by the caster as the cast picked them (the same rule
+    `PickTargetsAsync` uses, staff rights seeing all), the first within range and each next within a jump with a line
+    between them - the chain ending at the first that isn't), then per target what `StartManyAsync` does (the
+    exchanges, the offers, the map effect's playback; the by-hand notes of targets the players are shown on the
+    players' line only as the cast's own would be - a hidden caster's or a subtle cast's are the GM's only, and the
+    hidden targets' are split onto the GM's line as `StartManyAsync` does). No one in the area now: "completes, but
+    no one is in the area".
   - **A place:** the region is drawn at completion as `CastOnPlaceAsync`'s success path does, re-validating the aim
     now (in range and sight; refused, "nothing happens") and sharing its code; the trigger's damage is the resolved
-    type (`PowerPlaces.Draw`'s `dealtDamageType`).
+    type (`PowerPlaces.Draw`'s `dealtDamageType`); its post-commit start runs as the completion's principal, so the
+    trigger acts on whoever is inside through the data portal as the completion, not anonymously.
   The shared code is extracted into `PowerCastStarter` (picking and re-planning the targets, starting the exchange
   and the offers) and used by the cast-now and the completion path alike - no duplicate code paths.
 - **The color paid for `{M}` sets the damage type (decision 51):** `MagicSchoolDefinition.DamageType` - a nullable
@@ -1591,10 +1601,12 @@ own code, extracted into shared helpers, never a second copy of it.
   (`PowerCasting.DamageTypeFor`, the one helper, used everywhere the cast's damage type is read - the single attack's
   `PowerAttackData`, each area or chain target's exchange, a place's trigger damage, the cast-now and the completion
   paths, the paid school carried in `CastPayload.AnySchool`). The log line names the color when it decided
-  (`PowerCasting.DamageColorNote`, "SV 7 Piercing damage (life's color)"). Powers without `mana:any` are unchanged,
-  and an item's power can't have `mana:any` (already refused, stage 10b).
-- **The school's damage type is set and edited:** `MagicSchoolDefinitionEdit.DamageType`, ruled null or a valid
-  `DamageType` name (`DamageTypeNames.IsKnown`); the GM's school editor has a "Damage type of its color" select
+  (`PowerCasting.DamageColorNote`, "SV 7 Piercing damage (life's color)"). An inactive school's color sets nothing
+  (the power's own type stands, as the screens - which list the active schools only - read it). Powers without
+  `mana:any` are unchanged, and an item's power can't have `mana:any` (already refused, stage 10b).
+- **The school's damage type is set and edited:** `MagicSchoolDefinitionEdit.DamageType`, ruled null or one of the
+  game's five `DamageType` names (`DamageTypeNames.IsKnown`: case-insensitive, and nothing else - no synonyms, no
+  enum's numeric value; the edit stores the canonical name, `Energy`, not `energy`); the GM's school editor has a "Damage type of its color" select
   ("(the spell's own)" plus the five types), and the school list shows it when one is set. **(default)** Migration 34
   (`SchemaInitializer.AddSchoolDamageTypes`) sets the four core schools' stored JSON only where the property is
   absent (`json_set` where `json_type(Json, '$.DamageType') IS NULL` - SQL NULL only when the key is missing, so the
@@ -1614,13 +1626,19 @@ own code, extracted into shared helpers, never a second copy of it.
   is no longer valid; a full-round place is drawn at completion; the faster-step option still works; a `mana:any`
   attack paid with a school that sets a DamageType deals that type, one without keeps the power's own; the school
   edit rule rejects a bad name; migration 34 sets the defaults only where absent and is idempotent, and keeps the
-  GM's explicit null; the server-made principal counts as a table member. And the code review's findings: the
+  GM's explicit null; the cast completion principal counts as a table member and a plain server-made principal does
+  not. And the first code review's findings: the
   completion's map read runs as the cast with the shared context's user never swapped; a sustained full-round place
   whose aim is refused at completion leaves no concentration and keeps the pump paid in the line; the attack's
   exchange carries the map facts read at completion; the completion works from a scope of its own; a GM's NPC
   full-round area hits a hidden NPC in the area at completion, as it would cast now; and the agent's any-school list
-  shows only the active schools. The seeded "Basic damage" is cast end to end from the seed without a faster step
-  (`StarterSpellsTests`).
+  shows only the active schools. The second code review's findings: a hidden caster's or a hidden target's by-hand
+  note is the GM's only (single attack and area, the hidden targets' split as `StartManyAsync` does); a full-round
+  damage place on the caster's own square damages them at completion, its trigger running as the completion's
+  principal and not anonymously; a chain link the caster can't see at completion ends the chain there; an inactive
+  school's color sets nothing; `DamageTypeNames.IsKnown` is the five names only and the school edit stores the
+  canonical name; and a sustained place whose region can't be drawn keeps its sustain note in the line. The seeded
+  "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag
 
