@@ -1567,12 +1567,20 @@ own code, extracted into shared helpers, never a second copy of it.
   started with passed to them explicitly: the `MapQueries` methods the completion uses take the caller the read is
   made for (`asUser`), which their access checks (`AccessChecks.IsTableMemberAsync`, `SeesAllAsync`) read instead of
   the shared context's user - the shared `ApplicationContext`'s user is never swapped (in Blazor that would push the
-  auth state to the GM's circuit, and any concurrent portal call would run as the caster). The rights are the
+  auth state to the GM's circuit, and any concurrent portal call would run as the caster). The caster's own token is
+  its own to the completion principal too (`MapQueries.PostureOfAsync`: `ThreaPrincipal.ActingOnCharacterId` is the
+  caller's own token to it, only for the completion principal, which carries no PlayerId claim) - a chain's re-plan
+  reads a hidden caster's own posture as the caster itself reads it. The rights are the
   same completion principal, carrying the staff rights the cast started with - this table's own GM's (by the
   player's id, read as `MapQueries.SeesAllAsync` reads them, which `PowerCastingService.StartedWithStaff` reuses
   rather than a GameMaster role anywhere) or its NPC agent's - scoped to the table the cast started at
   (`CastPayload.StaffTableId`, `ThreaPrincipal.ServerStaffTableId`): they read that table's map with them, and no
-  token of any other, so a hidden NPC the cast reaches stays a target it reaches. The post-commit work runs in a scope of its own, apart from the caller's flow (the scope that
+  token of any other, so a hidden NPC the cast reaches stays a target it reaches. One rule at both ends (task H):
+  the start reads them the same way - the cast's target check (`PowerCastStarter.CheckTargetAtTableAsync`, shared by
+  the cast now, the area's and the chain's named targets and the agent's pre-check) and the chain's picking
+  (`PickTargetsAsync`) ask `MapQueries.SeesAllAsync` rather than a role anywhere, so a GameMaster-role user playing
+  at another's table can neither name a hidden NPC nor start a cast with the rights: what the start accepts the
+  completion keeps. The post-commit work runs in a scope of its own, apart from the caller's flow (the scope that
   made the cast may be disposed by then): the cast's exchanges run as the completion's principal, and a place's
   trigger dispatch as the ambient the time system had - the time system's own user, with its rights - so work that
   loads and saves characters through the data portal is authorized, not anonymously - and a failure is logged and
@@ -1584,9 +1592,12 @@ own code, extracted into shared helpers, never a second copy of it.
   effect has been deleted: nothing happens", no exchange or region started - and the attack's and the area's notes
   ask the GM to resolve the cast by hand. A sustained power whose
   completion is refused drops its concentration, and the parts - the pump paid - stay in the line:
-  - **A single-target attack:** the target is re-checked (gone, dead, or the map now out of its reach or sight:
-    "nothing happens") - the refusal read as the cast-now path's, with the time system's own ambient user, and when
-    the ambient can't read the map, as the cast started reading it - then the targeted exchange is started exactly as
+  - **A single-target attack:** the target is re-checked (gone, dead, the map now out of its reach or sight, or -
+    for a cast that started without the staff rights - now an NPC the players aren't shown, as a chain's links and
+    the start's target check treat one: "nothing happens", the line not naming the NPC and the GM-only note doing
+    it, the parts - the pump paid - staying in the line) - the refusal read as the cast-now path's, with the time
+    system's own ambient user, and when the ambient can't read the map, as the cast started reading it - then the
+    targeted exchange is started exactly as
     the cast-now path builds it (AV the roll's
     total, the damage bonus with X plus the pump, the effect, the duration points, the reach, the sustain link, and
     the map facts read at completion - the range, the cover and the sight between the two - riding it, as the
@@ -1620,7 +1631,10 @@ own code, extracted into shared helpers, never a second copy of it.
     scene triggers do for whoever fires them and as the cast-now path runs it as the caller - not as the completion's
     principal for the caster, which reaches the caster alone - so the trigger acts on whoever is inside through the
     data portal. A place that started without a map stored no aim: a map that went up since gives it nothing to be
-    drawn at, and a GM note tells the GM to apply the cast by hand, never a silent "Nothing happens". And a failure
+    drawn at, and a GM note tells the GM to apply the cast by hand, never a silent "Nothing happens". A subtle
+    place's completion carries the players' "seen" line the cast-now place path builds (`PlayersMessage = seen`),
+    in the drawn branch and the no-map and no-aim branches alike: what the place does, without its caster (task H).
+    And a failure
     of the draw at completion - the scene changed, is full, or the write fails, any failure but a cancellation, not
     only the rule's own - is caught as the map reads' failures are: the cast stays spent, the parts stay in the line,
     the concentration drops, the GM applies it by hand, and the exception is logged, never thrown into the committed
@@ -1642,7 +1656,8 @@ own code, extracted into shared helpers, never a second copy of it.
   `mana:any` are unchanged, and an item's power can't have `mana:any` (already refused, stage 10b).
 - **The school's damage type is set and edited:** `MagicSchoolDefinitionEdit.DamageType`, ruled null or one of the
   game's five `DamageType` names (`DamageTypeNames.IsKnown`: case-insensitive, and nothing else - no synonyms, no
-  enum's numeric value; the edit stores the canonical name, `Energy`, not `energy`); the GM's school editor has a "Damage type of its color" select
+  enum's numeric value; the edit stores the canonical name, `Energy`, not `energy`, and whitespace is stored null -
+  "the spell's own", never the whitespace itself); the GM's school editor has a "Damage type of its color" select
   ("(the spell's own)" plus the five types), and the school list shows it when one is set. **(default)** Migration 34
   (`SchemaInitializer.AddSchoolDamageTypes`) sets the four core schools' stored JSON only where the property is
   absent (`json_set` where `json_type(Json, '$.DamageType') IS NULL` - SQL NULL only when the key is missing, so the
@@ -1692,7 +1707,13 @@ own code, extracted into shared helpers, never a second copy of it.
   caught - the completion never throws into the round, the place's draw falling back to a GM by-hand note and the
   schools to the power's own damage type; a player's chain ends at an NPC hidden since the cast; the color that
   decided the type is named in the attack's, area's and chain's lines, cast now and at completion; and the
-  any-school hints list only the schools the caster can pay from. The seeded
+  any-school hints list only the schools the caster can pay from. The seventh code review's findings: a
+  single-target attack's completion drops an NPC the GM hid while the casting was going, for a cast without the
+  staff rights - the line not naming it, the GM-only note doing it, the parts staying in the line; the start's
+  target check reads the staff rights as this table's rule (one rule at both ends), so a GameMaster-role user
+  playing at another's table can't name a hidden NPC, cast now or full round; a subtle place's completion gives
+  the players the seen line in the drawn, no-map and no-aim branches; the school edit stores null for a whitespace
+  damage type; and the completion principal reads the caster's own token as its own. The seeded
   "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag

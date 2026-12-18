@@ -682,7 +682,16 @@ public sealed class MapQueries
         var scene = await LoadActiveSceneAsync(tableId);
         if (scene?.TokenOf(characterId) is not { } token)
             return null;
-        if (!SceneView.PlayersSee(token, scene.Scene.Document) && !AccessChecks.IsOwnToken(asUser ?? _applicationContext.User, token) && !await SeesAllAsync(tableId, asUser))
+        // A cast's completion principal for the caster (ThreaPrincipal.ForCastCompletion) carries no PlayerId
+        // claim, so IsOwnToken reads nothing of it: the token of the character it acts on is its own token to
+        // it too (task H finding 4, only for the completion principal) - a chain's re-plan reads a hidden
+        // caster's own posture as the caster itself reads it
+        var user = asUser ?? _applicationContext.User;
+        var ownToken = AccessChecks.IsOwnToken(user, token)
+            || ThreaPrincipal.IsCastCompletion(user)
+                && ThreaPrincipal.ActingOnCharacterId(user) is { } acting
+                && acting == token.CharacterId;
+        if (!SceneView.PlayersSee(token, scene.Scene.Document) && !ownToken && !await SeesAllAsync(tableId, asUser))
             return null;
         return token.Posture;
     }

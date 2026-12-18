@@ -57,20 +57,18 @@ public class PowerCastStarter
     private readonly ITableDal _tableDal;
     private readonly ICharacterDal _characterDal;
     private readonly MapQueries _mapQueries;
-    private readonly ApplicationContext _applicationContext;
     private readonly ExchangePayments _exchange;
     private readonly PowerOfferTracker _offers;
     private readonly MapEffectPublisher _mapEffects;
     private readonly ILogger<PowerCastStarter> _logger;
 
     public PowerCastStarter(ITableDal tableDal, ICharacterDal characterDal, MapQueries mapQueries,
-        ApplicationContext applicationContext, ExchangePayments exchange, PowerOfferTracker offers,
+        ExchangePayments exchange, PowerOfferTracker offers,
         MapEffectPublisher mapEffects, ILogger<PowerCastStarter> logger)
     {
         _tableDal = tableDal;
         _characterDal = characterDal;
         _mapQueries = mapQueries;
-        _applicationContext = applicationContext;
         _exchange = exchange;
         _offers = offers;
         _mapEffects = mapEffects;
@@ -90,8 +88,11 @@ public class PowerCastStarter
     {
         var settings = power.Power;
         var roster = await _tableDal.GetTableCharactersAsync(table.Id);
-        var staff = ThreaPrincipal.IsStaff(_applicationContext.User)
-            || ThreaPrincipal.AgentTableId(_applicationContext.User) == table.Id;
+        // The staff rights are this table's rule, read the one way the cast's start and completion read them
+        // (MapQueries.SeesAllAsync: the table's own GM by the player's id, its NPC agent) - not a GameMaster
+        // role anywhere (task H finding 2: one rule at both ends, so what the start accepts the completion
+        // keeps); the cast's start reads them the same way PowerCastingService.StartedWithStaff does
+        var staff = await _mapQueries.SeesAllAsync(table.Id);
         var range = PowerCasting.RangeWith(settings, x);
 
         // A character the caster names: at the table, alive, and (for a player) one the players see (the shared
@@ -175,8 +176,12 @@ public class PowerCastStarter
 
     // The target of a cast on someone else (stage 5): at the caster's table, alive, and (for a player) one the
     // players see. The table's GM and its NPC agent (stage 12: the agent acts for the GM) may cast on a hidden
-    // NPC. Shared by the cast (CastOnCasterAsync), an area's or a chain's named targets (PickTargetsAsync) and
-    // the agent's pre-check (CheckTargetAndMapAsync), so the pre-check refuses what the cast would refuse.
+    // NPC - read as this table's rule, the one way the cast's start and completion read the staff rights
+    // (MapQueries.SeesAllAsync, as PowerCastingService.StartedWithStaff and the completion's staff rights do;
+    // task H finding 2: one rule at both ends - not a GameMaster role anywhere, so a GM-role user playing at
+    // another's table can't name a hidden NPC here, cast now or full round). Shared by the cast
+    // (CastOnCasterAsync), an area's or a chain's named targets (PickTargetsAsync) and the agent's pre-check
+    // (CheckTargetAndMapAsync), so the pre-check refuses what the cast would refuse.
     internal async Task<Character> CheckTargetAtTableAsync(CharacterEdit caster, GameTable table, int targetId,
         Func<Character, string> deadRefusal)
     {
@@ -184,9 +189,7 @@ public class PowerCastStarter
         if (!(await _tableDal.GetTableCharactersAsync(table.Id)).Exists(tc => tc.CharacterId == targetId))
             throw notHere;
         var row = await _characterDal.GetCharacterAsync(targetId);
-        if (row.IsNpc && !row.VisibleToPlayers
-            && !ThreaPrincipal.IsStaff(_applicationContext.User)
-            && ThreaPrincipal.AgentTableId(_applicationContext.User) != table.Id)
+        if (row.IsNpc && !row.VisibleToPlayers && !await _mapQueries.SeesAllAsync(table.Id))
             throw notHere;
         if (row.DiedAtGameTime != null)
             throw new PowerCastRefusedException(deadRefusal(row));

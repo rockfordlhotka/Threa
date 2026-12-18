@@ -429,7 +429,10 @@ public class PowerCastResolver
     /// as the caster's server-made principal. One it can't be started leaves the cast spent, and a line asks the
     /// GM to resolve it by hand, as the cast-now path does; a completion refused before the exchange starts drops
     /// the sustained concentration and keeps its parts in the line (review finding 2) - as its effect deleted
-    /// since the cast started does (task F finding 2: the cast-now path refuses such a cast when it starts).
+    /// since the cast started does (task F finding 2: the cast-now path refuses such a cast when it starts), and
+    /// as a target now an NPC the players aren't shown does for a cast that started without the staff rights
+    /// (task H finding 1: as a chain's links and the start's target check treat one - the line doesn't name it,
+    /// the GM-only note does, the parts stay in the line).
     /// </summary>
     private async Task<CastCompletion> CompleteAttackAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
         CharacterEdit target, CastRoll roll, List<string> parts, long now, int pumpedAmount, Guid? sustainId,
@@ -439,6 +442,20 @@ public class PowerCastResolver
             return new CastCompletion(Describe(caster.Name, power.Name, target.Name, roll, parts, "completes"), []);
 
         var settings = power.Power;
+        // The target now an NPC the players aren't shown, and the cast started without the staff rights
+        // (task H finding 1): as LinkAsync ends a chain at one, and CheckTargetAtTableAsync refuses one when
+        // the cast picks it, the cast doesn't reach it - nothing happens: the line doesn't name the NPC (the
+        // GM-only note does), a sustained concentration drops (defensive: an attack can't be sustained, so
+        // there is none to drop today), and the parts - the pump paid - stay in the line
+        if (!cast.StaffRights && target.IsNpc && !target.VisibleToPlayers)
+        {
+            parts.Add("nothing happens");
+            if (DropSustain(caster, sustainId) is { } dropped)
+                parts.Add(dropped);
+            return new CastCompletion(
+                Describe(caster.Name, power.Name, null, roll, parts, "completes"),
+                [$"GM: {target.Name} has been hidden from the players since {caster.Name}'s {power.Name} started: the cast doesn't reach them."]);
+        }
         // Its effect: still there, as the cast-now path checks when the cast starts - deleted or taken out of
         // use while the casting was going (task F finding 2), the completion is refused as the place's
         // completion refuses it, and the GM resolves the cast by hand
@@ -720,7 +737,9 @@ public class PowerCastResolver
     /// whoever is in it is acted on. Refused now: nothing happens, the cast stays spent; a sustained place whose
     /// completion is refused drops its concentration, and the parts - the pump paid - stay in the line (review
     /// finding 2). A sustained place also re-checks its effect's duration (task F finding 1), as the cast-now
-    /// path checks it when the cast starts. Without a map: the GM applies it by hand.
+    /// path checks it when the cast starts. Without a map: the GM applies it by hand. A subtle cast's players
+    /// get the seen line the cast-now place path builds (<see cref="CastPayload.SeenLine"/>) in the drawn
+    /// branch and the no-map and no-aim branches alike (task H finding 3).
     /// </summary>
     private async Task<CastCompletion> CompletePlaceAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
         CastRoll roll, List<string> parts, Guid? sustainId, long now, int pumpedAmount)
@@ -798,6 +817,11 @@ public class PowerCastResolver
                 parts.Add(SustainNote(power));
             if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } toldNoAim)
                 parts.Add(toldNoAim);
+            // A subtle cast's players' line (task H finding 3): what the place does, without its caster -
+            // as the cast-now place path builds it (PlayersMessage = seen), the place not being drawn, by
+            // the power's name
+            if (subtle)
+                cast.SeenLine = $"{power.Name}: {what} {lasts}.";
             return new CastCompletion(
                 Describe(caster.Name, power.Name, null, roll, parts, "completes"),
                 [$"GM: {caster.Name}'s {power.Name} started without a battle map and has no aim to be drawn at: apply it by hand ({PowerCastingService.PlaceShape(settings)}; {what} {lasts})."]);
@@ -855,6 +879,10 @@ public class PowerCastResolver
                 parts.Add(SustainNote(power));
             if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } told)
                 parts.Add(told);
+            // A subtle cast's players' line (task H finding 3), as the cast-now place path builds it for the
+            // no-map branch: what the place does, without its caster, by the power's name
+            if (subtle)
+                cast.SeenLine = $"{power.Name}: {what} {lasts}.";
             return new CastCompletion(
                 Describe(caster.Name, power.Name, null, roll, parts, "completes"),
                 [$"GM: there's no battle map up: apply {caster.Name}'s {power.Name} {where} by hand ({PowerCastingService.PlaceShape(settings)}; {what} {lasts})."]);
@@ -923,6 +951,11 @@ public class PowerCastResolver
             parts.Add(SustainNote(power));
         if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } told2)
             parts.Add(told2);
+        // A subtle cast's players' line (task H finding 3): the same "seen" text the cast-now place path
+        // builds (PlayersMessage = seen) - the region's name (for a subtle cast, the power's own, never its
+        // caster's) and what the place does
+        if (subtle)
+            cast.SeenLine = $"{name}: {what} {lasts}.";
         return new CastCompletion(Describe(caster.Name, power.Name, null, roll, parts, "completes"), []);
     }
 

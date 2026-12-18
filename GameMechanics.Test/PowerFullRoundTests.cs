@@ -2246,4 +2246,238 @@ public class PowerFullRoundTests : TestBase
         StringAssert.Contains(done!.Line, "Bo defends against AV 12");
         StringAssert.Contains(done.Line, "Piercing damage (life's color)", "the color that decided the type is named in the line");
     }
+
+    // ----- the seventh code review's findings (task H) -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttackByAPlayer_TheNpcHiddenDuringTheCastingIsDropped()
+    {
+        // Task H finding 1: a single-target full-round attack by a cast without the staff rights drops an
+        // NPC the GM hid while the casting was going - as LinkAsync ends a chain at one, and
+        // CheckTargetAtTableAsync refuses one when the cast picks it: nothing happens, the line doesn't
+        // name the NPC (the GM-only note does), and the parts - the pump paid - stay in the line
+        var alia = await CasterAsync(p => p.Pump = new PowerPump { Fatigue = true, Buys = PowerPumpBuys.Duration });
+        var grim = await CharacterAsync("Grim", 44, npc: true);
+
+        // The table's GM is player 99 (at no table), so Alia - a player, not the GM - casts without the
+        // staff rights (task G finding 2 reads them as this table's GM's, by the player's id)
+        var table = await Tables.GetTableAsync(_tableId);
+        table.GameMasterId = 99;
+        await Tables.SaveTableAsync(table);
+        SignIn(42, GameMechanics.Player.Roles.Player);
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "bolt",
+            TargetId = grim.Id,
+            Pump = 2,
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.IsFalse(action.Payload.Cast!.StaffRights, "a player's cast starts without the staff rights");
+
+        // The GM hides Grim while the casting is still going (done as an administrator)
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster, GameMechanics.Player.Roles.Player);
+        grim = await Characters.FetchAsync(grim.Id);
+        grim.VisibleToPlayers = false;
+        grim = await grim.SaveAsync();
+
+        CastTotal(alia, 12);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [grim.Id] = grim });
+
+        // Nothing happens: no exchange, the line doesn't name the NPC - the GM-only note does - and the
+        // parts stay (the pump paid); a sustained concentration would drop with it (defensive: an attack
+        // can't be sustained, so there is none to drop)
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(grim.Id), "the cast doesn't reach the NPC");
+        Assert.IsFalse(done!.Line.Contains("Grim"), "the line doesn't name the NPC the players aren't shown");
+        StringAssert.Contains(done.Line, "completes");
+        StringAssert.Contains(done.Line, "nothing happens");
+        StringAssert.Contains(done.Line, "pumped", "the parts - the pump paid - stay in the line");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "Grim");
+    }
+
+    [TestMethod]
+    public async Task Cast_AGameMasterRoleAtAnothersTable_CantNameAHiddenNpcNowOrFullRound()
+    {
+        // Task H finding 2: one staff rule at both ends - the start's target check (CheckTargetAtTableAsync,
+        // shared by the cast now, the area's and the chain's named targets and the agent's pre-check) reads
+        // the staff rights as this table's rule, MapQueries.SeesAllAsync (the table's own GM by the player's
+        // id, its NPC agent) - the one way the cast's StaffRights reads them - not a GameMaster role
+        // anywhere: a GM-role user playing at another's table can't name a hidden NPC, cast now or full round
+        var alia = await CasterAsync(); // the table's GM is player 42
+        var grim = await CharacterAsync("Grim", 44, npc: true, visibleToPlayers: false);
+        var gus = await CharacterAsync("Gus", 77, new List<(string Skill, int Level)> { ("Bolt", 3), ("Fire Mana", 5) });
+
+        // A GameMaster-role user playing at another's table (the table's GM is 42, not 77)
+        SignIn(77, GameMechanics.Player.Roles.GameMaster);
+
+        // Cast now (one step faster, so one action): the hidden NPC isn't named - the same refusal a
+        // character not at the table gets
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(gus.Id, Bolt(grim.Id, fasterSteps: 1)));
+        StringAssert.Contains(ex.Message, "isn't at Gus's table");
+
+        // Full round: the same refusal when the cast starts - it never starts, nothing is paid
+        ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(gus.Id, Bolt(grim.Id)));
+        StringAssert.Contains(ex.Message, "isn't at Gus's table");
+
+        // The table's own GM (player 42, by the player's id) may name the hidden NPC - the start accepts
+        // what the completion keeps. Full round: the cast starts, with the staff rights
+        SignIn(42, GameMechanics.Player.Roles.GameMaster);
+        var fullCast = await Casting.CastAsync(alia.Id, Bolt(grim.Id));
+        Assert.IsTrue(fullCast.Started, fullCast.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsTrue(FullRoundActions.Current(alia)!.Payload.Cast!.StaffRights,
+            "the table's own GM's cast starts with the staff rights");
+
+        // Cast now (one step faster, so one action): the exchange starts - on another of the GM's
+        // characters, Alia having taken the full-round action's whole round
+        var vira = await CharacterAsync("Vira", 42, new List<(string Skill, int Level)> { ("Bolt", 3), ("Fire Mana", 5) });
+        CastTotal(vira, 12);
+        var nowCast = await Casting.CastAsync(vira.Id, Bolt(grim.Id, fasterSteps: 1));
+        Assert.IsTrue(nowCast.Succeeded, nowCast.Message);
+        Assert.IsNotNull(nowCast.InteractionId, "the cast-now exchange starts");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundSubtlePlace_DrawnAtCompletion_ThePlayersGetTheSeenLine()
+    {
+        // Task H finding 3: a subtle full-round place's completion gives players the same "seen" line the
+        // cast-now place path builds (PlayersMessage = seen) - what the place does, without its caster -
+        // in the drawn branch
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery
+            {
+                Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60,
+                PlaceWhen = PowerPlaceWhen.Enters
+            };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+            p.Requirements = new PowerRequirements { Gestures = true };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        // Subtle: the power's gestures are skipped (decision 39)
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            SkipGestures = true,
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        Assert.IsTrue(outcome.Subtle);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // The gesture skipped is a step's TV: TV 9, the total 12: SV 3, and the trigger's SV 3 + the base 2
+        CastTotal(alia, 12, "field");
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "Fire Field");
+        // The players' seen line: the region's name (a subtle region's is the power's own, never its
+        // caster's) and what the place does, as the cast-now place path builds it
+        var seen = action.Payload.Cast!.SeenLine;
+        Assert.IsNotNull(seen, "the subtle place's completion carries the players' seen line");
+        Assert.IsFalse(seen!.Contains("Alia"), seen);
+        StringAssert.Contains(seen, "Fire Field: Scorched and SV 5 Energy damage on whoever comes in for 1 minute.");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundSubtlePlace_NoMapAtCompletion_ThePlayersGetTheSeenLine()
+    {
+        // Task H finding 3: the no-map branch - the place starts without a map (its aim stored) and the
+        // map isn't up at the completion either: the GM applies it by hand, and a subtle cast's players
+        // still get the seen line, by the power's name (the place not being drawn)
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery
+            {
+                Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60,
+                PlaceWhen = PowerPlaceWhen.Enters
+            };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+            p.Requirements = new PowerRequirements { Gestures = true };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+
+        // No map up: the place starts with its spot aim stored
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(X: 5, Y: 2),
+            SkipGestures = true,
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.IsNotNull(action.Payload.Cast!.Area, "the spot aim is stored");
+
+        CastTotal(alia, 12, "field");
+        var done = await Completer.CompleteAsync(alia, action.Payload, null);
+
+        StringAssert.Contains(done!.GmNotes.Single(), "no battle map");
+        var seen = action.Payload.Cast!.SeenLine;
+        Assert.IsNotNull(seen, "the subtle place's completion carries the players' seen line");
+        Assert.IsFalse(seen!.Contains("Alia"), seen);
+        StringAssert.Contains(seen, "Fire Field: Scorched and SV 5 Energy damage on whoever comes in for 1 minute.");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundSubtlePlace_NoAim_ThePlayersGetTheSeenLine()
+    {
+        // Task H finding 3: the no-aim branch - the place started without a battle map and stored no aim
+        // (task G finding 1), the table gets a map before the completion: there is still nothing to draw
+        // it at, the GM applies the cast by hand, and a subtle cast's players get the seen line
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery
+            {
+                Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60,
+                PlaceWhen = PowerPlaceWhen.Enters
+            };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+            p.Requirements = new PowerRequirements { Gestures = true };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+
+        // No map up and no aim asked for: the place starts with no stored aim
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            SkipGestures = true,
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.IsNull(action.Payload.Cast!.Area, "the place stored no aim: it started without one");
+
+        // The table gets a map while the casting is still going
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        CastTotal(alia, 12, "field");
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        Assert.IsFalse(done!.Line.Contains("Nothing happens"), "not a silent refusal");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "started without a battle map");
+        var seen = action.Payload.Cast!.SeenLine;
+        Assert.IsNotNull(seen, "the subtle place's completion carries the players' seen line");
+        Assert.IsFalse(seen!.Contains("Alia"), seen);
+        StringAssert.Contains(seen, "Fire Field: Scorched and SV 5 Energy damage on whoever comes in for 1 minute.");
+        Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
+    }
 }

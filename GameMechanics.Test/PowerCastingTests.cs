@@ -672,7 +672,14 @@ public class PowerCastingTests : TestBase
     [TestMethod]
     public async Task Cast_OnAHiddenNpc_RefusedForAPlayerAsNotThere()
     {
+        // Task H finding 2: the staff rights are this table's rule - the table's own GM (by the player's id)
+        // or its NPC agent, as MapQueries.SeesAllAsync reads them - so the cast is refused for one who is not
+        // the table's GM: the table's GM is player 99 (at no table), and player 42 signs in with the Player
+        // role, a player at the table
         var alia = await CasterAsync();
+        var table = await Tables.GetTableAsync(_tableId);
+        table.GameMasterId = 99;
+        await Tables.SaveTableAsync(table);
         var spy = await CharacterAsync("Spy", 42);
         spy.IsNpc = true;
         spy.VisibleToPlayers = false;
