@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Linq;
@@ -60,8 +61,7 @@ public class DalHardeningTests : TestBase
         Db.EnsureSchema();
 
         foreach (var table in new[] { "Players", "Characters", "Images", "ItemTemplates", "CharacterItems",
-                     "EffectDefinitions", "CharacterEffects", "ItemEffects", "Skills", "JoinRequests", "CharacterMana",
-                     "SpellDefinitions", "SpellLocations", "LocationEffects", "EffectTemplates", "Species",
+                     "Skills", "JoinRequests", "EffectTemplates", "Species",
                      "MagicSchools", "GameTables", "TableCharacters", "TableNpcs" })
         {
             Assert.AreEqual(1, await CountAsync($"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '{table}'"), table);
@@ -359,7 +359,11 @@ public class DalHardeningTests : TestBase
                 return Convert.ToInt64(command.ExecuteScalar());
             }
             Assert.AreEqual(SqliteDatabase.SchemaVersion, Count("SELECT MAX(Version) FROM SchemaVersion"));
-            Assert.AreEqual(1, Count("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'ItemEffects'"));
+            Assert.AreEqual(0, Count("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'ItemEffects'"), "migration 33 retires the old magic tables");
+            Assert.AreEqual(1, Count("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Skills'"),
+                "a table migration 2 creates and 33 doesn't drop is still there (migration 2 ran)");
+            Assert.AreEqual(1, Count("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'EffectTemplates'"),
+                "a table migration 2 creates and 33 doesn't drop is still there (migration 2 ran)");
             Assert.AreEqual(1, Count("SELECT COUNT(*) FROM Species"), "the GM's deleted species stay deleted");
             Assert.IsGreaterThan(0, Count("SELECT COUNT(*) FROM MagicSchools"), "a new table starts with the defaults");
             Assert.AreEqual(2, Count("SELECT COUNT(*) FROM CharacterItems"));
@@ -372,6 +376,105 @@ public class DalHardeningTests : TestBase
             SqliteConnection.ClearAllPools();
             foreach (var suffix in new[] { "", "-wal", "-shm" })
                 try { System.IO.File.Delete(dbPath + suffix); } catch { }
+        }
+    }
+
+    // Migration 33 (powers stage 13): the old magic tables. A database that ran every migration
+    // but 33's drop still has them - migration 2 created them and nothing removed them yet - with
+    // a row in each. Running 33 counts each table's rows first and reports the table and its count
+    // (through the database's logger), drops them even so, and leaves the rest of the schema and
+    // its data alone.
+    [TestMethod]
+    public async Task EnsureSchema_SchemaThirtyTwoDatabase_DropsTheOldMagicTablesAndChangesNothingElse()
+    {
+        var dbPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"test_{nameof(DalHardeningTests)}_magic33_{Guid.NewGuid():N}.db");
+        try
+        {
+            // The full live schema, as a database that ran migrations 1 through 33 reaches it
+            var db = new SqliteDatabase(dbPath);
+            db.EnsureSchema();
+
+            // Back to schema 32: the retired magic tables restored as migration 2 left them, a row
+            // in each, and migration 33's version record taken out again
+            long magicSchoolsBefore = -1;
+            using (var session = db.Open())
+            {
+                using (var setup = session.CreateCommand())
+                {
+                    setup.CommandText = @"
+                        CREATE TABLE EffectDefinitions (Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, Name TEXT NOT NULL, Json TEXT NOT NULL);
+                        CREATE TABLE CharacterEffects (Id TEXT NOT NULL PRIMARY KEY, CharacterId INTEGER NOT NULL, EffectDefinitionId INTEGER NOT NULL, Json TEXT NOT NULL);
+                        CREATE TABLE ItemEffects (Id TEXT NOT NULL PRIMARY KEY, ItemId TEXT NOT NULL, EffectDefinitionId INTEGER NOT NULL, Json TEXT NOT NULL);
+                        CREATE TABLE CharacterMana (Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, CharacterId INTEGER NOT NULL, MagicSchool INTEGER NOT NULL, Json TEXT NOT NULL, UNIQUE(CharacterId, MagicSchool));
+                        CREATE TABLE SpellDefinitions (SkillId TEXT NOT NULL PRIMARY KEY, MagicSchool INTEGER NOT NULL, Json TEXT NOT NULL);
+                        CREATE TABLE SpellLocations (Id TEXT NOT NULL PRIMARY KEY, CampaignId INTEGER, Name TEXT NOT NULL, Json TEXT NOT NULL);
+                        CREATE TABLE LocationEffects (Id TEXT NOT NULL PRIMARY KEY, LocationId TEXT NOT NULL, IsActive INTEGER NOT NULL DEFAULT 1, Json TEXT NOT NULL, FOREIGN KEY (LocationId) REFERENCES SpellLocations(Id));
+                        INSERT INTO EffectDefinitions (Name, Json) VALUES ('Retired', '{}');
+                        INSERT INTO CharacterEffects (Id, CharacterId, EffectDefinitionId, Json) VALUES ('ce-1', 1, 1, '{}');
+                        INSERT INTO ItemEffects (Id, ItemId, EffectDefinitionId, Json) VALUES ('ie-1', 'item-1', 1, '{}');
+                        INSERT INTO CharacterMana (CharacterId, MagicSchool, Json) VALUES (1, 1, '{}');
+                        INSERT INTO SpellDefinitions (SkillId, MagicSchool, Json) VALUES ('spell-1', 1, '{}');
+                        INSERT INTO SpellLocations (Id, Name, Json) VALUES ('loc-1', 'A place', '{}');
+                        INSERT INTO LocationEffects (Id, LocationId, Json) VALUES ('le-1', 'loc-1', '{}');
+                        DELETE FROM SchemaVersion WHERE Version = 33;";
+                    setup.ExecuteNonQuery();
+                }
+                using var before = session.CreateCommand("SELECT COUNT(*) FROM MagicSchools");
+                magicSchoolsBefore = Convert.ToInt64(before.ExecuteScalar());
+            }
+
+            // A fresh SqliteDatabase - the schema-ready flag is per instance - applies the pending
+            // migration, reporting through its logger each retired table that still holds rows
+            var warnings = new List<string>();
+            var reopened = new SqliteDatabase(dbPath, new CapturingLogger(warnings));
+            reopened.EnsureSchema();
+
+            using var verify = reopened.Open();
+            long Count(string sql)
+            {
+                using var command = verify.CreateCommand(sql);
+                return Convert.ToInt64(command.ExecuteScalar());
+            }
+            foreach (var table in new[] { "SpellDefinitions", "CharacterMana", "SpellLocations", "LocationEffects",
+                         "EffectDefinitions", "CharacterEffects", "ItemEffects" })
+            {
+                Assert.AreEqual(0, Count($"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '{table}'"),
+                    $"migration 33 drops {table}");
+            }
+            Assert.AreEqual(SqliteDatabase.SchemaVersion, Count("SELECT MAX(Version) FROM SchemaVersion"));
+            Assert.AreEqual(magicSchoolsBefore, Count("SELECT COUNT(*) FROM MagicSchools"),
+                "migration 33 leaves the rest of the schema and its data alone");
+            Assert.AreEqual(7, warnings.Count, "every retired table that held a row is reported");
+            foreach (var table in new[] { "SpellDefinitions", "CharacterMana", "SpellLocations", "LocationEffects",
+                         "EffectDefinitions", "CharacterEffects", "ItemEffects" })
+            {
+                Assert.IsTrue(warnings.Any(w => w.Contains(table) && w.Contains("1 row")),
+                    $"the table and its row count are reported for {table}");
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+                try { System.IO.File.Delete(dbPath + suffix); } catch { }
+        }
+    }
+
+    // Captures the messages a SqliteDatabase logger receives (the migration 33 warnings a test asserts on)
+    private sealed class CapturingLogger(List<string> messages) : ILogger<SqliteDatabase>
+    {
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => messages.Add(formatter(state, exception));
+
+        private sealed class NullScope : IDisposable
+        {
+            public static readonly NullScope Instance = new();
+
+            public void Dispose() { }
         }
     }
 
@@ -441,32 +544,6 @@ public class DalHardeningTests : TestBase
         });
     }
 
-    [TestMethod]
-    public async Task ApplyEffectAsync_ReplaceFailsPartWay_KeepsTheEffectItWasReplacing()
-    {
-        InitServices(seedData: false);
-        var definition = await Services!.GetRequiredService<IEffectDefinitionDal>().SaveDefinitionAsync(new EffectDefinition
-        {
-            Name = "Dazed",
-            IsStackable = false,
-            StackBehavior = StackBehavior.Replace
-        });
-        var effectDal = Services!.GetRequiredService<ICharacterEffectDal>();
-        var existing = await effectDal.ApplyEffectAsync(new CharacterEffect { CharacterId = 1, EffectDefinitionId = definition.Id });
-        // Another character's effect, whose id the new one reuses so its insert fails after the
-        // replace has removed the existing effect
-        await ExecuteAsync("INSERT INTO CharacterEffects VALUES ('11111111-1111-1111-1111-111111111111', 2, 1, '{}');");
-
-        await Assert.ThrowsExactlyAsync<OperationFailedException>(() => effectDal.ApplyEffectAsync(new CharacterEffect
-        {
-            Id = Guid.Parse("11111111-1111-1111-1111-111111111111"),
-            CharacterId = 1,
-            EffectDefinitionId = definition.Id
-        }));
-
-        Assert.IsNotNull(await effectDal.GetEffectAsync(existing.Id), "the replace rolled back");
-    }
-
     // ---- Cascading deletes ----
 
     [TestMethod]
@@ -477,9 +554,6 @@ public class DalHardeningTests : TestBase
         var id = character.Id;
         await ExecuteAsync($@"
             INSERT INTO CharacterItems VALUES ('item-1', {id}, '{{}}'), ('item-2', {id + 1000}, '{{}}');
-            INSERT INTO ItemEffects VALUES ('ie-1', 'item-1', 1, '{{}}'), ('ie-2', 'item-2', 1, '{{}}');
-            INSERT INTO CharacterEffects VALUES ('ce-1', {id}, 1, '{{}}');
-            INSERT INTO CharacterMana (CharacterId, MagicSchool, Json) VALUES ({id}, 1, '{{}}');
             INSERT INTO JoinRequests VALUES ('jr-1', {id}, '{table.Id}', 1, 0, '{{}}');");
 
         await Services!.GetRequiredService<ICharacterDal>().DeleteCharacterAsync(id);
@@ -487,11 +561,7 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual(0, await CountAsync($"SELECT COUNT(*) FROM Characters WHERE Id = {id}"));
         Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM TableCharacters"));
         Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM JoinRequests"));
-        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM CharacterEffects"));
-        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM CharacterMana"));
         Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM CharacterItems"), "another character's item stays");
-        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM ItemEffects WHERE ItemId = 'item-2'"));
-        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM ItemEffects"));
     }
 
     [TestMethod]
@@ -513,22 +583,6 @@ public class DalHardeningTests : TestBase
     }
 
     [TestMethod]
-    public async Task DeleteItemAsync_ItemHasEffects_RemovesThem()
-    {
-        InitServices(seedData: false);
-        var (character, _) = await SeedCharacterAtTableAsync();
-        var itemId = Guid.NewGuid();
-        await ExecuteAsync($@"
-            INSERT INTO CharacterItems VALUES ('{itemId}', {character.Id}, '{{""Id"":""{itemId}""}}');
-            INSERT INTO ItemEffects VALUES ('ie-1', '{itemId}', 1, '{{}}');");
-
-        await Services!.GetRequiredService<ICharacterItemDal>().DeleteItemAsync(itemId);
-
-        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM CharacterItems"));
-        Assert.AreEqual(0, await CountAsync("SELECT COUNT(*) FROM ItemEffects"));
-    }
-
-    [TestMethod]
     public async Task DeleteItemAsync_ContainerHoldsItems_MovesThemToInventory()
     {
         InitServices(seedData: false);
@@ -547,15 +601,12 @@ public class DalHardeningTests : TestBase
     }
 
     [TestMethod]
-    public async Task DeleteItemAsync_UnknownItem_ThrowsNotFoundAndKeepsOtherEffects()
+    public async Task DeleteItemAsync_UnknownItem_ThrowsNotFound()
     {
         InitServices(seedData: false);
-        await ExecuteAsync("INSERT INTO ItemEffects VALUES ('ie-1', 'other', 1, '{}');");
 
         await Assert.ThrowsExactlyAsync<NotFoundException>(() =>
             Services!.GetRequiredService<ICharacterItemDal>().DeleteItemAsync(Guid.NewGuid()));
-
-        Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM ItemEffects"));
     }
 
     // ---- In-place roster updates ----
@@ -736,55 +787,4 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual(1, await CountAsync("SELECT COUNT(*) FROM ItemTemplates WHERE Id = 500"));
     }
 
-    [TestMethod]
-    public async Task SaveDefinitionAsync_NewDefinition_ReadsBackWithTheRowId()
-    {
-        InitServices(seedData: false);
-        var dal = Services!.GetRequiredService<IEffectDefinitionDal>();
-
-        var saved = await dal.SaveDefinitionAsync(new EffectDefinition { Name = "Blessed", IsActive = true });
-
-        Assert.IsGreaterThan(0, saved.Id);
-        Assert.AreEqual(saved.Id, (await dal.GetDefinitionAsync(saved.Id)).Id);
-        Assert.AreEqual(saved.Id, (await dal.GetDefinitionByNameAsync("Blessed"))?.Id);
-        Assert.AreEqual(saved.Id, (await dal.GetAllDefinitionsAsync()).Single(d => d.Name == "Blessed").Id);
-    }
-
-    [TestMethod]
-    public async Task SaveManaPoolAsync_SavedTwice_KeepsOneRowAndReadsBackWithItsId()
-    {
-        InitServices(seedData: false);
-        var dal = Services!.GetRequiredService<IManaDal>();
-
-        var saved = await dal.SaveManaPoolAsync(new CharacterMana { CharacterId = 7, MagicSchool = MagicSchool.Fire, CurrentMana = 3 });
-        var again = await dal.SaveManaPoolAsync(new CharacterMana { CharacterId = 7, MagicSchool = MagicSchool.Fire, CurrentMana = 5 });
-
-        Assert.IsGreaterThan(0, saved.Id);
-        Assert.AreEqual(saved.Id, again.Id);
-        var read = await dal.GetManaPoolAsync(7, MagicSchool.Fire);
-        Assert.AreEqual(saved.Id, read?.Id);
-        Assert.AreEqual(5, read?.CurrentMana);
-        Assert.AreEqual(saved.Id, (await dal.GetAllManaPoolsAsync(7)).Single().Id);
-    }
-
-    [TestMethod]
-    public async Task UpdateCurrentManaAsync_StoredPool_ChangesOnlyCurrentMana()
-    {
-        InitServices(seedData: false);
-        var dal = Services!.GetRequiredService<IManaDal>();
-        var saved = await dal.SaveManaPoolAsync(new CharacterMana
-        {
-            CharacterId = 7, MagicSchool = MagicSchool.Fire, CurrentMana = 3, ManaSkillId = "fire-mana"
-        });
-
-        await dal.UpdateCurrentManaAsync(7, MagicSchool.Fire, 9);
-        await dal.UpdateCurrentManaAsync(7, MagicSchool.Water, 4); // no pool: nothing happens
-
-        var read = await dal.GetManaPoolAsync(7, MagicSchool.Fire);
-        Assert.AreEqual(9, read?.CurrentMana);
-        Assert.AreEqual("fire-mana", read?.ManaSkillId);
-        Assert.AreEqual(saved.Id, read?.Id);
-        Assert.IsLessThan(TimeSpan.FromMinutes(1), DateTime.UtcNow - read!.LastUpdated.ToUniversalTime());
-        Assert.IsNull(await dal.GetManaPoolAsync(7, MagicSchool.Water));
-    }
 }

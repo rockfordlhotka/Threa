@@ -83,7 +83,6 @@ public class Character
 
     /// <summary>
     /// Active effects on this character (buffs, debuffs, conditions, etc.).
-    /// Note: Effects are managed separately via IEffectDal for efficiency.
     /// This list is populated on-demand and may not always be filled.
     /// </summary>
     public List<CharacterEffect> Effects { get; set; } = [];

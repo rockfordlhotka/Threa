@@ -505,7 +505,7 @@ public class SkillDefinitionEdit : BusinessBase<SkillDefinitionEdit>, Powers.IPo
     private async Task Save([Inject] ISkillDal dal)
     {
         // On update, start from the stored skill so fields this object does not expose
-        // (ImageUrl, CooldownType, CooldownSeconds, ManaRequirements) survive the save.
+        // (ImageUrl, CooldownType, CooldownSeconds) survive the save.
         // The SQLite DAL replaces the whole JSON record, so a fresh DTO would wipe them.
         var dto = (!IsNew ? await dal.GetSkillAsync(Id) : null) ?? new Skill();
         dto.Id = Id;

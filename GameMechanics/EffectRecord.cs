@@ -499,10 +499,10 @@ public class EffectRecord : BusinessBase<EffectRecord>
     {
       Id = dto.Id;
       EffectType = dto.EffectType;
-      Name = !string.IsNullOrEmpty(dto.Name) ? dto.Name : (dto.Definition?.Name ?? "Unknown Effect");
-      Description = dto.Description ?? dto.Definition?.Description;
+      Name = !string.IsNullOrEmpty(dto.Name) ? dto.Name : "Unknown Effect";
+      Description = dto.Description;
       Location = dto.WoundLocation;
-      IconName = dto.Definition?.IconName;
+      IconName = dto.IconName;
 
       // Load epoch-based expiration
       CreatedAtEpochSeconds = dto.CreatedAtEpochSeconds;
@@ -511,7 +511,7 @@ public class EffectRecord : BusinessBase<EffectRecord>
       CurrentStacks = dto.CurrentStacks;
       IsActive = dto.IsActive;
       BehaviorState = dto.CustomProperties;
-      Source = dto.Source ?? dto.Definition?.Source;
+      Source = dto.Source;
 
       // Item effect properties
       SourceItemId = dto.SourceItemId;
@@ -538,7 +538,6 @@ public class EffectRecord : BusinessBase<EffectRecord>
         dto = new CharacterEffect
         {
           Id = Id,
-          EffectDefinitionId = GetEffectDefinitionId(EffectType),
           StartTime = DateTime.UtcNow
         };
         effects.Add(dto);
@@ -550,16 +549,16 @@ public class EffectRecord : BusinessBase<EffectRecord>
           effects.Add(dto);
       }
 
-      // Store effect data directly (not just via EffectDefinitionId)
+      // Store the effect's data on the stored effect itself
       dto.EffectType = EffectType;
       dto.Name = Name;
       dto.Description = Description;
+      dto.IconName = IconName;
       dto.Source = Source;
       dto.WoundLocation = Location;
       dto.CurrentStacks = CurrentStacks;
       dto.IsActive = IsActive;
       dto.CustomProperties = BehaviorState;
-      dto.EffectDefinitionId = GetEffectDefinitionId(EffectType);
 
       // Epoch-based expiration (preferred for performance)
       dto.CreatedAtEpochSeconds = CreatedAtEpochSeconds;
@@ -585,29 +584,6 @@ public class EffectRecord : BusinessBase<EffectRecord>
     var toRemove = effects.FirstOrDefault(e => e.Id == Id);
     if (toRemove != null)
       effects.Remove(toRemove);
-  }
-
-  /// <summary>
-  /// Maps EffectType to the corresponding EffectDefinitionId.
-  /// </summary>
-  private static int GetEffectDefinitionId(EffectType effectType)
-  {
-    return effectType switch
-    {
-      EffectType.Wound => 1,
-      EffectType.Condition => 10,
-      EffectType.Poison => 20,
-      EffectType.Disease => 25,
-      EffectType.Buff => 30,
-      EffectType.Debuff => 40,
-      EffectType.SpellEffect => 50,
-      EffectType.Drug => 55,
-      EffectType.ObjectEffect => 60,
-      EffectType.Environmental => 70,
-      EffectType.ItemEffect => 80,
-      EffectType.CombatStance => 90,
-      _ => 1
-    };
   }
 
   #endregion

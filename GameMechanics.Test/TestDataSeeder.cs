@@ -22,9 +22,7 @@ public class TestDataSeeder
         // Note: SpeciesDal seeds the default species when it creates its table, no need to seed
         await SeedSkillsAsync(services);
         // Note: MagicSchoolDal seeds the core schools when it creates its table, no need to seed
-        await SeedSpellDefinitionsAsync(services);
         await SeedItemTemplatesAsync(services);
-        await SeedEffectDefinitionsAsync(services);
         await SeedEffectTemplatesAsync(services);
         await SeedTablesAsync(services);
         await SeedCharactersAsync(services);
@@ -144,17 +142,6 @@ public class TestDataSeeder
         }
     }
 
-    private async Task SeedSpellDefinitionsAsync(IServiceProvider services)
-    {
-        var dal = services.GetRequiredService<ISpellDefinitionDal>();
-        var spells = CreateSpellDefinitions();
-
-        foreach (var spell in spells)
-        {
-            await dal.SaveSpellAsync(spell);
-        }
-    }
-
     private async Task SeedItemTemplatesAsync(IServiceProvider services)
     {
         var dal = services.GetRequiredService<IItemTemplateDal>();
@@ -163,17 +150,6 @@ public class TestDataSeeder
         foreach (var template in templates)
         {
             await dal.SaveTemplateAsync(template);
-        }
-    }
-
-    private async Task SeedEffectDefinitionsAsync(IServiceProvider services)
-    {
-        var dal = services.GetRequiredService<IEffectDefinitionDal>();
-        var definitions = CreateEffectDefinitions();
-
-        foreach (var def in definitions)
-        {
-            await dal.SaveDefinitionAsync(def);
         }
     }
 
@@ -648,45 +624,6 @@ public class TestDataSeeder
                 ManaSkillId = "life-mana",
                 DisplayOrder = 4,
                 TypicalSpellTypes = "Healing, growth enhancement, vitality buffs, nature communion"
-            }
-        ];
-    }
-
-    private static List<SpellDefinition> CreateSpellDefinitions()
-    {
-        return
-        [
-            new SpellDefinition
-            {
-                SkillId = "fire-bolt",
-                MagicSchool = MagicSchool.Fire,
-                SpellType = SpellType.Targeted,
-                ManaCost = 1,
-                Range = 2,
-                ResistanceType = SpellResistanceType.Fixed,
-                FixedResistanceTV = 8,
-                EffectDescription = "Hurls a bolt of fire at the target, dealing fire damage."
-            },
-            new SpellDefinition
-            {
-                SkillId = "illuminate",
-                MagicSchool = MagicSchool.Light,
-                SpellType = SpellType.SelfBuff,
-                ManaCost = 1,
-                Range = 0,
-                DefaultDuration = 60,
-                ResistanceType = SpellResistanceType.None,
-                EffectDescription = "Creates a bright light around the caster."
-            },
-            new SpellDefinition
-            {
-                SkillId = "heal",
-                MagicSchool = MagicSchool.Life,
-                SpellType = SpellType.Targeted,
-                ManaCost = 1,
-                Range = 1,
-                ResistanceType = SpellResistanceType.None,
-                EffectDescription = "Heals minor wounds, restoring FAT."
             }
         ];
     }
@@ -1333,209 +1270,6 @@ public class TestDataSeeder
                 OwnerCharacterId = 1,
                 ContainerItemId = Guid.Parse("33333333-3333-3333-3333-333333333333"),
                 StackSize = 20
-            }
-        ];
-    }
-
-    private static List<EffectDefinition> CreateEffectDefinitions()
-    {
-        return
-        [
-            new EffectDefinition
-            {
-                Id = 1,
-                Name = "Wound",
-                Description = "A physical injury that causes ongoing pain and impairs abilities.",
-                EffectType = EffectType.Wound,
-                TargetType = EffectTargetType.Character,
-                DurationType = DurationType.UntilRemoved,
-                DefaultDuration = 0,
-                IsStackable = true,
-                MaxStacks = 4,
-                StackBehavior = StackBehavior.Independent,
-                CanBeRemoved = true,
-                RemovalMethods = "Medicine,Spell,NaturalHealing",
-                RemovalDifficulty = 8,
-                IsActive = true,
-                Impacts =
-                [
-                    new EffectImpact
-                    {
-                        Id = 1,
-                        EffectDefinitionId = 1,
-                        ImpactType = EffectImpactType.ASModifier,
-                        Target = "All",
-                        Value = -2
-                    }
-                ]
-            },
-            new EffectDefinition
-            {
-                Id = 10,
-                Name = "Stunned",
-                Description = "Unable to take actions. FAT recovery suspended.",
-                EffectType = EffectType.Condition,
-                TargetType = EffectTargetType.Character,
-                DurationType = DurationType.Rounds,
-                DefaultDuration = 1,
-                IsStackable = false,
-                StackBehavior = StackBehavior.Replace,
-                CanBeRemoved = true,
-                RemovalMethods = "Time,Healing",
-                IsActive = true,
-                Impacts =
-                [
-                    new EffectImpact
-                    {
-                        Id = 10,
-                        EffectDefinitionId = 10,
-                        ImpactType = EffectImpactType.SpecialAbility,
-                        Target = "Actions",
-                        Value = 0
-                    }
-                ]
-            },
-            new EffectDefinition
-            {
-                Id = 30,
-                Name = "Strength Boost",
-                Description = "Magical enhancement to physical strength.",
-                EffectType = EffectType.Buff,
-                TargetType = EffectTargetType.Character,
-                Source = "Spell",
-                DurationType = DurationType.Minutes,
-                DefaultDuration = 10,
-                IsStackable = false,
-                StackBehavior = StackBehavior.Replace,
-                CanBeRemoved = true,
-                RemovalMethods = "Dispel,Time",
-                IsActive = true,
-                Impacts =
-                [
-                    new EffectImpact
-                    {
-                        Id = 30,
-                        EffectDefinitionId = 30,
-                        ImpactType = EffectImpactType.AttributeModifier,
-                        Target = "STR",
-                        Value = 2
-                    }
-                ]
-            },
-            // Test effects for EffectsSystemTests
-            new EffectDefinition
-            {
-                Id = 40,
-                Name = "Weak Poison",
-                Description = "A mild poison that weakens over time.",
-                EffectType = EffectType.Poison,
-                TargetType = EffectTargetType.Character,
-                DurationType = DurationType.Rounds,
-                DefaultDuration = 5,
-                IsStackable = false,
-                MaxStacks = 5,
-                StackBehavior = StackBehavior.Intensify,
-                CanBeRemoved = true,
-                RemovalMethods = "Antidote,Time",
-                IsActive = true,
-                Impacts =
-                [
-                    new EffectImpact
-                    {
-                        Id = 40,
-                        EffectDefinitionId = 40,
-                        ImpactType = EffectImpactType.DamageOverTime,
-                        Target = "Self",
-                        Value = 1
-                    }
-                ]
-            },
-            new EffectDefinition
-            {
-                Id = 50,
-                Name = "Battle Focus",
-                Description = "Enhanced combat awareness and reflexes.",
-                EffectType = EffectType.Buff,
-                TargetType = EffectTargetType.Character,
-                Source = "Skill",
-                DurationType = DurationType.Rounds,
-                DefaultDuration = 3,
-                IsStackable = false,
-                StackBehavior = StackBehavior.Replace,
-                CanBeRemoved = true,
-                IsActive = true,
-                Impacts =
-                [
-                    new EffectImpact
-                    {
-                        Id = 50,
-                        EffectDefinitionId = 50,
-                        ImpactType = EffectImpactType.AVModifier,
-                        Target = "All",
-                        Value = 2
-                    }
-                ]
-            },
-            new EffectDefinition
-            {
-                Id = 60,
-                Name = "Magic Shield",
-                Description = "A protective magical barrier.",
-                EffectType = EffectType.Buff,
-                TargetType = EffectTargetType.Character,
-                Source = "Spell",
-                DurationType = DurationType.Minutes,
-                DefaultDuration = 10,
-                IsStackable = false,
-                StackBehavior = StackBehavior.Replace,
-                CanBeRemoved = true,
-                RemovalMethods = "Dispel,Time",
-                IsActive = true,
-                Impacts =
-                [
-                    new EffectImpact
-                    {
-                        Id = 60,
-                        EffectDefinitionId = 60,
-                        ImpactType = EffectImpactType.TVModifier,
-                        Target = "Self",
-                        Value = 2
-                    }
-                ]
-            },
-            new EffectDefinition
-            {
-                Id = 70,
-                Name = "Combat Drug",
-                Description = "A stimulant that enhances combat ability but causes damage when it wears off.",
-                EffectType = EffectType.ItemEffect,
-                TargetType = EffectTargetType.Character,
-                Source = "Item",
-                DurationType = DurationType.Rounds,
-                DefaultDuration = 5,
-                IsStackable = false,
-                StackBehavior = StackBehavior.Replace,
-                CanBeRemoved = false,
-                IsActive = true,
-                Impacts =
-                [
-                    new EffectImpact
-                    {
-                        Id = 70,
-                        EffectDefinitionId = 70,
-                        ImpactType = EffectImpactType.ASModifier,
-                        Target = "All",
-                        Value = 2
-                    },
-                    new EffectImpact
-                    {
-                        Id = 71,
-                        EffectDefinitionId = 70,
-                        ImpactType = EffectImpactType.DamageOverTime,
-                        Target = "Self",
-                        Value = 3
-                    }
-                ]
             }
         ];
     }

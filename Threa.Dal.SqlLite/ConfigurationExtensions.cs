@@ -44,9 +44,6 @@ public static class SqliteConfigurationExtensions
         services.AddTransient<ISpeciesDal, SpeciesDal>();
         services.AddTransient<IItemTemplateDal, ItemTemplateDal>();
         services.AddTransient<ICharacterItemDal, CharacterItemDal>();
-        services.AddTransient<IEffectDefinitionDal, EffectDefinitionDal>();
-        services.AddTransient<ICharacterEffectDal, CharacterEffectDal>();
-        services.AddTransient<IItemEffectDal, ItemEffectDal>();
         services.AddTransient<ISkillDal, SkillDal>();
         services.AddTransient<IMagicSchoolDal, MagicSchoolDal>();
         services.AddTransient<IPowerSourceDal, PowerSourceDal>();
@@ -54,9 +51,6 @@ public static class SqliteConfigurationExtensions
         services.AddTransient<ITableDal, TableDal>();
         services.AddTransient<IEffectTemplateDal, EffectTemplateDal>();
         services.AddTransient<IJoinRequestDal, JoinRequestDal>();
-        services.AddTransient<IManaDal, ManaDal>();
-        services.AddTransient<ISpellDefinitionDal, SpellDefinitionDal>();
-        services.AddTransient<ILocationEffectDal, LocationEffectDal>();
         services.AddTransient<IMapDal, MapDal>();
         services.AddTransient<IMapImageDal, MapImageDal>();
         services.AddTransient<ISceneDal, SceneDal>();

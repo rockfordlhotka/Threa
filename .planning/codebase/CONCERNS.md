@@ -165,8 +165,8 @@
 **Problem:** Effect application and management spread across multiple services with cascading calculations.
 
 **Files:**
-- `GameMechanics\Effects\EffectManager.cs` (437 lines)
-- `GameMechanics\Effects\EffectCalculator.cs` (434 lines)
+- ~~`GameMechanics\Effects\EffectManager.cs` (437 lines)~~ (retired in stage 13 - design/POWERS.md "Built (stage 13)")
+- ~~`GameMechanics\Effects\EffectCalculator.cs` (434 lines)~~ (retired in stage 13)
 - `GameMechanics\Effects\ItemEffectService.cs` (426 lines)
 - `GameMechanics\Effects\EffectRecord.cs` (413 lines)
 - `GameMechanics\EffectList.cs` (672 lines)

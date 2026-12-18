@@ -107,11 +107,7 @@ public partial class SaveDataLossTests : TestBase
             Trained = 5,
             ImageUrl = "/images/fireball.png",
             CooldownType = CooldownType.Fixed,
-            CooldownSeconds = 30,
-            ManaRequirements =
-            [
-                new SkillManaRequirement { SkillId = "test-fireball", MagicSchool = MagicSchool.Fire, MinimumMana = 2 }
-            ]
+            CooldownSeconds = 30
         });
 
         var edit = await dp.FetchAsync("test-fireball");
@@ -124,10 +120,6 @@ public partial class SaveDataLossTests : TestBase
         Assert.AreEqual("/images/fireball.png", reloaded.ImageUrl);
         Assert.AreEqual(CooldownType.Fixed, reloaded.CooldownType);
         Assert.AreEqual(30, reloaded.CooldownSeconds);
-        Assert.IsNotNull(reloaded.ManaRequirements);
-        Assert.AreEqual(1, reloaded.ManaRequirements.Count);
-        Assert.AreEqual(MagicSchool.Fire, reloaded.ManaRequirements[0].MagicSchool);
-        Assert.AreEqual(2, reloaded.ManaRequirements[0].MinimumMana);
     }
 
     #endregion

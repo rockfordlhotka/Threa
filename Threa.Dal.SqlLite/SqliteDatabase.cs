@@ -31,7 +31,8 @@ public sealed class SqliteDatabase : IUnitOfWork
     public static int SchemaVersion => SchemaInitializer.CurrentVersion;
 
     /// <param name="dbPath">The database file path (a bare path, not a connection string).</param>
-    /// <param name="logger">Logs an after-commit action that failed (<see cref="AfterCommit"/>).</param>
+    /// <param name="logger">Logs an after-commit action that failed (<see cref="AfterCommit"/>) and a schema
+    /// migration's warnings (a retired table that still holds rows, migration 33).</param>
     public SqliteDatabase(string dbPath, ILogger<SqliteDatabase>? logger = null)
     {
         _logger = logger;
@@ -148,7 +149,7 @@ public sealed class SqliteDatabase : IUnitOfWork
             if (_schemaReady)
                 return;
             using var connection = OpenConnection();
-            SchemaInitializer.Migrate(connection);
+            SchemaInitializer.Migrate(connection, message => _logger?.LogWarning("{MigrationWarning}", message));
             _schemaReady = true;
         }
     }

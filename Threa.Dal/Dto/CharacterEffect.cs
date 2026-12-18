@@ -4,7 +4,7 @@ namespace Threa.Dal.Dto;
 
 /// <summary>
 /// An active instance of an effect on a character.
-/// CharacterEffects are created from EffectDefinitions when the effect is applied.
+/// CharacterEffects are created when an effect is applied (powers, items, wounds).
 /// </summary>
 public class CharacterEffect
 {
@@ -19,17 +19,12 @@ public class CharacterEffect
     public int CharacterId { get; set; }
 
     /// <summary>
-    /// The effect definition this instance is based on.
-    /// </summary>
-    public int EffectDefinitionId { get; set; }
-
-    /// <summary>
-    /// The type of this effect (stored directly to avoid relying on Definition navigation property).
+    /// The type of this effect.
     /// </summary>
     public EffectType EffectType { get; set; }
 
     /// <summary>
-    /// Display name for this effect instance (stored directly to avoid relying on Definition).
+    /// Display name for this effect instance.
     /// </summary>
     public string Name { get; set; } = string.Empty;
 
@@ -37,6 +32,11 @@ public class CharacterEffect
     /// Description of this effect instance.
     /// </summary>
     public string? Description { get; set; }
+
+    /// <summary>
+    /// Icon name for UI display.
+    /// </summary>
+    public string? IconName { get; set; }
 
     /// <summary>
     /// Description of what caused this effect (spell name, item, attacker, etc.).
@@ -138,9 +138,4 @@ public class CharacterEffect
     /// The effect that starts when this one ends by running its course (not when removed).
     /// </summary>
     public NextEffect? NextEffect { get; set; }
-
-    /// <summary>
-    /// Reference to the effect definition (populated when loading).
-    /// </summary>
-    public EffectDefinition? Definition { get; set; }
 }

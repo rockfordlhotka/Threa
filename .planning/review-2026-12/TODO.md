@@ -22,9 +22,10 @@ battle map (stages 1–25) and called rolls were built on top.
 2. **Threa.Client → Razor class library**: done (2026-12-12, #345). `Microsoft.NET.Sdk.Razor` with the
    ASP.NET Core framework reference; the WebAssembly packages, `Program.cs`, render mode and debugging are gone; the
    server sets `RequiresAspNetWebAssets=true` so blazor.web.js survives a restore from project files alone.
-3. **Effect stacking and DoT ticks in the DAL** (`CharacterEffectDal`/`ItemEffectDal`): only the in-progress
-   Magic/`EffectManager` code uses them; move to GameMechanics with the Magic work, not before. The magic plan is
-   design/POWERS.md (2026-12-12); Rocky decided 2026-12-12 (decision 20): retire the old magic code with its tables in its last stage (13), which settles this.
+3. **Effect stacking and DoT ticks in the DAL** (`CharacterEffectDal`/`ItemEffectDal`): **done (stage 13).** Only the
+   in-progress Magic/`EffectManager` code used them. Rocky decided 2026-12-12 (decision 20): retire the old magic code
+   with its tables in its last stage (13) - design/POWERS.md "Built (stage 13)". Stage 13 removed those DALs and the
+   stacking/DoT rules inside them; nothing live used the rules, so there was nothing to move to GameMechanics.
 4. Page checks into the BOs: done (2026-12-12): attribute base at least 1 (`AttributeEdit` rule), skill level at
    least 0 (`SkillEdit` rule), standard skills never removed (`SkillAdvancement.IsStandard`, `RemoveFromTemplate`);
    the GM sheet reads the rules. **Left:** local (solo) attacks never apply attacker effects (can't tell a hit).
@@ -92,7 +93,8 @@ Also open, not from the review: #293's battle map questions 25–33 and the "def
    #244 `35db4d9` equip/container rules out of CharacterItemDal (store-only); occupants read inside the equip unit; refused move no
    longer unequips first; container loops refused.
    **Left from C:** effect stacking + DoT ticks in CharacterEffectDal/ItemEffectDal: only EffectManager/Magic (in progress, unused by
-   the app) uses them; deliberately not rewritten unattended: do it with the Magic work. Bonus damage: DONE #245. Then B (UI boundaries). Gotcha: new test characters roll attributes
+   the app) uses them; deliberately not rewritten unattended: do it with the Magic work. (**Superseded by decision 20 /
+   stage 13:** the old magic code and those DALs were retired instead - design/POWERS.md "Built (stage 13)".) Bonus damage: DONE #245. Then B (UI boundaries). Gotcha: new test characters roll attributes
    (FAT base 7..23), so rest tests set FAT 5; an agent test whose refusal could go missing should set a short DecisionTimeout.
    **Latest: #232 MERGED** (`9299f59`, not deployed): NPC agent stances (`set_stance` proposal; `CombatService.SetStance`; stance =
    default defense on the agent's defend and on the players' defense panel). **Next:** propose to Rocky a staged plan for the rest
@@ -185,8 +187,10 @@ or fix db-pull.sh to do that (TODO, small PR).
 - Save model: keep CSLA clone-on-save; one owner per page saves (`ICharacterOwner`) and keeps the
   returned copy; **use command objects (unit of work) for single-field / small updates**.
 - AP: Max AP limits recovery only; a character can hold more AP than Max (done in #206).
-- Magic, the `EffectManager` effect model and the older resolvers are **in progress, never delete
-  them** (effects are also needed for ammo DoT/AoE).
+- ~~Magic, the `EffectManager` effect model and the older resolvers are **in progress, never delete
+  them** (effects are also needed for ammo DoT/AoE).~~ **Superseded by decision 20 / stage 13:** the old magic
+  code was retired instead (design/POWERS.md "Built (stage 13)"); the effects the ammo DoT/AoE needed live on in the
+  live path (on-hit grants carried with the shot, `LoadedAmmoGrants`).
 - Authorization lives in the business objects as CSLA authorization rules (done in #209).
 - Ranged attacks: "the code had a working ranged weapon implementation, go with the code" →
   interpreted as `FirearmAttackResolver` (SV + RV/2 + ammo mod, burst +TV); state that in the PR.

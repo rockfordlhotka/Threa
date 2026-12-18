@@ -38,11 +38,7 @@ namespace Threa.Dal.Sqlite
                         DELETE FROM CharacterPortraits WHERE CharacterId = @Id;
                         DELETE FROM SceneFinds WHERE CharacterId = @Id;
                         DELETE FROM JoinRequests WHERE CharacterId = @Id;
-                        DELETE FROM ItemEffects WHERE ItemId IN
-                            (SELECT Id FROM CharacterItems WHERE OwnerCharacterId = @Id);
                         DELETE FROM CharacterItems WHERE OwnerCharacterId = @Id;
-                        DELETE FROM CharacterEffects WHERE CharacterId = @Id;
-                        DELETE FROM CharacterMana WHERE CharacterId = @Id;
                         DELETE FROM Characters WHERE Id = @Id;");
                     command.Parameters.AddWithValue("@Id", id);
                     await command.ExecuteNonQueryAsync();
