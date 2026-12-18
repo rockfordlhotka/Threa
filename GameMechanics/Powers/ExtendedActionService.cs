@@ -1204,7 +1204,9 @@ public class ExtendedActionService
 
     /// <summary>
     /// GM: calls on a participant to take their next step (decision 29): the action records whose step it is,
-    /// cleared when that character steps. A null <paramref name="characterId"/> clears the call.
+    /// cleared when that character steps, and counts the call (<see cref="ExtendedAction.CallCount"/>: each new
+    /// call raises it, so a key built on it changes only when the GM makes a new call). A null
+    /// <paramref name="characterId"/> clears the call.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
     /// <exception cref="InvalidOperationException">The action isn't running, or the character isn't in it.</exception>
@@ -1229,6 +1231,9 @@ public class ExtendedActionService
                 if (participant == null)
                     return ChangeOutcome.Refuse($"Character {id} isn't working on {action.Name}.", lines);
                 action.CalledCharacterId = id;
+                // Task C finding 6: every new call raises the count, so a key built on it (the turn watcher's
+                // CalledStep key) changes only when the GM makes a new call - not when a step is taken
+                action.CallCount++;
                 lines.Add(new LogLine($"The GM calls for {participant.Name}'s step in {action.Name}.", GmSource,
                     await HiddenAsync(id)));
             }

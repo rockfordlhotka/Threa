@@ -97,6 +97,19 @@ public class PowerCounterService
     {
         // Only for a character the caller may read
         _ = await _characterPortal.FetchAsync(counterId);
+        return await CounterablesForAsync(counterId);
+    }
+
+    /// <summary>
+    /// As <see cref="CounterableAsync(int)"/>, for a character the caller has loaded already (get_npc fetches
+    /// the NPC once and passes it in - task C finding 8): the load is only the read's access check, so the
+    /// loaded character stands in for it.
+    /// </summary>
+    public Task<IReadOnlyList<CounterableCast>> CounterableAsync(CharacterEdit counter) =>
+        CounterablesForAsync(counter.Id);
+
+    private async Task<IReadOnlyList<CounterableCast>> CounterablesForAsync(int counterId)
+    {
         var table = await _tableDal.GetTableForCharacterAsync(counterId);
         if (table == null)
             return [];

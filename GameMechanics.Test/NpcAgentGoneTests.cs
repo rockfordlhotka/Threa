@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Agents;
 using GameMechanics.Combat;
+using GameMechanics.Powers;
 using GameMechanics.Messaging;
 using GameMechanics.Messaging.InMemory;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,14 +32,19 @@ public class NpcAgentGoneTests : TestBase
     private int? _goneFor;
     private int _goneCalls;
 
+    /// <summary>What the armed NPC's full fetch throws from the second call on: a gone <see
+    /// cref="NotFoundException"/> by default, or whatever the test arms (task C finding 4's other failure).</summary>
+    private Exception? _failWith;
+
     /// <summary>The character DAL, except that the NPC the test arms is gone after the table list reads him.</summary>
     private sealed class GoneCharacterDal(ICharacterDal inner, NpcAgentGoneTests test) : ICharacterDal
     {
         public Task<Character> GetCharacterAsync(int id)
         {
             // The table list's read of him (the first call after arming) succeeds; every later one is gone
+            // (or fails with whatever the test armed - task C finding 4's other failure)
             if (test._goneFor == id && ++test._goneCalls >= 2)
-                throw new NotFoundException($"No character {id}.");
+                throw test._failWith ?? new NotFoundException($"No character {id}.");
             return inner.GetCharacterAsync(id);
         }
 
@@ -147,5 +153,85 @@ public class NpcAgentGoneTests : TestBase
         var pending = await Services!.GetRequiredService<NpcAgentView>().GetPendingAttacksAsync(tableId);
         Assert.IsFalse(pending.Any(p => p.DefenderId == brigand), "The gone NPC's attack is skipped");
         Assert.IsFalse(pending.Any(), "No other attacks: the list came back whole");
+    }
+
+    [TestMethod]
+    public async Task PendingAttacks_OneAttackSReactionReadFails_ListsItWithoutItsReactions()
+    {
+        var (tableId, brigand, guard) = await SetupAsync();
+
+        // Task C finding 4: one attack's reaction read failing for any other reason must not fail the whole
+        // get_pending_attacks. An instant the NPC defenders know (Flash), so a healthy defender's attack
+        // lists its reactions and the failing one's absence is what the fix shows
+        var skills = Services!.GetRequiredService<ISkillDal>();
+        await skills.SaveSkillAsync(new Skill
+        {
+            Id = "flash", Name = "Flash", Category = SkillCategory.Spell, PrimaryAttribute = "WIL", IsMagic = true,
+            Untrained = 7, Trained = 4,
+            Power = new PowerSettings
+            {
+                Speed = PowerSpeed.Instant,
+                PoolCosts = [new PowerPoolCost { Pool = PowerPools.Mana("fire"), Amount = 1 }],
+                Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 },
+                Outcome = new PowerOutcome(),
+                Lasting = new PowerLasting { Kind = PowerLastingKind.Instant }
+            }
+        });
+        var characters = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        async Task WithFlashAsync(int id)
+        {
+            var character = await characters.FetchAsync(id);
+            var flash = await character.Skills.AddSkillAsync("Flash",
+                Services!.GetRequiredService<IDataPortal<GameMechanics.Reference.SkillList>>(),
+                Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+            flash.Level = 3;
+            character = await character.SaveAsync();
+        }
+        await WithFlashAsync(brigand);
+        var sentinel = await CharacterAsync("Sentinel", tableId, isNpc: true);
+        await WithFlashAsync(sentinel.Id);
+        sentinel = await characters.FetchAsync(sentinel.Id); // the skill save above left this one stale
+        var assailant = await CharacterAsync("Assailant", tableId, isNpc: true);
+        // The defender can act (the AP and FAT a reaction needs) and the attacker has something to build
+        // the melee with
+        sentinel.ActionPoints.Available = 6;
+        sentinel.Fatigue.Value = 10;
+        sentinel = await sentinel.SaveAsync();
+        assailant.ActionPoints.Available = 6;
+        assailant.Fatigue.Value = 10;
+        assailant = await assailant.SaveAsync();
+
+        // Two attacks wait for their defense: Guard's on Brigand (whose reaction read will fail) and the
+        // Assailant's on Sentinel (a healthy read)
+        SignIn(42);
+        var guardCharacter = await characters.FetchAsync(guard);
+        var attackOptions = await AttackOptions.ForCharacterAsync(guardCharacter,
+            Services!.GetRequiredService<ICharacterItemDal>(), Services!.GetRequiredService<IItemTemplateDal>(),
+            Services!.GetRequiredService<ISkillDal>());
+        var attackData = attackOptions.BuildMelee(null, new AttackChoices { UsePhysicality = false });
+        await Services!.GetRequiredService<ITargetingInteractionManager>()
+            .StartInteractionAsync(tableId, guard, "Guard", brigand, "Brigand", attackData);
+        var assailantCharacter = await characters.FetchAsync(assailant.Id);
+        var assailantOptions = await AttackOptions.ForCharacterAsync(assailantCharacter,
+            Services!.GetRequiredService<ICharacterItemDal>(), Services!.GetRequiredService<IItemTemplateDal>(),
+            Services!.GetRequiredService<ISkillDal>());
+        await Services!.GetRequiredService<ITargetingInteractionManager>()
+            .StartInteractionAsync(tableId, assailant.Id, "Assailant", sentinel.Id, "Sentinel",
+                assailantOptions.BuildMelee(null, new AttackChoices { UsePhysicality = false }));
+
+        // Brigand's reaction read fails for a reason other than being gone (the data portal wraps it): the
+        // attack is listed without its reactions, the failure logged, and the healthy attack comes through
+        SignInAsAgent(tableId);
+        _goneFor = brigand;
+        _goneCalls = 0;
+        _failWith = new OperationFailedException("The library is closed.");
+
+        var pending = await Services!.GetRequiredService<NpcAgentView>().GetPendingAttacksAsync(tableId);
+        Assert.AreEqual(2, pending.Count, "Both attacks are listed - the whole read no longer fails");
+        Assert.IsNull(pending.Single(p => p.DefenderId == brigand).Reactions,
+            "The attack whose reaction read failed is listed without its reactions");
+        var onSentinel = pending.Single(p => p.DefenderId == sentinel.Id);
+        Assert.IsNotNull(onSentinel.Reactions, "The healthy attack lists its reactions");
+        Assert.IsTrue(onSentinel.Reactions!.Any(r => r.SkillId == "flash"), "Flash is among them");
     }
 }

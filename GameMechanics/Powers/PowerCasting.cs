@@ -854,9 +854,16 @@ public static class PowerCasting
         return parts.Count == 0 ? "no points" : string.Join(" + ", parts);
     }
 
-    /// <summary>What the cast's roll is against, in words: "TV 8", "no roll".</summary>
-    public static string DescribeCheck(PowerSettings power) =>
-        power.Check.Kind == PowerCheckKind.None ? "no roll" : $"TV {power.Check.TV}";
+    /// <summary>What the cast's roll is against, in words: "TV 8", "no roll", or "against the target's
+    /// defense"/"against the target's resistance" - a check against the target's defense or resistance
+    /// (stage 5a, 5b) has no fixed TV of its own (task C finding 7).</summary>
+    public static string DescribeCheck(PowerSettings power) => power.Check.Kind switch
+    {
+        PowerCheckKind.None => "no roll",
+        PowerCheckKind.TargetDefense => "against the target's defense",
+        PowerCheckKind.TargetResistance => "against the target's resistance",
+        _ => $"TV {power.Check.TV}"
+    };
 
     /// <summary>Whom it reaches, in words: "self", "touch", "Range 3", an area's shape, a chain's jumps.</summary>
     public static string DescribeReach(PowerSettings power)

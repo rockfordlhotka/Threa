@@ -365,10 +365,11 @@ public class NpcTurnWatcher
         var here = npcIds.ToHashSet();
         foreach (var action in await _extendedActions.GetForTableAsync(tableId))
             if (action.CalledCharacterId is { } called && here.Contains(called))
-                // Review finding 3: the key counts the steps taken, so each new call is new - taking the step
-                // clears the call (ExtendedActionService.TakeStepAsync), and the GM calling again wakes the
-                // agent again instead of the same key being already in the cursor
-                items.Add(new Item($"stepcall:{action.Id}:{called}:{action.Steps.Count}", "CalledStep",
+                // Task C finding 6: the key counts the GM's calls for the action (ExtendedAction.CallCount,
+                // raised by CallStepAsync), so it changes only when the GM makes a new call - not when a step
+                // is taken (the old key counted the steps, so another participant's step woke the agent again,
+                // and a second call for the same NPC without one was the same key already in the cursor)
+                items.Add(new Item($"stepcall:{action.Id}:{called}:{action.CallCount}", "CalledStep",
                     $"The GM calls for {name(called)}'s step in {action.Name} (extended action id {action.Id}). " +
                     "Answer with take_step; a mark, not a called roll.",
                     [called]));

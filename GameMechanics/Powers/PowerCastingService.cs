@@ -481,6 +481,83 @@ public class PowerCastingService
         return cast.Outcome;
     }
 
+    /// <summary>
+    /// The cast's target and map checks - the ones <see cref="CastAsync"/> runs before anything is paid - run
+    /// without paying or saving anything: the NPC agent runs them before it queues its proposal (design/
+    /// NPC_AGENT_MCP.md "7. Powers": what the cast would refuse comes back at once, as an attack refuses an
+    /// out-of-reach or unseen target up front), shared with the cast rather than copied. A cast on someone
+    /// else: the target at the caster's table, alive, and (for a player) one the players see - the table's GM
+    /// and its NPC agent (stage 12: the agent acts for the GM) may cast on a hidden NPC - and, with a map up,
+    /// the range and the line of sight between them (<see cref="PowerCasting.MapRefusal"/>). An area's or a
+    /// chain's targets are checked as the cast picks them (<see cref="PickTargetsAsync"/>), and a place is
+    /// aimed as it is aimed. A cast on the caster itself needs no target check and no map.
+    /// </summary>
+    /// <exception cref="PowerCastRefusedException">It can't be cast (the message says why).</exception>
+    public async Task CheckTargetAndMapAsync(CharacterEdit caster, CastablePower power, CastRequest request)
+    {
+        var settings = power.Power;
+
+        // An area or a chain: its targets as the cast picks them (each at the table, alive and seen; the map's)
+        if (PowerCasting.IsMultiTarget(settings))
+        {
+            var table = await _tableDal.GetTableForCharacterAsync(caster.Id);
+            if (table == null)
+                throw new PowerCastRefusedException($"{power.Name} reaches others: {caster.Name} isn't at a table with anyone.");
+            _ = await PickTargetsAsync(caster, power, request, table, request.X);
+            return;
+        }
+
+        // A place: aimed on the map as it is aimed (no character target of its own)
+        if (PowerCasting.IsPlace(settings))
+        {
+            var table = await _tableDal.GetTableForCharacterAsync(caster.Id);
+            if (table == null)
+                throw new PowerCastRefusedException($"{power.Name} reaches a place: {caster.Name} isn't at a table.");
+            var plan = await _mapQueries.PlanAreaAsync(table.Id, caster.Id,
+                PowerCasting.TemplateKind(settings.Delivery.AreaShape), settings.Delivery.AreaMeters ?? 0,
+                PowerCasting.RangeWith(settings, request.X),
+                request.Area is { AtCharacterId: null } spot ? new MapPoint(spot.X, spot.Y) : null, request.Area?.AtCharacterId);
+            if (plan.Refusal != null)
+                throw new PowerCastRefusedException(plan.Refusal);
+            return;
+        }
+
+        // One target: the caster itself needs neither
+        if (request.TargetId == null || request.TargetId == caster.Id)
+            return;
+
+        var targetId = request.TargetId.Value;
+        var table2 = await _tableDal.GetTableForCharacterAsync(caster.Id);
+        if (table2 == null)
+            throw new PowerCastRefusedException($"{power.Name} can be cast only on {caster.Name} here: no one else is at a table with them.");
+        var target = await CheckTargetAtTableAsync(caster, table2, targetId,
+            row => $"{row.Name} is dead: {power.Name} can't help.");
+        // The map between them, read as the cast reads it: the range and the line of sight
+        var facts = await _mapQueries.GetFactsAsync(table2.Id, caster.Id, targetId);
+        if (PowerCasting.MapRefusal(facts, power, target.Name, request.X) is { } mapRefusal)
+            throw new PowerCastRefusedException(mapRefusal);
+    }
+
+    // The target of a cast on someone else (stage 5): at the caster's table, alive, and (for a player) one the
+    // players see. The table's GM and its NPC agent (stage 12: the agent acts for the GM) may cast on a hidden
+    // NPC. Shared by the cast (CastOnCasterAsync), an area's or a chain's named targets (PickTargetsAsync) and
+    // the agent's pre-check (CheckTargetAndMapAsync), so the pre-check refuses what the cast would refuse.
+    private async Task<Character> CheckTargetAtTableAsync(CharacterEdit caster, GameTable table, int targetId,
+        Func<Character, string> deadRefusal)
+    {
+        var notHere = new PowerCastRefusedException($"That character isn't at {caster.Name}'s table.");
+        if (!(await _tableDal.GetTableCharactersAsync(table.Id)).Exists(tc => tc.CharacterId == targetId))
+            throw notHere;
+        var row = await _characterDal.GetCharacterAsync(targetId);
+        if (row.IsNpc && !row.VisibleToPlayers
+            && !ThreaPrincipal.IsStaff(_applicationContext.User)
+            && ThreaPrincipal.AgentTableId(_applicationContext.User) != table.Id)
+            throw notHere;
+        if (row.DiedAtGameTime != null)
+            throw new PowerCastRefusedException(deadRefusal(row));
+        return row;
+    }
+
     private sealed record CasterCast(PowerCastOutcome Outcome, PendingAttack? Attack = null, PowerOffer? Offer = null,
         PendingMany? Many = null, PendingPlace? Place = null);
 
@@ -578,23 +655,14 @@ public class PowerCastingService
         if (PowerCasting.IsPlace(power.Power))
             return await CastOnPlaceAsync(caster, power, request, table, tableNow, now);
 
-        // The target: at the caster's table, alive, and (for a player) one the players see
+        // The target: at the caster's table, alive, and (for a player) one the players see (the shared check)
         Character? targetRow = null;
         if (!self)
         {
             if (table == null)
                 throw new PowerCastRefusedException($"{power.Name} can be cast only on {caster.Name} here: no one else is at a table with them.");
-            var notHere = new PowerCastRefusedException($"That character isn't at {caster.Name}'s table.");
-            if (!(await _tableDal.GetTableCharactersAsync(table.Id)).Exists(tc => tc.CharacterId == targetId))
-                throw notHere;
-            targetRow = await _characterDal.GetCharacterAsync(targetId);
-            // The table's GM and its NPC agent (stage 12: the agent acts for the GM) may cast on a hidden NPC
-            if (targetRow.IsNpc && !targetRow.VisibleToPlayers
-                && !ThreaPrincipal.IsStaff(_applicationContext.User)
-                && ThreaPrincipal.AgentTableId(_applicationContext.User) != table.Id)
-                throw notHere;
-            if (targetRow.DiedAtGameTime != null)
-                throw new PowerCastRefusedException($"{targetRow.Name} is dead: {power.Name} can't help.");
+            targetRow = await CheckTargetAtTableAsync(caster, table, targetId,
+                row => $"{row.Name} is dead: {power.Name} can't help.");
         }
         var targetName = targetRow?.Name ?? caster.Name;
 
@@ -1147,21 +1215,15 @@ public class PowerCastingService
             || ThreaPrincipal.AgentTableId(_applicationContext.User) == table.Id;
         var range = PowerCasting.RangeWith(settings, x);
 
-        // A character the caster names: at the table, alive, and (for a player) one the players see; the caster only in
-        // a circle (it can catch them: a warning, never a refusal; a chain jumps from them, never back to them)
+        // A character the caster names: at the table, alive, and (for a player) one the players see (the shared
+        // check); the caster only in a circle (it can catch them: a warning, never a refusal; a chain jumps from
+        // them, never back to them)
         async Task<Character> NamedAsync(int id, bool casterToo = false)
         {
-            var notHere = new PowerCastRefusedException($"That character isn't at {caster.Name}'s table.");
             if (id == caster.Id && !casterToo)
                 throw new PowerCastRefusedException($"{power.Name} doesn't reach its own caster: pick others.");
-            if (!roster.Exists(tc => tc.CharacterId == id))
-                throw notHere;
-            var row = await _characterDal.GetCharacterAsync(id);
-            if (row.IsNpc && !row.VisibleToPlayers && !staff)
-                throw notHere;
-            if (row.DiedAtGameTime != null)
-                throw new PowerCastRefusedException($"{row.Name} is dead: {power.Name} can't reach them.");
-            return row;
+            return await CheckTargetAtTableAsync(caster, table, id,
+                row => $"{row.Name} is dead: {power.Name} can't reach them.");
         }
 
         var named = request.TargetIds.Distinct().ToList();

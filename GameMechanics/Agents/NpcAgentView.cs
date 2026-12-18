@@ -9,6 +9,7 @@ using GameMechanics.Items;
 using GameMechanics.Messaging;
 using GameMechanics.Powers;
 using GameMechanics.Time;
+using Microsoft.Extensions.Logging;
 using Threa.Dal;
 using Threa.Dal.Dto;
 
@@ -136,7 +137,8 @@ public sealed record AgentPowerPool(string Kind, string Name, int Current, int M
 /// <c>Schools</c> the schools whose mana its costs draw on (their ids, the part after "mana:" in its
 /// PowerPools' Kind; an any-one-school {M} cost draws on any school, so it names none), its cost in words
 /// (<see cref="PowerCasting.DescribeCost"/>), <c>TV</c> the number its check is against (null: no roll;
-/// <see cref="PowerCasting.DescribeCheck"/> says it in words), its speed (Instant, a reaction too, or
+/// <see cref="PowerCasting.DescribeCheck"/> says it in words; null also for a check against the target's
+/// defense or resistance, which has no fixed TV - task C finding 7), its speed (Instant, a reaction too, or
 /// Sorcery), how long it takes (<see cref="Combat.ActionDuration.Rounds"/>: 0 one action, 1 a full round,
 /// N rounds), its delivery and reach (<see cref="PowerCasting.DescribeReach"/>) and what it does (its effect
 /// by name, its damage, its healing, what it dispels). <c>Ritual</c>: it is begun as an extended action,
@@ -269,6 +271,7 @@ public class NpcAgentView
     private readonly Map.MapQueries _map;
     private readonly PowerCounterService _counters;
     private readonly ExtendedActionService _extendedActions;
+    private readonly ILogger<NpcAgentView>? _logger;
 
     public NpcAgentView(
         IDataPortal<TableEdit> tablePortal,
@@ -282,7 +285,8 @@ public class NpcAgentView
         IEffectTemplateDal templateDal,
         Map.MapQueries map,
         PowerCounterService counters,
-        ExtendedActionService extendedActions)
+        ExtendedActionService extendedActions,
+        ILogger<NpcAgentView>? logger = null)
     {
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
@@ -296,6 +300,7 @@ public class NpcAgentView
         _map = map;
         _counters = counters;
         _extendedActions = extendedActions;
+        _logger = logger;
     }
 
     /// <summary>The table, its clock, its NPCs and player characters, and its running extended actions.</summary>
@@ -376,6 +381,9 @@ public class NpcAgentView
         var info = await GetNpcInfoAsync(tableId, characterId);
         var npc = await _characterPortal.FetchAsync(characterId);
         var equipped = await _itemDal.GetEquippedItemsWithTemplatesAsync(characterId);
+        // Task C finding 8: the NPC's items are read once and shared by the pools and the sources below,
+        // and the loaded character stands where CounterableAsync would fetch it again
+        var items = await _itemDal.GetCharacterItemsAsync(characterId);
 
         return new AgentNpcDetail(
             Summarize(info),
@@ -400,12 +408,12 @@ public class NpcAgentView
             Reference.SpeciesSizes.Name(npc.SpeciesSize),
             npc.Pools.Select(p => new AgentPowerPool(p.Kind, p.Name, p.Current, p.Max)).ToList(),
             await BuildPowersAsync(npc),
-            await BuildItemPoolsAsync(npc),
-            (await _counters.CounterableAsync(characterId))
+            await BuildItemPoolsAsync(npc, items),
+            (await _counters.CounterableAsync(npc))
                 .Select(c => new AgentCounterable(c.Kind.ToString(), c.Id, c.CasterId, c.CasterName,
                     c.PowerName, c.TargetId, c.TargetName))
                 .ToList(),
-            await BuildSourcesAsync(npc));
+            await BuildSourcesAsync(npc, items));
     }
 
     // The NPC's powers (PowerCasting.Powers), as the Magic tab lists them, each with why it can't be cast now
@@ -446,7 +454,9 @@ public class NpcAgentView
                     .Select(id => id!)
                     .ToList(),
                 PowerCasting.DescribeCost(npc, settings),
-                settings.Check.Kind == PowerCheckKind.None ? null : settings.Check.TV,
+                // Task C finding 7: the TV is the number a fixed-TV check is against; a check against the
+                // target's defense or resistance has no fixed TV of its own (the Check says it in words)
+                settings.Check.Kind == PowerCheckKind.FixedTV ? settings.Check.TV : null,
                 PowerCasting.DescribeCheck(settings),
                 settings.Speed == PowerSpeed.Instant ? "Instant (a reaction: a defense, a counter)" : "Sorcery",
                 power.TakesRounds,
@@ -480,14 +490,14 @@ public class NpcAgentView
 
     // The outside sources the NPC can draw on (design/POWERS.md "Built (stage 2d)"): the ones its powers' costs
     // and its items' recharge name, as they stand at its table for it (its own cut-offs included)
-    private async Task<IReadOnlyList<AgentSource>> BuildSourcesAsync(CharacterEdit npc)
+    private async Task<IReadOnlyList<AgentSource>> BuildSourcesAsync(CharacterEdit npc, List<CharacterItem> items)
     {
         var ids = new List<string>();
         foreach (var power in PowerCasting.Powers(npc))
             foreach (var cost in power.Power.PoolCosts)
                 if (PowerPools.SourceOf(cost.Pool) is { } id && !ids.Contains(id))
                     ids.Add(id);
-        foreach (var item in await _itemDal.GetCharacterItemsAsync(npc.Id))
+        foreach (var item in items)
             foreach (var pool in item.Template?.Pools ?? [])
                 if (!string.IsNullOrEmpty(pool.RechargeSource) && !ids.Contains(pool.RechargeSource))
                     ids.Add(pool.RechargeSource);
@@ -498,10 +508,10 @@ public class NpcAgentView
             .ToList();
     }
 
-    // The pools the NPC's items hold (design/POWERS.md "Built (stage 2c)"), equipped first
-    private async Task<IReadOnlyList<AgentItemPool>> BuildItemPoolsAsync(CharacterEdit npc)
+    // The pools the NPC's items hold (design/POWERS.md "Built (stage 2c)"), equipped first; the items are
+    // read once by get_npc and passed in (task C finding 8)
+    private async Task<IReadOnlyList<AgentItemPool>> BuildItemPoolsAsync(CharacterEdit npc, List<CharacterItem> items)
     {
-        var items = await _itemDal.GetCharacterItemsAsync(npc.Id);
         return items
             .OrderByDescending(i => i.IsEquipped)
             .SelectMany(i => ItemPools.Of(i, i.Template, npc)
@@ -522,7 +532,7 @@ public class NpcAgentView
         {
             // Powers stage 5e (design/POWERS.md "Built (stage 12)"): the instants the NPC could cast as the
             // defense (defend with the instant), when that defense is available against this attack
-            IReadOnlyList<AgentReaction>? reactions;
+            IReadOnlyList<AgentReaction>? reactions = null;
             try
             {
                 reactions = await DefendReactionsAsync(tableId, i);
@@ -533,6 +543,13 @@ public class NpcAgentView
                 // the fetch's failures, so the NotFoundException comes under them - the shared helper): there
                 // is nothing for its agent to defend, so its attack is left out rather than breaking the list
                 continue;
+            }
+            catch (Exception ex)
+            {
+                // Task C finding 4: one attack's reaction read failing for any other reason doesn't fail the
+                // whole get_pending_attacks: the attack is listed without its reactions, and the failure is logged
+                _logger?.LogWarning(ex, "Reading the defense reactions of the attack on NPC {DefenderId} at table {TableId} failed; listing the attack without them",
+                    i.DefenderId, tableId);
             }
             result.Add(new AgentPendingAttack(
                 i.InteractionId,

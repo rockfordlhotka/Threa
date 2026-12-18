@@ -670,6 +670,10 @@ public class NpcAgentActions
                     AnySchool = ResolveSchool(defender, anySchool)
                 }
             };
+            // Task C finding 1: the instant's refusal is checked before the GM sees the proposal, as
+            // counter_power does - a power defense that can't be cast now (its pools, the action's cost,
+            // suppression) comes back at once, nothing queued
+            CheckReactionRefusal(defender, instant, choices.Reaction);
         }
         var plan = await PlanDefenseAsync(tableId, interactionId, choices);
         var proposal = Submit(new NpcProposal
@@ -1776,6 +1780,17 @@ public class NpcAgentActions
 
         var cast = BuildCastRequest(npc, power, request);
         CheckCastRefusal(npc, power, cast);
+        // Task C finding 3: the target and the map are checked before the GM sees the proposal, as an attack
+        // refuses an out-of-reach or unseen target up front - the cast's own checks, shared with it
+        // (PowerCastingService.CheckTargetAndMapAsync), not a copy
+        try
+        {
+            await _casting.CheckTargetAndMapAsync(npc, power, cast);
+        }
+        catch (PowerCastRefusedException ex)
+        {
+            throw new AgentActionException(ex.Message);
+        }
 
         var proposal = Submit(new NpcProposal
         {
@@ -1802,12 +1817,8 @@ public class NpcAgentActions
             CheckCastRefusal(fresh, freshPower, cast);
             outcome = await _casting.CastAsync(fresh.Id, cast);
         }
-        catch (PowerCastRefusedException ex)
-        {
-            return AgentActionResult.From(AgentActionOutcome.Failed,
-                $"Approved, but the cast can't be made now: {ex.Message}", proposal.Id);
-        }
-        catch (Exception ex) when (ex is AgentActionException or AgentAccessException)
+        // Task C finding 2: the shared filter (a cast's own refusal is an InvalidOperationException, in it)
+        catch (Exception ex) when (IsApprovalFailure(ex))
         {
             return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the cast can't be made now: {ex.Message}", proposal.Id);
         }
@@ -1906,10 +1917,8 @@ public class NpcAgentActions
                 $"{npc.Name} begins the ritual {power.Name} as an extended action (\"{begun.Name}\", id {begun.Id}); " +
                 "its steps pour the power in, and take_step or join_extended_action work it.", proposal.Id);
         }
-        // Review finding 7: the gone forms as above (the shared Gone helper covers the NotFoundException and
-        // its DataPortalException-wrapped form)
-        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or UnauthorizedAccessException
-                                       or InvalidOperationException || Gone.IsGone(ex))
+        // Task C finding 2: the shared filter (the gone forms as in the other powers tools)
+        catch (Exception ex) when (IsApprovalFailure(ex))
         {
             return AgentActionResult.From(AgentActionOutcome.Failed,
                 $"Approved, but the ritual can't be begun now: {ex.Message}", proposal.Id);
@@ -2078,7 +2087,8 @@ public class NpcAgentActions
             await FetchNpcAsync(tableId, npcId);
             outcome = await _counters.CounterAsync(npc.Id, kind, counteredId, request);
         }
-        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or UnauthorizedAccessException)
+        // Task C finding 2: the shared filter (a counter's refusals are InvalidOperationException too)
+        catch (Exception ex) when (IsApprovalFailure(ex))
         {
             return AgentActionResult.From(AgentActionOutcome.Failed,
                 $"Approved, but the counter can't be cast now: {ex.Message}", proposal.Id);
@@ -2140,7 +2150,8 @@ public class NpcAgentActions
             await FetchNpcAsync(tableId, npcId);
             start = await _gathering.StartAsync(npc.Id, kind);
         }
-        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        // Task C finding 2: the shared filter (the gathering's own refusals are InvalidOperationException)
+        catch (Exception ex) when (IsApprovalFailure(ex))
         {
             return AgentActionResult.From(AgentActionOutcome.Failed,
                 $"Approved, but it can't be started now: {ex.Message}", proposal.Id);
@@ -2230,10 +2241,8 @@ public class NpcAgentActions
             await RequireActiveTableAsync(tableId);
             await _extendedActions.JoinAsync(actionId, npc.Id);
         }
-        // Review finding 7: a gone action or character (the data portal wraps the fetch's failures, so the
-        // NotFoundException comes under them - the shared Gone helper) comes back Failed, not out of the tool
-        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or UnauthorizedAccessException
-                                       or InvalidOperationException || Gone.IsGone(ex))
+        // Task C finding 2: the shared filter (a gone action or character comes back Failed, not out of the tool)
+        catch (Exception ex) when (IsApprovalFailure(ex))
         {
             return AgentActionResult.From(AgentActionOutcome.Failed,
                 $"Approved, but it can't be joined now: {ex.Message}", proposal.Id);
@@ -2267,12 +2276,16 @@ public class NpcAgentActions
             throw new AgentActionException("The power poured into a step can't be negative.");
         if (string.IsNullOrWhiteSpace(skill))
             throw new AgentActionException("Pick a skill for the step.");
+        // Task C finding 5: the step's skill is resolved first - by id or name, as the tool's description says -
+        // and the action's skill list holds names, so an id is compared by the skill's name; the request and the
+        // summary carry the resolved name, as the service's own checks read it
+        var stepSkill = SkillCheckContext.Find(npc, skill.Trim());
+        if (stepSkill == null)
+            throw new AgentActionException($"{npc.Name} can't check {skill.Trim()}.");
         if (action.Skills.Count > 0
-            && !action.Skills.Any(s => s.Equals(skill.Trim(), StringComparison.OrdinalIgnoreCase)))
+            && !action.Skills.Any(s => s.Equals(stepSkill.Name, StringComparison.OrdinalIgnoreCase)))
             throw new AgentActionException($"{skill.Trim()} isn't one of {action.Name}'s skills " +
                 $"({string.Join(", ", action.Skills)}).");
-        if (SkillCheckContext.Find(npc, skill.Trim()) == null)
-            throw new AgentActionException($"{npc.Name} can't check {skill.Trim()}.");
         // The pool as the agent named it (review finding 2): a school's name or id becomes its pool kind
         // ("mana:fire"); "source:<id>" and "fat" (or null, FAT) are left as they are
         var pouredPool = NormalizePoolKind(npc, powerPool);
@@ -2286,7 +2299,7 @@ public class NpcAgentActions
 
         var request = new ExtendedActionStepRequest
         {
-            Skill = skill.Trim(),
+            Skill = stepSkill.Name,
             CostType = costType,
             Boost = boost,
             SkipComponents = skipComponents,
@@ -2305,7 +2318,7 @@ public class NpcAgentActions
             NpcId = npc.Id,
             NpcName = npc.Name,
             Kind = ProposalKind.ExtendedStep,
-            Summary = $"{npc.Name} takes a step in {action.Name} with {skill.Trim()}{pour}" +
+            Summary = $"{npc.Name} takes a step in {action.Name} with {stepSkill.Name}{pour}" +
                       (skipComponents && ExtendedActions.HasComponents(action) ? " (skipping the components, +1 TV)" : "")
         });
 
@@ -2320,9 +2333,8 @@ public class NpcAgentActions
             await FetchNpcAsync(tableId, npcId);
             step = await _extendedActions.TakeStepAsync(actionId, npc.Id, request);
         }
-        // Review finding 7: a gone action or character as above (the shared Gone helper)
-        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or UnauthorizedAccessException
-                                       or InvalidOperationException || Gone.IsGone(ex))
+        // Task C finding 2: the shared filter (a gone action or character comes back Failed, not out of the tool)
+        catch (Exception ex) when (IsApprovalFailure(ex))
         {
             return AgentActionResult.From(AgentActionOutcome.Failed,
                 $"Approved, but the step can't be taken now: {ex.Message}", proposal.Id);
@@ -2789,6 +2801,16 @@ public class NpcAgentActions
     #endregion
 
     #region Helpers
+
+    // Task C finding 2: one filter for the powers tools' post-approval catches (activate_power,
+    // counter_power, recover_pool, join_extended_action, take_step and a ritual's begin): the table may have
+    // moved on since the GM approved - the NPC, the action or the table gone (the data portal wraps a fetch's
+    // failures, so the NotFoundException comes under them - the shared Gone helper), a refusal the fresh state
+    // says (including a cast's own, PowerCastRefusedException), or the agent's own checks - and each comes
+    // back the same Failed "Approved, but ..." result, never out of the tool
+    private static bool IsApprovalFailure(Exception ex) =>
+        ex is AgentActionException or AgentAccessException or UnauthorizedAccessException or InvalidOperationException
+        || Gone.IsGone(ex);
 
     private NpcProposal Submit(NpcProposal proposal)
     {

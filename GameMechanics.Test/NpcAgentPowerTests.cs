@@ -219,6 +219,18 @@ public class NpcAgentPowerTests : TestBase
         throw new AssertFailedException("No proposal reached the GM.");
     }
 
+    private static async Task<NpcProposal> WaitForProposalAsync(Scenario s, ProposalKind kind)
+    {
+        for (int i = 0; i < 200; i++)
+        {
+            if (s.Queue.GetPending(s.TableId).FirstOrDefault(p => p.Kind == kind) is { } p)
+                return p;
+            await Task.Delay(10);
+        }
+        throw new AssertFailedException($"No {kind} proposal reached the GM.");
+    }
+
+
     // ----- activate_power -----
 
     [TestMethod]
@@ -701,7 +713,8 @@ public class NpcAgentPowerTests : TestBase
     {
         var s = await SetupAsync();
         // Review finding 3: the CalledStep key counted nothing per call, so a second call for the same NPC's
-        // step was the same key already in the cursor - the agent was never woken again
+        // step was the same key already in the cursor - the agent was never woken again. (Task C finding 6:
+        // the key now counts the GM's calls themselves, ExtendedAction.CallCount, not the steps taken.)
         SignIn(42);
         var extended = Services!.GetRequiredService<ExtendedActionService>();
         var begun = await extended.BeginRitualAsync(s.Brigand, "great-rite", null);
@@ -719,7 +732,7 @@ public class NpcAgentPowerTests : TestBase
 
         var second = await watcher.PeekAsync(s.TableId, first.Cursor);
         var again = second.Needs.Single(n => n.Kind == "CalledStep");
-        Assert.IsTrue(again.IsNew, "Each new call is new (the key counts the steps taken)");
+        Assert.IsTrue(again.IsNew, "Each new call is new (the key counts the GM's calls, ExtendedAction.CallCount)");
     }
 
     [TestMethod]
@@ -763,5 +776,265 @@ public class NpcAgentPowerTests : TestBase
         await GatherAsync("Pyro", "Flames Mana"); // the pool's name (its mana skill's)
         await GatherAsync("Pyra", "pyro"); // the school's id
         await GatherAsync("Pyri", "PYRO"); // the school's id, case-insensitive
+    }
+
+    [TestMethod]
+    public async Task Defend_WithAnInstant_TheInstantRefusalComesBeforeTheQueue()
+    {
+        var s = await SetupAsync(inCombat: true);
+
+        // Guard attacks Brigand (as the attacker's player); the attacker locks the attack in
+        SignIn(42);
+        var guard = await FetchAsync(s.Guard);
+        var attackOptions = await AttackOptions.ForCharacterAsync(guard, Services!.GetRequiredService<ICharacterItemDal>(),
+            Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>());
+        var attackData = attackOptions.BuildMelee(null, new AttackChoices { UsePhysicality = false });
+        var (interaction, _) = await s.Targeting.StartInteractionAsync(s.TableId, s.Guard, "Guard", s.Brigand, "Brigand",
+            attackData);
+        await s.Targeting.UpdateAttackerDataAsync(interaction.InteractionId, attackData, isConfirmed: true);
+        SignInAsAgent(s.TableId);
+
+        // Task C finding 1: the instant's refusal is checked before the GM sees the proposal, as counter_power
+        // does - Brigand has no fire mana left for Shadowbolt's 1, so the defense comes back at once
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.SetPool(Fire, 0);
+        brigand = await brigand.SaveAsync();
+
+        await Assert.ThrowsExactlyAsync<AgentActionException>(() => s.Actions.DefendAsync(s.TableId,
+            interaction.InteractionId, new DefenseChoices { DefenseType = DefenseType.Power }, "shadowbolt"));
+        Assert.IsNull(s.Queue.GetPending(s.TableId).FirstOrDefault(), "The refusal comes back before anything is queued");
+
+        // With the mana back, the same defense proposes (the pre-check passes)
+        brigand = await FetchAsync(s.Brigand);
+        brigand.SetPool(Fire, 1);
+        brigand = await brigand.SaveAsync();
+        var defend = s.Actions.DefendAsync(s.TableId, interaction.InteractionId,
+            new DefenseChoices { DefenseType = DefenseType.Power }, "shadowbolt");
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Defend, proposal.Kind);
+        s.Queue.Reject(proposal.Id);
+        var result = await defend;
+        Assert.AreEqual("Rejected", result.Outcome, result.Message);
+    }
+
+    [TestMethod]
+    public async Task Powers_ApprovedButTheTableIsNoLongerActive_FailsNotThrows()
+    {
+        var s = await SetupAsync();
+        // A full pool is refused for gathering: bring it down first (as RecoverPool's own test does)
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.SetPool(Fire, 3);
+        brigand = await brigand.SaveAsync();
+
+        // Guard (the GM, player 42) casts Beacon on Brigand: the offer waits, and the agent can counter it
+        SignIn(42);
+        var guard = await FetchAsync(s.Guard);
+        _dice.Queue4dFPlusResults(8 - PowerCasting.Find(guard, "beacon")!.Skill.AbilityScore);
+        var cast = await s.Casting.CastAsync(s.Guard, new CastRequest
+        {
+            SkillId = "beacon", TargetId = s.Brigand, Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsNotNull(cast.OfferId, "The cast on someone else waits for its target's answer");
+        SignInAsAgent(s.TableId);
+
+        // Three proposals for the same NPC - a gathering, a counter and a cast (different kinds, so all queue)
+        var gather = s.Actions.RecoverPoolAsync(s.TableId, s.Brigand, "fire");
+        var gatherProposal = await WaitForProposalAsync(s, ProposalKind.Gather);
+        var counter = s.Actions.CounterPowerAsync(s.TableId, s.Brigand, CounterableKind.Offer, cast.OfferId!.Value,
+            "shadowbolt", ActionCostType.OneAPOneFat, 0, GenericPayment.TwoAP, null, null, false, false, false);
+        var counterProposal = await WaitForProposalAsync(s, ProposalKind.Counter);
+        var activate = s.Actions.ActivatePowerAsync(s.TableId, s.Brigand, new NpcAgentActions.AgentPowerCast
+        {
+            Skill = "ward", CostType = ActionCostType.TwoAP
+        });
+        var activateProposal = await WaitForProposalAsync(s, ProposalKind.Power);
+
+        // The table ends before the GM approves: each tool's post-approval re-check meets the ended table
+        // (RequireActiveTableAsync refuses it, as it does a gone one - the data portal wraps a fetch's
+        // failures, the shared Gone helper sees them). Task C finding 2: the powers tools' one shared filter
+        // comes back Failed "Approved, but ..." - before it, the table's move came out of recover_pool and
+        // counter_power (and activate_power) as an unhandled exception
+        SignIn(42);
+        var table = await Services!.GetRequiredService<ITableDal>().GetTableAsync(s.TableId);
+        table.Status = TableStatus.Ended;
+        await Services!.GetRequiredService<ITableDal>().SaveTableAsync(table);
+
+        s.Queue.Approve(gatherProposal.Id);
+        var gatherResult = await gather;
+        Assert.AreEqual("Failed", gatherResult.Outcome, gatherResult.Message);
+        StringAssert.Contains(gatherResult.Message, "Approved, but");
+
+        s.Queue.Approve(counterProposal.Id);
+        var counterResult = await counter;
+        Assert.AreEqual("Failed", counterResult.Outcome, counterResult.Message);
+        StringAssert.Contains(counterResult.Message, "Approved, but");
+
+        s.Queue.Approve(activateProposal.Id);
+        var activateResult = await activate;
+        Assert.AreEqual("Failed", activateResult.Outcome, activateResult.Message);
+        StringAssert.Contains(activateResult.Message, "Approved, but");
+    }
+
+    // A battle map up with Brigand at one corner and Guard at (guardX, guardY), as the table's active scene
+    // (task C finding 3: the agent's map pre-check reads the table's facts as the cast reads them)
+    private async Task SceneUpAsync(Scenario s, double guardX, double guardY)
+    {
+        var sceneDal = Services!.GetRequiredService<ISceneDal>();
+        var scene = await sceneDal.AddSceneAsync(new SceneDto
+        {
+            TableId = s.TableId,
+            Name = "Keep",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = 2 }
+            }
+        });
+        await sceneDal.AddTokenAsync(new SceneTokenDto
+            { SceneId = scene.Id, CharacterId = s.Brigand, Name = "Brigand", X = 1.5, Y = 1.5 });
+        await sceneDal.AddTokenAsync(new SceneTokenDto
+            { SceneId = scene.Id, CharacterId = s.Guard, Name = "Guard", X = guardX, Y = guardY });
+        await Services!.GetRequiredService<ITableDal>().SetActiveSceneAsync(s.TableId, scene.Id);
+    }
+
+    [TestMethod]
+    public async Task ActivatePower_TargetOutOfRange_RefusedBeforeTheQueue()
+    {
+        var s = await SetupAsync();
+        await SceneUpAsync(s, 15.5, 15.5);
+
+        // Task C finding 3: the map pre-check refuses what the cast would refuse - Guard is far beyond Bolt's
+        // Range 3, so the agent gets the refusal at once and nothing is queued (as attack refuses out-of-reach)
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(() => s.Actions.ActivatePowerAsync(s.TableId,
+            s.Brigand, new NpcAgentActions.AgentPowerCast { Skill = "bolt", TargetId = s.Guard }));
+        StringAssert.Contains(ex.Message, "out of range");
+        Assert.IsNull(s.Queue.GetPending(s.TableId).FirstOrDefault(), "The refusal comes back before anything is queued");
+
+        // With Guard within range the same cast is proposed (the pre-check passes and the GM decides)
+        await SceneUpAsync(s, 3.5, 1.5);
+        var cast = s.Actions.ActivatePowerAsync(s.TableId, s.Brigand,
+            new NpcAgentActions.AgentPowerCast { Skill = "bolt", TargetId = s.Guard });
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Power, proposal.Kind);
+        s.Queue.Reject(proposal.Id);
+        var result = await cast;
+        Assert.AreEqual("Rejected", result.Outcome, result.Message);
+    }
+
+    [TestMethod]
+    public async Task ActivatePower_TargetNotAtTheTable_RefusedBeforeTheQueue()
+    {
+        var s = await SetupAsync();
+
+        // The character is made as the administrator (the setup ran as one), and not at the table
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster,
+            GameMechanics.Player.Roles.Player);
+        var stranger = Services!.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        stranger.Name = "Stranger";
+        stranger.IsNpc = true;
+        stranger = await stranger.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        // Task C finding 3: the target checks as the cast makes them - a character not at the table is refused
+        // before the GM sees anything (the cast itself would refuse it at approval, after the pool was paid)
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(() => s.Actions.ActivatePowerAsync(s.TableId,
+            s.Brigand, new NpcAgentActions.AgentPowerCast { Skill = "bolt", TargetId = stranger.Id }));
+        StringAssert.Contains(ex.Message, "isn't at");
+        Assert.IsNull(s.Queue.GetPending(s.TableId).FirstOrDefault(), "The refusal comes back before anything is queued");
+    }
+
+    [TestMethod]
+    public async Task ActivatePower_DeadTarget_RefusedBeforeTheQueue()
+    {
+        var s = await SetupAsync();
+
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster,
+            GameMechanics.Player.Roles.Player);
+        var victim = await CharacterAsync("Victim", s.TableId, isNpc: true);
+        victim.DiedAtGameTime = 1;
+        victim = await victim.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        // Task C finding 3: as the cast checks it - a dead target is refused before the GM sees anything
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(() => s.Actions.ActivatePowerAsync(s.TableId,
+            s.Brigand, new NpcAgentActions.AgentPowerCast { Skill = "bolt", TargetId = victim.Id }));
+        StringAssert.Contains(ex.Message, "is dead");
+        Assert.IsNull(s.Queue.GetPending(s.TableId).FirstOrDefault(), "The refusal comes back before anything is queued");
+    }
+
+    [TestMethod]
+    public async Task TakeStep_SkillById_WorksWithTheActionSkillList()
+    {
+        var s = await SetupAsync();
+        // The GM begins the ritual (its skill list holds the power's name, "Great Rite")
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().BeginRitualAsync(s.Brigand,
+            "great-rite", null);
+        SignInAsAgent(s.TableId);
+        CollectionAssert.Contains(
+            (await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id)).Skills, "Great Rite");
+
+        // Task C finding 5: the step's skill resolves by id or name, as the tool's description says - the id
+        // resolves to the skill and is compared with the action's skill list by its name
+        var step = s.Actions.TakeExtendedStepAsync(s.TableId, s.Brigand, begun.Id, "great-rite",
+            ActionCostType.OneAPOneFat, 0, false, 0, null, null);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.ExtendedStep, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "takes a step in");
+        StringAssert.Contains(proposal.Summary, "Great Rite", "the summary names the resolved skill");
+        s.Queue.Approve(proposal.Id);
+        var result = await step;
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+
+        var stored = await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id);
+        Assert.AreEqual(1, stored.Steps.Count);
+        Assert.AreEqual("Great Rite", stored.Steps[^1].Skill, "the step is recorded under the skill's name");
+
+        // A skill the action doesn't list is still refused - by its id as by its name - before anything is queued
+        await Assert.ThrowsExactlyAsync<AgentActionException>(() => s.Actions.TakeExtendedStepAsync(s.TableId,
+            s.Brigand, begun.Id, "shadowbolt", ActionCostType.OneAPOneFat, 0, false, 0, null, null));
+        await Assert.ThrowsExactlyAsync<AgentActionException>(() => s.Actions.TakeExtendedStepAsync(s.TableId,
+            s.Brigand, begun.Id, "Shadowbolt", ActionCostType.OneAPOneFat, 0, false, 0, null, null));
+        Assert.IsNull(s.Queue.GetPending(s.TableId).FirstOrDefault(), "The refusal comes back before anything is queued");
+    }
+
+    [TestMethod]
+    public async Task Wait_CalledStep_TwoCallsWithoutAStep_EachIsNewAndAnotherStepIsNot()
+    {
+        var s = await SetupAsync();
+        // Task C finding 6: the CalledStep key counts the GM's calls (ExtendedAction.CallCount), so it changes
+        // only when the GM makes a new call - not when a step is taken by anyone
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster,
+            GameMechanics.Player.Roles.Player);
+        var extended = Services!.GetRequiredService<ExtendedActionService>();
+        var begun = await extended.BeginRitualAsync(s.Brigand, "great-rite", null);
+        // Another participant who can take a step in it (Brigand is the one called for)
+        var initiate = await CharacterAsync("Initiate", s.TableId, isNpc: true, ("Great Rite", 3));
+        await extended.JoinAsync(begun.Id, initiate.Id);
+        await extended.CallStepAsync(begun.Id, s.Brigand);
+
+        var watcher = Services!.GetRequiredService<NpcTurnWatcher>();
+        var first = await watcher.PeekAsync(s.TableId);
+        var call = first.Needs.Single(n => n.Kind == "CalledStep");
+        Assert.IsTrue(call.IsNew, "The GM's call is new");
+
+        // The GM calls for the same NPC's step again without a step taken between: a new call is new
+        await extended.CallStepAsync(begun.Id, s.Brigand);
+        var second = await watcher.PeekAsync(s.TableId, first.Cursor);
+        Assert.IsTrue(second.Needs.Single(n => n.Kind == "CalledStep").IsNew,
+            "Each new call is new (the key counts the GM's calls, ExtendedAction.CallCount)");
+
+        // Another participant steps (the call on Brigand stands): the call didn't change, so it isn't new again
+        await extended.TakeStepAsync(begun.Id, initiate.Id,
+            new ExtendedActionStepRequest { Skill = "Great Rite", CostType = ActionCostType.OneAPOneFat });
+        var third = await watcher.PeekAsync(s.TableId, second.Cursor);
+        Assert.IsFalse(third.Needs.Any(n => n.Kind == "CalledStep" && n.IsNew),
+            "A step taken by another participant doesn't make the call new (the old key counted the steps)");
+
+        // The called NPC steps: the call clears, and the next call is new again
+        await extended.TakeStepAsync(begun.Id, s.Brigand,
+            new ExtendedActionStepRequest { Skill = "Great Rite", CostType = ActionCostType.OneAPOneFat });
+        await extended.CallStepAsync(begun.Id, s.Brigand);
+        var fourth = await watcher.PeekAsync(s.TableId, third.Cursor);
+        Assert.IsTrue(fourth.Needs.Single(n => n.Kind == "CalledStep").IsNew, "The call after the step is new");
     }
 }
