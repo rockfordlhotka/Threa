@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
+using GameMechanics.Messaging;
 using GameMechanics.Messaging.InMemory;
 using GameMechanics.Powers;
 using GameMechanics.Skills;
@@ -545,23 +546,41 @@ public class StarterSpellsTests : TestBase
         var alia = await CharacterAsync("Alia", 42, table.Id, ("spell-basic-damage", 3), ("Fire Mana", 5), ("Water Mana", 2));
         var bo = await CharacterAsync("Bo", 43, table.Id);
 
-        // The seeded spell is the document's "Sorc, 1 rd": a full-round attack, and casting such an attack comes in a
-        // later stage - so it is cast as one action, a step down the casting-time ladder (decision 37, +1 TV: TV 8)
-        var as_ = PowerCasting.Find(alia, "spell-basic-damage")!.Skill.AbilityScore;
-        _dice.Queue4dFPlusResults(file.Power.Check.TV + 1 + 2 - as_);
-
+        // The seeded spell is the document's "Sorc, 1 rd": a full-round attack (Takes FullRound). Casting such an
+        // attack works as every full-round cast does now (stage 10c) - no faster step needed: it starts paid, and its
+        // exchange begins when the casting completes. (Casting one step faster stays an option, +1 TV a step.)
         var outcome = await Casting.CastAsync(alia.Id, new CastRequest
         {
             SkillId = "spell-basic-damage",
             TargetId = bo.Id,
             Cost = ActionCost.For(ActionCostType.TwoAP),
-            FasterSteps = 1,
             AnySchool = "fire"
         });
 
-        Assert.IsTrue(outcome.Succeeded, outcome.Message);
-        Assert.IsNotNull(outcome.InteractionId, "the attack started its exchange");
-        StringAssert.Contains(outcome.Message, "Basic damage");
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        Assert.IsNull(outcome.InteractionId, "no exchange yet: the casting has not completed");
+        StringAssert.Contains(outcome.Message, "Alia begins casting Basic damage on Bo (a full round)");
+
+        // It completes into the exchange: the roll's total (the AV) beats the seed's TV 7
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(3, alia.Pool(PowerPools.Mana("fire"))!.Current, "the 2 any-one-school mana paid when it started");
+        _dice.Queue4dFPlusResults(file.Power.Check.TV + 2 - PowerCasting.Find(alia, "spell-basic-damage")!.Skill.AbilityScore);
+        var done = await Services!.GetRequiredService<FullRoundActionCompleter>()
+            .CompleteAsync(alia, FullRoundActions.Current(alia)!.Payload,
+                new Dictionary<int, CharacterEdit> { [bo.Id] = await Characters.FetchAsync(bo.Id) });
+
+        // The post-commit work runs on its own task apart from the caller's flow: wait for
+        // the exchange it starts
+        var targeting = Services!.GetRequiredService<ITargetingInteractionManager>();
+        var interaction = targeting.GetActiveInteractionForDefender(bo.Id);
+        for (var waited = 0; interaction == null && waited < 100; waited++)
+        {
+            await Task.Delay(20);
+            interaction = targeting.GetActiveInteractionForDefender(bo.Id);
+        }
+        Assert.IsNotNull(interaction, "the completion started the exchange");
+        StringAssert.Contains(done!.Line, "Bo defends against AV");
+        StringAssert.Contains(outcome.Message + done.Line, "Basic damage");
 
         var after = await Characters.FetchAsync(alia.Id);
         Assert.AreEqual(3, after.Pool(PowerPools.Mana("fire"))!.Current, "the 2 any-one-school mana came from Fire Mana, as chosen");

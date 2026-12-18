@@ -12,6 +12,7 @@
 @inject GameMechanics.Map.MapQueries mapQueries
 @inject Csla.IDataPortal<GameMechanics.GamePlay.TableCharacterList> tableCharacterPortal
 @inject GameMechanics.Messaging.IActivityLogService activityLog
+@inject Csla.IDataPortal<GameMechanics.Magic.MagicSchoolInfoList> schoolInfoPortal
 @inject GameMechanics.Messaging.ITimeEventPublisher timeEventPublisher
 
 <div class="row">
@@ -446,9 +447,13 @@
                                     <option value="">(the school that can pay)</option>
                                     @foreach (var pool in AnySchoolChoices)
                                     {
-                                        <option value="@pool.SchoolId">@pool.Name (@pool.Current)</option>
+                                        <option value="@pool.SchoolId">@pool.Name (@pool.Current)@(AnySchoolDamageHint(pool.SchoolId))</option>
                                     }
                                 </select>
+                                @if (AnySchoolDamageNote != null)
+                                {
+                                    <div class="small text-muted mt-1" data-testid="power-any-school-damage">@AnySchoolDamageNote</div>
+                                }
                             </div>
                         }
                     </div>
@@ -683,6 +688,9 @@
     private List<GameMechanics.GamePlay.TableCharacterInfo> targets = [];
     private Guid? targetsTableId;
     private CastablePower? selected;
+    // The power picked last: a pick whose awaits are still in flight when another power is picked is
+    // superseded by it and bails out of those awaits, rather than reset the later pick's screen
+    private int pickCount;
     private int targetId;
     // A ritual begun from a power (stage 8b, decision 59): the power being begun, and whom it's begun for
     private CastablePower? beginning;
@@ -847,12 +855,27 @@
 
     private async Task Select(CastablePower power)
     {
+        // The pick this call owns: another power picked meanwhile supersedes it
+        var pick = ++pickCount;
         // One form at a time: the begin and enchant screens close when a power is picked to cast
         beginning = null;
         enchanting = null;
         // The table's characters as they are now (someone may have joined, died or been hidden since)
         targetsTableId = null;
         await OnParametersSetAsync();
+        if (pick != pickCount)
+            return; // another power was picked meanwhile: the later pick owns the screen
+        // Decision 51 (stage 10c): the schools' damage types, for the any-one-school choice's hint - read when
+        // a power is picked, not on every OnParametersSetAsync (one load per pick, no double
+        // load; a failed read is left to the next pick to retry) - before the screen is set to this power,
+        // so a pick landing while the read is in flight can't leave one power's screen and the other's
+        // fields behind
+        if (PowerCasting.AnyManaAmount(power.Power) > 0)
+        {
+            await LoadSchoolInfosAsync();
+            if (pick != pickCount)
+                return; // another power was picked meanwhile: the later pick owns the screen
+        }
         selected = power;
         targetId = Character?.Id ?? 0;
         areaAt = 0;
@@ -904,12 +927,16 @@
         if (Table == null || Character == null
             || selected?.Power.Delivery.Kind is not (PowerDeliveryKind.Area or PowerDeliveryKind.Place))
             return;
-        var delivery = selected.Power.Delivery;
+        var power = selected;
+        var delivery = power.Power.Delivery;
         try
         {
             var plan = await mapQueries.PlanAreaAsync(Table.Id, Character.Id, PowerCasting.TemplateKind(delivery.AreaShape),
-                delivery.AreaMeters ?? 0, PowerCasting.RangeWith(selected.Power, x),
+                delivery.AreaMeters ?? 0, PowerCasting.RangeWith(power.Power, x),
                 areaAt == -1 ? new GameMechanics.Map.MapPoint(areaX, areaY) : null, areaAt > 0 ? areaAt : null);
+            // A power picked meanwhile has its own preview: this one's answer is no longer the screen's
+            if (!ReferenceEquals(selected, power))
+                return;
             areaMapKnown = plan.Known;
             areaMapCatchesCaster = plan.CatchesCaster;
         }
@@ -959,6 +986,68 @@
             if (PowerCasting.AnyManaAmount(selected.Power) == 0)
                 return [];
             return PowerCasting.AnySchoolPools(Character, AnySchoolPayment.For(selected.Power, Request()));
+        }
+    }
+
+    // Decision 51 (stage 10c): the schools' damage types for the cast screen's any-one-school choice:
+    // what each school's color gives the power's damage when it deals damage and asks mana of any one school.
+    // Read again each time a power that asks any-school mana is picked, so a school the GM
+    // has changed since shows its new type - and read when a power is picked, not on every OnParametersSetAsync
+    private GameMechanics.Magic.MagicSchoolInfoList? schoolInfos;
+
+    private async Task LoadSchoolInfosAsync()
+    {
+        try
+        {
+            schoolInfos = await schoolInfoPortal.FetchAsync();
+        }
+        catch
+        {
+            // A failed read changes nothing: what was read before stands - nothing the
+            // first time - and the next pick tries again
+        }
+    }
+
+    // The hint after a school's name in the any-one-school choice: the damage type its color gives this power
+    // (" — Piercing damage"), or nothing when the power doesn't deal damage or the school sets no type
+    private string AnySchoolDamageHint(string? schoolId)
+    {
+        if (selected == null || schoolId == null
+            || string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType)
+            || schoolInfos == null)
+            return "";
+        // Compared the way PowerCasting.DamageTypeFor compares the school, active schools only: an inactive
+        // school's color sets nothing, so it hints nothing here either
+        var school = schoolInfos.FirstOrDefault(s => s.IsActive && string.Equals(s.Id, schoolId, StringComparison.OrdinalIgnoreCase));
+        return string.IsNullOrWhiteSpace(school?.DamageType)
+            ? ""
+            : $" — {school!.DamageType!.Trim()} damage";
+    }
+
+    // The note under the choice, when the power deals damage and asks mana of any one school: what the colors
+    // give - the schools the caster could pay the mana:any cost from only (the dropdown's own
+    // list, AnySchoolChoices; a school whose pool can't hold what it would pay is not a choice, so its color
+    // says nothing here). Null when no such school sets a damage type: the color paid sets
+    // nothing, and a note ending in an empty list would say nothing
+    private string? AnySchoolDamageNote
+    {
+        get
+        {
+            if (selected == null || string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType)
+                || PowerCasting.AnyManaAmount(selected.Power) <= 0 || schoolInfos == null)
+                return null;
+            var payable = AnySchoolChoices
+                .Select(p => p.SchoolId)
+                .Where(id => id != null)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var colors = schoolInfos
+                .Where(s => s.IsActive && !string.IsNullOrWhiteSpace(s.DamageType) && payable.Contains(s.Id))
+                .OrderBy(s => s.DisplayOrder)
+                .Select(s => $"{s.Name} — {s.DamageType!.Trim()}")
+                .ToList();
+            return colors.Count == 0
+                ? null
+                : $"The color paid sets the damage type ({selected.Power.Outcome.DamageType.Trim()} otherwise): {string.Join("; ", colors)}";
         }
     }
 

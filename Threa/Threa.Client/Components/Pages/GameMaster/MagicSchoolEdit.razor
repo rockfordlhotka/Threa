@@ -98,6 +98,21 @@ else
             <NumericSelectorRow Property="vm.GetPropertyInfo<int>(() => vm.Model.DisplayOrder)" />
             <TextAreaRow Property="vm.GetPropertyInfo<string?>(() => vm.Model.TypicalSpellTypes)" />
 
+            <tr>
+                <td>Damage type of its color</td>
+                <td>
+                    <select class="form-select form-select-sm" @bind="DamageTypeValue" data-testid="school-damage-type">
+                        <option value="">(the spell's own)</option>
+                        @foreach (var type in DamageTypes)
+                        {
+                            <option value="@type">@type</option>
+                        }
+                    </select>
+                    <small class="text-muted">What a power paid with this school's mana (mana:any) does as its damage
+                        type; nothing leaves the spell's own damage type (decision 51)</small>
+                </td>
+            </tr>
+
             <CheckBoxRow Property="vm.GetPropertyInfo<bool>(() => vm.Model.IsActive)" />
             
             @if (!IsNewSchool)
@@ -138,6 +153,27 @@ else
     public string? Id { get; set; }
 
     private bool IsNewSchool => Id == "new" || string.IsNullOrEmpty(Id);
+
+    // Decision 51 (stage 10c): the damage type of the school's color, as the editor's select binds it (null or an
+    // empty choice is "the spell's own"); the game's damage types, as the school edit rule reads them
+    private static readonly string[] DamageTypes =
+    [
+        nameof(GameMechanics.Combat.DamageType.Bashing),
+        nameof(GameMechanics.Combat.DamageType.Cutting),
+        nameof(GameMechanics.Combat.DamageType.Piercing),
+        nameof(GameMechanics.Combat.DamageType.Projectile),
+        nameof(GameMechanics.Combat.DamageType.Energy)
+    ];
+
+    private string? DamageTypeValue
+    {
+        get => string.IsNullOrWhiteSpace(vm.Model?.DamageType) ? "" : vm.Model!.DamageType;
+        set
+        {
+            if (vm.Model != null)
+                vm.Model.DamageType = string.IsNullOrEmpty(value) ? null : value;
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {

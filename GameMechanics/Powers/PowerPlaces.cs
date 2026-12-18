@@ -81,7 +81,8 @@ public sealed class PowerPlaces
     /// shape has no area on the map or the scene has too many regions.
     /// </summary>
     public static MapRegionDto Draw(MapDocumentDto doc, MapTemplate template, double metersPerSquare, PowerSettings power,
-        string name, MapRegionPowerDto from, int? effectTemplateId, string? effectName, int? damageSV)
+        string name, MapRegionPowerDto from, int? effectTemplateId, string? effectName, int? damageSV,
+        string? dealtDamageType = null)
     {
         var mps = metersPerSquare > 0 ? metersPerSquare : GameRules.DefaultMetersPerSquare;
         MapRegionDto region;
@@ -97,7 +98,11 @@ public sealed class PowerPlaces
         region.Terrain = power.Delivery.PlaceTerrain;
         region.Darkness = power.Delivery.PlaceDarkness;
         region.Power = from;
-        var damageType = damageSV != null ? power.Outcome.DamageType?.Trim() : null;
+        // The damage type the trigger deals (decision 51, stage 10c): the color paid for `mana:any` sets it when it
+        // sets one; the power's own stands otherwise
+        var damageType = damageSV != null
+            ? (string.IsNullOrWhiteSpace(dealtDamageType) ? power.Outcome.DamageType : dealtDamageType)?.Trim()
+            : null;
         region.Triggers = Moments(power.Delivery.PlaceWhen).Select(when => new MapRegionTriggerDto
         {
             Id = Guid.NewGuid(),
@@ -128,9 +133,12 @@ public sealed class PowerPlaces
             throw new InvalidOperationException("There's no battle map up.");
         var scene = await _sceneDal.GetSceneAsync(sceneId);
         var region = draw(scene.Document);
-        await _sceneDal.SaveSceneDocumentAsync(scene);
+        // The tokens are read before the save - the save is the draw's last word: a failing read leaves no
+        // half-drawn region behind, and a completion that catches a failure commits the time system's batch
+        // whatever it throws, so nothing would roll a saved region back
         var casterInside = (await _sceneDal.GetTokensAsync(sceneId))
             .Any(t => t.CharacterId == casterId && RegionTriggers.Inside(scene.Document, region, t.X, t.Y));
+        await _sceneDal.SaveSceneDocumentAsync(scene);
         return (sceneId, region, casterInside);
     }
 
@@ -149,8 +157,19 @@ public sealed class PowerPlaces
         // follow-up, SceneView.Places) where they see it
         SceneCommand.Publish(_updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.VisionChanged, SceneId = sceneId });
         if (_mapEffects != null && !(clearOfCaster && aimedAtCaster))
-            // An invisible place's (silence) on the GM's map only (Rocky 2026-12-16)
-            await _mapEffects.PlayAreaAsync(tableId, template, metersPerSquare, clearOfCaster, gmOnly: !visible);
+        {
+            // An invisible place's (silence) on the GM's map only (Rocky 2026-12-16). The explosion is
+            // what the cast is seen doing: a playback that fails is logged and leaves the place as it is
+            // (drawn, its triggers to come), never failing the cast or the start after the draw
+            try
+            {
+                await _mapEffects.PlayAreaAsync(tableId, template, metersPerSquare, clearOfCaster, gmOnly: !visible);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "The place's explosion at table {TableId} didn't play", tableId);
+            }
+        }
 
         var enters = region.Triggers.FirstOrDefault(t => t.When == MapTriggerWhen.TokenEnters);
         if (_triggers == null || enters == null)

@@ -522,8 +522,12 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "take_step, others join it with join_extended_action). A power attack's exchange is waited for, as an " +
                  "attack's is; a cast that offers itself to its target returns once the offer is made (the target " +
                  "answers it later, stage 5c: a PowerOffer need, answer_power_offer); an area's or a chain's exchanges " +
-                 "are reported, not waited on. The NPC acts as the GM's hand (design/NPC_AGENT_MCP.md \"7. Powers\"): " +
-                 "what it may do is what the GM's own account may do at the table.")]
+                 "are reported, not waited on. A power that takes a full round or longer (get_npc's TakesRounds) starts " +
+                 "as a full-round action - the tool returns \"started, it lands when the casting completes\", no " +
+                 "exchange yet - and its attack, area, chain or place completes when the casting does (stage 10c); " +
+                 "faster steps are an option (+1 TV a step), not a necessity. The NPC acts as the GM's hand " +
+                 "(design/NPC_AGENT_MCP.md \"7. Powers\"): what it may do is what the GM's own account may do at " +
+                 "the table.")]
     public async Task<AgentActionResult> ActivatePowerAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,

@@ -100,6 +100,31 @@ the table exists), and a table that still holds rows is logged as a warning nami
 the database's logger). Not reversible: rolling back to an earlier image after 33 has run needs the pre-deploy
 database backup restored too (the old image deletes from the dropped tables).
 
+#### Migration 34: The color's damage type
+
+**Applied to:** the `MagicSchools` table's stored JSON (powers stage 10c, design/POWERS.md decision 51)
+
+**Purpose:** A school's color can set the damage type of a power paid with its mana (`mana:any`, decision 51): the
+school's `DamageType` when it sets one, the power's own otherwise. The five core schools' defaults (Rocky: each the
+majority damage type of that school's seeded starter spells) are **(default)** fire Energy, water Energy, light
+Energy, dark Energy, life Piercing. `MagicSchoolDefinition.DamageType` is a nullable string; schools are stored as JSON, so no
+column. Migration 2's seed (`MagicSchoolDal.GetHardcodedSchools`) stays as it was - a released migration is never
+changed - and sets no `DamageType`; this migration runs after it on every database, new ones included, so a fresh
+database gets the defaults here. `DamageType` is not stored (the key absent) when null, so this migration's "only
+where absent" check reads a school the seed or the editor left without one as unset.
+
+**Changes:**
+```sql
+UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', @DamageType)
+ WHERE Id = @Id AND json_type(Json, '$.DamageType') IS NULL;  -- per core school id
+```
+
+**Note:** Only where the property is absent - `json_type` is SQL NULL only when the key is missing, where
+`json_extract` would also match an explicit null: the GM's own value wins. The editor stores "the spell's own"
+(null) as the absent key, never an explicit null (`DamageType` is omitted when null), so a school the editor left
+without one gets the default again on a re-run - migration 34 runs once per database, so this does not happen in
+practice. A school the GM added has no default here and is untouched.
+
 ## Adding New Migrations
 
 To add a new migration to a DAL class:

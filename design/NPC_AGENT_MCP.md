@@ -390,10 +390,13 @@ every other NPC action, `NpcProposalsPanel`):
 - **`activate_power`**: a target, an area's, a place's or a chain's aim (`areaX`/`areaY` or `areaAtCharacterId`;
   `targets`, comma-separated character ids), the action's cost and boost, generic points (2 AP, 1 AP + 1 FAT or a
   school's mana), the one school's `{M}` (`anySchool`), X and the pump (`xPool`, `pumpPool`: mana or FAT), Drive
-  (`driveVitality`, `maxDrives`), skipping gestures, vocals or components, and faster steps. The same `CastRequest`
+  (`driveVitality`, `maxDrives`), skipping gestures, vocals or components, and faster steps (an option, +1 TV a step,
+  not a necessity). The same `CastRequest`
   the Magic tab builds; `PowerCasting.Refusal`/`ReactionRefusal` checked before the queue. A power attack's exchange is
   waited for, as an `attack`'s is; an offer to a target waits for the target's answer (stage 5c); an area's or a
-  chain's exchanges are reported, not waited on.
+  chain's exchanges are reported, not waited on. A power that takes a full round or longer starts as a full-round
+  action (`activate_power` returns "started, it lands when the casting completes", no exchange yet) and its attack,
+  area, chain or place completes when the casting does (design/POWERS.md "Built (stage 10c)").
 - **`counter_power`** (design/POWERS.md "Built (stage 5e)", decision 33): an offer not yet answered or a power attack's
   exchange (`kind`, `counteredId`, from `get_npc`' `Counters`), countered with one of the NPC's instants. Paid and
   rolled whatever the roll, its total at least the countered cast's stopping it. A reaction takes no X, pump, Drive or

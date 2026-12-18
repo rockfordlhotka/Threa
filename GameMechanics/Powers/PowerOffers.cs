@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using Csla;
@@ -601,19 +602,30 @@ public class PowerOfferService
 }
 
 /// <summary>
-/// Runs work in a new scope as a principal that may change one character only (<see cref="ThreaPrincipal.ForCharacter"/>),
-/// apart from the caller's async flow (so neither its principal, which CSLA would use and change, nor its unit of work
-/// comes along). Only for a change the caller's own rules were checked for: a cast's sustained concentration read, or ended
-/// when its offer lands nothing or lapses.
+/// Runs work in a new scope as a server-made principal, apart from the caller's async flow (so neither its
+/// principal, which CSLA would use and change, nor its unit of work comes along): the shared
+/// <see cref="ApplicationContext"/> user is never swapped (a cast's completion runs as the time system's
+/// server, not as the GM's circuit). Only for a change the caller's own rules were
+/// checked for: a cast's sustained concentration read, or ended when its offer lands nothing or lapses, or a
+/// full-round cast's completion reading the map with the rights the cast started with.
 /// </summary>
 internal static class AsCharacter
 {
-    public static async Task<T> RunAsync<T>(IServiceScopeFactory scopes, int characterId, Func<IServiceProvider, Task<T>> work)
+    public static Task<T> RunAsync<T>(IServiceScopeFactory scopes, int characterId, Func<IServiceProvider, Task<T>> work) =>
+        RunAsAsync(scopes, ThreaPrincipal.ForCharacter(characterId), work);
+
+    /// <summary>
+    /// As <see cref="RunAsync"/>, for a principal the caller makes itself: a full-round cast's completion reads
+    /// the map with the rights the cast started with - the cast completion's principal for its caster, <see
+    /// cref="ThreaPrincipal.ForCastCompletion"/>, carrying the staff rights when the cast started with them
+    /// (design/POWERS.md "Built (stage 10c)").
+    /// </summary>
+    public static async Task<T> RunAsAsync<T>(IServiceScopeFactory scopes, IPrincipal principal, Func<IServiceProvider, Task<T>> work)
     {
         async Task<T> Run()
         {
             await using var scope = scopes.CreateAsyncScope();
-            scope.ServiceProvider.GetRequiredService<ApplicationContext>().User = ThreaPrincipal.ForCharacter(characterId);
+            scope.ServiceProvider.GetRequiredService<ApplicationContext>().User = principal;
             return await work(scope.ServiceProvider);
         }
         Task<T> task;

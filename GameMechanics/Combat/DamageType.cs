@@ -38,6 +38,21 @@ namespace GameMechanics.Combat
   public static class DamageTypeNames
   {
     /// <summary>
+    /// Whether <paramref name="name"/> is one of the game's five damage type names (case-insensitive, and
+    /// nothing else: not a synonym <see cref="Parse"/> also reads, not an enum's numeric value - "1" would
+    /// parse as Cutting). A school's color damage type is checked with it (decision 51, stage 10c): null or
+    /// one of these five, nothing else; the school edit stores the canonical name.
+    /// </summary>
+    public static bool IsKnown(string? name)
+    {
+      if (string.IsNullOrWhiteSpace(name))
+        return false;
+      var trimmed = name.Trim();
+      return System.Array.Exists(System.Enum.GetNames<DamageType>(),
+        n => string.Equals(n, trimmed, System.StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
     /// Parses a damage type name (case-insensitive), accepting common synonyms
     /// ("Bludgeoning"/"Blunt" = Bashing, "Slashing" = Cutting, "Puncture" = Piercing,
     /// "Ballistic" = Projectile). Returns <paramref name="fallback"/> for an empty or

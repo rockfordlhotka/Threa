@@ -206,18 +206,20 @@ stage's report (`freehand-report.md`).
   ([POWERS.md](POWERS.md) "Built (stage 10b)"): the caster names one school for all of the power's `{M}` points, on
   top of that school's own named cost. **(default)** No choice and exactly one school can pay: that one; none can, or
   more than one without a naming: refused. The fail penalty counts each `{M}` point as colored.
-- **The casting-time limit (not yet built)**: the document gives most of the set's attacks, areas and chains a full
-  round or longer to cast, and the app refuses to cast an attack, an area or a chain that takes a full round or
-  longer unless it is cast a step down the casting-time ladder (+1 TV a step, decision 37;
-  [POWERS.md](POWERS.md) "Built (stage 10)"). 36 of the set's 44 attacks, areas and chains touch it — 22 areas and
-  14 attacks; 31 take a full round (one step faster casts them) and 5 take longer (Water spout 2 rounds; Freeze,
-  Melt, Lightning and Disguise 3 rounds). Until full-round power attacks are built, the caster casts them one step
-  faster (+1 TV); the seed and the rule are unchanged.
+- **The casting time**: the document gives most of the set's attacks, areas and chains a full round or longer to
+  cast — 36 of the set's 44 attacks, areas and chains: 22 areas and 14 attacks; 31 take a full round and 5 take
+  longer (Water spout 2 rounds; Freeze, Melt, Lightning and Disguise 3 rounds). They are cast as any full-round
+  cast is ([POWERS.md](POWERS.md) "Built (stage 10c)"): started and paid when the casting begins, and landed when
+  the casting completes. Casting a step down the casting-time ladder (+1 TV a step, decision 37) stays an option,
+  no longer a necessity; the seed is unchanged.
 - **(default) A spell skill's primary attribute.** A single-school spell takes its school's mana attribute; a
   multi-school spell takes its first-listed school's; an any-color spell takes the app's default (WIL). The document
   names no attribute for a spell skill.
 - **(default) Damage types are the app's.** Fire, light, dark, ice, steam and the any-color spells are Energy; the
   desert twister and the water spout Bashing; thorns and the arrows Piercing; the shadow blades Cutting.
+  **(default)** The color paid for an any-color spell's `{M}` can set its damage type (decision 51,
+  [POWERS.md](POWERS.md) "Built (stage 10c)"): the school that paid decides when it sets a damage type — by
+  default (migration 34) fire, water and light give Energy and life Piercing — else the spell's own stands.
 - **The fail column matches the app.** The app derives the fail penalty — 2 a colored point (an any-one-school point
   counts as colored) plus the generic plus 2 for an X (decision 50, [POWERS.md](POWERS.md) "Built (stage 10b)"): the
   column equals the app's formula for every spell, the 31 X spells' included.

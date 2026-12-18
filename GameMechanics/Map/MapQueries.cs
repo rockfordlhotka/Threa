@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Principal;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Combat;
@@ -264,23 +265,27 @@ public sealed class MapQueries
     }
 
     /// <summary>The facts for <paramref name="attackerId"/> attacking <paramref name="targetId"/>
-    /// at the table, or <see cref="MapTargetFacts.Unknown"/>.</summary>
+    /// at the table, or <see cref="MapTargetFacts.Unknown"/>. <paramref name="asUser"/>: the caller the
+    /// read is made for instead of the ambient one (a full-round cast's completion reading the map in the
+    /// time system's own flow and unit of work, with the rights the cast started with; design/POWERS.md
+    /// "Built (stage 10c)").</summary>
     /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
-    public async Task<MapTargetFacts> GetFactsAsync(Guid tableId, int attackerId, int targetId) =>
-        (await GetFactsAsync(tableId, attackerId, [targetId]))[targetId];
+    public async Task<MapTargetFacts> GetFactsAsync(Guid tableId, int attackerId, int targetId, IPrincipal? asUser = null) =>
+        (await GetFactsAsync(tableId, attackerId, [targetId], asUser))[targetId];
 
     /// <summary>The facts for each of <paramref name="targetIds"/> (every one is in the result;
-    /// unknown where the map can't tell, or the caller may not know).</summary>
+    /// unknown where the map can't tell, or the caller may not know). <paramref name="asUser"/>: the caller
+    /// the read is made for instead of the ambient one (a full-round cast's completion reading the map in the
+    /// time system's own flow and unit of work, with the rights the cast started with).</summary>
     /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
-    public async Task<IReadOnlyDictionary<int, MapTargetFacts>> GetFactsAsync(Guid tableId, int attackerId, IEnumerable<int> targetIds)
+    public async Task<IReadOnlyDictionary<int, MapTargetFacts>> GetFactsAsync(Guid tableId, int attackerId, IEnumerable<int> targetIds, IPrincipal? asUser = null)
     {
-        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId, asUser))
             throw new Csla.Security.SecurityException("Only the table's members can read its map.");
         // The table's GM (or an administrator) and its NPC agent see every token; a player only what
-        // players are shown
-        var seesAll = await AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId)
-            || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId;
-        return await FactsAsync(tableId, attackerId, targetIds, seesAll);
+        // players are shown (SeesAllAsync: and a cast's completion principal reading with the staff
+        // rights the cast started with)
+        return await FactsAsync(tableId, attackerId, targetIds, await SeesAllAsync(tableId, asUser));
     }
 
     /// <summary>
@@ -563,11 +568,11 @@ public sealed class MapQueries
     /// </summary>
     /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
     public async Task<MapAreaPlan> PlanAreaAsync(Guid tableId, int casterId, MapTemplateKind kind, double sizeMeters,
-        int rangeValue, MapPoint? spot, int? atCharacterId)
+        int rangeValue, MapPoint? spot, int? atCharacterId, IPrincipal? asUser = null)
     {
-        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId, asUser))
             throw new Csla.Security.SecurityException("Only the table's members can read its map.");
-        var seesAll = await SeesAllAsync(tableId);
+        var seesAll = await SeesAllAsync(tableId, asUser);
         var scene = await LoadActiveSceneAsync(tableId);
         if (scene?.TokenOf(casterId) is not { } caster || !seesAll && !SceneView.PlayersSee(caster, scene.Scene.Document))
             return new MapAreaPlan();
@@ -657,9 +662,9 @@ public sealed class MapQueries
     /// shown" (not seen); it says nothing more about the token.
     /// </summary>
     /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
-    public async Task<bool> HasTokenAsync(Guid tableId, int characterId)
+    public async Task<bool> HasTokenAsync(Guid tableId, int characterId, IPrincipal? asUser = null)
     {
-        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId, asUser))
             throw new Csla.Security.SecurityException("Only the table's members can read its map.");
         return (await LoadActiveSceneAsync(tableId))?.TokenOf(characterId) != null;
     }
@@ -670,14 +675,23 @@ public sealed class MapQueries
     /// reads their own character's). A defense starts at it (<see cref="MapTargeting.DefenderProne"/>).
     /// </summary>
     /// <exception cref="Csla.Security.SecurityException">The caller isn't one of the table's members.</exception>
-    public async Task<TokenPosture?> PostureOfAsync(Guid tableId, int characterId)
+    public async Task<TokenPosture?> PostureOfAsync(Guid tableId, int characterId, IPrincipal? asUser = null)
     {
-        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
+        if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId, asUser))
             throw new Csla.Security.SecurityException("Only the table's members can read its map.");
         var scene = await LoadActiveSceneAsync(tableId);
         if (scene?.TokenOf(characterId) is not { } token)
             return null;
-        if (!SceneView.PlayersSee(token, scene.Scene.Document) && !AccessChecks.IsOwnToken(_applicationContext.User, token) && !await SeesAllAsync(tableId))
+        // A cast's completion principal for the caster (ThreaPrincipal.ForCastCompletion) carries no PlayerId
+        // claim, so IsOwnToken reads nothing of it: the token of the character it acts on is its own token to
+        // it too (only for the completion principal) - a chain's re-plan reads a hidden
+        // caster's own posture as the caster itself reads it
+        var user = asUser ?? _applicationContext.User;
+        var ownToken = AccessChecks.IsOwnToken(user, token)
+            || ThreaPrincipal.IsCastCompletion(user)
+                && ThreaPrincipal.ActingOnCharacterId(user) is { } acting
+                && acting == token.CharacterId;
+        if (!SceneView.PlayersSee(token, scene.Scene.Document) && !ownToken && !await SeesAllAsync(tableId, asUser))
             return null;
         return token.Posture;
     }
@@ -802,10 +816,22 @@ public sealed class MapQueries
         return MapCover.PeopleInTheWay(scene.Tokens, attacker, at, null, scene.MetersPerSquare, scene.Walls, _ => true, counts: null);
     }
 
-    // The table's GM (or an administrator) and its NPC agent see every token
-    private async Task<bool> SeesAllAsync(Guid tableId) =>
-        await AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId)
-        || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId;
+    // The table's GM (or an administrator) and its NPC agent see every token. `asUser`: the caller the read
+    // is made for instead of the ambient one (a full-round cast's completion, reading with the rights the
+    // cast started with in the time system's own flow and unit of work). Internal: the cast's start reads the
+    // rights this way too (PowerCastingService.StartedWithStaff - one rule, not a copy)
+    internal async Task<bool> SeesAllAsync(Guid tableId, IPrincipal? asUser = null)
+    {
+        var user = asUser ?? _applicationContext.User;
+        return await AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId, asUser)
+            || ThreaPrincipal.AgentTableId(user) == tableId
+            // A server-made principal for a cast's completion reading with the staff rights the cast started
+            // with (ThreaPrincipal.ForCastCompletion, design/POWERS.md "Built (stage 10c)"): it reads every
+            // token of the table the cast started at - the table the staff claim is scoped to - as the GM's or
+            // the agent's cast started with did, and no token of any other
+            || ThreaPrincipal.IsServerStaff(user)
+                && ThreaPrincipal.ServerStaffTableId(user) == tableId;
+    }
 
     // The table's active scene with its tokens and walls in meters, or null when there is none
     private async Task<ActiveMapScene?> LoadActiveSceneAsync(Guid tableId)

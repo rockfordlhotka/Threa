@@ -95,6 +95,15 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
         set => SetProperty(TypicalSpellTypesProperty, value);
     }
 
+    public static readonly PropertyInfo<string?> DamageTypeProperty = RegisterProperty<string?>(nameof(DamageType));
+    /// <summary>The damage type this school's color gives a power paid with its mana (decision 51, stage 10c): a
+    /// <c>DamageType</c> name or null for "the spell's own". Validated against the game's damage types.</summary>
+    public string? DamageType
+    {
+        get => GetProperty(DamageTypeProperty);
+        set => SetProperty(DamageTypeProperty, value);
+    }
+
     public bool CanBeDeleted => !IsCore;
 
     [Create]
@@ -113,6 +122,7 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
             ManaSkillId = string.Empty;
             DisplayOrder = 100;
             TypicalSpellTypes = null;
+            DamageType = null;
         }
         BusinessRules.CheckRules();
         await Task.CompletedTask;
@@ -141,6 +151,7 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
             ManaSkillId = data.ManaSkillId;
             DisplayOrder = data.DisplayOrder;
             TypicalSpellTypes = data.TypicalSpellTypes;
+            DamageType = data.DamageType;
         }
         BusinessRules.CheckRules();
     }
@@ -150,6 +161,17 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
         base.AddBusinessRules();
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Required(IdProperty) { MessageText = "A school needs an id." });
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Required(NameProperty) { MessageText = "A school needs a name." });
+        // Decision 51 (stage 10c): the color's damage type is one of the game's five damage type names only -
+        // case-insensitive, and nothing else (DamageTypeNames.IsKnown: no synonyms, no enum's numeric value) -
+        // or nothing ("the spell's own"); the canonical name is what is stored ("Energy", not "energy"). A
+        // name that is none of the five is a typo
+        BusinessRules.AddRule(new Csla.Rules.CommonRules.Lambda(DamageTypeProperty, context =>
+        {
+            if (context.Target is MagicSchoolDefinitionEdit school
+                && !string.IsNullOrWhiteSpace(school.ReadProperty(DamageTypeProperty))
+                && !GameMechanics.Combat.DamageTypeNames.IsKnown(school.ReadProperty(DamageTypeProperty)))
+                context.AddErrorResult("The damage type of its color is one of the game's: Bashing, Cutting, Piercing, Projectile, Energy - or nothing (the spell's own).");
+        }));
     }
 
     [Insert]
@@ -159,6 +181,14 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
         if (string.IsNullOrWhiteSpace(ManaSkillId))
             using (BypassPropertyChecks)
                 ManaSkillId = ManaSkills.IdFor(Id);
+        // The canonical name is stored: "energy" reads as Energy, but "Energy" is what is
+        // saved; whitespace is nothing ("the spell's own") and stores null, never the whitespace itself
+        if (DamageType is { } damageType
+            && (string.IsNullOrWhiteSpace(damageType) || GameMechanics.Combat.DamageTypeNames.IsKnown(damageType)))
+            using (BypassPropertyChecks)
+                DamageType = string.IsNullOrWhiteSpace(damageType)
+                    ? null
+                    : System.Enum.Parse<GameMechanics.Combat.DamageType>(damageType.Trim(), ignoreCase: true).ToString();
         await unitOfWork.RunAsync(async () =>
         {
             await dal.SaveSchoolAsync(ToDto());
@@ -187,7 +217,8 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
             IsCore = IsCore,
             ManaSkillId = ManaSkillId,
             DisplayOrder = DisplayOrder,
-            TypicalSpellTypes = TypicalSpellTypes
+            TypicalSpellTypes = TypicalSpellTypes,
+            DamageType = DamageType
         };
     }
 

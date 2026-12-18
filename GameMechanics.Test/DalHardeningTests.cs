@@ -395,7 +395,8 @@ public class DalHardeningTests : TestBase
             db.EnsureSchema();
 
             // Back to schema 32: the retired magic tables restored as migration 2 left them, a row
-            // in each, and migration 33's version record taken out again
+            // in each, and the version records from 33 on taken out again (so 33's drop - and any
+            // migration after it - runs again, as the other migration tests rewind)
             long magicSchoolsBefore = -1;
             using (var session = db.Open())
             {
@@ -416,7 +417,7 @@ public class DalHardeningTests : TestBase
                         INSERT INTO SpellDefinitions (SkillId, MagicSchool, Json) VALUES ('spell-1', 1, '{}');
                         INSERT INTO SpellLocations (Id, Name, Json) VALUES ('loc-1', 'A place', '{}');
                         INSERT INTO LocationEffects (Id, LocationId, Json) VALUES ('le-1', 'loc-1', '{}');
-                        DELETE FROM SchemaVersion WHERE Version = 33;";
+                        DELETE FROM SchemaVersion WHERE Version >= 33;";
                     setup.ExecuteNonQuery();
                 }
                 using var before = session.CreateCommand("SELECT COUNT(*) FROM MagicSchools");

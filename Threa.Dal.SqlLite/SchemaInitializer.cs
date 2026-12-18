@@ -57,6 +57,7 @@ internal static class SchemaInitializer
         new(31, "Powers: extended actions (rituals, hacks, crafting) at a table", CreateExtendedActions),
         new(32, "Powers: the starter spells (the reviewed set, seeded per school)", AddStarterSpells),
         new(33, "Retire the old magic tables (powers stage 13)", RetireOldMagicTables, RetireOldMagicTables),
+        new(34, "The color's damage type (powers stage 10c, decision 51): the five core schools' defaults", AddSchoolDamageTypes),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -1084,6 +1085,38 @@ internal static class SchemaInitializer
     // seed's own templates are not system templates (the GM's to edit or delete). Each spell's outcome
     // resolves its template by name to the id it points at; a seed spell stored from an earlier run is
     // brought to the id the seed resolves now, so a re-run never leaves it on a deleted or unrelated one.
+    // design/POWERS.md decision 51 (stage 10c): the damage type a school's color gives a power paid with its mana
+    // (mana:any). The five core schools' defaults (each the majority damage type of that school's seeded
+    // starter spells) - fire, water, light and dark Energy, life Piercing - set only where the school's stored JSON has
+    // no DamageType at all: the GM's own value wins. The editor stores "the spell's own" (null) as the absent
+    // key, never an explicit null, so a school without a value gets the default again on a re-run - migration 34
+    // runs once per database. Schools are stored as JSON, so no column; a school the GM
+    // added is untouched (it has no default here).
+    private static void AddSchoolDamageTypes(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var defaults = new Dictionary<string, string>
+        {
+            ["fire"] = "Energy",
+            ["water"] = "Energy",
+            ["light"] = "Energy",
+            ["life"] = "Piercing",
+            ["dark"] = "Energy"
+        };
+        foreach (var (id, damageType) in defaults)
+        {
+            using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            // json_set only where the property is absent: json_type is SQL NULL only when the
+            // key is missing - json_extract IS NULL would also match an explicit null. The editor never stores
+            // one (a null DamageType is written as the absent key), so a school without a value gets the default
+            // again on a re-run; migration 34 runs once per database
+            update.CommandText = "UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', @DamageType) WHERE Id = @Id AND json_type(Json, '$.DamageType') IS NULL";
+            update.Parameters.AddWithValue("@DamageType", damageType);
+            update.Parameters.AddWithValue("@Id", id);
+            update.ExecuteNonQuery();
+        }
+    }
+
     private static void AddStarterSpells(SqliteConnection connection, SqliteTransaction transaction)
     {
         var seed = LoadStarterSpells()
