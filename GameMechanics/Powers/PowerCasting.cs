@@ -574,7 +574,10 @@ public static class PowerCasting
             || string.IsNullOrWhiteSpace(power.Outcome.DamageType))
             return null;
         var school = School(paidSchool, schools);
-        return string.IsNullOrWhiteSpace(school?.DamageType) ? null : $"{school!.Name.ToLowerInvariant()}'s color";
+        // The color decided nothing when it gives the power's own type
+        return string.IsNullOrWhiteSpace(school?.DamageType)
+            || string.Equals(school!.DamageType.Trim(), power.Outcome.DamageType!.Trim(), StringComparison.OrdinalIgnoreCase)
+            ? null : $"{school.Name.ToLowerInvariant()}'s color";
     }
 
     /// <summary>What an attack's, an area's or a chain's log line says of its damage when the color paid for

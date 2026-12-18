@@ -105,9 +105,9 @@ database backup restored too (the old image deletes from the dropped tables).
 **Applied to:** the `MagicSchools` table's stored JSON (powers stage 10c, design/POWERS.md decision 51)
 
 **Purpose:** A school's color can set the damage type of a power paid with its mana (`mana:any`, decision 51): the
-school's `DamageType` when it sets one, the power's own otherwise. The four core schools' defaults (Rocky: each the
+school's `DamageType` when it sets one, the power's own otherwise. The five core schools' defaults (Rocky: each the
 majority damage type of that school's seeded starter spells) are **(default)** fire Energy, water Energy, light
-Energy, life Piercing. `MagicSchoolDefinition.DamageType` is a nullable string; schools are stored as JSON, so no
+Energy, dark Energy, life Piercing. `MagicSchoolDefinition.DamageType` is a nullable string; schools are stored as JSON, so no
 column. Migration 2's seed (`MagicSchoolDal.GetHardcodedSchools`) stays as it was - a released migration is never
 changed - and sets no `DamageType`; this migration runs after it on every database, new ones included, so a fresh
 database gets the defaults here. `DamageType` is not stored (the key absent) when null, so this migration's "only

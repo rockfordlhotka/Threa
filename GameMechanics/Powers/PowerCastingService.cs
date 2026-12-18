@@ -670,7 +670,7 @@ public class PowerCastResolver
         // area or a chain can't be sustained - PowerCasting.NotYet - so there is none to drop today)
         if (replan.Refusal is { } refusal)
         {
-            parts.Add($"but {refusal} Nothing happens");
+            parts.Add($"{refusal} Nothing happens");
             if (DropSustain(caster, sustainId) is { } dropped)
                 parts.Add(dropped);
             return new CastCompletion(
@@ -1096,9 +1096,10 @@ public class PowerCastResolver
     private async Task<(MapTargetFacts? Facts, string? Refusal)> MapNowAsync(CharacterEdit caster, CastPayload cast,
         CastablePower power, CharacterEdit target, int x)
     {
-        if (caster.TableIds.Count == 0)
+        // The table the cast started at, as the rest of the completion uses
+        var tableId = CompletionTableOf(cast, caster);
+        if (tableId == Guid.Empty)
             return (null, null);
-        var tableId = caster.TableIds.First();
         // The facts that ride the exchange: read with the cast's own rights, as the cast started reading the map
         MapTargetFacts? facts = null;
         try

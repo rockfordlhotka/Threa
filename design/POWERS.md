@@ -1692,7 +1692,7 @@ own code, extracted into shared helpers, never a second copy of it.
   enum's numeric value; the edit stores the canonical name, `Energy`, not `energy`, and whitespace is stored null -
   "the spell's own", never the whitespace itself); the GM's school editor has a "Damage type of its color" select
   ("(the spell's own)" plus the five types), and the school list shows it when one is set. **(default)** Migration 34
-  (`SchemaInitializer.AddSchoolDamageTypes`) sets the four core schools' stored JSON only where the property is
+  (`SchemaInitializer.AddSchoolDamageTypes`) sets the five core schools' stored JSON only where the property is
   absent (`json_set` where `json_type(Json, '$.DamageType') IS NULL` - SQL NULL only when the key is missing, so the
   GM's own value wins; the editor stores "the spell's own" (null) as the absent key, never an explicit null, so a
   school without a value gets the default again on a re-run - migration 34 runs once per database): fire
@@ -1759,7 +1759,7 @@ own code, extracted into shared helpers, never a second copy of it.
   dropping the sustain, as the place's refused aim does; an area's, chain's and place's aim is stored only when the
   start planned on a map, so an area started without a map reaches its named targets even when a map goes up since;
   the no-aim branch's by-hand note says none of the named targets can be reached now, not "there's no battle map
-  up"; a fresh database gets the four core schools' damage-type defaults from migration 34 (migration 2's seed
+  up"; a fresh database gets the five core schools' damage-type defaults from migration 34 (migration 2's seed
   stays as it was, and `DamageType` is not stored when null); and the re-plan's staff rights read the table-scoped
   rule only, never a role. The ninth code review's findings: a full-round place ends on the table's clock as it
   stands at completion, not on the caster's clock running ahead of it; an area whose start planned on a map stores

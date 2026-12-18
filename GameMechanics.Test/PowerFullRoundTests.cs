@@ -2763,7 +2763,7 @@ public class PowerFullRoundTests : TestBase
             new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
 
         // The line says why: the aim isn't there anymore, nothing happens
-        StringAssert.Contains(done!.Line, "but That spot is out of range");
+        StringAssert.Contains(done!.Line, "That spot is out of range");
         StringAssert.Contains(done.Line, "Nothing happens");
         Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
         // The GM's by-hand note: the reason, the AV, the SV and what the cast does

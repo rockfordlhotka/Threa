@@ -57,7 +57,7 @@ internal static class SchemaInitializer
         new(31, "Powers: extended actions (rituals, hacks, crafting) at a table", CreateExtendedActions),
         new(32, "Powers: the starter spells (the reviewed set, seeded per school)", AddStarterSpells),
         new(33, "Retire the old magic tables (powers stage 13)", RetireOldMagicTables, RetireOldMagicTables),
-        new(34, "The color's damage type (powers stage 10c, decision 51): the four core schools' defaults", AddSchoolDamageTypes),
+        new(34, "The color's damage type (powers stage 10c, decision 51): the five core schools' defaults", AddSchoolDamageTypes),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -1086,8 +1086,8 @@ internal static class SchemaInitializer
     // resolves its template by name to the id it points at; a seed spell stored from an earlier run is
     // brought to the id the seed resolves now, so a re-run never leaves it on a deleted or unrelated one.
     // design/POWERS.md decision 51 (stage 10c): the damage type a school's color gives a power paid with its mana
-    // (mana:any). The four core schools' defaults (Rocky: each the majority damage type of that school's seeded
-    // starter spells) - fire, water and light Energy, life Piercing - set only where the school's stored JSON has
+    // (mana:any). The five core schools' defaults (each the majority damage type of that school's seeded
+    // starter spells) - fire, water, light and dark Energy, life Piercing - set only where the school's stored JSON has
     // no DamageType at all: the GM's own value wins. The editor stores "the spell's own" (null) as the absent
     // key, never an explicit null, so a school without a value gets the default again on a re-run - migration 34
     // runs once per database. Schools are stored as JSON, so no column; a school the GM
@@ -1099,7 +1099,8 @@ internal static class SchemaInitializer
             ["fire"] = "Energy",
             ["water"] = "Energy",
             ["light"] = "Energy",
-            ["life"] = "Piercing"
+            ["life"] = "Piercing",
+            ["dark"] = "Energy"
         };
         foreach (var (id, damageType) in defaults)
         {
