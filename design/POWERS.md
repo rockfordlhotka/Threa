@@ -1554,8 +1554,12 @@ own code, extracted into shared helpers, never a second copy of it.
   the completion needs that it doesn't have yet - an area's or place's aim (the same inputs the cast-now path plans
   from, stored only when the start planned on a map: without one the completion takes its no-aim
   branch, the cast reaching the targets it named even if a map goes up since), a chain's picked targets in order,
-  the any-school choice actually paid, and whether the cast started with staff rights and at which table it started
-  (the staff rights are scoped to that table) - as new optional properties, so stored casts stay readable.
+  the any-school choice actually paid, the table the cast started at - the whole completion runs at it, wherever
+  the caster is listed by then (a caster can be listed at more than one table): the attack's exchange, the area's
+  and the chain's re-planned targets, the place's region and its clock - the caster off it by the completion being
+  told to the GM, as when the caster left the table - and whether the cast started with staff rights and at which
+  table it started (the staff rights are scoped to that table) - as new optional properties, so stored casts stay
+  readable.
 - **Completing it** (`PowerCastResolver.CompleteAsync`, run by `FullRoundActionCompleter` from the time system and
   solo play): rolled as now, a failure's penalty as now. On a success the cast-now path's own work runs once the time
   system's save commits, as a server-made principal for the cast's completion - `ThreaPrincipal.ForCastCompletion`,
@@ -1647,7 +1651,7 @@ own code, extracted into shared helpers, never a second copy of it.
     was going, is refused: the effect would outlast the place, the concentration drops, and the GM is told to give
     the effect a duration or apply the cast by hand - and sharing its code - the line and the GM's notes naming
     its effect, as the cast-now path's do; it ends on the moment it completes, timed never ahead of the table's
-    clock, which ends it: the table's time as it stands at completion (read as the cast-now place path reads it)
+    clock, which ends it - the table the cast started at's time as it stands at completion
     for an ordinary advance - a caster's clock can run ahead of it - but the character's clock as the time system
     advances it round by round for a completion inside a time skip, the table's clock being already at the skip's
     end by then; the trigger's damage is the resolved type (`PowerPlaces.Draw`'s
@@ -1658,13 +1662,14 @@ own code, extracted into shared helpers, never a second copy of it.
     drawn at, and a GM note tells the GM to apply the cast by hand, never a silent "Nothing happens". A subtle
     place's completion carries the players' "seen" line the cast-now place path builds (`PlayersMessage = seen`),
     in the drawn branch and the no-map and no-aim branches alike: what the place does, without its caster.
-    And a failure of the draw at completion is the rule's own or no: the rule's own `InvalidOperationException` -
-    no scene up, the shape has no area on the map, the scene is full - is caught as the map reads' failures are:
-    the cast stays spent, the parts stay in the line, the line says it couldn't be drawn and why, the concentration
-    drops, and the GM applies it by hand, the exception logged; any other failure propagates out of the completion,
-    for the scene's save is in the time system's unit of work with the draw (the DAL joins the batch's connection
-    and transaction), so rolling the round's batch back undoes it - the place is not drawn and nothing reports a
-    draw that the save would contradict.
+    And a failure of the draw at completion - or of the table read its clock comes from - is caught whatever it
+    is: the rule's own `InvalidOperationException` (no scene up, the shape has no area on the map, the scene is
+    full) has the line say it couldn't be drawn and why, and any other failure leaves the line saying it couldn't
+    be drawn, the exception logged and never its text; both drop the concentration, keep the parts - the pump
+    paid - in the line, and tell the GM to apply the cast by hand, for the time system catches each character's
+    completion and commits the batch whatever it throws, so nothing rolls back. No half-drawn region is left
+    either: the draw saves the region last, after the reads that can fail, so a failing read leaves nothing
+    saved - a region with live triggers is never left without its start.
   The shared code is extracted into `PowerCastStarter` (picking and re-planning the targets, starting the exchange
   and the offers) and used by the cast-now and the completion path alike - no duplicate code paths.
 - **The color paid for `{M}` sets the damage type (decision 51):** `MagicSchoolDefinition.DamageType` - a nullable
@@ -1740,8 +1745,8 @@ own code, extracted into shared helpers, never a second copy of it.
   GM to apply by hand; a GameMaster-role user playing at another's table casts without the staff rights, which are
   this table's GM's (by the player's id) or its agent's; a schools read failing at completion is
   caught - the completion never throws into the round, the schools falling back to the power's own damage type
-  (a place's draw failing at completion is the eleventh review's: the rule's own caught as a GM by-hand note, any
-  other failure propagating so the round's batch rolls back); a player's chain ends at an NPC hidden since the cast; the color that
+  (a place's draw failing at completion is caught as a GM by-hand note whatever the failure - the twelfth
+  review's, below); a player's chain ends at an NPC hidden since the cast; the color that
   decided the type is named in the attack's, area's and chain's lines, cast now and at completion; and the
   any-school hints list only the schools the caster can pay from. The seventh code review's findings: a
   single-target attack's completion drops an NPC the GM hid while the casting was going, for a cast without the
@@ -1772,14 +1777,20 @@ own code, extracted into shared helpers, never a second copy of it.
   survives the schools' read failing (the powers come without their any-school colors). The eleventh review's
   findings: a player's full-round attack's exchange carries the map facts the caster's side sees, read with the
   cast's own rights and not the ambient caller's (the refusal stays the ambient's); a place's draw failing at
-  completion with a failure no rule's own propagates out of the completion - the scene's save being in the round's
-  batch's unit, so the rollback undoes it - while the rule's own `InvalidOperationException` is caught as a GM
-  by-hand note; the cast-now path's schools read is the completion's guarded one, read only when the power sets a
+  completion is caught as a GM by-hand note whatever the failure (the twelfth review's, below: the time system
+  commits the batch whatever a completion throws, and the draw saves the region last so no half-drawn region is
+  left); the cast-now path's schools read is the completion's guarded one, read only when the power sets a
   damage type and the cast paid any-school mana (a `mana:any` healing cast standing when the schools' read throws);
   a target whose start failed leaves the post-commit work's unreached list, never named twice; a chain link missing
   from the characters the time system loaded is checked by the table's roster and the stored row, no end of the
-  chain; and `PowerCastResolver` no longer takes the `ExchangePayments` it never used. The seeded
-  "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
+  chain; and `PowerCastResolver` no longer takes the `ExchangePayments` it never used. The twelfth review's
+  findings: every failure of a place's draw at completion is handled there - a failure no rule's own caught as
+  the rule's own is, the time system committing the batch whatever a completion throws so nothing rolls back:
+  no half-drawn region (the draw saving the region last, after the reads that can fail), no sustain left, the
+  GM told to apply the cast by hand, and the table read the place's clock comes from caught too; a caster listed
+  at two tables completing at the table the cast started at - the one the payload stores - not the first one
+  listed; and the map facts read at completion logged when the read fails, as the other completion reads are.
+  The seeded "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag
 

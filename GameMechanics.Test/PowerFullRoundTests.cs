@@ -124,9 +124,18 @@ public class PowerFullRoundTests : TestBase
     private bool _failSceneRead;
 
     /// <summary>The scene write that fails: the place's draw at completion throws a failure that is no
-    /// rule's own, and the completion lets it propagate - the time system's batch rolls back the draw's
-    /// scene save with it. False in every other test.</summary>
+    /// rule's own, and the completion catches it as the draw's other failures are - the time system commits
+    /// the batch whatever a completion throws - so the region is not drawn and the GM applies the cast by
+    /// hand. False in every other test.</summary>
     private bool _failSceneWrite;
+
+    /// <summary>The scene's tokens read that fails, from this call on (2: the draw's own read of them at
+    /// completion - the aim's plan reads them first). 0 in every other test, and no read fails then.</summary>
+    private int _failTokenReadFromCall;
+
+    /// <summary>How many times the scene's tokens have been read, counted across every consumer, as the
+    /// failing read starts from a call on.</summary>
+    private int _tokenReadCalls;
 
     /// <summary>The schools' read that fails, from this call on (1: every read - the completion's school read
     /// failing, which falls back to the power's own damage type; 2: the agent view's powers read failing, the
@@ -138,31 +147,38 @@ public class PowerFullRoundTests : TestBase
     /// fetch's pools read and the agent view's powers read alike), as the failing read starts from a call on.</summary>
     private int _schoolReadCalls;
 
-    /// <summary>The scene DAL whose scene reads fail while <see cref="_failSceneRead"/>
-    /// and whose scene write fails while <see cref="_failSceneWrite"/>: what the map query
-    /// reads the map with - <c>ReplanManyAsync</c> and <c>PlanAreaAsync</c> read the active scene through it,
-    /// and its failure is the map read's failure they catch - and what the place's draw writes the region
-    /// through. Everything else goes through to the real scene DAL.</summary>
+    /// <summary>The scene DAL whose scene reads fail while <see cref="_failSceneRead"/>, whose scene's
+    /// tokens read fails from the call <see cref="_failTokenReadFromCall"/> asks for, and whose scene write
+    /// fails while <see cref="_failSceneWrite"/>: what the map query reads the map with -
+    /// <c>ReplanManyAsync</c> and <c>PlanAreaAsync</c> read the active scene through it, and its failure is
+    /// the map read's failure they catch - what the place's draw reads the scene's tokens with, and what it
+    /// writes the region through. Everything else goes through to the real scene DAL.</summary>
     private sealed class FailingSceneDal : Threa.Dal.Sqlite.SceneDal, ISceneDal
     {
         private readonly Func<bool> _fail;
+        private readonly Func<bool> _failTokens;
         private readonly Func<bool> _failWrite;
 
-        public FailingSceneDal(Threa.Dal.Sqlite.SqliteDatabase db, Func<bool> fail, Func<bool> failWrite) : base(db)
+        public FailingSceneDal(Threa.Dal.Sqlite.SqliteDatabase db, Func<bool> fail, Func<bool> failTokens,
+            Func<bool> failWrite) : base(db)
         {
             _fail = fail;
+            _failTokens = failTokens;
             _failWrite = failWrite;
         }
 
         // The re-implementation of the interface: while the test asks for it, the map query's read of the
-        // scene fails and the place's draw's write fails; the other members are the real DAL's
+        // scene fails, the scene's tokens read fails from the call asked for (a failure no rule's own, at the
+        // draw's read of them), and the place's draw's write fails; the other members are the real DAL's
         Task<SceneDto> ISceneDal.GetSceneAsync(int id) => _fail()
             ? throw new InvalidOperationException("The scene couldn't be read.")
             : base.GetSceneAsync(id);
 
         Task<List<SceneTokenDto>> ISceneDal.GetTokensAsync(int sceneId) => _fail()
             ? throw new InvalidOperationException("The scene couldn't be read.")
-            : base.GetTokensAsync(sceneId);
+            : _failTokens()
+                ? throw new Exception("The scene's tokens couldn't be read.")
+                : base.GetTokensAsync(sceneId);
 
         Task ISceneDal.SaveSceneDocumentAsync(SceneDto scene) => _failWrite()
             ? throw new Exception("The scene couldn't be written.")
@@ -199,9 +215,12 @@ public class PowerFullRoundTests : TestBase
         services.AddSingleton<ITargetingInteractionManager>(sp =>
             new RefusingTargetingManager(sp.GetRequiredService<TargetingInteractionManager>(),
                 id => _refuseExchangeForDefender == id));
-        // The same for the scene reads and the scene write that fail
+        // The same for the scene reads, the scene's tokens read that fails from the call asked for, and
+        // the scene write that fails
         services.AddTransient<ISceneDal>(sp =>
             new FailingSceneDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>(), () => _failSceneRead,
+                () => _failTokenReadFromCall > 0
+                      && System.Threading.Interlocked.Increment(ref _tokenReadCalls) >= _failTokenReadFromCall,
                 () => _failSceneWrite));
         // The same for the schools' read that fails, from the call the test asks for (counted across
         // every consumer: the character fetch's pools read and the agent view's powers read alike)
@@ -2121,13 +2140,13 @@ public class PowerFullRoundTests : TestBase
     }
 
     [TestMethod]
-    public async Task Cast_FullRoundPlace_TheSceneWriteFailingAtCompletion_TheFailurePropagatesSoTheBatchRollsBack()
+    public async Task Cast_FullRoundPlace_TheSceneWriteFailingAtCompletion_TheFailureIsCaughtAndTheGmAppliesItByHand()
     {
         // The place's draw failing at completion with a failure that is no rule's own (the scene's write
-        // failing) propagates out of the completion: the scene's save is in the time system's unit of work with
-        // the draw (the DAL joins the batch's connection and transaction), so rolling the round's batch back
-        // undoes it - nothing reports a draw that the save would contradict. The rule's own
-        // InvalidOperationException is caught and reported - a test of its own
+        // failing) is caught as the draw's other failures are: the time system commits the batch whatever
+        // a completion throws, so nothing rolls back - the write failing leaves the region undrawn, the
+        // sustained concentration drops, the parts stay in the line, and the GM applies the cast by hand.
+        // The rule's own InvalidOperationException is reported with its message - a test of its own
         var alia = await CasterAsync(p =>
         {
             p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
@@ -2155,18 +2174,14 @@ public class PowerFullRoundTests : TestBase
         {
             CastTotal(alia, 12, "field");
             bo = await Characters.FetchAsync(bo.Id);
-            Exception? thrown = null;
-            try
-            {
-                await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
-            }
-            catch (Exception ex)
-            {
-                thrown = ex;
-            }
-            Assert.IsNotNull(thrown, "the failure that is no rule's own propagates out of the completion (the round's batch rolls back)");
-            StringAssert.Contains(thrown!.Message, "couldn't be written");
+            var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+            StringAssert.Contains(done!.Line, "it couldn't be drawn on the map");
+            StringAssert.Contains(done.Line, "nothing to sustain", "the concentration dropped");
+            Assert.IsFalse(alia.Effects.Any(e => e.Name == "Sustaining: Fire Field"), "no sustain is left");
             Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
+            var note = done.GmNotes.Single();
+            StringAssert.Contains(note, "apply Alia's Fire Field by hand");
         }
         finally
         {
@@ -2175,12 +2190,134 @@ public class PowerFullRoundTests : TestBase
     }
 
     [TestMethod]
+    public async Task Cast_FullRoundPlace_TheDrawFailingAfterTheSceneSave_LeavesNoRegionAndNoSustain()
+    {
+        // A draw that throws a failure no rule's own at the point where the region could already be saved -
+        // the scene's tokens read, which followed the scene's save - leaves no half-drawn region and no
+        // sustain: the draw saves the region last, after the reads that can fail, so the failing read leaves
+        // nothing saved, and the completion catches the failure - the time system commits the batch whatever
+        // a completion throws - with the parts staying in the line, the sustained concentration dropped, and
+        // the GM told to apply the cast by hand
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained };
+            p.Pump = new PowerPump { Fatigue = true, Buys = PowerPumpBuys.Damage };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            Pump = 2,
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        alia.Effects.RemoveEffect(alia.Effects.Single(e => e.EffectType == EffectType.Concentration).Id);
+
+        // The scene's tokens read fails at the draw's own read of them (the second call - the aim's plan
+        // reads them first): a failure no rule's own, at the read that followed the scene's save
+        _failTokenReadFromCall = 2;
+        try
+        {
+            CastTotal(alia, 12, "field");
+            bo = await Characters.FetchAsync(bo.Id);
+            var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+            StringAssert.Contains(done!.Line, "pumped", "the pump paid stays in the line");
+            StringAssert.Contains(done.Line, "it couldn't be drawn on the map");
+            StringAssert.Contains(done.Line, "nothing to sustain", "the concentration dropped");
+            Assert.IsFalse(alia.Effects.Any(e => e.Name == "Sustaining: Fire Field"), "no sustain is left");
+            Assert.AreEqual(0, (await PlacesAsync()).Count, "no region is drawn");
+            var note = done.GmNotes.Single();
+            StringAssert.Contains(note, "apply Alia's Fire Field by hand");
+        }
+        finally
+        {
+            _failTokenReadFromCall = 0;
+            _tokenReadCalls = 0;
+        }
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlace_CasterAtTwoTables_CompletesAtTheTableItStartedAt()
+    {
+        // A caster listed at two tables completes at the table the cast started at - the one its payload
+        // stores - not at the first one listed: the region is drawn on the started table's scene, and the
+        // first table's scene stays empty. The cast is made to have started at the second table (the table
+        // id the start stores in the payload is the table the completion runs at, wherever the caster is
+        // listed by then)
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+
+        // The second table, with the caster and the aim on it too, and its own scene up
+        var tableB = Tables.GetBlank();
+        tableB.Name = "Second Keep";
+        tableB.GameMasterId = 42;
+        tableB.Status = TableStatus.Active;
+        tableB.StartTimeSeconds = Start;
+        tableB = await Tables.SaveTableAsync(tableB);
+        await Tables.AddCharacterToTableAsync(new TableCharacter { TableId = tableB.Id, CharacterId = alia.Id, PlayerId = 42, CharacterName = "Alia" });
+        await Tables.AddCharacterToTableAsync(new TableCharacter { TableId = tableB.Id, CharacterId = bo.Id, PlayerId = 43, CharacterName = "Bo" });
+        var sceneB = await Scenes.AddSceneAsync(new SceneDto
+        {
+            TableId = tableB.Id,
+            Name = "Field",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = 60, HeightSquares = 20, MetersPerSquare = Mps }
+            }
+        });
+        await Scenes.AddTokenAsync(new SceneTokenDto { SceneId = sceneB.Id, CharacterId = alia.Id, Name = $"#{alia.Id}", X = 2, Y = 2 });
+        await Scenes.AddTokenAsync(new SceneTokenDto { SceneId = sceneB.Id, CharacterId = bo.Id, Name = $"#{bo.Id}", X = 4, Y = 2 });
+        await Tables.SetActiveSceneAsync(tableB.Id, sceneB.Id);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsTrue(alia.TableIds.Contains(_tableId), "the caster is listed at the first table");
+        Assert.IsTrue(alia.TableIds.Contains(tableB.Id), "and at the second");
+        var action = FullRoundActions.Current(alia)!;
+        // The cast started at the second table: the table id the start stores, the one the completion runs at
+        action.Payload.Cast!.TableId = tableB.Id;
+
+        CastTotal(alia, 12, "field");
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "Fire Field");
+        var drawn = (await Scenes.GetSceneAsync(sceneB.Id)).Document.Regions.Where(r => r.Power != null).ToList();
+        Assert.HasCount(1, drawn, "the region is drawn on the started table's scene");
+        Assert.AreEqual("Alia's Fire Field", drawn[0].Name);
+        Assert.AreEqual(0, (await PlacesAsync()).Count, "and not on the first table's scene");
+    }
+
+    [TestMethod]
     public async Task Cast_FullRoundPlace_TheSceneFullByCompletion_TheDrawsOwnRuleIsReportedAndTheConcentrationDrops()
     {
         // The place's draw refusing by the rule's own hand at completion - the scene is full of regions - is
         // caught as the rule's own is: the cast stays spent, the line says it couldn't be drawn and why, the
-        // sustained concentration drops, and the GM applies it by hand. (Any other failure of the draw
-        // propagates instead, so the round's batch rolls back - the scene write failing is a test of its own)
+        // sustained concentration drops, and the GM applies it by hand. (Any other failure of the draw is
+        // caught too - the time system commits the batch whatever a completion throws - the scene write
+        // failing is a test of its own)
         var alia = await CasterAsync(p =>
         {
             p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };

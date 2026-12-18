@@ -133,9 +133,12 @@ public sealed class PowerPlaces
             throw new InvalidOperationException("There's no battle map up.");
         var scene = await _sceneDal.GetSceneAsync(sceneId);
         var region = draw(scene.Document);
-        await _sceneDal.SaveSceneDocumentAsync(scene);
+        // The tokens are read before the save - the save is the draw's last word: a failing read leaves no
+        // half-drawn region behind, and a completion that catches a failure commits the time system's batch
+        // whatever it throws, so nothing would roll a saved region back
         var casterInside = (await _sceneDal.GetTokensAsync(sceneId))
             .Any(t => t.CharacterId == casterId && RegionTriggers.Inside(scene.Document, region, t.X, t.Y));
+        await _sceneDal.SaveSceneDocumentAsync(scene);
         return (sceneId, region, casterInside);
     }
 

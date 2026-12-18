@@ -205,6 +205,15 @@ public class CastPayload
     [JsonPropertyName("staffTableId")]
     public Guid StaffTableId { get; set; }
 
+    /// <summary>The table the cast started at (stage 10c): the completion - its exchange, its re-planned
+    /// targets, its region and its clock - runs at that table, wherever the caster is listed by then (a
+    /// caster can be listed at more than one table), and the caster off it by the completion is told to the
+    /// GM, as when the caster left the table. <see cref="Guid.Empty"/> for a cast started with no table, and
+    /// for one stored before this (optional, so stored casts stay readable): the completion then takes the
+    /// caster's first table, as it did before.</summary>
+    [JsonPropertyName("tableId")]
+    public Guid TableId { get; set; }
+
     public string Serialize() => JsonSerializer.Serialize(this);
 }
 

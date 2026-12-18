@@ -298,6 +298,13 @@ public class PowerCastResolver
         return "nothing to sustain";
     }
 
+    /// <summary>The table a completion runs at: the one the cast started at, stored when it started - a caster
+    /// can be listed at more than one table, and the completion (its exchange, its re-planned targets, its
+    /// region and its clock) belongs to the table the cast began at. A cast stored before that fell back to
+    /// the caster's first table, as it did then.</summary>
+    internal static Guid CompletionTableOf(CastPayload cast, CharacterEdit caster) =>
+        cast.TableId != Guid.Empty ? cast.TableId : caster.TableIds.FirstOrDefault();
+
     /// <summary>
     /// A cast that took a full round or longer completes (<see cref="FullRoundActionCompleter"/>, from the time system
     /// and solo play): rolled now (the power's AS as it stands, the boost and penalty stored when it started) and
@@ -479,12 +486,14 @@ public class PowerCastResolver
         var schools = await SchoolsForColorAsync(settings, cast.AnySchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, cast.AnySchool, schools);
         var colorNote = PowerCasting.DamageColorNote(settings, cast.AnySchool, schools);
-        var tableId = caster.TableIds.FirstOrDefault();
-        if (tableId == Guid.Empty)
+        // The exchange starts at the table the cast started at, wherever the caster is listed by then
+        var tableId = CompletionTableOf(cast, caster);
+        if (tableId == Guid.Empty || !caster.TableIds.Contains(tableId))
         {
-            // The exchange can't be started: the sustained concentration drops, and the parts
-            // (the pump paid) stay in the line. No "defends" part: nobody defends - the GM
-            // resolves the cast by hand, and the line doesn't say otherwise
+            // The exchange can't be started where the cast started - the caster is off every table, or off
+            // the one it cast at: the sustained concentration drops, and the parts (the pump paid) stay
+            // in the line. No "defends" part: nobody defends - the GM resolves the cast by hand, and the
+            // line doesn't say otherwise
             if (DropSustain(caster, sustainId) is { } dropped)
                 parts.Add(dropped);
             return new CastCompletion(
@@ -591,11 +600,12 @@ public class PowerCastResolver
 
         var settings = power.Power;
         var chain = settings.Delivery.Kind == PowerDeliveryKind.Chain;
-        var tableId = caster.TableIds.FirstOrDefault();
-        if (tableId == Guid.Empty)
+        // The cast is completed at the table it started at, wherever the caster is listed by then
+        var tableId = CompletionTableOf(cast, caster);
+        if (tableId == Guid.Empty || !caster.TableIds.Contains(tableId))
         {
-            // The cast can't be started: the sustained concentration drops, and the parts
-            // (the pump paid) stay in the line
+            // The cast can't be started where it began - the caster is off every table, or off the one it
+            // cast at: the sustained concentration drops, and the parts (the pump paid) stay in the line
             if (DropSustain(caster, sustainId) is { } dropped)
                 parts.Add(dropped);
             return new CastCompletion(
@@ -781,11 +791,13 @@ public class PowerCastResolver
             return new CastCompletion(Describe(caster.Name, power.Name, null, roll, parts, "completes"), []);
 
         var settings = power.Power;
-        var tableId = caster.TableIds.FirstOrDefault();
-        if (tableId == Guid.Empty)
+        // The place is drawn at the table the cast started at, wherever the caster is listed by then
+        var tableId = CompletionTableOf(cast, caster);
+        if (tableId == Guid.Empty || !caster.TableIds.Contains(tableId))
         {
-            // The place can't be drawn: the sustained concentration drops, and the parts
-            // (the pump paid) stay in the line
+            // The place can't be drawn where the cast started - the caster is off every table, or off the
+            // one it cast at: the sustained concentration drops, and the parts (the pump paid) stay in
+            // the line
             if (DropSustain(caster, sustainId) is { } dropped)
                 parts.Add(dropped);
             return new CastCompletion(
@@ -929,35 +941,35 @@ public class PowerCastResolver
                 [$"GM: there's no battle map up: apply {caster.Name}'s {power.Name} {where} by hand ({PowerCastingService.PlaceShape(settings)}; {what} {lasts})."]);
         }
 
-        // The place ends on the moment it completes, timed on the clock that ends it: the table's clock, as
-        // the cast-now place path reads it, as it stands at completion - but the time system drives a
-        // completion inside a time skip round by round, the table's clock already at the skip's end while the
-        // character's clock stands at the round the completion happens in (the moment it completes), and an
-        // ordinary advance never leaves the character's clock behind the table's (it can run ahead of it):
-        // the earlier of the character's clock and the table's, never ahead of the table's own time
-        var table = await _tableDal.GetTableForCharacterAsync(caster.Id);
-        var placeNow = table != null ? Math.Min(now, CharacterChronicle.TableTime(table)) : now;
-        var from = new MapRegionPowerDto
-        {
-            CasterId = caster.Id,
-            CasterName = caster.Name,
-            PowerName = power.Name,
-            EndsAtSeconds = settings.Lasting.Kind == PowerLastingKind.Sustained
-                ? null : placeNow + Math.Max(1, settings.Delivery.PlaceSeconds ?? 0),
-            SustainId = sustainId,
-            GmOnly = casterHidden,
-            // Rocky 2026-12-16: only a visible place is drawn on players' maps
-            Visible = PowerCasting.IsVisible(settings),
-            // Stage 11: what the place's trigger puts on someone carries the power's tags and the outside
-            // sources its cost drew on, so it is suppressed and dispelled as the power is
-            PowerTags = settings.Tags.Count > 0 ? [.. settings.Tags] : null,
-            PowerSources = PowerSuppression.SourceIdsOf(settings) is { Count: > 0 } placeSources ? [.. placeSources] : null
-        };
         int sceneId;
         MapRegionDto region;
         bool casterInside;
         try
         {
+            // The place ends on the moment it completes, timed on the clock that ends it: the table the cast
+            // started at's clock, as it stands at completion - but the time system drives a completion inside a
+            // time skip round by round, the table's clock already at the skip's end while the character's
+            // clock stands at the round the completion happens in (the moment it completes), and an ordinary
+            // advance never leaves the character's clock behind the table's (it can run ahead of it): the
+            // earlier of the character's clock and the table's, never ahead of the table's own time
+            var table = await _tableDal.GetTableAsync(tableId);
+            var placeNow = Math.Min(now, CharacterChronicle.TableTime(table));
+            var from = new MapRegionPowerDto
+            {
+                CasterId = caster.Id,
+                CasterName = caster.Name,
+                PowerName = power.Name,
+                EndsAtSeconds = settings.Lasting.Kind == PowerLastingKind.Sustained
+                    ? null : placeNow + Math.Max(1, settings.Delivery.PlaceSeconds ?? 0),
+                SustainId = sustainId,
+                GmOnly = casterHidden,
+                // Rocky 2026-12-16: only a visible place is drawn on players' maps
+                Visible = PowerCasting.IsVisible(settings),
+                // Stage 11: what the place's trigger puts on someone carries the power's tags and the outside
+                // sources its cost drew on, so it is suppressed and dispelled as the power is
+                PowerTags = settings.Tags.Count > 0 ? [.. settings.Tags] : null,
+                PowerSources = PowerSuppression.SourceIdsOf(settings) is { Count: > 0 } placeSources ? [.. placeSources] : null
+            };
             (sceneId, region, casterInside) = await _places.DrawAsync(tableId, caster.Id, doc => PowerPlaces.Draw(doc, plan.Template!,
                 plan.MetersPerSquare, settings, name, from, settings.Outcome.EffectTemplateId, effectName, damageSV,
                 damageType));
@@ -977,9 +989,22 @@ public class PowerCastResolver
                 Describe(caster.Name, power.Name, null, roll, parts, "completes"),
                 [$"GM: apply {caster.Name}'s {power.Name} by hand ({what} {lasts})."]);
         }
-        // Any other failure of the draw propagates: the scene's save is in the time system's unit of work with
-        // the draw (the DAL joins the batch's connection and transaction), so rolling the round's batch back
-        // undoes it - the place is not drawn and nothing reports a draw that the save would contradict
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Any other failure of the table read or of the draw: nothing rolls back - the time system catches
+            // each character's completion and commits the batch whatever it throws - so nothing is left
+            // half-done either (the draw saves the region last, after the reads that can fail): the cast stays
+            // spent, the parts - the pump paid - stay in the line, the concentration drops, and the GM applies
+            // the cast by hand, the exception logged
+            _logger?.LogWarning(ex, "{Caster}'s {Power} couldn't be drawn at table {TableId}",
+                caster.Name, power.Name, tableId);
+            parts.Add("it couldn't be drawn on the map");
+            if (DropSustain(caster, sustainId) is { } dropped)
+                parts.Add(dropped);
+            return new CastCompletion(
+                Describe(caster.Name, power.Name, null, roll, parts, "completes"),
+                [$"GM: apply {caster.Name}'s {power.Name} by hand ({what} {lasts})."]);
+        }
         parts.Add($"{what} {lasts}");
         // Warned, never refused (stage 6): as the region's trigger reads it, the caster's token's middle inside
         if (casterInside)
@@ -1083,7 +1108,9 @@ public class PowerCastResolver
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // The cast's own read failing: the cast goes on as without a map, as before
+            // The cast's own read failing: the cast goes on as without a map, as before, the exception logged
+            _logger?.LogWarning(ex, "{Caster}'s {Power} couldn't read the map's facts at completion: the cast goes on as without a map",
+                caster.Name, power.Name);
         }
         // The range/sight refusal: read as the ambient caller reads it; when the ambient can't read the map, as
         // the cast's own read gives it
@@ -1399,7 +1426,10 @@ public class PowerCastingService
                     // Whether the cast started with staff rights: the completion re-plans
                     // with the equivalent rights, scoped to the table the cast started at
                     StaffRights = table != null && await StartedWithStaff(table.Id),
-                    StaffTableId = table?.Id ?? Guid.Empty
+                    StaffTableId = table?.Id ?? Guid.Empty,
+                    // The table the completion runs at: the one the cast started at (a caster can be
+                    // listed at more than one table)
+                    TableId = table?.Id ?? Guid.Empty
                 }
             };
             // Paid once it has started (as every full-round action): the action, then X with its Drives (before the
@@ -1603,7 +1633,9 @@ public class PowerCastingService
                     Area = plan.Known ? CastAreaPayload.From(request.Area) : null,
                     AnySchool = paidSchool,
                     StaffRights = await StartedWithStaff(table.Id),
-                    StaffTableId = table.Id
+                    StaffTableId = table.Id,
+                    // The table the completion runs at: the one the cast started at
+                    TableId = table.Id
                 }
             };
             // Paid once it has started (as every full-round action): the action, then X with its Drives (before the
@@ -1897,7 +1929,9 @@ public class PowerCastingService
                     TargetIds = picked.Area == null ? [.. request.TargetIds] : [],
                     AnySchool = paidSchool,
                     StaffRights = await StartedWithStaff(table.Id),
-                    StaffTableId = table.Id
+                    StaffTableId = table.Id,
+                    // The table the completion runs at: the one the cast started at
+                    TableId = table.Id
                 }
             };
             // Paid once it has started (as every full-round action): the action, then X with its Drives (before the
