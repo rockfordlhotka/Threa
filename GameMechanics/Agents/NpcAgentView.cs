@@ -95,7 +95,10 @@ public sealed record AgentSkill(string Id, string Name, int Level, int AbilitySc
 
 public sealed record AgentItem(string Name, string Slot, string ItemType, string? DamageType);
 
-public sealed record AgentEffect(string Name, string Type, string? Description, string? Location);
+/// <summary>An effect on the NPC, as its agent sees it. <c>Suppressed</c> (design/POWERS.md "Built (stage 11)";
+/// review finding 6): why the effect is suppressed now - the tag suppressed by which effect, or the source cut
+/// off - null when it isn't; a suppressed effect stays on the character but does nothing while suppressed.</summary>
+public sealed record AgentEffect(string Name, string Type, string? Description, string? Location, string? Suppressed = null);
 
 /// <summary>An NPC's full sheet. <c>Stance</c>: Normal, ParryMode, DodgeFocus or BlockWithShield (set_stance).
 /// <c>LastConcentrationCheck</c>: the roll of its last skill used with pre-use concentration, made when that
@@ -239,7 +242,8 @@ public class NpcAgentView
             equipped.Select(ToAgentItem).ToList(),
             npc.Effects
                 .Where(e => e.IsActive)
-                .Select(e => new AgentEffect(e.Name, e.EffectType.ToString(), NullIfBlank(e.Description), NullIfBlank(e.Location)))
+                .Select(e => new AgentEffect(e.Name, e.EffectType.ToString(), NullIfBlank(e.Description), NullIfBlank(e.Location),
+                    Powers.PowerSuppression.SuppressionReason(npc, e)))
                 .ToList(),
             Effects.Behaviors.CombatStanceBehavior.GetStance(npc).ToString(),
             npc.LastConcentrationCheck is { Length: > 0 } check

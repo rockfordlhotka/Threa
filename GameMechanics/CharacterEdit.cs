@@ -1797,10 +1797,17 @@ namespace GameMechanics
         var existing = await dal.GetCharacterAsync(Id);
         var portraitBefore = existing.ImageUrl;
         // Stage 14 (design/BATTLE_MAP.md "Carried lights"): the lights and the fuel-burning effects as
-        // stored, before this save changes them (copies: the effects' update reuses the stored objects)
-        var lightsBefore = GameMechanics.Effects.EffectLights.On(existing.Effects, existing.CurrentGameTimeSeconds);
+        // stored, before this save changes them (copies: the effects' update reuses the stored objects).
+        // The suppression the stored rows carry (design/POWERS.md "Built (stage 11)"; review finding 3): the
+        // character's own cut-offs as stored and the table's states as loaded, so the comparison below is like
+        // for like with the read it is compared against - a light or a sight setting suppressed before the save
+        // is not a change this save makes
+        Func<string, bool> storedCutOff = sourceId => GameMechanics.Powers.PowerSources.CutOffAt(
+            TableSource(sourceId)?.Outages, existing.SourceOutages.GetValueOrDefault(sourceId),
+            existing.CurrentGameTimeSeconds) != null;
+        var lightsBefore = GameMechanics.Effects.EffectLights.On(existing.Effects, existing.CurrentGameTimeSeconds, storedCutOff);
         // Stage 15: and what its effects do to sight (darkness, invisibility, senses) and whether it's cold
-        var visionBefore = GameMechanics.Effects.EffectVision.On(existing.Effects, existing.CurrentGameTimeSeconds);
+        var visionBefore = GameMechanics.Effects.EffectVision.On(existing.Effects, existing.CurrentGameTimeSeconds, storedCutOff);
         var coldBefore = existing.IsCold;
         // The fuel lights removed since the load (gone from the list once the effects are saved): their
         // items' fuel is written back first, so a burnt-out torch's other effects leave with it

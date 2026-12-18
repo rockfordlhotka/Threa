@@ -1548,9 +1548,12 @@ the effects lists' "(suppressed)", and the refusals where a suppressed power is 
 - **`PowerSuppression`** (static): `SuppressedTags(character)` (the union of `Suppresses` over its active effects,
   whether or not those effects are themselves suppressed), `IsSuppressed(character, tags, sourceIds)` (any tag
   suppressed, or any source cut off for the character: the table's cut-off or the character's own,
-  `CharacterEdit.IsCutOffFrom`), `Refusal(character, name, power)` ("Fire bolt is magical, and magic is suppressed
-  here (Anti-magic field)." / "Fire bolt draws on solara, which is cut off." — the source by its id: a static
-  refusal has no source's name at hand), and `IsEffectSuppressed(character, effect)`. **(default)** A suppressor
+  `CharacterEdit.IsCutOffFrom`), `Refusal(character, name, power, sourceName?)` ("Fire bolt is magical, and magic is
+  suppressed here (Anti-magic field)." / "Fire bolt draws on Solara, which is cut off here." at the table's cut-off,
+  "Fire bolt draws on Solara, which is cut off from this character." for the character's own — as
+  `PowerSources.SpendRefusal` says it: the source by its display name where the character or the cast knows one
+  (`CharacterEdit.TableSource`, the sources the cast already loads), the id only when no name is known), and
+  `IsEffectSuppressed(character, effect)`. **(default)** A suppressor
   always suppresses: the suppressed tags are the union in one pass — no fixed point, no cycles, stable whatever
   else the character has (so two effects that suppress each other's tags both suppress, and both are paused).
   An effect is suppressed by a tag another effect suppresses — its own suppression of a tag it carries doesn't
@@ -1567,10 +1570,20 @@ the effects lists' "(suppressed)", and the refusals where a suppressed power is 
   stop it).
 - **Lasting effects pause while suppressed:** `EffectRecord.IsSuppressed` (computed from the character) gates every
   reader — attribute/skill/AS modifiers, light, vision, blocked requirements (`PowerOptions.Blocked`), per-tick
-  damage and healing (`EffectList.EndOfRound` doesn't run a suppressed effect's tick). A suppressed effect still
-  loses everything else; its own suppression of a tag it carries is the only exemption it has. **(default)** A
-  suppressor always suppresses, whether or not it is itself suppressed: so two effects that suppress each other's
-  tags both suppress, and both are paused. **(default)** Its clock keeps running: a suppressed effect still expires
+  damage and healing (`EffectList.EndOfRound` doesn't run a suppressed effect's tick) — and the battle map's
+  tokens: a token's lights and vision come from SQL over the stored effects, so `SceneTokenSuppression` rebuilds
+  them with suppression wherever the scene's tokens are read (`SceneView`, `MapQueries`, `NpcMapQueries`,
+  `SceneTriggers`, `MapSearch`), so the map matches the sheet. The DTO overloads `EffectLights.On`/`EffectVision.On`
+  apply the rule over the stored rows too (the character's own cut-offs and the table's source states with them,
+  through `PowerSuppression.Compute` — the one rule, read by the effect list and the DTO overloads alike), and the
+  character's save compares like with like (the lights and vision as stored carry the suppression the stored rows
+  carry), so every save while a light is suppressed sees no change; a source cut off or restored for a table or a
+  character publishes the `VisionChanged` the light/vision change needs, as the save does. A suppressed effect still
+  loses everything else; its own suppression of a tag it carries is the only exemption it has. **(default)** An
+  expired effect suppresses nothing and reads as not suppressed: its clock runs out like any effect's, as
+  `EffectLights.On`/`EffectVision.On` read expired effects. **(default)** A suppressor always suppresses, whether
+  or not it is itself suppressed: so two effects that suppress each other's tags both suppress, and both are
+  paused. **(default)** Its clock keeps running: a suppressed effect still expires
   on time (suppression is not a freeze), and a sustained power's concentration and an item power's drain keep going
   (the caster chose to keep it up). **(default)** An effect is exempt only from its OWN suppression: alone, an
   anti-magic shell that is itself a spell still works (its own tags include what it suppresses); inside another
@@ -1603,7 +1616,9 @@ the effects lists' "(suppressed)", and the refusals where a suppressed power is 
   `PowerCasting.Refusal`); the implant screen disables a suppressed item power's Activate button the same way, and
   marks one that is on "(suppressed)" (`ActivateImplantMode`; the inventory's Use and the switch screens' refusals
   flow from `ItemActivationService.RefusalAsync`).
-- **Not yet:** freezing a suppressed effect's clock; ending a place by dispel; the NPC agent (stage 12).
+- **Not yet:** freezing a suppressed effect's clock; ending a place by dispel; the NPC agent's own powers
+  (stage 12; its `get_npc` effect list already carries the reason an effect is suppressed,
+  `AgentEffect.Suppressed`).
 
 ## Stages (one PR each)
 

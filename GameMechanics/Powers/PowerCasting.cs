@@ -427,8 +427,10 @@ public static class PowerCasting
                 return $"{power.Name} is an attack: an attack doesn't heal.";
             if (settings.Lasting.Kind == PowerLastingKind.Sustained)
                 return $"{power.Name} is a sustained attack: that comes in a later stage.";
+            // A dispel is something the hit does too (design/POWERS.md "Built (stage 11)"; review finding 2):
+            // an attack whose outcome carries dispel tags is not one that would do nothing
             if (string.IsNullOrWhiteSpace(settings.Outcome.DamageType) && settings.Outcome.EffectTemplateId == null
-                && settings.Outcome.Scale == PowerScale.None)
+                && settings.Outcome.Scale == PowerScale.None && settings.Outcome.DispelTags.Count == 0)
                 return $"{power.Name} is an attack with neither damage, an effect nor a reading: it would do nothing on a hit.";
         }
         else
@@ -611,8 +613,10 @@ public static class PowerCasting
     /// <param name="sourceRefusal">Why an amount can't be drawn from an outside source (its id, the amount), or null:
     /// the service asks the table's state as stored; a page the character's as loaded
     /// (<see cref="CharacterEdit.SourceSpendRefusal"/>).</param>
+    /// <param name="sourceName">An outside source's display name by its id, where one is known (the sources the cast
+    /// already loads), for the cut-off refusal to say it by name (review finding 4); null: the source by its id only.</param>
     public static string? Refusal(CharacterEdit caster, CastablePower power, CastRequest request, bool targetIsCaster,
-        Func<string, int, string?>? sourceRefusal = null)
+        Func<string, int, string?>? sourceRefusal = null, Func<string, string?>? sourceName = null)
     {
         if (NotYet(power) is { } notYet)
             return notYet;
@@ -620,7 +624,7 @@ public static class PowerCasting
             return $"{cannotAct}: {caster.Name} can't cast {power.Name}.";
         // Suppressed on the character (stage 11): a power carrying a suppressed tag, or drawing on a source cut
         // off for it, can't be activated - nothing of the cast is paid
-        if (PowerSuppression.Refusal(caster, power.Name, power.Power) is { } suppressed)
+        if (PowerSuppression.Refusal(caster, power.Name, power.Power, sourceName) is { } suppressed)
             return suppressed;
         if (power.Power.Delivery.Kind == PowerDeliveryKind.Self && !targetIsCaster)
             return $"{power.Name} works only on its caster.";
@@ -639,8 +643,9 @@ public static class PowerCasting
     /// no X, pump or Drive (nothing for them to buy), and paid as any cast.
     /// </summary>
     /// <param name="sourceRefusal">As for <see cref="Refusal"/>.</param>
+    /// <param name="sourceName">As for <see cref="Refusal"/>.</param>
     public static string? ReactionRefusal(CharacterEdit caster, CastablePower power, CastRequest request,
-        Func<string, int, string?>? sourceRefusal = null)
+        Func<string, int, string?>? sourceRefusal = null, Func<string, string?>? sourceName = null)
     {
         if (!PowerReactions.IsReaction(power.Power))
             return power.Power.Speed != PowerSpeed.Instant
@@ -651,7 +656,7 @@ public static class PowerCasting
         if (caster.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {caster.Name} can't cast {power.Name}.";
         // Suppressed on the character (stage 11), as a cast is: nothing of the reaction is paid
-        if (PowerSuppression.Refusal(caster, power.Name, power.Power) is { } suppressed)
+        if (PowerSuppression.Refusal(caster, power.Name, power.Power, sourceName) is { } suppressed)
             return suppressed;
         if (request.X != 0 || request.Pump != 0 || request.DriveVitality != 0 || request.FasterSteps != 0)
             return $"{power.Name} cast as a reaction takes no X, pump, Drive or faster casting.";

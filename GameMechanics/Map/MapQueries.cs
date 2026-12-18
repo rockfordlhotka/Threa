@@ -249,13 +249,16 @@ public sealed class MapQueries
 {
     private readonly ITableDal _tableDal;
     private readonly ISceneDal _sceneDal;
+    private readonly ICharacterDal _characters;
     private readonly ApplicationContext _applicationContext;
     private readonly SceneVisibility _visibility;
 
-    public MapQueries(ITableDal tableDal, ISceneDal sceneDal, ApplicationContext applicationContext, SceneVisibility visibility)
+    public MapQueries(ITableDal tableDal, ISceneDal sceneDal, ICharacterDal characters, ApplicationContext applicationContext,
+        SceneVisibility visibility)
     {
         _tableDal = tableDal;
         _sceneDal = sceneDal;
+        _characters = characters;
         _applicationContext = applicationContext;
         _visibility = visibility;
     }
@@ -814,6 +817,9 @@ public sealed class MapQueries
                 return null;
             var scene = await _sceneDal.GetSceneAsync(sceneId);
             var tokens = await _sceneDal.GetTokensAsync(sceneId);
+            // Suppressed lights and vision are out (design/POWERS.md "Built (stage 11)"; review finding 3),
+            // as the scene view rebuilds them: the facts and the NPC sight read them with the tokens
+            await SceneTokenSuppression.ApplyAsync(tokens, table, _characters);
             return new ActiveMapScene(table, scene, tokens, MapWallMapping.ToGeometry(scene.Document),
                 MapWallMapping.MetersPerSquare(scene.Document));
         }

@@ -55,10 +55,15 @@ public static class PowerSuppression
     /// Why <paramref name="power"/> can't be activated by <paramref name="character"/> now (design/POWERS.md
     /// "Built (stage 11)"), or null: it carries a tag suppressed on the character ("Fire bolt is magical, and
     /// magic is suppressed here (Anti-magic field)."), or it draws on an outside source cut off for the
-    /// character ("Fire bolt draws on plane-of-fire, which is cut off."). Nothing of the activation is paid
-    /// when it refuses. A power with no tags is never suppressed by tag.
+    /// character ("Fire bolt draws on Solara, which is cut off here." at the table's cut-off, "Fire bolt
+    /// draws on Solara, which is cut off from this character." for the character's own - as
+    /// <see cref="PowerSources.SpendRefusal"/> says it). Nothing of the activation is paid when it refuses.
+    /// A power with no tags is never suppressed by tag.
     /// </summary>
-    public static string? Refusal(CharacterEdit character, string powerName, PowerSettings power)
+    /// <param name="sourceName">The source's display name by its id, where one is known (the sources the
+    /// cast already loads; the static rule has no DAL), or null to say the source by its id only.</param>
+    public static string? Refusal(CharacterEdit character, string powerName, PowerSettings power,
+        Func<string, string?>? sourceName = null)
     {
         var suppressed = SuppressedTags(character);
         foreach (var tag in power.Tags ?? [])
@@ -71,7 +76,7 @@ public static class PowerSuppression
         foreach (var sourceId in SourceIdsOf(power) ?? [])
         {
             if (character.IsCutOffFrom(sourceId))
-                return $"{powerName} draws on {sourceId}, which is cut off.";
+                return $"{powerName} draws on {Named(character, sourceId, sourceName)}, which is cut off {CutOffWhere(character, sourceId)}.";
         }
         return null;
     }
@@ -90,12 +95,16 @@ public static class PowerSuppression
 
     /// <summary>
     /// Why <paramref name="effect"/> on <paramref name="character"/> is suppressed now, for a screen to say it
-    /// ("magic is suppressed here (Anti-magic field)." / "draws on solara, which is cut off."; both when both),
-    /// or null when it is not suppressed: the tag suppressed by which effect, or the source cut off. The same
-    /// reading <see cref="IsEffectSuppressed"/> makes: a tag the effect itself suppresses is not why it is
-    /// suppressed (another effect's suppression of it is).
+    /// ("magic is suppressed here (Anti-magic field)." / "draws on Solara, which is cut off here."; both when
+    /// both), or null when it is not suppressed: the tag suppressed by which effect, or the source cut off (by
+    /// its display name where one is known, its id otherwise - as <see cref="PowerSources.SpendRefusal"/> says
+    /// it, and whether the cut-off is the table's or the character's own). The same reading
+    /// <see cref="IsEffectSuppressed"/> makes: a tag the effect itself suppresses is not why it is suppressed
+    /// (another effect's suppression of it is).
     /// </summary>
-    public static string? SuppressionReason(CharacterEdit character, EffectRecord effect)
+    /// <param name="sourceName">As for <see cref="Refusal"/>.</param>
+    public static string? SuppressionReason(CharacterEdit character, EffectRecord effect,
+        Func<string, string?>? sourceName = null)
     {
         if (!IsEffectSuppressed(character, effect))
             return null;
@@ -114,7 +123,7 @@ public static class PowerSuppression
         foreach (var sourceId in state.PowerSources ?? [])
         {
             if (suppression.CutOffSources.Contains(sourceId))
-                reasons.Add($"draws on {sourceId}, which is cut off");
+                reasons.Add($"draws on {Named(character, sourceId, sourceName)}, which is cut off {CutOffWhere(character, sourceId)}");
         }
         return reasons.Count > 0 ? string.Join("; ", reasons) : null;
     }
@@ -134,6 +143,89 @@ public static class PowerSuppression
             .ToList();
         return ids.Count > 0 ? ids : null;
     }
+
+    /// <summary>
+    /// Whether an outside source is cut off for a character now, over what a read carries rather than the
+    /// character itself (design/POWERS.md "Built (stage 11)"): the table's source states (on the table's clock,
+    /// moved onto the character's the way <see cref="CharacterEdit"/> loads them) and the character's own
+    /// cut-offs. What <see cref="CharacterEdit.IsCutOffFrom"/> reads, for a stored character read outside one
+    /// (the battle map's tokens, review finding 3).
+    /// </summary>
+    public static Func<string, bool> CutOffFor(GameTable? table, long characterNow,
+        IReadOnlyDictionary<string, List<SourceOutage>>? characterOutages)
+    {
+        var states = table == null
+            ? null
+            : table.Sources.ToDictionary(entry => entry.Key, entry => PowerSources.Shifted(entry.Value,
+                characterNow - CharacterChronicle.TableTime(table)), StringComparer.Ordinal);
+        return sourceId =>
+        {
+            if (states != null && states.TryGetValue(sourceId, out var state)
+                && state.Outages.At(characterNow) != null)
+                return true;
+            return characterOutages != null && characterOutages.GetValueOrDefault(sourceId).At(characterNow) != null;
+        };
+    }
+
+    /// <summary>
+    /// One effect's row for the suppression rule: its id, whether it is active, the game time it expires at
+    /// (null: never) and its state. What the rule is computed over in one place for every reader (review
+    /// finding 3): the character's effect list (<see cref="EffectList"/>) and the stored rows the light and
+    /// sight DTO overloads read (<see cref="EffectLights.On"/>, <see cref="EffectVision.On"/>), so the sheet
+    /// and the battle map suppress the same way.
+    /// </summary>
+    public readonly record struct SuppressionRow(Guid Id, bool IsActive, long? ExpiresAtEpochSeconds, EffectState State);
+
+    /// <summary>
+    /// The suppression rule itself (design/POWERS.md "Built (stage 11)"), in one place: over the character's
+    /// active effects that have not expired by its clock (an expired effect suppresses nothing and is not
+    /// suppressed itself, review finding 5, as <see cref="EffectLights.On"/> reads them), the suppressed tags
+    /// are the union of their <c>Suppresses</c> - a suppressor always suppresses, whether or not it is itself
+    /// suppressed: one pass, no fixed point, no cycles - and an effect is suppressed when another effect
+    /// suppresses one of the tags it carries (exempt only from its OWN) or it draws on an outside source cut
+    /// off for the character (<paramref name="isSourceCutOff"/>: the table's cut-off or the character's own).
+    /// </summary>
+    internal static SuppressionState Compute(IReadOnlyList<SuppressionRow> rows, long now, Func<string, bool> isSourceCutOff)
+    {
+        var active = rows.Where(r => r.IsActive && !(r.ExpiresAtEpochSeconds is { } expires && expires <= now)).ToList();
+        // The ids of the active effects suppressing each tag
+        var suppressors = new Dictionary<string, HashSet<Guid>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in active)
+            foreach (var tag in row.State.Suppresses ?? [])
+            {
+                if (!suppressors.TryGetValue(tag, out var ids))
+                    suppressors[tag] = ids = [];
+                ids.Add(row.Id);
+            }
+        // The outside sources the effects draw on that are cut off for the character (its table's or its own)
+        var cutOff = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in active)
+            foreach (var sourceId in row.State.PowerSources ?? [])
+                if (!cutOff.Contains(sourceId) && isSourceCutOff(sourceId))
+                    cutOff.Add(sourceId);
+        var suppressedIds = new HashSet<Guid>();
+        foreach (var row in active)
+        {
+            var byTag = (row.State.PowerTags ?? []).Any(t =>
+                suppressors.TryGetValue(t, out var ids) && ids.Any(id => id != row.Id));
+            var bySource = (row.State.PowerSources ?? []).Any(cutOff.Contains);
+            if (byTag || bySource)
+                suppressedIds.Add(row.Id);
+        }
+        return new SuppressionState(suppressors, cutOff, suppressedIds);
+    }
+
+    // The source's display name where one is known (what the caller carries: the sources the cast already
+    // loads), the id otherwise - the static rule has no DAL (review finding 4)
+    private static string Named(CharacterEdit character, string sourceId, Func<string, string?>? sourceName) =>
+        sourceName?.Invoke(sourceId) is { Length: > 0 } name ? name : sourceId;
+
+    // Whether the cut-off is the table's ("here") or the character's own ("from this character"), as
+    // PowerSources.SpendRefusal says it: the table's outage under way first, then the character's own
+    private static string CutOffWhere(CharacterEdit character, string sourceId) =>
+        character.TableSource(sourceId)?.Outages.At(character.CurrentGameTimeSeconds) != null
+            ? "here"
+            : "from this character";
 
     // The name of an active effect that suppresses the tag and isn't the effect being read (a suppressor always
     // suppresses, whether or not it is itself suppressed), for the refusal's "(Anti-magic field)", or null when

@@ -96,11 +96,26 @@ public static class EffectVision
             .Where(e => e.IsActive && !(e.ExpiresAtEpochSeconds is { } expires && expires <= character.CurrentGameTimeSeconds))
             .Select(Of).OfType<EffectVisionDto>().ToList();
 
-    /// <summary>What stored effects do to sight (a character as stored, at its clock <paramref name="now"/>).</summary>
-    public static IReadOnlyList<EffectVisionDto> On(IEnumerable<CharacterEffect> effects, long now) =>
-        effects
+    /// <summary>
+    /// What stored effects do to sight (a character as stored, at its clock <paramref name="now"/>), suppressed
+    /// ones out (design/POWERS.md "Built (stage 11)"): <paramref name="isSourceCutOff"/> says whether an outside
+    /// source is cut off for the character now - its table's cut-off or its own (null: never, a character whose
+    /// sources are all connected). The rule <see cref="Powers.PowerSuppression"/> computes in one place, the
+    /// same the character's own read makes (<see cref="On(CharacterEdit)"/>), so the map and the sheet agree
+    /// (review finding 3). An effect expired by the clock does nothing to sight (as always).
+    /// </summary>
+    public static IReadOnlyList<EffectVisionDto> On(IEnumerable<CharacterEffect> effects, long now,
+        Func<string, bool>? isSourceCutOff = null)
+    {
+        var suppressed = Powers.PowerSuppression.Compute(
+            effects.Select(e => new Powers.PowerSuppression.SuppressionRow(e.Id, e.IsActive,
+                e.ExpiresAtEpochSeconds, EffectState.Deserialize(e.CustomProperties))).ToList(),
+            now, isSourceCutOff ?? (_ => false));
+        return effects
             .Where(e => e.IsActive && !(e.ExpiresAtEpochSeconds is { } expires && expires <= now))
+            .Where(e => !suppressed.SuppressedIds.Contains(e.Id))
             .Select(e => Of(e.CustomProperties)).OfType<EffectVisionDto>().ToList();
+    }
 
     /// <summary>
     /// <paramref name="behaviorState"/> with its sight setting set to <paramref name="vision"/> (removed when

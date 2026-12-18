@@ -100,6 +100,11 @@ public sealed class PoolPayment
     public string? SourceNameOf(string pool) =>
         PowerPools.SourceOf(pool) is { } sourceId && _sources.TryGetValue(sourceId, out var source) ? source.Name : null;
 
+    /// <summary>The outside source <paramref name="sourceId"/>'s name, for the cut-off refusal to say it by name
+    /// (review finding 4); null when the plan doesn't draw on it.</summary>
+    public string? SourceName(string sourceId) =>
+        _sources.TryGetValue(sourceId, out var source) ? source.Name : null;
+
     /// <summary>Why it can't be paid now (a pool or source short, cut off, or not there), or null.</summary>
     public string? Refusal()
     {

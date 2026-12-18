@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Csla;
+using GameMechanics.Messaging;
 using GameMechanics.Powers;
 using Threa.Dal;
 
@@ -62,7 +63,10 @@ public class PowerSourceStateSetter : CommandBase<PowerSourceStateSetter>
 /// <summary>
 /// Cuts a source off at the table (a planar disruption, a blackout) for <c>forSeconds</c> of game time from now (0: until
 /// restored), or restores it (<c>cutOff</c> false). Cut off, nothing at the table draws on it (stage 3) and items
-/// recharging from it don't.
+/// recharging from it don't. After a change it publishes the table's map update
+/// (<see cref="MapUpdateKind.VisionChanged"/>): a source cut off or restored changes what the table's characters'
+/// effects give lights and sight (design/POWERS.md "Built (stage 11)"; review finding 3), as a character's save
+/// publishes it when its own lights or sight change.
 /// </summary>
 [Serializable]
 public class PowerSourceCutOffSetter : CommandBase<PowerSourceCutOffSetter>
@@ -75,12 +79,13 @@ public class PowerSourceCutOffSetter : CommandBase<PowerSourceCutOffSetter>
     }
 
     [Execute]
-    private Task ExecuteAsync(Guid tableId, string sourceId, bool cutOff, long forSeconds,
-        [Inject] ITableDal tableDal, [Inject] IPowerSourceDal sourceDal, [Inject] IUnitOfWork unitOfWork)
+    private async Task ExecuteAsync(Guid tableId, string sourceId, bool cutOff, long forSeconds,
+        [Inject] ITableDal tableDal, [Inject] IPowerSourceDal sourceDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
     {
         if (forSeconds < 0)
             throw new ArgumentOutOfRangeException(nameof(forSeconds), "A source is cut off for a time still to come.");
-        return unitOfWork.RunAsync(async () =>
+        await unitOfWork.RunAsync(async () =>
         {
             await PowerSourceChanges.SourceAsync(sourceDal, sourceId);
             var table = await tableDal.GetTableAsync(tableId);
@@ -91,6 +96,9 @@ public class PowerSourceCutOffSetter : CommandBase<PowerSourceCutOffSetter>
                 : PowerSources.Restore(state?.Outages, now);
             await tableDal.SetPowerSourceStateAsync(tableId, sourceId, PowerSources.WithOutages(state, outages));
         });
+        // Once the change is in: the table's maps relight and re-see, as a character's save does when its own
+        // lights or sight change (review finding 3)
+        updates?.Publish(new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.VisionChanged });
     }
 }
 

@@ -329,9 +329,9 @@ public class PowerSuppressionTests : TestBase
         Assert.IsNull(PowerSuppression.SuppressionReason(c, c.Effects.Single(e => e.Name == "Plane-touched")));
 
         c.CutOffFromSource("solara", null);
-        Assert.AreEqual("draws on solara, which is cut off",
+        Assert.AreEqual("draws on solara, which is cut off from this character",
             PowerSuppression.SuppressionReason(c, c.Effects.Single(e => e.Name == "Plane-touched")),
-            "the source cut off");
+            "the source cut off for the character (no name known here: the id, review finding 4)");
     }
 
     [TestMethod]
@@ -347,7 +347,7 @@ public class PowerSuppressionTests : TestBase
         PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical));
         c.CutOffFromSource("solara", null);
 
-        Assert.AreEqual("magic is suppressed here (Anti-magic field); draws on solara, which is cut off",
+        Assert.AreEqual("magic is suppressed here (Anti-magic field); draws on solara, which is cut off from this character",
             PowerSuppression.SuppressionReason(c, c.Effects.Single(e => e.Name == "Warded flight")));
     }
 
@@ -500,7 +500,8 @@ public class PowerSuppressionTests : TestBase
         await Tables.SetPowerSourceStateAsync(_tableId, "solara", new PowerSourceState { Outages = [new SourceOutage { From = Start - 10 }] });
 
         var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
-        StringAssert.Contains(ex.Message, "Ward draws on solara, which is cut off.", "the table's cut-off");
+        StringAssert.Contains(ex.Message, "Ward draws on Solara, which is cut off here.",
+            "the table's cut-off, the source by its name (review finding 4)");
 
         // The character's own cut-off, with the table's connected
         await Tables.SetPowerSourceStateAsync(_tableId, "solara", new PowerSourceState { Max = 10, Current = 10, AsOfSeconds = Start });
@@ -509,7 +510,8 @@ public class PowerSuppressionTests : TestBase
         alia2 = await alia2.SaveAsync();
 
         ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
-        StringAssert.Contains(ex.Message, "Ward draws on solara, which is cut off.", "the character's own cut-off");
+        StringAssert.Contains(ex.Message, "Ward draws on Solara, which is cut off from this character.",
+            "the character's own cut-off (review finding 4)");
     }
 
     [TestMethod]
@@ -902,5 +904,211 @@ public class PowerSuppressionTests : TestBase
         Assert.IsFalse(c.Effects.Any(e => e.Id == concentration.Id), "the linked concentration ends");
         Assert.IsFalse(c.Effects.Any(e => e.EffectType == EffectType.Debuff),
             "no interruption penalty debuff is applied");
+    }
+
+    // ----- the second review's findings (task D) -----
+
+    [TestMethod]
+    public async Task Dispel_OnlyPower_CastAtSomeone_WaitsForTheirAnswer_WhichLandsTheDispel()
+    {
+        // A dispel-only power (no effect template, no healing) cast on someone else has its answer waited for
+        // too (review finding 1): accepted, its dispel lands on them
+        var alia = await CasterAsync(p =>
+        {
+            p.Outcome = new PowerOutcome { DispelTags = [PowerTags.Magical] };
+            p.Tags.Clear();
+        });
+        var bo = await CharacterAsync("Bo", 43, ("Fire Mana", 5));
+        await AddStoredEffectAsync(bo.Id, "Haste", MagicalBuff(2));
+        await AddStoredEffectAsync(bo.Id, "Old blessing", new EffectState { AttributeModifiers = new() { ["STR"] = 3 } });
+
+        RollFor(alia, sv: 1);
+        var outcome = await Casting.CastAsync(alia.Id, Ward(bo.Id));
+
+        Assert.IsNotNull(outcome.OfferId, "the cast waits for Bo's answer");
+        StringAssert.Contains(outcome.Message, "waiting for Bo to accept or resist it");
+        Assert.IsTrue((await Characters.FetchAsync(bo.Id)).Effects.Any(e => e.Name == "Haste"),
+            "nothing is removed before Bo answers");
+
+        var answer = await Services!.GetRequiredService<PowerOfferService>()
+            .AnswerAsync(outcome.OfferId!.Value, PowerOfferChoice.Accept);
+        Assert.IsTrue(answer.Answered, answer.Message);
+        StringAssert.Contains(answer.Message, "Ward removes Haste from Bo");
+
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.IsFalse(bo.Effects.Any(e => e.Name == "Haste"), "accepting the offer lands the dispel");
+        Assert.IsTrue(bo.Effects.Any(e => e.Name == "Old blessing"), "(default) effects with no tags stay");
+    }
+
+    [TestMethod]
+    public async Task Dispel_AttackWithNothingElse_StillCastsAndItsHitRemovesTheTaggedEffect()
+    {
+        // An attack whose outcome carries only dispel tags is not refused as one that would do nothing on a hit
+        // (review finding 2): it casts, and its hit removes the defender's tagged effects
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.TargetDefense, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Attack, Range = 3 };
+            p.Outcome = new PowerOutcome { DispelTags = [PowerTags.Magical] };
+            p.Tags.Clear();
+        });
+        var bo = await CharacterAsync("Bo", 43, ("Fire Mana", 5));
+        await AddStoredEffectAsync(bo.Id, "Haste", MagicalBuff(2));
+        await AddStoredEffectAsync(bo.Id, "Old blessing", new EffectState { AttributeModifiers = new() { ["STR"] = 3 } });
+
+        RollFor(alia, sv: 4);
+        var id = (await Casting.CastAsync(alia.Id, Ward(bo.Id))).InteractionId!.Value;
+        await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 5 });
+        var hit = await Payments.ApplyHitAsync(Caller, id);
+
+        Assert.IsTrue(hit.Outcome!.Applied, "the hit lands");
+        CollectionAssert.Contains(hit.Outcome.EffectsDispelled.ToList(), "Ward removes Haste from Bo");
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.IsFalse(bo.Effects.Any(e => e.Name == "Haste"), "the hit's dispel removes the defender's magical effect");
+        Assert.IsTrue(bo.Effects.Any(e => e.Name == "Old blessing"), "effects with no tags stay");
+    }
+
+    [TestMethod]
+    public void ExpiredSuppressor_SuppressesNothing()
+    {
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Haste", MagicalBuff(2));
+        // The anti-magic field runs 30 seconds of game time (review finding 5): its clock runs on while it is
+        // on the list, as every effect's does
+        PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical), durationSeconds: 30);
+        Assert.AreEqual(0, c.Effects.GetAttributeModifier("STR", 10), "while it runs, the field suppresses Haste");
+
+        // The character's clock passes the field's end (the effect is still on the list): an expired effect
+        // suppresses nothing, as EffectLights.On and EffectVision.On read expired effects
+        c.CurrentGameTimeSeconds += 30;
+        Assert.AreEqual(2, c.Effects.GetAttributeModifier("STR", 10), "the expired suppressor suppresses nothing");
+    }
+
+    // A stored effect row, as the DTO overloads read them (CustomProperties is the behavior state)
+    private static CharacterEffect Row(string name, EffectState state, long? expiresAt = null) => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = name,
+        IsActive = true,
+        ExpiresAtEpochSeconds = expiresAt,
+        CustomProperties = state.Serialize()
+    };
+
+    [TestMethod]
+    public void StoredEffectRows_LightsAndVision_SuppressionAppliedLikeTheSheet()
+    {
+        // The DTO overloads - what the map's token read rebuilds through and the character's save compares
+        // with - apply the suppression rule the sheet's read makes (review finding 3): a suppressed effect's
+        // light and sight settings are out, an expired one's are out (review finding 5), and a source cut off
+        // for the character pauses what draws on it
+        var rows = new[]
+        {
+            Row("Daylight", new EffectState
+            {
+                Light = new EffectLightDto { BrightMeters = 10, DimMeters = 20 },
+                Vision = new EffectVisionDto { SeeInvisible = true },
+                PowerTags = [PowerTags.Magical]
+            }),
+            Row("Anti-magic field", AntiMagic(PowerTags.Magical))
+        };
+        Assert.AreEqual(0, EffectLights.On(rows, 1000).Count, "the magical light is suppressed by the field");
+        Assert.AreEqual(0, EffectVision.On(rows, 1000).Count, "and the effect does nothing to sight");
+
+        // A source cut off for the character pauses what draws on it (its table's cut-off or its own)
+        var planeTouched = Row("Plane-touched", new EffectState
+        {
+            Light = new EffectLightDto { BrightMeters = 5, DimMeters = 10 },
+            PowerSources = ["solara"]
+        });
+        var sourceRows = new[] { planeTouched };
+        Assert.AreEqual(1, EffectLights.On(sourceRows, 1000, _ => false).Count, "no source cut off: the light");
+        Assert.AreEqual(0, EffectLights.On(sourceRows, 1000, id => id == "solara").Count, "the source cut off");
+
+        // An expired effect gives nothing, and an expired suppressor suppresses nothing (review finding 5)
+        var expiredField = Row("Spent field", AntiMagic(PowerTags.Magical), expiresAt: 900);
+        var glow = Row("Glow", new EffectState
+        {
+            Light = new EffectLightDto { BrightMeters = 5, DimMeters = 10 },
+            PowerTags = [PowerTags.Magical]
+        });
+        Assert.AreEqual(1, EffectLights.On(new[] { glow, expiredField }, 1000).Count,
+            "the expired field suppresses nothing");
+        var expiredGlow = Row("Spent glow", new EffectState
+        {
+            Light = new EffectLightDto { BrightMeters = 5, DimMeters = 10 }
+        }, expiresAt: 900);
+        Assert.AreEqual(0, EffectLights.On(new[] { expiredGlow }, 1000).Count, "an expired effect gives no light");
+    }
+
+    [TestMethod]
+    public async Task Save_SuppressedLightNotAChange_LiftingItIs()
+    {
+        // The save compares like with like (review finding 3): the lights and vision as stored carry the
+        // suppression the stored rows carry (the character's own cut-offs as stored, the table's states as
+        // loaded), so a save while a light is suppressed publishes nothing; a save that lifts the suppression
+        // is the change the map needs to hear about
+        var alia = await CasterAsync();
+        await AddStoredEffectAsync(alia.Id, "Daylight", new EffectState
+        {
+            Light = new EffectLightDto { BrightMeters = 10, DimMeters = 20 },
+            PowerTags = [PowerTags.Magical]
+        });
+        await AddStoredEffectAsync(alia.Id, "Anti-magic field", AntiMagic(PowerTags.Magical));
+
+        var updates = new List<MapUpdateMessage>();
+        using (Services!.GetRequiredService<IMapUpdateService>().Subscribe(_tableId, updates.Add))
+        {
+            var alia2 = await Characters.FetchAsync(alia.Id);
+            alia2.Name = "Alia the Second";
+            alia2 = await alia2.SaveAsync();
+            Assert.IsFalse(updates.Any(m => m.Kind == MapUpdateKind.VisionChanged),
+                "the light is suppressed before and after the save: no change for the map");
+
+            var alia3 = await Characters.FetchAsync(alia.Id);
+            alia3.Effects.RemoveEffect(alia3.Effects.Single(e => e.Name == "Anti-magic field").Id);
+            alia3 = await alia3.SaveAsync();
+            Assert.IsTrue(updates.Any(m => m.Kind == MapUpdateKind.VisionChanged),
+                "lifting the suppression brings the light back: the map relights");
+        }
+    }
+
+    [TestMethod]
+    public async Task MapTokens_SuppressedLightsAndVision_AreOutOfTheToken()
+    {
+        // The map matches the sheet (review finding 3): a token's lights and vision are read with them from
+        // SQL over the stored effects; SceneTokenSuppression rebuilds them with suppression - the
+        // character's own cut-offs and the table's source states with them - before the view or the facts
+        // read them
+        var alia = await CasterAsync();
+        await AddStoredEffectAsync(alia.Id, "Daylight", new EffectState
+        {
+            Light = new EffectLightDto { BrightMeters = 10, DimMeters = 20 },
+            Vision = new EffectVisionDto { SeeInvisible = true },
+            PowerTags = [PowerTags.Magical]
+        });
+
+        var scenes = Services!.GetRequiredService<ISceneDal>();
+        var scene = await scenes.AddSceneAsync(new SceneDto { TableId = _tableId, Name = "Keep" });
+        await scenes.AddTokenAsync(new SceneTokenDto
+        {
+            SceneId = scene.Id, Kind = SceneTokenKind.Character, CharacterId = alia.Id, Name = "Alia"
+        });
+
+        var read = await scenes.GetTokensAsync(scene.Id);
+        Assert.AreEqual(1, read.Single().Character!.Lights.Count,
+            "the SQL read gives the light: suppression is GameMechanics', not the DAL's");
+        Assert.AreEqual(1, read.Single().Character!.Vision.Count);
+
+        var table = await Tables.GetTableAsync(_tableId);
+        var characters = Services!.GetRequiredService<ICharacterDal>();
+        await GameMechanics.Map.SceneTokenSuppression.ApplyAsync(read, table, characters);
+        Assert.AreEqual(1, read.Single().Character!.Lights.Count, "un-suppressed, the token keeps its light");
+        Assert.AreEqual(1, read.Single().Character!.Vision.Count);
+
+        await AddStoredEffectAsync(alia.Id, "Anti-magic field", AntiMagic(PowerTags.Magical));
+        var tokens = await scenes.GetTokensAsync(scene.Id);
+        await GameMechanics.Map.SceneTokenSuppression.ApplyAsync(tokens, table, characters);
+        Assert.AreEqual(0, tokens.Single().Character!.Lights.Count, "the suppressed light is out of the map");
+        Assert.AreEqual(0, tokens.Single().Character!.Vision.Count, "and so is the suppressed sight setting");
     }
 }

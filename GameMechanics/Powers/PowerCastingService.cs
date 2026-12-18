@@ -589,7 +589,7 @@ public class PowerCastingService
 
         // The pools and sources it draws on and the components it uses up, checked with the cast
         var castPoints = await PlanPointsAsync(caster, power, request, table, tableNow,
-            sourceRefusal => PowerCasting.Refusal(caster, power, request, self, sourceRefusal));
+            payment => PowerCasting.Refusal(caster, power, request, self, payment.SourceRefusal, payment.SourceName));
 
         // Someone else is changed later, as stored: by the exchange its attack starts (stage 5a), or once its target has
         // answered the offer (stage 5c, decision 76)
@@ -776,7 +776,7 @@ public class PowerCastingService
         }
 
         var castPoints = await PlanPointsAsync(caster, power, request, table, tableNow,
-            sourceRefusal => PowerCasting.Refusal(caster, power, request, targetIsCaster: false, sourceRefusal));
+            payment => PowerCasting.Refusal(caster, power, request, targetIsCaster: false, payment.SourceRefusal, payment.SourceName));
         if (PowerOptions.RoundsWith(power, request.FasterSteps) > 0)
             throw new PowerCastRefusedException($"{power.Name} takes a full round or longer: casting such a place comes in a later stage.");
 
@@ -996,7 +996,7 @@ public class PowerCastingService
         }
 
         var castPoints = await PlanPointsAsync(caster, power, request, table, tableNow,
-            sourceRefusal => PowerCasting.Refusal(caster, power, request, targetIsCaster: false, sourceRefusal));
+            payment => PowerCasting.Refusal(caster, power, request, targetIsCaster: false, payment.SourceRefusal, payment.SourceName));
 
         // Its targets, checked with the reach the X asked for buys
         var picked = await PickTargetsAsync(caster, power, request, table, request.X);
@@ -1227,7 +1227,7 @@ public class PowerCastingService
             throw new PowerCastRefusedException($"{power.Name}'s effect has been deleted: the GM sets it again in the skill editor.");
 
         var points = await PlanPointsAsync(caster, power, request, table, tableNow,
-            sourceRefusal => PowerCasting.ReactionRefusal(caster, power, request, sourceRefusal));
+            payment => PowerCasting.ReactionRefusal(caster, power, request, payment.SourceRefusal, payment.SourceName));
 
         // Read before the action is paid, as for any action
         var penalty = ActionAbilityScore.MultipleActionPenalty(caster);
@@ -1255,9 +1255,10 @@ public class PowerCastingService
 
     // The cast's points, planned and checked: the pools and sources it draws on (paid the one way, PowerPoolPayment) and
     // the components it uses up (unless skipped: the caster's items not in use, by template). `refusal` is the cast's
-    // check, given the sources' refusal; it runs before the components are looked for, as it always has.
+    // check, given the plan (its sources' refusal and their names, review finding 4); it runs before the components are
+    // looked for, as it always has.
     private async Task<CastPoints> PlanPointsAsync(CharacterEdit caster, CastablePower power, CastRequest request,
-        GameTable? table, long tableNow, Func<Func<string, int, string?>, string?> refusal)
+        GameTable? table, long tableNow, Func<PoolPayment, string?> refusal)
     {
         PoolPayment payment;
         try
@@ -1269,7 +1270,7 @@ public class PowerCastingService
             throw new PowerCastRefusedException(ex.Message);
         }
 
-        if (refusal(payment.SourceRefusal) is { } refused)
+        if (refusal(payment) is { } refused)
             throw new PowerCastRefusedException(refused);
 
         var components = PowerOptions.HasComponents(power.Power) && !request.SkipComponents

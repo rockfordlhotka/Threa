@@ -592,8 +592,8 @@ public class PowerCastingTests : TestBase
         var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
 
         // Stage 11: the cast is refused by PowerSuppression.Refusal before anything is paid (design/POWERS.md
-        // "Built (stage 11)"), naming the source it draws on
-        StringAssert.Contains(ex.Message, "draws on solara, which is cut off");
+        // "Built (stage 11)"), naming the source it draws on by its name and where it is cut off (review finding 4)
+        StringAssert.Contains(ex.Message, "draws on Solara, which is cut off here");
     }
 
     [TestMethod]

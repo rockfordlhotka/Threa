@@ -294,13 +294,16 @@ public sealed class NpcMapQueries
 {
     private readonly ITableDal _tableDal;
     private readonly ISceneDal _sceneDal;
+    private readonly ICharacterDal _characters;
     private readonly ApplicationContext _applicationContext;
     private readonly SceneVisibility _visibility;
 
-    public NpcMapQueries(ITableDal tableDal, ISceneDal sceneDal, ApplicationContext applicationContext, SceneVisibility visibility)
+    public NpcMapQueries(ITableDal tableDal, ISceneDal sceneDal, ICharacterDal characters, ApplicationContext applicationContext,
+        SceneVisibility visibility)
     {
         _tableDal = tableDal;
         _sceneDal = sceneDal;
+        _characters = characters;
         _applicationContext = applicationContext;
         _visibility = visibility;
     }
@@ -333,6 +336,9 @@ public sealed class NpcMapQueries
                 return null;
             var scene = await _sceneDal.GetSceneAsync(sceneId);
             var tokens = await _sceneDal.GetTokensAsync(sceneId);
+            // Suppressed lights and vision are out (design/POWERS.md "Built (stage 11)"; review finding 3):
+            // what the NPC sees reads them with the tokens
+            await SceneTokenSuppression.ApplyAsync(tokens, table, _characters);
             return new Context(table, scene, tokens, MapWallMapping.MetersPerSquare(scene.Document), MapWallMapping.ToGeometry(scene.Document));
         }
         catch (NotFoundException)

@@ -84,6 +84,8 @@ public sealed record PowerOffer
                 what.Add(Power.Lasting.Kind == PowerLastingKind.Sustained ? $"{EffectName} (while it is sustained)" : EffectName);
             if (Power.Outcome.Healing == PowerHealing.AtOnceBySV)
                 what.Add(Healing > 0 ? $"heals {Healing} FAT and VIT" : "no healing at this SV");
+            if (Power.Outcome.DispelTags is { Count: > 0 } dispelTags)
+                what.Add($"removes {string.Join(" or ", dispelTags)} effects");
             if (PowerScales.Reported(Power) && PowerScales.Read(Power.Outcome.Scale, Roll.SuccessValue) is { } reading)
                 what.Add(reading.Text);
             return what;
@@ -98,11 +100,14 @@ public sealed record PowerOffer
 public static class PowerOffers
 {
     /// <summary>
-    /// Whether a success of <paramref name="power"/> on someone else has something to hold for their answer: an effect, or
-    /// healing at once. Healing like treatment (the caster's concentration) isn't asked, as medical treatment isn't.
+    /// Whether a success of <paramref name="power"/> on someone else has something to hold for their answer: an effect,
+    /// healing at once, or what its dispel tags remove from them (review finding 1: a dispel-only power waits for the
+    /// answer too, so its removal lands when the target accepts). Healing like treatment (the caster's concentration)
+    /// isn't asked, as medical treatment isn't.
     /// </summary>
     public static bool Holds(PowerSettings power) =>
-        power.Outcome.EffectTemplateId != null || power.Outcome.Healing == PowerHealing.AtOnceBySV;
+        power.Outcome.EffectTemplateId != null || power.Outcome.Healing == PowerHealing.AtOnceBySV
+        || power.Outcome.DispelTags.Count > 0;
 
     /// <summary>The offer for a successful cast of <paramref name="power"/> by <paramref name="caster"/> on
     /// <paramref name="target"/> (as stored).</summary>

@@ -51,42 +51,19 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
   /// </summary>
   internal void InvalidateSuppression() => _suppression = null;
 
-  // The suppression set over the character's active effects, in one pass (design/POWERS.md "Built (stage 11)"):
-  // a suppressor always suppresses, whether or not it is itself suppressed - no fixed point, no cycles, stable
-  // whatever else the character has. Each effect's own suppression against it: an effect is suppressed by a tag
-  // another effect suppresses - its own suppression of a tag it carries doesn't count against it (an anti-magic
-  // shell inside another anti-magic field is suppressed; alone it isn't) - or by an outside source cut off.
+  // The suppression set over the character's effects, by the rule in one place (design/POWERS.md "Built
+  // (stage 11)"; Powers.PowerSuppression.Compute): the same rule the stored rows the light and sight DTO
+  // overloads read are computed by, so the sheet and the battle map suppress the same way (review finding 3).
+  // An effect expired by the character's clock suppresses nothing and is not suppressed itself (review finding
+  // 5, as EffectLights.On and EffectVision.On read them).
   private SuppressionState ComputeSuppression()
   {
     var character = Parent as CharacterEdit;
-    var parsed = this.Where(e => e.IsActive)
-      .Select(e => (Effect: e, State: EffectState.Deserialize(e.BehaviorState)))
-      .ToList();
-    // The ids of the active effects suppressing each tag
-    var suppressors = new Dictionary<string, HashSet<Guid>>(StringComparer.OrdinalIgnoreCase);
-    foreach (var (effect, state) in parsed)
-      foreach (var tag in state.Suppresses ?? [])
-      {
-        if (!suppressors.TryGetValue(tag, out var ids))
-          suppressors[tag] = ids = [];
-        ids.Add(effect.Id);
-      }
-    // The outside sources the effects draw on that are cut off for the character (its table's or its own)
-    var cutOff = new HashSet<string>(StringComparer.Ordinal);
-    foreach (var (_, state) in parsed)
-      foreach (var sourceId in state.PowerSources ?? [])
-        if (!cutOff.Contains(sourceId) && character?.IsCutOffFrom(sourceId) == true)
-          cutOff.Add(sourceId);
-    var suppressedIds = new HashSet<Guid>();
-    foreach (var (effect, state) in parsed)
-    {
-      var byTag = (state.PowerTags ?? []).Any(t =>
-          suppressors.TryGetValue(t, out var ids) && ids.Any(id => id != effect.Id));
-      var bySource = (state.PowerSources ?? []).Any(cutOff.Contains);
-      if (byTag || bySource)
-        suppressedIds.Add(effect.Id);
-    }
-    return new SuppressionState(suppressors, cutOff, suppressedIds);
+    return Powers.PowerSuppression.Compute(
+      this.Select(e => new Powers.PowerSuppression.SuppressionRow(e.Id, e.IsActive, e.ExpiresAtEpochSeconds,
+        EffectState.Deserialize(e.BehaviorState))).ToList(),
+      character?.CurrentGameTimeSeconds ?? 0,
+      character is { } c ? c.IsCutOffFrom : _ => false);
   }
 
   #endregion
