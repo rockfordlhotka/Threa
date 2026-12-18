@@ -47,12 +47,12 @@ public class PowerFullRoundTests : TestBase
 
     private readonly CapturedEffects _effects = new();
 
-    /// <summary>The defender whose exchange the targeting manager refuses (task C finding 1's tests: the
-    /// completion's "resolve it by hand" note is only published when the exchange couldn't be started).
+    /// <summary>The defender whose exchange the targeting manager refuses: the
+    /// completion's "resolve it by hand" note is only published when the exchange couldn't be started.
     /// Null in every other test, and none is refused then.</summary>
     private int? _refuseExchangeForDefender;
 
-    /// <summary>The targeting manager with one exchange refused (task C finding 1): everything else goes
+    /// <summary>The targeting manager with one exchange refused: everything else goes
     /// through to the real manager.</summary>
     private sealed class RefusingTargetingManager : ITargetingInteractionManager
     {
@@ -110,21 +110,21 @@ public class PowerFullRoundTests : TestBase
         public Task AcceptDamageAsync(Guid interactionId) => _inner.AcceptDamageAsync(interactionId);
     }
 
-    /// <summary>The scene reads that fail (task D finding 4's tests): the completion's map read throws,
+    /// <summary>The scene reads that fail: the completion's map read throws,
     /// and the completion catches it as <c>MapNowAsync</c> catches its own. False in every other test.</summary>
     private bool _failSceneRead;
 
-    /// <summary>The scene write that fails (task G finding 3's test): the place's draw at completion throws
+    /// <summary>The scene write that fails: the place's draw at completion throws
     /// a failure that is no rule's own, and the completion catches it as any failure but a cancellation.
     /// False in every other test.</summary>
     private bool _failSceneWrite;
 
-    /// <summary>The schools' read that fails (task G finding 3's test): the completion's school read throws,
+    /// <summary>The schools' read that fails: the completion's school read throws,
     /// and the completion falls back to the power's own damage type. False in every other test.</summary>
     private bool _failSchoolRead;
 
-    /// <summary>The scene DAL whose scene reads fail while <see cref="_failSceneRead"/> (task D finding 4)
-    /// and whose scene write fails while <see cref="_failSceneWrite"/> (task G finding 3): what the map query
+    /// <summary>The scene DAL whose scene reads fail while <see cref="_failSceneRead"/>
+    /// and whose scene write fails while <see cref="_failSceneWrite"/>: what the map query
     /// reads the map with - <c>ReplanManyAsync</c> and <c>PlanAreaAsync</c> read the active scene through it,
     /// and its failure is the map read's failure they catch - and what the place's draw writes the region
     /// through. Everything else goes through to the real scene DAL.</summary>
@@ -154,7 +154,7 @@ public class PowerFullRoundTests : TestBase
             : base.SaveSceneDocumentAsync(scene);
     }
 
-    /// <summary>The schools' DAL whose read fails while <see cref="_failSchoolRead"/> (task G finding 3):
+    /// <summary>The schools' DAL whose read fails while <see cref="_failSchoolRead"/>:
     /// what the completion's color read uses - <c>_schools.GetAllSchoolsAsync()</c> - fails, and the
     /// completion falls back to the power's own damage type. Everything else goes through to the real
     /// school DAL.</summary>
@@ -183,11 +183,11 @@ public class PowerFullRoundTests : TestBase
         services.AddSingleton<ITargetingInteractionManager>(sp =>
             new RefusingTargetingManager(sp.GetRequiredService<TargetingInteractionManager>(),
                 id => _refuseExchangeForDefender == id));
-        // The same for the scene reads and the scene write that fail (task D finding 4, task G finding 3)
+        // The same for the scene reads and the scene write that fail
         services.AddTransient<ISceneDal>(sp =>
             new FailingSceneDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>(), () => _failSceneRead,
                 () => _failSceneWrite));
-        // The same for the schools' read that fails (task G finding 3)
+        // The same for the schools' read that fails
         services.AddTransient<IMagicSchoolDal>(sp =>
             new FailingSchoolDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>(), () => _failSchoolRead));
     }
@@ -341,8 +341,8 @@ public class PowerFullRoundTests : TestBase
             "threa:server"));
 
     // A cast completion's principal for one character (ThreaPrincipal.ForCastCompletion, which only
-    // GameMechanics makes): the claims it carries (task C finding 4; task D finding 6: the staff rights
-    // scoped to the table the cast started at)
+    // GameMechanics makes): the claims it carries, the staff rights
+    // scoped to the table the cast started at
     private static System.Security.Principal.IPrincipal CastCompletionPrincipal(int characterId, bool staffRights = false,
         Guid? staffTableId = null)
     {
@@ -370,7 +370,7 @@ public class PowerFullRoundTests : TestBase
             await Task.Delay(20);
     }
 
-    // The post-commit work runs on its own task apart from the caller's flow (task D finding 5): wait for the
+    // The post-commit work runs on its own task apart from the caller's flow: wait for the
     // exchanges it starts - the whole of it starts in that one task, so the last is there when the first is
     private async Task WaitForExchangesAsync(params int[] defenderIds)
     {
@@ -798,7 +798,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task EnsureSchema_FreshDatabase_CoreSchoolsGetTheirDamageTypeDefaults()
     {
-        // Task I finding 4: migration 2's seed is a released migration's - it stays as it was, setting no
+        // Migration 2's seed is a released migration's - it stays as it was, setting no
         // DamageType - and migration 34 sets the defaults where absent on every database, new ones included
         // (it runs after 2): a fresh database gets fire Energy, water Energy, light Energy and life Piercing
         InitServices(seedData: false);
@@ -874,7 +874,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task IsTableMember_TheCastCompletionPrincipalIsAMemberForItsCastersTablesOnly()
     {
-        // Task C finding 4: the cast completion's principal (ThreaPrincipal.ForCastCompletion) - and only it -
+        // The cast completion's principal (ThreaPrincipal.ForCastCompletion) - and only it -
         // is a member of every table its caster is at: the time system completes a full-round cast as its
         // caster (design/POWERS.md "Built (stage 10c)"), reading the map the caster reads and starting the
         // cast's exchanges as the caster. A plain server-made principal (ThreaPrincipal.ForCharacter) reads
@@ -905,7 +905,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task SeesAll_TheCastCompletionStaffClaimSeesOnlyTheTableTheCastStartedAt()
     {
-        // Task D finding 6: the staff rights the cast completion reads the map with are scoped to the table
+        // The staff rights the cast completion reads the map with are scoped to the table
         // the cast started at (ThreaPrincipal.ForCastCompletion's staff table claim, the table id the cast
         // payload stores): they see every token of that table's map - a hidden NPC the cast reached stays
         // one it reaches - and no token of any other, whoever asks
@@ -934,12 +934,12 @@ public class PowerFullRoundTests : TestBase
             "the staff claim scoped to another table sees no token of this one beyond a member's");
     }
 
-    // ----- the code review's findings on the full-round casts and the {M} color (task B) -----
+    // ----- the full-round cast's completion, its principal and flow, and the {M} color -----
 
     [TestMethod]
     public async Task Cast_FullRoundAttack_TheCompletionReadsTheMapAsTheCast_TheSharedContextUserIsNeverSwapped()
     {
-        // Review finding 1: the completion's map reads are scopes of their own as the rights the cast started
+        // The completion's map reads are scopes of their own as the rights the cast started
         // with - the shared ApplicationContext's user is never swapped, whoever the ambient caller is. The
         // ambient here is a player at no table: the read still runs as the caster (the out-of-range refusal
         // proves it read the map with the caster's membership - a read as the ambient would be refused as a
@@ -970,7 +970,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundHeal_TheAllyHiddenAndGoneOutOfRangeByCompletion_IsRefused()
     {
-        // Task D finding 3: the completion's range/sight refusal is no weaker than the cast-now path's - it
+        // The completion's range/sight refusal is no weaker than the cast-now path's - it
         // reads the map with the time system's own ambient user, as main's completion read it, not as the
         // cast completion's principal alone: a player's full-round heal on an ally the GM hid and moved out
         // of range while the casting was going is refused at completion. The limited principal would read
@@ -1018,7 +1018,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_SustainedFullRoundPlace_AimRefusedAtCompletion_LeavesNoConcentration()
     {
-        // Review finding 2: a sustained full-round place whose aim is refused at completion drops its
+        // A sustained full-round place whose aim is refused at completion drops its
         // concentration (nothing took the power's effect), and the parts - the pump paid - stay in the line
         var alia = await CasterAsync(p =>
         {
@@ -1062,7 +1062,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundAttack_TheExchangeCarriesTheMapFactsReadAtCompletion()
     {
-        // Review finding 3: the full-round attack's exchange carries the map facts read at completion (the range,
+        // The full-round attack's exchange carries the map facts read at completion (the range,
         // the cover and the sight between the two), as the cast-now path's do - not the ones the cast had when it started
         var alia = await CasterAsync();
         var bo = await CharacterAsync("Bo", 43);
@@ -1091,9 +1091,9 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundAttack_TheCompletionWorksFromAScopeOfItsOwn()
     {
-        // Review finding 4: the completion's post-commit work runs in a scope of its own - the scope that made
+        // The completion's post-commit work runs in a scope of its own - the scope that made
         // the cast may be disposed by then. The completion here is made from a scope disposed before it runs:
-        // its map read (in the caller's flow and unit - task E finding 1) and its post-commit exchange still
+        // its map read (in the caller's flow and unit) and its post-commit exchange still
         // work, the exchange's in a fresh scope
         var alia = await CasterAsync();
         var bo = await CharacterAsync("Bo", 43);
@@ -1117,7 +1117,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_GmNpcFullRoundArea_HitsAHiddenNpcInTheAreaAtCompletion()
     {
-        // Review finding 5: the GM's NPC casts a full-round area; the cast starts with the GM's staff rights, so
+        // The GM's NPC casts a full-round area; the cast starts with the GM's staff rights, so
         // its completion re-plans with the equivalent rights: a hidden NPC in the area stays a target it reaches,
         // as it would cast now (its exchange starts, and the GM-only line names it)
         var brigand = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
@@ -1150,9 +1150,9 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task AgentView_AnySchoolDamage_ListsOnlyTheActiveSchools()
     {
-        // Review finding 7: what an NPC agent's powers list as each school's color gives an any-one-school
+        // What an NPC agent's powers list as each school's color gives an any-one-school
         // mana's damage - only the active schools' (a school the GM retired is not listed, as the Magic tab's
-        // note doesn't list it either). Task G finding 6: and only the schools this caster could pay the
+        // note doesn't list it either). And only the schools this caster could pay the
         // mana:any cost from (the any-school choice's own list): Brigand pays from Fire and Life, so the
         // active schools' colors he can't pay from - Water's and Light's - say nothing here either
         var brigand = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
@@ -1179,66 +1179,19 @@ public class PowerFullRoundTests : TestBase
 
         CollectionAssert.Contains(anySchoolDamage.ToArray(), "Fire — Energy damage");
         CollectionAssert.Contains(anySchoolDamage.ToArray(), "Life — Piercing damage");
-        // Task G finding 6: an active school his pools can't pay from is not a choice, so its color says
+        // An active school his pools can't pay from is not a choice, so its color says
         // nothing here either
         Assert.IsFalse(anySchoolDamage.Any(damage => damage.Contains("Water")), "Water: active, but not payable by Brigand");
         Assert.IsFalse(anySchoolDamage.Any(damage => damage.Contains("Light")), "Light: active, but not payable by Brigand");
         Assert.IsFalse(anySchoolDamage.Any(damage => damage.Contains("Storm")), "the retired school is not listed");
     }
 
-    [TestMethod]
-    public async Task EnsureSchema_SchoolDamageTypes_KeepsTheGmsExplicitNull()
-    {
-        // Review finding 8: a school stored with "DamageType": null - the GM's own "the spell's own" - keeps it
-        // when migration 34 runs again (json_type is SQL NULL only when the key is missing, so the default is
-        // set only where the property is absent, never over an explicit null)
-        InitServices(seedData: false);
-        var db = Services!.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>();
-        db.EnsureSchema();
-
-        async Task Execute(string sql)
-        {
-            using var connection = db.Open();
-            using var command = connection.CreateCommand(sql);
-            await command.ExecuteNonQueryAsync();
-        }
-        async Task<string?> DamageTypeJsonTypeOf(string schoolId)
-        {
-            using var connection = db.Open();
-            using var command = connection.CreateCommand(
-                $"SELECT json_type(Json, '$.DamageType') FROM MagicSchools WHERE Id = '{schoolId}'");
-            return command.ExecuteScalar() as string;
-        }
-        async Task<string?> DamageTypeOf(string schoolId)
-        {
-            using var connection = db.Open();
-            using var command = connection.CreateCommand(
-                $"SELECT json_extract(Json, '$.DamageType') FROM MagicSchools WHERE Id = '{schoolId}'");
-            return command.ExecuteScalar() as string;
-        }
-
-        // An old database: fire re-applied with an explicit null, the others left as they are
-        await Execute(@"
-            DELETE FROM SchemaVersion WHERE Version >= 34;
-            UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', json('null')) WHERE Id = 'fire';");
-
-        // A restart re-applies migration 34: the explicit null stays (the key is there), the defaults don't move
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        var services = new ServiceCollection();
-        services.AddTestSqlite(DbPath!);
-        await using (var restarted = services.BuildServiceProvider())
-            restarted.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>().EnsureSchema();
-
-        Assert.AreEqual("null", await DamageTypeJsonTypeOf("fire"), "the GM's explicit null survives the re-run");
-        Assert.AreEqual("Energy", await DamageTypeOf("water"), "the defaults don't move either");
-    }
-
-    // ----- the second code review's findings on the full-round casts (task C) -----
+    // ----- the full-round casts' lines and notes, and the school's damage type -----
 
     [TestMethod]
     public async Task Cast_FullRoundAttackByAHiddenCaster_TheByHandNoteIsTheGmOnly()
     {
-        // Task C finding 1: the cast-now path keeps a hidden caster's line the GM's only; the completion's
+        // The cast-now path keeps a hidden caster's line the GM's only; the completion's
         // by-hand note ("It didn't reach ... resolve it by hand") follows it
         var brigand = await CasterAsync(name: "Brigand", npc: true, visibleToPlayers: false);
         var bo = await CharacterAsync("Bo", 43);
@@ -1265,7 +1218,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundAttackOnAHiddenNpc_TheByHandNoteIsTheGmOnly()
     {
-        // Task C finding 1: a target the players aren't shown keeps the completion's by-hand note on the
+        // A target the players aren't shown keeps the completion's by-hand note on the
         // GM's line, as the cast-now path does
         var alia = await CasterAsync();
         var grim = await CharacterAsync("Grim", 44, npc: true, visibleToPlayers: false);
@@ -1291,7 +1244,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundAreaByAHiddenCaster_TheByHandNoteIsTheGmOnly()
     {
-        // Task C finding 1: as for the single attack, a hidden caster's area's by-hand note is the GM's only
+        // As for the single attack, a hidden caster's area's by-hand note is the GM's only
         var brigand = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
             skillId: "blast", skillName: "Blast", name: "Brigand", npc: true, visibleToPlayers: false);
         var bo = await CharacterAsync("Bo", 43);
@@ -1319,7 +1272,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundArea_ReachingAHiddenNpc_ItsByHandNoteIsTheGmOnly()
     {
-        // Task C finding 1: the hidden targets are split onto the GM's line as StartManyAsync does
+        // The hidden targets are split onto the GM's line as StartManyAsync does
         // (many.HiddenTargets): the area reaches Bo and Grim, but only Grim's exchange can't be started, and
         // only Grim's by-hand note is the GM's only
         var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
@@ -1355,7 +1308,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundPlace_OnTheCastersOwnSquare_TheTriggerActsOnItAtCompletion()
     {
-        // Task C finding 2: the place's post-commit start runs as the cast completion's principal, not
+        // The place's post-commit start runs as the cast completion's principal, not
         // anonymously: its trigger loads and saves the token inside the place through the data portal - here
         // the caster's own (the completion's principal is the caster's) - and the damage lands
         var alia = await CasterAsync(p =>
@@ -1405,7 +1358,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundPlace_APlayerCastsItOnAnothersSquare_ItsTriggerActsOnThemAtCompletion()
     {
-        // Task D finding 1: a full-round place's trigger must reach everyone in it. The cast-now path runs
+        // A full-round place's trigger must reach everyone in it. The cast-now path runs
         // the trigger dispatch as the caller; the completion runs it as the ambient the time system had -
         // not as the cast completion's principal for the caster, which reaches the caster alone: a
         // player's full-round damage place cast on another character's square damages them when it
@@ -1468,7 +1421,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundPlace_TheLineNamesItsEffect()
     {
-        // Task D finding 2: the place's log line (and the GM's notes, built from the same words) names its
+        // The place's log line (and the GM's notes, built from the same words) names its
         // effect, as the cast-now path's do: the effect name is read before the line is worked out, not
         // after - "Scorched and SV 6 Energy damage on whoever comes in", not the damage alone
         var alia = await CasterAsync(p =>
@@ -1505,7 +1458,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundArea_TheMapReadFailingAtCompletion_TheGmIsToldToResolveItByHand()
     {
-        // Task D finding 4: a map read failing at completion is caught, as MapNowAsync catches its own -
+        // A map read failing at completion is caught, as MapNowAsync catches its own -
         // the cast stays spent, the parts stay in the line, and the GM is told to resolve the cast by hand
         // (the AV it rolled), rather than the exception escaping past the roll, the pump and OnCaster
         var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
@@ -1535,7 +1488,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundSustainedPlace_TheMapReadFailingAtCompletion_DropsTheConcentrationAndTellsTheGm()
     {
-        // Task D finding 4, a sustained place: the map read failing at completion drops the concentration
+        // For a sustained place: the map read failing at completion drops the concentration
         // (nothing took the power's effect), the parts - the pump paid - stay in the line, and the GM is
         // told to apply the place by hand (what it does, and the cast's total)
         var alia = await CasterAsync(p =>
@@ -1586,7 +1539,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundChain_TheLinkTheCasterCanNoLongerSeeEndsTheChainThere()
     {
-        // Task C finding 3: the chain's links are seen by the caster as the cast picked them (the same rule
+        // The chain's links are seen by the caster as the cast picked them (the same rule
         // PickTargetsAsync uses); a link the caster can't see at completion - the GM hid it while the casting
         // was going - ends the chain there
         var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Chain, Range = 3, ChainJumps = 2, ChainMeters = 10 },
@@ -1597,9 +1550,9 @@ public class PowerFullRoundTests : TestBase
         await SceneAsync((alia.Id, 2, 2), (bo.Id, 6, 2), (grim.Id, 7.5, 2), (dee.Id, 14, 2));
 
         // The cast is the player's own (no staff rights: a staff cast's completion sees all, as it started
-        // seeing), so it is started as the player, not as the GM the tests sign in as. Task G finding 2 reads
-        // the staff rights as this table's GM's (by the player's id, as MapQueries.SeesAllAsync does), not a
-        // role's anywhere: the table's GM is player 99, who is at no table, so player 42's cast is a player's
+        // seeing), so it is started as the player, not as the GM the tests sign in as. The staff rights are read
+        // as this table's GM's (by the player's id, as MapQueries.SeesAllAsync does), not a role's anywhere:
+        // the table's GM is player 99, who is at no table, so player 42's cast is a player's
         var table = await Tables.GetTableAsync(_tableId);
         table.GameMasterId = 99;
         await Tables.SaveTableAsync(table);
@@ -1633,7 +1586,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public void DamageTypeFor_AnInactiveSchoolsColorSetsNothing()
     {
-        // Task C finding 5: the screens list the active schools only, so an inactive school's color sets
+        // The screens list the active schools only, so an inactive school's color sets
         // nothing where the damage type is worked out either: the power's own type stands
         var schools = new List<MagicSchoolDefinition>
         {
@@ -1656,7 +1609,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public void DamageTypeNames_IsKnown_OnlyTheFiveNames()
     {
-        // Task C finding 6: one of the five names, case-insensitive, and nothing else
+        // One of the five names, case-insensitive, and nothing else
         Assert.IsTrue(DamageTypeNames.IsKnown("Energy"));
         Assert.IsTrue(DamageTypeNames.IsKnown("energy"));
         Assert.IsTrue(DamageTypeNames.IsKnown(" PIERCING "));
@@ -1673,7 +1626,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task School_TheDamageTypeOfItsColor_IsStoredUnderItsCanonicalName()
     {
-        // Task C finding 6: the edit stores the canonical name (Energy, not energy) when valid; a name that
+        // The edit stores the canonical name (Energy, not energy) when valid; a name that
         // is no longer one of the five (a synonym) is refused
         InitServices(seedData: false);
         var portal = Services!.GetRequiredService<IDataPortal<MagicSchoolDefinitionEdit>>();
@@ -1697,7 +1650,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_SustainedFullRoundPlace_TheRegionNotDrawn_TheSustainNoteStaysInTheLine()
     {
-        // Task C finding 7: a sustained place whose region can't be drawn (the scene filled up while the
+        // A sustained place whose region can't be drawn (the scene filled up while the
         // casting was going) drops its concentration as the other refusals' do, and the note stays in the line
         var alia = await CasterAsync(p =>
         {
@@ -1744,12 +1697,12 @@ public class PowerFullRoundTests : TestBase
         Assert.IsFalse(alia.Effects.Any(e => e.Name == "Sustaining: Fire Field"), "the concentration dropped");
     }
 
-    // ----- the fourth code review's findings (task E) -----
+    // ----- the completion's map reads and post-commit work -----
 
     [TestMethod]
     public async Task Cast_FullRoundChain_TheCompletionRunsInTheTimeSystemsUnit_AVisionCacheMissJoinsTheBatch()
     {
-        // Task E finding 1: the completion's map reads run in the ambient flow and unit - the time system's
+        // The completion's map reads run in the ambient flow and unit - the time system's
         // batch holds its BEGIN IMMEDIATE lock, and a second connection (a new scope, a suppressed flow)
         // would wait on it (~30 s then SQLITE_BUSY). The completion runs as the time system runs it, inside
         // a unit of work; the scene's vision was computed at the cast (its cache warm), and Bo moves while
@@ -1801,7 +1754,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundArea_TheMapTakenDownByCompletion_TheGmIsToldToResolveItByHand()
     {
-        // Task E finding 2: the map was taken down before the completion and the cast stored no targets to
+        // The map was taken down before the completion and the cast stored no targets to
         // fall back on (it was aimed at a spot on the map): "no one is in the area" alone would leave the GM
         // to guess - a GM-only line tells them to resolve the cast by hand (AV, SV, what it does), as the
         // place's no-map note does
@@ -1836,7 +1789,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundAttack_CasterOffEveryTableByCompletion_TheLineDoesNotSayDefends()
     {
-        // Task E finding 3: the exchange can't be started without a table, and no one defends: the "defends"
+        // The exchange can't be started without a table, and no one defends: the "defends"
         // part is only added once the table check passes, so the line doesn't say otherwise while it asks
         // the GM to resolve the cast by hand
         var alia = await CasterAsync();
@@ -1864,7 +1817,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundPlace_TheSustainedConcentrationNamesAPlace()
     {
-        // Task E finding 4: a full-round place's sustain names "a place", as the cast-now path's does
+        // A full-round place's sustain names "a place", as the cast-now path's does
         // (CastOnPlaceAsync): the caster is not what the place is sustained on
         var alia = await CasterAsync(p =>
         {
@@ -1874,7 +1827,7 @@ public class PowerFullRoundTests : TestBase
             p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained };
         }, skillId: "field", skillName: "Fire Field");
 
-        // A map up at the start (the spot aim is stored - task I finding 2 stores the aim only when the start
+        // A map up at the start (the spot aim is stored - the aim is stored only when the start
         // planned on a map) and taken down before the completion: the completion's no-map branch (the GM applies
         // the place by hand); the sustained concentration OnCaster makes at completion is what the line and the
         // effect name
@@ -1904,12 +1857,12 @@ public class PowerFullRoundTests : TestBase
         StringAssert.Contains(sustained.Description, "Sustaining Fire Field on a place",
             "the place's sustain names a place, as the cast-now path's does");
     }
-    // ----- the fifth code review's findings (task F) -----
+    // ----- the cast's effect and its duration -----
 
     [TestMethod]
     public async Task Cast_FullRoundSustainedPlace_EffectDurationGoneByCompletion_RefusedAndTheSustainDropped()
     {
-        // Task F finding 1: a sustained full-round place re-checks its effect's duration at completion, as the
+        // A sustained full-round place re-checks its effect's duration at completion, as the
         // cast-now path checks it when the cast starts (CastOnPlaceAsync): the GM takes the effect's duration
         // out while the casting is going, so what the place's trigger would put on outlasts the place - the
         // completion is refused, the concentration drops, the parts stay in the line, and the GM is told
@@ -1962,7 +1915,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundAttack_EffectDeletedByCompletion_RefusedAndTheGmTold()
     {
-        // Task F finding 2: the cast-now path refuses a cast whose effect has been deleted when it starts; at
+        // The cast-now path refuses a cast whose effect has been deleted when it starts; at
         // completion the attack treats an inactive or missing template the same way - the completion is
         // refused ("its effect has been deleted"), no exchange carries the gone effect, and the GM resolves
         // the cast by hand
@@ -1993,7 +1946,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundArea_EffectDeletedByCompletion_RefusedAndTheGmTold()
     {
-        // Task F finding 2, for the area: the completion is refused before the map is re-read - no exchange
+        // For the area: the completion is refused before the map is re-read - no exchange
         // carries an effect that is gone, and the GM resolves the cast by hand, as the cast-now path refuses
         // such a cast when it starts
         var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
@@ -2021,12 +1974,12 @@ public class PowerFullRoundTests : TestBase
         StringAssert.Contains(note, "resolve it by hand (AV 12)");
     }
 
-    // ----- the sixth code review's findings (task G) -----
+    // ----- the stored aim, the staff rights and the completion's failures -----
 
     [TestMethod]
     public async Task Cast_FullRoundAreaNoMap_TheTableGetsAMapByCompletion_ItStillReachesItsNamedTargets()
     {
-        // Task G finding 1: the area started without a map (no aim stored, the targets named) and the table
+        // The area started without a map (no aim stored, the targets named) and the table
         // gets a map before the completion: the completion does not re-plan it on that map - there is no aim
         // to plan from - it reaches the targets the cast stored, each still at the table and alive
         var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
@@ -2062,7 +2015,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundPlaceNoAim_TheTableGetsAMapByCompletion_TheGmIsToldToApplyItByHand()
     {
-        // Task G finding 1, for a place: it started without an aim (no map, none asked for) and the table gets
+        // For a place: it started without an aim (no map, none asked for) and the table gets
         // a map before the completion: there is still nothing to draw the place at - a GM note tells the GM to
         // apply the cast by hand, never a silent "Nothing happens"
         var alia = await CasterAsync(p =>
@@ -2102,7 +2055,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundStaffRights_TheTableOwnGmOrItsAgentOnly()
     {
-        // Task G finding 2: the staff rights a cast starts with are this table's GM's (by the player's id, as
+        // The staff rights a cast starts with are this table's GM's (by the player's id, as
         // MapQueries.SeesAllAsync reads them) or its agent's - not a GameMaster role anywhere. A user with the
         // GameMaster role playing at another's table casts without them
         var alia = await CasterAsync(); // the table's GM is player 42
@@ -2129,7 +2082,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundPlace_TheSceneWriteFailingAtCompletion_TheGmIsToldAndNothingThrows()
     {
-        // Task G finding 3: the place's draw failing at completion - any failure but a cancellation, not only
+        // The place's draw failing at completion - any failure but a cancellation, not only
         // the rule's own InvalidOperationException - is caught as the map reads' failures are: the cast stays
         // spent, the parts stay in the line, the GM applies it by hand, and CompleteAsync never throws (an
         // exception escaping would roll the round's batch back)
@@ -2178,7 +2131,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundAnySchoolMana_TheSchoolsReadFailingAtCompletion_ThePowerOwnTypeStands()
     {
-        // Task G finding 3: the schools' read failing at completion falls back to the power's own damage type
+        // The schools' read failing at completion falls back to the power's own damage type
         // (logged), and the completion never throws - the round it completes in stands
         var alia = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
             moreSkills: [("Life Mana", 5)]);
@@ -2215,7 +2168,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundChainByAPlayer_TheNpcHiddenDuringTheCastingEndsTheChainThere()
     {
-        // Task G finding 4: the chain started without a map (a player's chain names its targets) and the GM
+        // The chain started without a map (a player's chain names its targets) and the GM
         // hides an NPC while the casting is going: the player's chain ends at it, as the cast would have
         // refused it (CheckTargetAtTableAsync refuses a hidden NPC for one without the staff rights)
         var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Chain, Range = 3, ChainJumps = 2, ChainMeters = 10 },
@@ -2225,7 +2178,7 @@ public class PowerFullRoundTests : TestBase
         var dee = await CharacterAsync("Dee", 45);
 
         // The table's GM is player 99 (at no table), so Alia - a player, not the GM - casts without the staff
-        // rights (task G finding 2 reads them as this table's GM's, by the player's id)
+        // rights - read as this table's GM's, by the player's id
         var table = await Tables.GetTableAsync(_tableId);
         table.GameMasterId = 99;
         await Tables.SaveTableAsync(table);
@@ -2258,7 +2211,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundAnySchoolManaTheColorDecided_TheCompletionLineNamesTheColor()
     {
-        // Task G finding 5: the color named when it decided the damage type appears in the attack's line at
+        // The color named when it decided the damage type appears in the attack's line at
         // completion, as the place's line names it - "Piercing damage (life's color)"
         var alia = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
             moreSkills: [("Life Mana", 5)]);
@@ -2277,12 +2230,12 @@ public class PowerFullRoundTests : TestBase
         StringAssert.Contains(done.Line, "Piercing damage (life's color)", "the color that decided the type is named in the line");
     }
 
-    // ----- the seventh code review's findings (task H) -----
+    // ----- one staff rule and a subtle place's seen line -----
 
     [TestMethod]
     public async Task Cast_FullRoundAttackByAPlayer_TheNpcHiddenDuringTheCastingIsDropped()
     {
-        // Task H finding 1: a single-target full-round attack by a cast without the staff rights drops an
+        // A single-target full-round attack by a cast without the staff rights drops an
         // NPC the GM hid while the casting was going - as LinkAsync ends a chain at one, and
         // CheckTargetAtTableAsync refuses one when the cast picks it: nothing happens, the line doesn't
         // name the NPC (the GM-only note does), and the parts - the pump paid - stay in the line
@@ -2290,7 +2243,7 @@ public class PowerFullRoundTests : TestBase
         var grim = await CharacterAsync("Grim", 44, npc: true);
 
         // The table's GM is player 99 (at no table), so Alia - a player, not the GM - casts without the
-        // staff rights (task G finding 2 reads them as this table's GM's, by the player's id)
+        // staff rights - read as this table's GM's, by the player's id
         var table = await Tables.GetTableAsync(_tableId);
         table.GameMasterId = 99;
         await Tables.SaveTableAsync(table);
@@ -2332,7 +2285,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_AGameMasterRoleAtAnothersTable_CantNameAHiddenNpcNowOrFullRound()
     {
-        // Task H finding 2: one staff rule at both ends - the start's target check (CheckTargetAtTableAsync,
+        // One staff rule at both ends - the start's target check (CheckTargetAtTableAsync,
         // shared by the cast now, the area's and the chain's named targets and the agent's pre-check) reads
         // the staff rights as this table's rule, MapQueries.SeesAllAsync (the table's own GM by the player's
         // id, its NPC agent) - the one way the cast's StaffRights reads them - not a GameMaster role
@@ -2374,7 +2327,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundSubtlePlace_DrawnAtCompletion_ThePlayersGetTheSeenLine()
     {
-        // Task H finding 3: a subtle full-round place's completion gives players the same "seen" line the
+        // A subtle full-round place's completion gives players the same "seen" line the
         // cast-now place path builds (PlayersMessage = seen) - what the place does, without its caster -
         // in the drawn branch
         var alia = await CasterAsync(p =>
@@ -2422,8 +2375,8 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundSubtlePlace_NoMapAtCompletion_ThePlayersGetTheSeenLine()
     {
-        // Task H finding 3: the no-map branch - the place starts with a map up (its aim stored - task I
-        // finding 2 stores the aim only when the start planned on a map) and the map is taken down before
+        // The no-map branch - the place starts with a map up (its aim stored - the aim is stored only when the
+        // start planned on a map) and the map is taken down before
         // the completion: the GM applies it by hand, and a subtle cast's players still get the seen line, by
         // the power's name (the place not being drawn)
         var alia = await CasterAsync(p =>
@@ -2470,8 +2423,8 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundSubtlePlace_NoAim_ThePlayersGetTheSeenLine()
     {
-        // Task H finding 3: the no-aim branch - the place started without a battle map and stored no aim
-        // (task G finding 1), the table gets a map before the completion: there is still nothing to draw
+        // The no-aim branch - the place started without a battle map and stored no aim, the table gets
+        // a map before the completion: there is still nothing to draw
         // it at, the GM applies the cast by hand, and a subtle cast's players get the seen line
         var alia = await CasterAsync(p =>
         {
@@ -2516,12 +2469,12 @@ public class PowerFullRoundTests : TestBase
         Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
     }
 
-    // ----- the eighth code review's findings (task I) -----
+    // ----- the area's aim, its stored targets and the GM's by-hand notes -----
 
     [TestMethod]
     public async Task Cast_FullRoundArea_AimRefusedAtCompletion_TheLineSaysWhyAndTheGmResolvesItByHand()
     {
-        // Task I finding 1: the area's aim isn't there anymore to plan from at completion (Bo walked out of
+        // The area's aim isn't there anymore to plan from at completion (Bo walked out of
         // range): the completion says why in its line ("..., but <refusal> Nothing happens.") and the GM
         // resolves the cast by hand (AV, SV, what it does), as CompletePlaceAsync's refused aim says why - and
         // no exchange starts
@@ -2559,7 +2512,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundArea_StartedWithAnAimButNoMap_ItReachesItsNamedTargetsWhenAMapGoesUp()
     {
-        // Task I finding 2: the area started without a map but with an aim and named targets: the start's plan
+        // The area started without a map but with an aim and named targets: the start's plan
         // wasn't Known, so the cast stores no aim - the completion takes its no-aim branch and reaches the
         // named targets it stored even though a map went up since (it does not re-plan on that map)
         var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
@@ -2595,7 +2548,7 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundAreaNoMap_NamedTargetsGoneByCompletion_TheGmIsToldTheyCantBeReached()
     {
-        // Task I finding 3: the area started without a map and named its targets; all of them are gone by
+        // The area started without a map and named its targets; all of them are gone by
         // completion: the GM-only note says the real reason - none of its named targets can be reached now -
         // not "there's no battle map up": the stored targets are checked whatever the map, so its absence is
         // not why nobody is reached
@@ -2621,7 +2574,7 @@ public class PowerFullRoundTests : TestBase
         var done = await Completer.CompleteAsync(alia, action.Payload,
             new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [cy.Id] = cy });
 
-        StringAssert.Contains(done!.Line, "no one is in the area");
+        StringAssert.Contains(done!.Line, "none of its targets can be reached");
         Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
         var note = done.GmNotes.Single();
         StringAssert.Contains(note, "named targets can be reached now");
@@ -2630,5 +2583,171 @@ public class PowerFullRoundTests : TestBase
         StringAssert.Contains(note, "SV +4");
         StringAssert.Contains(note, "Energy damage (3 base) and Scorched on each it reaches");
         Assert.IsFalse(note.Contains("there's no battle map up"), "the real reason: the named targets, not the map");
+    }
+
+    // ----- full-round casts: the table's clock, the stored targets, and the refusals that tell the GM -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlace_CastersClockAheadOfTheTable_ThePlaceEndsAtTheTablesTime()
+    {
+        // The place ends on the table's clock, which ends it: the completion reads the table's time as the
+        // cast-now place path does, not the caster's own clock, which can run ahead of the table's
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // The caster's clock runs ahead of the table's while the casting is still going
+        alia.CurrentGameTimeSeconds = Start + 300;
+        alia = await alia.SaveAsync();
+
+        CastTotal(alia, 12, "field");
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "Fire Field");
+        var region = (await PlacesAsync()).Single();
+        Assert.AreEqual(Start + 60, region.Power!.EndsAtSeconds ?? 0,
+            "the table's time plus the place's duration, not the caster's clock ahead of it");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundArea_MapPlannedStart_StoresNoNamedTargets_TheMapGoneAtCompletionTellsTheGm()
+    {
+        // An area whose start planned on a map stores no named targets, even when the request names some (they
+        // are bogus here: the start planned on a map and reaches whom it catches there); with the map taken
+        // down before the completion there is nothing to fall back on, and the GM is told to resolve the cast
+        // by hand - no exchange on the caster or on the ally outside the area
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        var cy = await CharacterAsync("Cy", 44);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 10, 2), (cy.Id, 14, 2));
+
+        // Aimed at a spot on the map the circle catches no one at; the request also names the caster and Cy,
+        // far outside it: the start planned on a map, so it stores no named targets
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(X: 4, Y: 2), alia.Id, cy.Id));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.IsNotNull(action.Payload.Cast!.Area, "the start planned on a map: the aim is stored");
+        Assert.AreEqual(0, action.Payload.Cast!.TargetIds.Count,
+            "the start planned on a map: no named targets stored");
+
+        // The map is taken down while the casting is still going
+        await Tables.SetActiveSceneAsync(_tableId, null);
+
+        CastTotal(alia, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        cy = await Characters.FetchAsync(cy.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [cy.Id] = cy });
+
+        StringAssert.Contains(done!.Line, "no one is in the area");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(alia.Id), "no exchange on the caster");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(cy.Id), "no exchange on the ally outside the area");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "there's no battle map up");
+        StringAssert.Contains(note, "resolve Alia's Blast by hand");
+        StringAssert.Contains(note, "AV 12");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlace_AimRefusedAtCompletion_TheGmIsToldToResolveItByHand()
+    {
+        // A place whose aim isn't there anymore at completion (Bo walked out of range) tells the GM to resolve
+        // it by hand - the reason, the AV, the SV and what the place does - as the area's and the attack's
+        // completions do; until now the refusal went out with no GM note at all
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // Bo walks away while the casting is still going: the aim isn't there anymore at completion
+        await MoveTokenAsync(bo.Id, 20, 2);
+        bo = await Characters.FetchAsync(bo.Id);
+
+        CastTotal(alia, 12, "field");
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "That spot is out of range");
+        StringAssert.Contains(done.Line, "Nothing happens");
+        Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "can't land: That spot is out of range");
+        StringAssert.Contains(note, "resolve it by hand");
+        StringAssert.Contains(note, "AV 12");
+        StringAssert.Contains(note, "SV +4");
+        StringAssert.Contains(note, "Scorched and SV 6 Energy damage on whoever comes in or ends a round in it");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlace_EffectDeletedByCompletion_RefusedAndTheGmTold()
+    {
+        // As the attack's and the area's completions do: a place whose effect was deleted while the casting
+        // was going is refused before the map is re-read, and the GM resolves the cast by hand
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // The GM deletes the effect template while the casting is still going
+        await Services!.GetRequiredService<IEffectTemplateDal>().DeleteTemplateAsync(_scorchedId);
+
+        CastTotal(alia, 12, "field");
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "its effect has been deleted");
+        StringAssert.Contains(done.Line, "nothing happens");
+        Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "its effect has been deleted");
+        StringAssert.Contains(note, "resolve it by hand (AV 12)");
     }
 }

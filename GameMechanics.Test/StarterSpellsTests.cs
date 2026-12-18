@@ -569,7 +569,7 @@ public class StarterSpellsTests : TestBase
             .CompleteAsync(alia, FullRoundActions.Current(alia)!.Payload,
                 new Dictionary<int, CharacterEdit> { [bo.Id] = await Characters.FetchAsync(bo.Id) });
 
-        // The post-commit work runs on its own task apart from the caller's flow (task D finding 5): wait for
+        // The post-commit work runs on its own task apart from the caller's flow: wait for
         // the exchange it starts
         var targeting = Services!.GetRequiredService<ITargetingInteractionManager>();
         var interaction = targeting.GetActiveInteractionForDefender(bo.Id);

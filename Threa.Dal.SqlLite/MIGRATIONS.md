@@ -120,9 +120,10 @@ UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', @DamageType)
 ```
 
 **Note:** Only where the property is absent - `json_type` is SQL NULL only when the key is missing, where
-`json_extract` would also match an explicit null: the GM's own value wins, including an explicit null ("the spell's
-own", which the school editor sets on purpose - it validates a `DamageType` name or nothing), and a re-run changes
-nothing. A school the GM added has no default here and is untouched.
+`json_extract` would also match an explicit null: the GM's own value wins. The editor stores "the spell's own"
+(null) as the absent key, never an explicit null (`DamageType` is omitted when null), so a school the editor left
+without one gets the default again on a re-run - migration 34 runs once per database, so this does not happen in
+practice. A school the GM added has no default here and is untouched.
 
 ## Adding New Migrations
 

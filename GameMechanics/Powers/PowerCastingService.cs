@@ -332,8 +332,8 @@ public class PowerCastResolver
         if (target == null)
             return Line($"{caster.Name}'s casting of {name} completes, but {cast.TargetName} isn't here: nothing happens.");
         // Where the target is now, as a targeted exchange reads the map again when it resolves; the facts ride
-        // the attack's exchange too (review finding 3), read as the cast reads the map (task E finding 1: in the
-        // time system's flow and unit of work, with the rights the cast started with passed explicitly)
+        // the attack's exchange too, read as the cast reads the map (in the time system's flow and unit of
+        // work, with the rights the cast started with passed explicitly)
         MapTargetFacts? mapFacts = null;
         if (!ReferenceEquals(target, caster))
         {
@@ -348,7 +348,7 @@ public class PowerCastResolver
         var now = caster.CurrentGameTimeSeconds;
         var roll = Roll(power, cast.Boost, cast.MultipleActionPenalty, cast.ExtraTV);
         // A full-round place's sustain names "a place", as the cast-now path's does (CastOnPlaceAsync): the
-        // caster is not what the place is sustained on (task E finding 4)
+        // caster is not what the place is sustained on
         var sustainedTarget = PowerCasting.IsPlace(power.Power) ? "a place" : target.Name;
         var (parts, sustainId) = OnCaster(caster, power, roll, target.Id, sustainedTarget, cast.FailRounds);
         PowerPaid pumped = new(0, 0, []);
@@ -364,12 +364,12 @@ public class PowerCastResolver
         // exchange it starts, the targets it re-plans, the region it draws - once the time system's save commits.
         // The time system runs as the server, not as the player: the completion's map reads run in the time
         // system's own flow and unit of work - its batch holds the write lock, and a second connection would wait
-        // on it (task E finding 1) - with the rights the cast started with passed to them explicitly, and the
+        // on it - with the rights the cast started with passed to them explicitly, and the
         // exchanges are started as the caster's server-made principal. The same order the cast now routes in
         // (CastOnCasterAsync): an area or a
         // chain first (it may well be an attack, whose completion re-plans its targets rather than starting one
         // exchange on a single target), then a place, then the single-target attack. A sustained power whose
-        // completion is refused drops its concentration (review finding 2), and the parts - the pump paid - stay
+        // completion is refused drops its concentration, and the parts - the pump paid - stay
         // in the line.
         var settings = power.Power;
         if (PowerCasting.IsMultiTarget(settings))
@@ -425,13 +425,13 @@ public class PowerCastResolver
     /// A full-round power attack's completion: the target was re-checked before the roll (gone, dead, the map's
     /// refusal - above), so a success starts the exchange the cast-now path starts (<see
     /// cref="PowerCastingService.AttackData"/>, the roll's total the AV, the map facts read at completion riding
-    /// it - review finding 3, the color paid for `mana:any` the damage type), once the time system's save commits,
+    /// it - the color paid for `mana:any` the damage type), once the time system's save commits,
     /// as the caster's server-made principal. One it can't be started leaves the cast spent, and a line asks the
     /// GM to resolve it by hand, as the cast-now path does; a completion refused before the exchange starts drops
-    /// the sustained concentration and keeps its parts in the line (review finding 2) - as its effect deleted
-    /// since the cast started does (task F finding 2: the cast-now path refuses such a cast when it starts), and
+    /// the sustained concentration and keeps its parts in the line - as its effect deleted
+    /// since the cast started does (the cast-now path refuses such a cast when it starts), and
     /// as a target now an NPC the players aren't shown does for a cast that started without the staff rights
-    /// (task H finding 1: as a chain's links and the start's target check treat one - the line doesn't name it,
+    /// (as a chain's links and the start's target check treat one - the line doesn't name it,
     /// the GM-only note does, the parts stay in the line).
     /// </summary>
     private async Task<CastCompletion> CompleteAttackAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
@@ -443,7 +443,7 @@ public class PowerCastResolver
 
         var settings = power.Power;
         // The target now an NPC the players aren't shown, and the cast started without the staff rights
-        // (task H finding 1): as LinkAsync ends a chain at one, and CheckTargetAtTableAsync refuses one when
+        // as LinkAsync ends a chain at one, and CheckTargetAtTableAsync refuses one when
         // the cast picks it, the cast doesn't reach it - nothing happens: the line doesn't name the NPC (the
         // GM-only note does), a sustained concentration drops (defensive: an attack can't be sustained, so
         // there is none to drop today), and the parts - the pump paid - stay in the line
@@ -457,7 +457,7 @@ public class PowerCastResolver
                 [$"GM: {target.Name} has been hidden from the players since {caster.Name}'s {power.Name} started: the cast doesn't reach them."]);
         }
         // Its effect: still there, as the cast-now path checks when the cast starts - deleted or taken out of
-        // use while the casting was going (task F finding 2), the completion is refused as the place's
+        // use while the casting was going, the completion is refused as the place's
         // completion refuses it, and the GM resolves the cast by hand
         string? effectName = null;
         if (settings.Outcome.EffectTemplateId is int templateId)
@@ -474,17 +474,17 @@ public class PowerCastResolver
             }
             effectName = template.Name;
         }
-        // The schools are read only when the cast paid any-school mana (task D finding 8): without it the
+        // The schools are read only when the cast paid any-school mana: without it the
         // power's own damage type stands, whatever school's mana it was paid with. A read failing falls back to
-        // the power's own type (task G finding 3), as the map reads' failures are handled
+        // the power's own type, as the map reads' failures are handled
         var schools = await SchoolsForColorAsync(cast.AnySchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, cast.AnySchool, schools);
         var colorNote = PowerCasting.DamageColorNote(settings, cast.AnySchool, schools);
         var tableId = caster.TableIds.FirstOrDefault();
         if (tableId == Guid.Empty)
         {
-            // The exchange can't be started (review finding 2): the sustained concentration drops, and the parts
-            // (the pump paid) stay in the line. No "defends" part (task E finding 3): nobody defends - the GM
+            // The exchange can't be started: the sustained concentration drops, and the parts
+            // (the pump paid) stay in the line. No "defends" part: nobody defends - the GM
             // resolves the cast by hand, and the line doesn't say otherwise
             if (DropSustain(caster, sustainId) is { } dropped)
                 parts.Add(dropped);
@@ -493,21 +493,20 @@ public class PowerCastResolver
                 [$"GM: {caster.Name} isn't at a table anymore: resolve {caster.Name}'s {power.Name} on {target.Name} by hand (AV {roll.Total})."]);
         }
         parts.Add(PowerCastStarter.WhatMany(settings, roll, [target.Name]));
-        // The color named when it decided the damage type (task G finding 5), as the place's line names it
+        // The color named when it decided the damage type, as the place's line names it
         if (PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
             parts.Add(colorPhrase);
 
-        // The map facts read at completion ride the exchange, as the cast-now path's do (review finding 3):
+        // The map facts read at completion ride the exchange, as the cast-now path's do:
         // the range, the cover and the sight between the two are read again when it resolves
         var attack = new PendingAttack(tableId, caster.Name, target.Id, target.Name,
             PowerCastingService.AttackData(power, roll, cast.X + pumpedAmount, cast.X, caster.Id, mapFacts, target.Name,
                 now, effectName, damageType));
-        // The exchange starts and the post-commit scope runs as the cast completion's principal for the caster
-        // (task C findings 2 and 4), the staff rights it may read the map with scoped to the table the cast
-        // started at (task D finding 6)
+        // The exchange starts and the post-commit scope runs as the cast completion's principal for the caster,
+        // with the staff rights it may read the map with scoped to the table the cast started at
         var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId);
         // The by-hand note keeps a hidden target, a hidden caster and a subtle cast on the GM's line, as the
-        // cast-now path keeps them (task C finding 1): it is the GM's only when the caster is hidden from the
+        // cast-now path keeps them: it is the GM's only when the caster is hidden from the
         // players, the cast is subtle, or the target is an NPC the players aren't shown
         var noteGmOnly = cast.Subtle || Messaging.ActivityLogVisibility.HiddenFromPlayers(caster)
             || !ReferenceEquals(target, caster) && target.IsNpc && !target.VisibleToPlayers;
@@ -525,20 +524,20 @@ public class PowerCastResolver
 
     /// <summary>
     /// Runs a cast's post-commit work in a scope of its own once the time system's save commits (the scope that
-    /// made the cast may be disposed by then - review finding 4), apart from the caller's async flow (as
+    /// made the cast may be disposed by then), apart from the caller's async flow (as
     /// <see cref="AsCharacter.RunAsAsync"/> does: <see cref="ExecutionContext.SuppressFlow"/> with
-    /// <see cref="Task.Run(Func{Task})"/>, task D finding 5 - neither the caller's unit of work nor its flow
+    /// <see cref="Task.Run(Func{Task})"/> - neither the caller's unit of work nor its flow
     /// comes along), fire-and-forget (AfterCommit is synchronous): a failure is logged and told to the GM on
     /// the table's GM-only channel (<paramref name="failureLine"/>), never thrown into the (already committed)
     /// save or left unobserved. The scope runs as <paramref name="principal"/>: the cast completion's principal
-    /// for the caster (task C finding 2) for the work that changes the caster alone - an exchange's starts - and
-    /// the ambient the time system had for a place's trigger dispatch (task D finding 1: it acts on whoever is
+    /// for the caster for the work that changes the caster alone - an exchange's starts - and
+    /// the ambient the time system had for a place's trigger dispatch (it acts on whoever is
     /// inside the place through the data portal, as the scene triggers do for whoever fires them, and only the
     /// completion's principal would reach the caster).
     /// </summary>
     private void RunAfterCommit(Guid tableId, IPrincipal principal, string failureLine, Func<IServiceProvider, Task> work)
     {
-        // Apart from the caller's async flow, as AsCharacter.RunAsAsync does (task D finding 5)
+        // Apart from the caller's async flow, as AsCharacter.RunAsAsync does
         Task run;
         if (ExecutionContext.IsFlowSuppressed())
             run = Task.Run(RunInScopeAsync);
@@ -568,18 +567,18 @@ public class PowerCastResolver
     /// A full-round area's or chain's completion: what it reaches is re-planned now from the map as it stands (the
     /// aim the cast stored: who is in the area now; a chain's stored targets kept in order while each is still a
     /// valid next link, the chain ending at the first that isn't), read in the time system's own flow and unit of
-    /// work with the rights the cast started with (task E finding 1: with the staff rights the cast started with,
-    /// when it had them, passed explicitly - the batch holds its write lock, and a second connection would wait on
-    /// it), then per target what the cast-now path does once its caster is saved (the exchanges, the offers, the
+    /// work with the rights the cast started with (with the staff rights the cast started with, when it had
+    /// them, passed explicitly - the batch holds its write lock, and a second connection would wait on it), then
+    /// per target what the cast-now path does once its caster is saved (the exchanges, the offers, the
     /// map effect), after the save commits, as the caster's server-made principal. No one in the area now, and a
     /// chain that reaches no one: the line says so, the cast stays spent, and a GM-only line tells the GM to
-    /// resolve the cast by hand with the real reason (task I finding 3): no map was up at the completion and the
-    /// cast stored no targets to fall back on (task E finding 2), or the cast stored no aim and none of its named
+    /// resolve the cast by hand with the real reason: no map was up at the completion and the
+    /// cast stored no targets to fall back on, or the cast stored no aim and none of its named
     /// targets can be reached now. An area whose aim isn't there anymore to plan from carries the refusal into
     /// its line ("..., but &lt;refusal&gt; Nothing happens.") and the GM's by-hand note, dropping the sustain, as the
-    /// place's refused aim does (task I finding 1). A sustained power that reaches no one drops its concentration
-    /// (review finding 2). Its effect deleted since the cast started refuses the completion before the map is
-    /// re-read, as the cast-now path refuses such a cast when it starts (task F finding 2).
+    /// place's refused aim does. A sustained power that reaches no one drops its concentration (defensive: an
+    /// area or a chain can't be sustained). Its effect deleted since the cast started refuses the completion
+    /// before the map is re-read, as the cast-now path refuses such a cast when it starts.
     /// </summary>
     private async Task<CastCompletion> CompleteManyAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
         IReadOnlyDictionary<int, CharacterEdit>? others, CastRoll roll, List<string> parts, long now, int pumpedAmount,
@@ -593,7 +592,7 @@ public class PowerCastResolver
         var tableId = caster.TableIds.FirstOrDefault();
         if (tableId == Guid.Empty)
         {
-            // The cast can't be started (review finding 2): the sustained concentration drops, and the parts
+            // The cast can't be started: the sustained concentration drops, and the parts
             // (the pump paid) stay in the line
             if (DropSustain(caster, sustainId) is { } dropped)
                 parts.Add(dropped);
@@ -603,7 +602,7 @@ public class PowerCastResolver
         }
 
         // Its effect: still there, as the cast-now path checks when the cast starts - deleted or taken out of
-        // use while the casting was going (task F finding 2), the completion is refused as the place's
+        // use while the casting was going, the completion is refused as the place's
         // completion refuses it, before the map is re-read: no exchange carries an effect that is gone, and
         // the GM resolves the cast by hand
         string? effectName = null;
@@ -622,18 +621,18 @@ public class PowerCastResolver
             effectName = template.Name;
         }
 
-        // The schools are read only when the cast paid any-school mana (task D finding 8): without it the
+        // The schools are read only when the cast paid any-school mana: without it the
         // power's own damage type stands, whatever school's mana it was paid with. A read failing falls back to
-        // the power's own type (task G finding 3), as the map reads' failures are handled
+        // the power's own type, as the map reads' failures are handled
         var manySchools = await SchoolsForColorAsync(cast.AnySchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, cast.AnySchool, manySchools);
         var colorNote = PowerCasting.DamageColorNote(settings, cast.AnySchool, manySchools);
 
-        // What it reaches now, read as the cast started reading the map (task E finding 1: in this flow and unit
+        // What it reaches now, read as the cast started reading the map (in this flow and unit
         // of work - the time system's batch holds its write lock, and a second connection - a new scope, a
         // suppressed flow - would wait on it - with the cast's rights passed explicitly, the server-made
         // principal for its caster, carrying the staff rights the cast started with scoped to the table it
-        // started at). The map read failing (task D finding 4): the cast stays spent, the parts - the pump paid -
+        // started at). The map read failing: the cast stays spent, the parts - the pump paid -
         // stay in the line, the sustained concentration drops, and the GM resolves the cast by hand, as
         // MapNowAsync catches its own read's failure
         var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId);
@@ -653,7 +652,7 @@ public class PowerCastResolver
                 Describe(caster.Name, power.Name, null, roll, parts, "completes"),
                 [$"GM: the map couldn't be read at completion: resolve {caster.Name}'s {power.Name} by hand (AV {roll.Total})."]);
         }
-        // The aim isn't there anymore to plan from (task I finding 1): the area can't be placed now - the line
+        // The aim isn't there anymore to plan from: the area can't be placed now - the line
         // says why ("..., but <refusal> Nothing happens."), the GM resolves the cast by hand (AV, SV, what it
         // does), and a sustained concentration drops, as CompletePlaceAsync's refused aim does (defensive: an
         // area or a chain can't be sustained - PowerCasting.NotYet - so there is none to drop today)
@@ -679,11 +678,15 @@ public class PowerCastResolver
         if (shownTargets.Count > 0)
             parts.Add(What(shownTargets));
         else if (hiddenNpc.Count == 0)
-            parts.Add(chain ? "it reaches no one" : "no one is in the area");
-        // The color named when it decided the damage type (task G finding 5), as the place's line names it
+            // The cast stored no aim and named targets none of which is reached now: the line says the real
+            // reason, as the GM-only note does - not the area's "no one is in the area"
+            parts.Add(chain ? "it reaches no one"
+                : replan.NoAim ? "none of its targets can be reached"
+                : "no one is in the area");
+        // The color named when it decided the damage type, as the place's line names it
         if (PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
             parts.Add(colorPhrase);
-        // Nothing reached and a sustained power (review finding 2): the concentration drops, as nothing took the
+        // Nothing reached and a sustained power: the concentration drops, as nothing took the
         // power's effect (a sustained area or a chain can't be cast - PowerCasting.NotYet - so this is the
         // defensive path)
         if (sustainId != null && replan.Targets.Count == 0 && DropSustain(caster, sustainId) is { } droppedNote)
@@ -700,10 +703,10 @@ public class PowerCastResolver
 
         // Nothing is reached: "no one is in the area" alone would leave the GM to guess - a GM-only line tells
         // them to resolve the cast by hand (AV, SV, what it does), as the place's no-map note does - and says the
-        // real reason (task I finding 3). The cast stored no aim (it started without a map and named its targets):
+        // real reason. The cast stored no aim (it started without a map and named its targets):
         // when none of them is reached now, they are gone or out of reach, not the map's absence (a map may even
         // have gone up since - the completion does not re-plan it on it). The aim was there but no map was up at
-        // the completion (task E finding 2: the map was taken down, or the caster's token is off the scene, and
+        // the completion (the map was taken down, or the caster's token is off the scene, and
         // the cast stored no targets to fall back on): the no-map note
         if (replan.NoAim && replan.Targets.Count == 0)
             gmLines.Add($"GM: none of {caster.Name}'s {power.Name}'s named targets can be reached now: resolve it by hand "
@@ -715,9 +718,9 @@ public class PowerCastResolver
             casterHidden, effectName, now, damageType);
         var reached = replan.Targets.Count == 0 ? "anyone" : Names(replan.Targets);
         // The exchanges start and the post-commit scope runs as the cast completion's principal for the caster
-        // (task C findings 2 and 4) - the same one the completion's map reads were made with (task E finding 1)
+        // - the same one the completion's map reads were made with
         // The by-hand notes of targets the players are shown stay on the players' line only as the cast's own
-        // would (task C finding 1): a hidden caster's or a subtle cast's notes are the GM's only, and the
+        // would: a hidden caster's or a subtle cast's notes are the GM's only, and the
         // hidden targets' are split onto the GM's line as StartManyAsync does (many.HiddenTargets)
         var notesGmOnly = casterHidden || cast.Subtle;
         _unitOfWork.AfterCommit(() => RunAfterCommit(many.TableId, principal,
@@ -734,7 +737,7 @@ public class PowerCastResolver
         return new CastCompletion(Describe(caster.Name, power.Name, null, roll, parts, "completes"), gmLines);
     }
 
-    // What the power does where it lands, for the GM's by-hand note (task E finding 2): its damage and its effect,
+    // What the power does where it lands, for the GM's by-hand note: its damage and its effect,
     // or what it waits for, on each target the cast would have reached
     private static string DoesWhat(PowerSettings settings, string? effectName, string? damageType)
     {
@@ -756,14 +759,14 @@ public class PowerCastResolver
     /// <summary>
     /// A full-round place's completion: the aim re-planned now (in range and sight, as the cast checked it when it
     /// started; read in the time system's own flow and unit of work with the rights the cast started with passed
-    /// explicitly - task E finding 1), then the region drawn as the cast-now path draws it - in this unit of work,
+    /// explicitly), then the region drawn as the cast-now path draws it - in this unit of work,
     /// its trigger doing the power to whoever is in it - and once the save commits the region's explosion plays and
     /// whoever is in it is acted on. Refused now: nothing happens, the cast stays spent; a sustained place whose
-    /// completion is refused drops its concentration, and the parts - the pump paid - stay in the line (review
-    /// finding 2). A sustained place also re-checks its effect's duration (task F finding 1), as the cast-now
+    /// completion is refused drops its concentration, and the parts - the pump paid - stay in the line. A
+    /// sustained place also re-checks its effect's duration, as the cast-now
     /// path checks it when the cast starts. Without a map: the GM applies it by hand. A subtle cast's players
     /// get the seen line the cast-now place path builds (<see cref="CastPayload.SeenLine"/>) in the drawn
-    /// branch and the no-map and no-aim branches alike (task H finding 3).
+    /// branch and the no-map and no-aim branches alike.
     /// </summary>
     private async Task<CastCompletion> CompletePlaceAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
         CastRoll roll, List<string> parts, Guid? sustainId, long now, int pumpedAmount)
@@ -775,7 +778,7 @@ public class PowerCastResolver
         var tableId = caster.TableIds.FirstOrDefault();
         if (tableId == Guid.Empty)
         {
-            // The place can't be drawn (review finding 2): the sustained concentration drops, and the parts
+            // The place can't be drawn: the sustained concentration drops, and the parts
             // (the pump paid) stay in the line
             if (DropSustain(caster, sustainId) is { } dropped)
                 parts.Add(dropped);
@@ -784,9 +787,9 @@ public class PowerCastResolver
                 [$"GM: {caster.Name} isn't at a table anymore: resolve {caster.Name}'s {power.Name} by hand."]);
         }
 
-        // The effect re-read now, as the cast-now path reads it (task D finding 2): its name is what the place's
+        // The effect re-read now, as the cast-now path reads it: its name is what the place's
         // trigger puts on and names, and what the line and the GM's notes say; deleted since it started, the
-        // place has nothing to put on. A sustained place re-checks its effect's duration too (task F finding 1),
+        // place has nothing to put on. A sustained place re-checks its effect's duration too,
         // as the cast-now path checks it when the cast starts: the GM may have taken the duration out while the
         // casting was going, and an effect with none would outlast the place
         string? effectName = null;
@@ -798,7 +801,10 @@ public class PowerCastResolver
                 parts.Add("its effect has been deleted: nothing happens");
                 if (DropSustain(caster, sustainId) is { } dropped)
                     parts.Add(dropped);
-                return new CastCompletion(Describe(caster.Name, power.Name, null, roll, parts, "completes"), []);
+                // The GM is told to resolve the cast by hand, as the attack's and the area's completions do
+                return new CastCompletion(
+                    Describe(caster.Name, power.Name, null, roll, parts, "completes"),
+                    [$"GM: {caster.Name}'s {power.Name} can't land: its effect has been deleted - resolve it by hand (AV {roll.Total})."]);
             }
             if (settings.Lasting.Kind == PowerLastingKind.Sustained
                 && EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue) == null)
@@ -818,11 +824,11 @@ public class PowerCastResolver
 
         var damageSV = PowerPlaces.DamageSV(settings, roll.SuccessValue, cast.X + pumpedAmount);
         var paidSchool = cast.AnySchool;
-        // A read failing falls back to the power's own damage type (task G finding 3), as the map reads' failures are handled
+        // A read failing falls back to the power's own damage type, as the map reads' failures are handled
         var schools = await SchoolsForColorAsync(paidSchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, paidSchool, schools);
         var colorNote = PowerCasting.DamageColorNote(settings, paidSchool, schools);
-        // The line and the GM's notes name the cast's effect, as the cast-now path's do (task D finding 2)
+        // The line and the GM's notes name the cast's effect, as the cast-now path's do
         var what = PowerCastingService.PlaceWhat(settings, effectName, damageSV, damageType, colorNote);
         var lasts = settings.Lasting.Kind == PowerLastingKind.Sustained
             ? "while it is sustained"
@@ -831,7 +837,7 @@ public class PowerCastResolver
         var casterHidden = Messaging.ActivityLogVisibility.HiddenFromPlayers(caster);
         var name = PowerPlaces.RegionName(caster.Name, power.Name, subtle);
 
-        // The place started without a battle map, so it stored no aim to re-plan from (task G finding 1): a map
+        // The place started without a battle map, so it stored no aim to re-plan from: a map
         // that went up since gives it nothing to be drawn at - the GM applies the cast by hand, as the no-map
         // branch does, never a silent "Nothing happens"
         if (cast.Area == null)
@@ -841,7 +847,7 @@ public class PowerCastResolver
                 parts.Add(SustainNote(power));
             if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } toldNoAim)
                 parts.Add(toldNoAim);
-            // A subtle cast's players' line (task H finding 3): what the place does, without its caster -
+            // A subtle cast's players' line: what the place does, without its caster -
             // as the cast-now place path builds it (PlayersMessage = seen), the place not being drawn, by
             // the power's name
             if (subtle)
@@ -851,11 +857,11 @@ public class PowerCastResolver
                 [$"GM: {caster.Name}'s {power.Name} started without a battle map and has no aim to be drawn at: apply it by hand ({PowerCastingService.PlaceShape(settings)}; {what} {lasts})."]);
         }
 
-        // Where it goes now, read as the cast started reading the map (task E finding 1: in this flow and unit of
+        // Where it goes now, read as the cast started reading the map (in this flow and unit of
         // work - the time system's batch holds its write lock, and a second connection - a new scope, a suppressed
         // flow - would wait on it - with the cast's rights passed explicitly, the server-made principal for its
         // caster, carrying the staff rights the cast started with scoped to the table it started at). The map read
-        // failing (task D finding 4): the cast stays spent, the parts - the pump paid - stay in the line, the
+        // failing: the cast stays spent, the parts - the pump paid - stay in the line, the
         // sustained concentration drops, and the GM resolves the cast by hand, as MapNowAsync catches its own
         // read's failure
         var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId);
@@ -881,12 +887,16 @@ public class PowerCastResolver
         }
         if (plan.Refusal != null)
         {
-            // The aim isn't there anymore (review finding 2): the sustained concentration drops, and the parts
+            // The aim isn't there anymore: the sustained concentration drops, and the parts
             // (the pump paid) stay in the line
             parts.Add($"{plan.Refusal} Nothing happens");
             if (DropSustain(caster, sustainId) is { } dropped)
                 parts.Add(dropped);
-            return new CastCompletion(Describe(caster.Name, power.Name, null, roll, parts, "completes"), []);
+            // The GM is told to resolve the cast by hand (AV, SV, what the place does), as the area's and the
+            // attack's completions do
+            return new CastCompletion(
+                Describe(caster.Name, power.Name, null, roll, parts, "completes"),
+                [$"GM: {caster.Name}'s {power.Name} can't land: {plan.Refusal} - resolve it by hand (AV {roll.Total}, SV {PowerCasting.Signed(roll.SuccessValue)}, {what})."]);
         }
 
         if (!plan.Known)
@@ -903,7 +913,7 @@ public class PowerCastResolver
                 parts.Add(SustainNote(power));
             if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } told)
                 parts.Add(told);
-            // A subtle cast's players' line (task H finding 3), as the cast-now place path builds it for the
+            // A subtle cast's players' line, as the cast-now place path builds it for the
             // no-map branch: what the place does, without its caster, by the power's name
             if (subtle)
                 cast.SeenLine = $"{power.Name}: {what} {lasts}.";
@@ -912,14 +922,17 @@ public class PowerCastResolver
                 [$"GM: there's no battle map up: apply {caster.Name}'s {power.Name} {where} by hand ({PowerCastingService.PlaceShape(settings)}; {what} {lasts})."]);
         }
 
+        // The place ends on the table's clock, which ends it (a caster's own clock can be ahead of it or lag
+        // it): the table's time as it stands at completion, read as the cast-now place path reads it
+        var table = await _tableDal.GetTableForCharacterAsync(caster.Id);
+        var placeNow = table != null ? CharacterChronicle.TableTime(table) : now;
         var from = new MapRegionPowerDto
         {
             CasterId = caster.Id,
             CasterName = caster.Name,
             PowerName = power.Name,
             EndsAtSeconds = settings.Lasting.Kind == PowerLastingKind.Sustained
-                // On the table's clock, which ends it (a caster's own clock can be ahead of it)
-                ? null : now + Math.Max(1, settings.Delivery.PlaceSeconds ?? 0),
+                ? null : placeNow + Math.Max(1, settings.Delivery.PlaceSeconds ?? 0),
             SustainId = sustainId,
             GmOnly = casterHidden,
             // Rocky 2026-12-16: only a visible place is drawn on players' maps
@@ -939,11 +952,11 @@ public class PowerCastResolver
             if (casterInside)
                 parts.Add(PowerCasting.CaughtWarning(caster.Name, power.Name));
             // The place started once the time system's save commits, as the cast-now path starts it, in a scope of
-            // its own (review finding 4) apart from the caller's flow (task D finding 5). Its trigger dispatch
-            // runs as the ambient the time system had (task D finding 1): it acts on whoever is inside the place
+            // its own apart from the caller's flow. Its trigger dispatch
+            // runs as the ambient the time system had: it acts on whoever is inside the place
             // through the data portal, as the scene triggers do for whoever fires them and as the cast-now path
             // runs it as the caller - the cast completion's principal for the caster would reach the caster alone
-            // (task C findings 2 and 4). A failure is logged and told to the GM, never thrown into the (already
+            // A failure is logged and told to the GM, never thrown into the (already
             // committed) save or left unobserved
             var triggerPrincipal = _applicationContext.User;
             _unitOfWork.AfterCommit(() => RunAfterCommit(tableId, triggerPrincipal,
@@ -954,7 +967,7 @@ public class PowerCastResolver
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // The scene changed since it was aimed, is full, or the write failed (task G finding 3: any failure
+            // The scene changed since it was aimed, is full, or the write failed (any failure
             // but a cancellation, not only the rule's own): the cast stands, the GM applies it by hand - the
             // exception is logged, never thrown into the (already committed) save, which would roll the round's
             // batch back, as the map reads' failures are handled
@@ -964,7 +977,7 @@ public class PowerCastResolver
                 ? $"it couldn't be drawn on the map ({ex.Message})"
                 : "it couldn't be drawn on the map");
             // Nothing on the map to sustain: the concentration drops, and its note stays in the line, as the
-            // other refusals' do (task C finding 7)
+            // other refusals' do
             if (DropSustain(caster, sustainId) is { } dropped)
                 parts.Add(dropped);
             return new CastCompletion(
@@ -975,7 +988,7 @@ public class PowerCastResolver
             parts.Add(SustainNote(power));
         if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } told2)
             parts.Add(told2);
-        // A subtle cast's players' line (task H finding 3): the same "seen" text the cast-now place path
+        // A subtle cast's players' line: the same "seen" text the cast-now place path
         // builds (PlayersMessage = seen) - the region's name (for a subtle cast, the power's own, never its
         // caster's) and what the place does
         if (subtle)
@@ -983,8 +996,8 @@ public class PowerCastResolver
         return new CastCompletion(Describe(caster.Name, power.Name, null, roll, parts, "completes"), []);
     }
 
-    // The schools the cast's any-school color is read from at completion (task G finding 3): only when the cast
-    // paid any-school mana (task D finding 8), and a data failure falls back to the power's own damage type - the
+    // The schools the cast's any-school color is read from at completion: only when the cast
+    // paid any-school mana, and a data failure falls back to the power's own damage type - the
     // read failing, logged, never thrown into the committed save, which would roll the round's batch back, as the
     // map reads' failures are handled
     private async Task<IReadOnlyList<MagicSchoolDefinition>> SchoolsForColorAsync(string? paidSchool,
@@ -1031,14 +1044,14 @@ public class PowerCastResolver
         });
     }
 
-    /// <summary>The map's facts for the cast now, and the refusal they give (review finding 3: the facts ride the
+    /// <summary>The map's facts for the cast now, and the refusal they give (the facts ride the
     /// attack's exchange too, as the cast-now path's do); both null without a map, or when it can't be read: the
     /// cast goes on as without one. Read as main's completion read it - the time system's own ambient user, with
-    /// its rights (task D finding 3: the refusal a cast's completion gives is no weaker than the cast-now path's,
+    /// its rights (the refusal a cast's completion gives is no weaker than the cast-now path's,
     /// and a target the players can't see is not let off unchecked because the completion reads as the caster
     /// alone) - and, when the ambient can't read the map (a caller the table doesn't know), as the cast started
     /// reading it, so the completion never loses the caster's own map read. Both reads run in this flow and unit
-    /// of work (task E finding 1: the time system's batch holds its write lock, and a second connection would
+    /// of work (the time system's batch holds its write lock, and a second connection would
     /// wait on it); the cast's own read carries its rights explicitly - the server-made principal for its caster,
     /// with the staff rights the cast started with scoped to the table it started at - instead of swapping the
     /// shared context's user.</summary>
@@ -1306,7 +1319,7 @@ public class PowerCastingService
 
         // The any-one-school mana (decision 51) actually paid, and the damage type it sets (stage 10c): the color
         // paid for `mana:any` decides the cast's SV damage type when it sets one (PowerCasting.DamageTypeFor),
-        // and names itself in the line when it decided (PowerCasting.DamageColorNote, task G finding 5)
+        // and names itself in the line when it decided (PowerCasting.DamageColorNote)
         var paidSchool = PowerCasting.AnySchoolOf(caster, AnySchoolPayment.For(power.Power, request), request.AnySchool);
         var schools = paidSchool != null ? await _schools.GetAllSchoolsAsync() : [];
         var damageType = PowerCasting.DamageTypeFor(power.Power, paidSchool, schools);
@@ -1368,8 +1381,8 @@ public class PowerCastingService
                     // The any-school choice actually paid (decision 51): the color the completion takes the
                     // damage type from (stage 10c)
                     AnySchool = paidSchool,
-                    // Whether the cast started with staff rights (review finding 5): the completion re-plans
-                    // with the equivalent rights, scoped to the table the cast started at (task D finding 6)
+                    // Whether the cast started with staff rights: the completion re-plans
+                    // with the equivalent rights, scoped to the table the cast started at
                     StaffRights = table != null && await StartedWithStaff(table.Id),
                     StaffTableId = table?.Id ?? Guid.Empty
                 }
@@ -1435,7 +1448,7 @@ public class PowerCastingService
                 attackParts.Add(PowerCasting.IsResisted(power.Power)
                     ? $"{targetName} resists with {power.Power.Check.ResistWith!.Trim()} against AV {roll.Total}"
                     : $"{targetName} defends against AV {roll.Total}");
-                // The color named when it decided the damage type (task G finding 5), as the place's line names it
+                // The color named when it decided the damage type, as the place's line names it
                 if (PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
                     attackParts.Add(colorPhrase);
             }
@@ -1566,10 +1579,10 @@ public class PowerCastingService
                     ExtraTV = extraTV,
                     Subtle = subtle,
                     // The aim the completion re-plans from (stage 10c), stored only when the start planned on
-                    // a map (task I finding 2): without one there is no aim to draw at - the completion takes
+                    // a map: without one there is no aim to draw at - the completion takes
                     // its no-aim branch (the GM applies the cast by hand) even if a map went up since. The
-                    // any-school choice actually paid, and whether the cast started with staff rights
-                    // (review finding 5), scoped to the table the cast started at (task D finding 6)
+                    // any-school choice actually paid, and whether the cast started with staff rights,
+                    // scoped to the table the cast started at
                     Area = plan.Known ? CastAreaPayload.From(request.Area) : null,
                     AnySchool = paidSchool,
                     StaffRights = await StartedWithStaff(table.Id),
@@ -1807,7 +1820,7 @@ public class PowerCastingService
 
         // The any-one-school mana (decision 51) actually paid, and the damage type it sets (stage 10c): the color
         // paid for `mana:any` decides each target's exchange damage type when it sets one, and names itself in
-        // the line when it decided (PowerCasting.DamageColorNote, task G finding 5)
+        // the line when it decided (PowerCasting.DamageColorNote)
         var paidSchool = PowerCasting.AnySchoolOf(caster, AnySchoolPayment.For(settings, request), request.AnySchool);
         var schools = paidSchool != null ? await _schools.GetAllSchoolsAsync() : [];
         var damageType = PowerCasting.DamageTypeFor(settings, paidSchool, schools);
@@ -1853,13 +1866,16 @@ public class PowerCastingService
                     ExtraTV = extraTV,
                     Subtle = subtle,
                     // The aim and the picked targets the completion re-plans from (stage 10c): the aim is stored
-                    // only when the start planned on a map (task I finding 2) - without one the cast named its
+                    // only when the start planned on a map - without one the cast named its
                     // targets and stores them, and the completion reaches them (its no-aim branch) even if a map
                     // went up since. The any-school choice actually paid (decision 51), and whether the cast
-                    // started with staff rights (review finding 5), scoped to the table the cast started at
-                    // (task D finding 6)
+                    // started with staff rights, scoped to the table the cast started at
                     Area = picked.Area != null ? CastAreaPayload.From(request.Area) : null,
-                    TargetIds = [.. request.TargetIds],
+                    // The named targets are the completion's fallback only without a map: an area the start
+                    // planned on a map stores none (its completion re-plans whom it catches from the map), an
+                    // area the start had no map for stores the ones it named, and a chain keeps its picked
+                    // targets as it does now
+                    TargetIds = picked.Area == null ? [.. request.TargetIds] : [],
                     AnySchool = paidSchool,
                     StaffRights = await StartedWithStaff(table.Id),
                     StaffTableId = table.Id
@@ -1936,7 +1952,7 @@ public class PowerCastingService
                 parts.Add(What(shownTargets));
             else if (hiddenNpc.Count == 0)
                 parts.Add(chain ? "it reaches no one" : "it catches no one");
-            // The color named when it decided the damage type (task G finding 5), as the place's line names it
+            // The color named when it decided the damage type, as the place's line names it
             if (PowerCasting.DamageColorPhrase(damageType, colorNote) is { } colorPhrase)
                 parts.Add(colorPhrase);
             // An area can catch its own caster (design/POWERS.md "Built (stage 6)": a warning, never a refusal)
@@ -2088,8 +2104,8 @@ public class PowerCastingService
     }
 
     // Whether the cast starts with staff rights: this table's GM's (or an administrator's) or its NPC agent's
-    // (the agent acts for the GM) - read as MapQueries.SeesAllAsync reads them at the cast (task G finding 2:
-    // this table's own GM or its agent only, not every GM-role user everywhere). The payload carries it, and the
+    // (the agent acts for the GM) - read as MapQueries.SeesAllAsync reads them at the cast: this table's own
+    // GM or its agent only, not every GM-role user everywhere. The payload carries it, and the
     // completion re-plans an area's, a chain's or a place's aim with the equivalent rights, so a hidden NPC the
     // cast reaches stays a target it reaches
     private Task<bool> StartedWithStaff(Guid tableId) => _mapQueries.SeesAllAsync(tableId);

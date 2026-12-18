@@ -116,7 +116,7 @@ public class MagicSchoolDal : IMagicSchoolDal
 
     /// <summary>
     /// Core magic schools, inserted when the MagicSchools table is first created (migration 2's seed). It sets no
-    /// DamageType: a released migration's seed is never changed (task I finding 4), and migration 34
+    /// DamageType: a released migration's seed is never changed, and migration 34
     /// (AddSchoolDamageTypes) sets the four core schools' defaults where absent on every database, new ones
     /// included - it runs after 2.
     /// </summary>

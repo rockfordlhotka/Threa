@@ -1552,7 +1552,7 @@ own code, extracted into shared helpers, never a second copy of it.
   reads "X begins casting P on T (a full round): it lands when the casting completes." Casting a step down the
   casting-time ladder (+1 TV a step, decision 37) stays an option, no longer a necessity. `CastPayload` carries what
   the completion needs that it doesn't have yet - an area's or place's aim (the same inputs the cast-now path plans
-  from, stored only when the start planned on a map: task I finding 2 - without one the completion takes its no-aim
+  from, stored only when the start planned on a map: without one the completion takes its no-aim
   branch, the cast reaching the targets it named even if a map goes up since), a chain's picked targets in order,
   the any-school choice actually paid, and whether the cast started with staff rights and at which table it started
   (the staff rights are scoped to that table) - as new optional properties, so stored casts stay readable.
@@ -1576,13 +1576,13 @@ own code, extracted into shared helpers, never a second copy of it.
   player's id, read as `MapQueries.SeesAllAsync` reads them, which `PowerCastingService.StartedWithStaff` reuses
   rather than a GameMaster role anywhere) or its NPC agent's - scoped to the table the cast started at
   (`CastPayload.StaffTableId`, `ThreaPrincipal.ServerStaffTableId`): they read that table's map with them, and no
-  token of any other, so a hidden NPC the cast reaches stays a target it reaches. One rule at both ends (task H):
+  token of any other, so a hidden NPC the cast reaches stays a target it reaches. One rule at both ends:
   the start reads them the same way - the cast's target check (`PowerCastStarter.CheckTargetAtTableAsync`, shared by
   the cast now, the area's and the chain's named targets and the agent's pre-check) and the chain's picking
   (`PickTargetsAsync`) ask `MapQueries.SeesAllAsync` rather than a role anywhere, so a GameMaster-role user playing
   at another's table can neither name a hidden NPC nor start a cast with the rights: what the start accepts the
   completion keeps, and the completion's re-plan reads them the table-scoped way too (`ReplanManyAsync`: the staff
-  claim scoped to the table, or the table's NPC agent - never a GameMaster role anywhere, task I finding 5). The
+  claim scoped to the table, or the table's NPC agent - never a GameMaster role anywhere. The
   post-commit work runs in a scope of its own, apart from the caller's flow (the scope that
   made the cast may be disposed by then): the cast's exchanges run as the completion's principal, and a place's
   trigger dispatch as the ambient the time system had - the time system's own user, with its rights - so work that
@@ -1592,8 +1592,8 @@ own code, extracted into shared helpers, never a second copy of it.
   save the way the cast-now path's follow its own save, and nothing waits for them - a following round's batch can run
   before they exist, and an exchange reads the characters as stored when it starts. An effect deleted or taken out of
   use since the cast started refuses the completion as the cast-now path refuses such a cast when it starts - "its
-  effect has been deleted: nothing happens", no exchange or region started - and the attack's and the area's notes
-  ask the GM to resolve the cast by hand. A sustained power whose
+  effect has been deleted: nothing happens", no exchange or region started - and the attack's, the area's and the
+  place's notes ask the GM to resolve the cast by hand. A sustained power whose
   completion is refused drops its concentration, and the parts - the pump paid - stay in the line:
   - **A single-target attack:** the target is re-checked (gone, dead, the map now out of its reach or sight, or -
     for a cast that started without the staff rights - now an NPC the players aren't shown, as a chain's links and
@@ -1616,32 +1616,39 @@ own code, extracted into shared helpers, never a second copy of it.
     ending the chain there too, as `CheckTargetAtTableAsync` would have refused one when the cast picked it), the
     first within range and each next within a jump with a line between them - the chain ending at the first that
     isn't). An area or a chain that started without a map stored no aim (it named its targets then - the aim is
-    stored only when the start planned on a map, task I finding 2): the completion
+    stored only when the start planned on a map and so are the named targets: an area the start
+    planned on a map stores none, even when the request named some): the completion
     does not re-plan it on a map that may have gone up since - there is no aim to plan from - it reaches the stored
     targets, each still at the table and alive. Then per target what `StartManyAsync` does (the
     exchanges, the offers, the map effect's playback; the by-hand notes of targets the players are shown on the
     players' line only as the cast's own would be - a hidden caster's or a subtle cast's are the GM's only, and the
     hidden targets' are split onto the GM's line as `StartManyAsync` does). No one in the area now: "completes, but
     no one is in the area" - and a GM-only line goes with it: resolve the cast by hand (AV, SV, what it does), as
-    the place's no-map note does, with the real reason (task I finding 3): the aim was there but the map was taken
-    down before the completion and the cast stored no targets to fall back on (task E finding 2), or the cast
-    stored no aim and none of its named targets can be reached now. An area whose aim isn't there anymore to plan
+    the place's no-map note does, with the real reason: the aim was there but the map was taken
+    down before the completion and the cast stored no targets to fall back on, or the cast
+    stored no aim and none of its named targets can be reached now - the last case the players' line itself says
+    "none of its targets can be reached", not "no one is in the area". An area whose aim isn't there anymore to plan
     from - out of range now, the aimed character gone - says why in its line ("..., but <refusal> Nothing
     happens.") and tells the GM to resolve the cast by hand, dropping the sustain, as the place's refused aim does
-    (task I finding 1).
+   .
   - **A place:** the region is drawn at completion as `CastOnPlaceAsync`'s success path does, re-validating the aim
-    now (in range and sight; refused, "nothing happens"), re-checking the cast-now path's own start check - a
+    now (in range and sight; refused when it isn't there anymore, "nothing happens" - the line says why and a GM
+    note tells the GM to resolve the cast by hand, the reason, the AV, the SV and what the place does, as the
+    area's refusal does, and likewise when the cast's effect has been deleted since it started), re-checking the
+    cast-now path's own start check - a
     sustained place whose effect template has no duration of its own, the GM having taken it out while the casting
     was going, is refused: the effect would outlast the place, the concentration drops, and the GM is told to give
     the effect a duration or apply the cast by hand - and sharing its code - the line and the GM's notes naming
-    its effect, as the cast-now path's do; the trigger's damage is the resolved type (`PowerPlaces.Draw`'s
+    its effect, as the cast-now path's do; it ends on the table's clock as it stands at completion (read as the
+    cast-now place path reads it), not on the caster's own clock, which can be ahead of or behind the table's; the
+    trigger's damage is the resolved type (`PowerPlaces.Draw`'s
     `dealtDamageType`); its post-commit start's trigger dispatch runs as the ambient the time system had, as the
     scene triggers do for whoever fires them and as the cast-now path runs it as the caller - not as the completion's
     principal for the caster, which reaches the caster alone - so the trigger acts on whoever is inside through the
     data portal. A place that started without a map stored no aim: a map that went up since gives it nothing to be
     drawn at, and a GM note tells the GM to apply the cast by hand, never a silent "Nothing happens". A subtle
     place's completion carries the players' "seen" line the cast-now place path builds (`PlayersMessage = seen`),
-    in the drawn branch and the no-map and no-aim branches alike: what the place does, without its caster (task H).
+    in the drawn branch and the no-map and no-aim branches alike: what the place does, without its caster.
     And a failure
     of the draw at completion - the scene changed, is full, or the write fails, any failure but a cancellation, not
     only the rule's own - is caught as the map reads' failures are: the cast stays spent, the parts stay in the line,
@@ -1669,9 +1676,10 @@ own code, extracted into shared helpers, never a second copy of it.
   ("(the spell's own)" plus the five types), and the school list shows it when one is set. **(default)** Migration 34
   (`SchemaInitializer.AddSchoolDamageTypes`) sets the four core schools' stored JSON only where the property is
   absent (`json_set` where `json_type(Json, '$.DamageType') IS NULL` - SQL NULL only when the key is missing, so the
-  GM's own value wins, an explicit null ("the spell's own") survives a re-run, and a re-run changes nothing): fire
+  GM's own value wins; the editor stores "the spell's own" (null) as the absent key, never an explicit null, so a
+  school without a value gets the default again on a re-run - migration 34 runs once per database): fire
   Energy, water Energy, light Energy, life Piercing - each the majority damage type of that school's seeded starter
-  spells. Migration 2's seed stays as it was - a released migration's seed is never changed (task I finding 4):
+  spells. Migration 2's seed stays as it was - a released migration's seed is never changed:
   `MagicSchoolDal.GetHardcodedSchools` sets no DamageType, and `DamageType` is not stored (the key absent) when
   null - migration 34 runs after it on every database, new ones included, so a fresh database gets the defaults
   here.
@@ -1690,8 +1698,8 @@ own code, extracted into shared helpers, never a second copy of it.
   penalty; a full-round area hits whoever is in it at completion (not at start); a full-round chain drops a link that
   is no longer valid; a full-round place is drawn at completion; the faster-step option still works; a `mana:any`
   attack paid with a school that sets a DamageType deals that type, one without keeps the power's own; the school
-  edit rule rejects a bad name; migration 34 sets the defaults only where absent and is idempotent, and keeps the
-  GM's explicit null; the cast completion principal counts as a table member and a plain server-made principal does
+  edit rule rejects a bad name; migration 34 sets the defaults only where absent and is idempotent; the cast
+  completion principal counts as a table member and a plain server-made principal does
   not. And the first code review's findings: the
   completion's map read runs as the cast with the shared context's user never swapped; a sustained full-round place
   whose aim is refused at completion leaves no concentration and keeps the pump paid in the line; the attack's
@@ -1731,7 +1739,14 @@ own code, extracted into shared helpers, never a second copy of it.
   the no-aim branch's by-hand note says none of the named targets can be reached now, not "there's no battle map
   up"; a fresh database gets the four core schools' damage-type defaults from migration 34 (migration 2's seed
   stays as it was, and `DamageType` is not stored when null); and the re-plan's staff rights read the table-scoped
-  rule only, never a role. The seeded
+  rule only, never a role. The ninth code review's findings: a full-round place ends on the table's clock as it
+  stands at completion, not on the caster's clock running ahead of it; an area whose start planned on a map stores
+  no named targets even when the request named some, so with the map taken down before the completion the GM is
+  told to resolve it by hand and no exchange starts on the caster or an ally outside; a place refused at completion
+  - its aim gone, or its effect deleted - tells the GM to resolve it by hand, as the attack's and the area's
+  completions do; the no-aim area's players' line says none of its targets can be reached; and migration 34's note
+  says the editor stores "the spell's own" as the absent key, so a school without a value gets the default again
+  on a re-run (the explicit-null test is gone - the editor never stores one). The seeded
   "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag

@@ -605,7 +605,7 @@ public class PowerOfferService
 /// Runs work in a new scope as a server-made principal, apart from the caller's async flow (so neither its
 /// principal, which CSLA would use and change, nor its unit of work comes along): the shared
 /// <see cref="ApplicationContext"/> user is never swapped (a cast's completion runs as the time system's
-/// server, not as the GM's circuit - review finding 1). Only for a change the caller's own rules were
+/// server, not as the GM's circuit). Only for a change the caller's own rules were
 /// checked for: a cast's sustained concentration read, or ended when its offer lands nothing or lapses, or a
 /// full-round cast's completion reading the map with the rights the cast started with.
 /// </summary>

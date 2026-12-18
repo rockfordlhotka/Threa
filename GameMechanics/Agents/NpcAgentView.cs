@@ -138,7 +138,7 @@ public sealed record AgentPowerPool(string Kind, string Name, int Current, int M
 /// PowerPools' Kind; an any-one-school {M} cost draws on any school, so it names none), its cost in words
 /// (<see cref="PowerCasting.DescribeCost"/>), <c>TV</c> the number its check is against (null: no roll;
 /// <see cref="PowerCasting.DescribeCheck"/> says it in words; null also for a check against the target's
-/// defense or resistance, which has no fixed TV - task C finding 7), <c>AnySchoolDamage</c> what each school's
+/// defense or resistance, which has no fixed TV), <c>AnySchoolDamage</c> what each school's
 /// color gives an any-one-school mana's damage when the power deals damage and asks mana of any one school
 /// (decision 51, stage 10c; null otherwise), its speed (Instant, a reaction too, or
 /// Sorcery), how long it takes (<see cref="Combat.ActionDuration.Rounds"/>: 0 one action, 1 a full round,
@@ -428,8 +428,8 @@ public class NpcAgentView
         var powers = PowerCasting.Powers(npc);
         var result = new List<AgentPower>();
         // Decision 51 (stage 10c): the schools' colors' damage types, for the powers that deal damage and ask
-        // mana of any one school - read once before the loop, and only when some power needs it (review
-        // finding 9); only the active schools are listed (review finding 7)
+        // mana of any one school - read once before the loop, and only when some power needs it;
+        // only the active schools are listed
         var schools = powers.Any(p => !string.IsNullOrWhiteSpace(p.Power.Outcome.DamageType) && PowerCasting.AnyManaAmount(p.Power) > 0)
             ? (await _schools.GetAllSchoolsAsync()).Where(s => s.IsActive).ToList()
             : null;
@@ -448,14 +448,14 @@ public class NpcAgentView
                     : settings.Outcome.DamageType;
             // Decision 51 (stage 10c): what each school's color gives the damage of a power that asks mana of any
             // one school and deals damage - the color's damage type when it sets one, the power's own otherwise
-            // (the schools read once above, review finding 9)
+            // (the schools read once above)
             IReadOnlyList<string>? anySchoolDamage = null;
             if (schools != null && !string.IsNullOrWhiteSpace(settings.Outcome.DamageType) && PowerCasting.AnyManaAmount(settings) > 0)
             {
-                // Only the schools this caster could pay the mana:any cost from (task G finding 6: the same list
+                // Only the schools this caster could pay the mana:any cost from (the same list
                 // the any-school choice offers, PowerCasting.AnySchoolPools) - a school whose pool can't hold what
                 // it would pay is not a choice, so its color says nothing here. Null when no such school sets a
-                // damage type (task E finding 5): the color paid sets nothing, and an empty list would say there
+                // damage type: the color paid sets nothing, and an empty list would say there
                 // is nothing to say
                 var payable = PowerCasting
                     .AnySchoolPools(npc, AnySchoolPayment.For(settings, new CastRequest { SkillId = power.Skill.Id }))

@@ -58,14 +58,14 @@ public static class ThreaPrincipal
     /// the cast's completion re-plans an area, a chain or a place's aim with the rights the cast itself
     /// started with (design/POWERS.md "Built (stage 10c)"). Scoped to one table with
     /// <see cref="CastStaffTableClaim"/>: the staff rights read the map of the table the cast started at,
-    /// and no token of any other (task D finding 6).
+    /// and no token of any other.
     /// </summary>
     public const string ServerStaffClaim = "threa:server_staff";
 
     /// <summary>
     /// Claim of a server-made principal's staff rights, scoped to the table they were read at
     /// (<see cref="ForCastCompletion"/>): the id of the table the cast started at. The staff rights
-    /// see every token of that table's map only (task D finding 6).
+    /// see every token of that table's map only.
     /// </summary>
     public const string CastStaffTableClaim = "threa:cast_staff_table";
 
@@ -85,7 +85,7 @@ public static class ThreaPrincipal
     /// <paramref name="staffRights"/> (the cast started with the table's GM's or an administrator's rights,
     /// or with its NPC agent's - the agent acts for the GM), so a hidden NPC the cast reaches stays a
     /// target it reaches at completion, as it was when the cast started. The staff rights are scoped to
-    /// the table the cast started at (<paramref name="staffTableId"/>: task D finding 6) - they see every
+    /// the table the cast started at (<paramref name="staffTableId"/>) - they see every
     /// token of that table's map and no token of any other. Never make one for anything else.
     /// </summary>
     internal static ClaimsPrincipal ForCastCompletion(int characterId, bool staffRights, Guid staffTableId)
@@ -118,7 +118,7 @@ public static class ThreaPrincipal
 
     /// <summary>Whether this is a server-made principal reading with the staff rights a cast started with
     /// (<see cref="ForCastCompletion"/>). The rights are scoped to the table the cast started at
-    /// (<see cref="ServerStaffTableId"/>): a read checks the table against it (task D finding 6).</summary>
+    /// (<see cref="ServerStaffTableId"/>): a read checks the table against it.</summary>
     public static bool IsServerStaff(IPrincipal? principal) =>
         principal is ClaimsPrincipal { Identity.IsAuthenticated: true } p && p.FindFirst(ServerStaffClaim) != null;
 

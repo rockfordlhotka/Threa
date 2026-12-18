@@ -41,7 +41,7 @@ namespace GameMechanics.Combat
     /// Whether <paramref name="name"/> is one of the game's five damage type names (case-insensitive, and
     /// nothing else: not a synonym <see cref="Parse"/> also reads, not an enum's numeric value - "1" would
     /// parse as Cutting). A school's color damage type is checked with it (decision 51, stage 10c): null or
-    /// one of these five, nothing else; the school edit stores the canonical name (task C finding 6).
+    /// one of these five, nothing else; the school edit stores the canonical name.
     /// </summary>
     public static bool IsKnown(string? name)
     {

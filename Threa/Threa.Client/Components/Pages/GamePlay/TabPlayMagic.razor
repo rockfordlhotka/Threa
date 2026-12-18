@@ -860,7 +860,7 @@
         await OnParametersSetAsync();
         selected = power;
         // Decision 51 (stage 10c): the schools' damage types, for the any-one-school choice's hint - read when
-        // a power is picked, not on every OnParametersSetAsync (task G finding 7: one load per pick, no double
+        // a power is picked, not on every OnParametersSetAsync (one load per pick, no double
         // load; a failed read is left to the next pick to retry)
         if (PowerCasting.AnyManaAmount(power.Power) > 0)
             await LoadSchoolInfosAsync();
@@ -974,9 +974,8 @@
 
     // Decision 51 (stage 10c): the schools' damage types for the cast screen's any-one-school choice:
     // what each school's color gives the power's damage when it deals damage and asks mana of any one school.
-    // Read again each time a power that asks any-school mana is picked (task F finding 5), so a school the GM
+    // Read again each time a power that asks any-school mana is picked, so a school the GM
     // has changed since shows its new type - and read when a power is picked, not on every OnParametersSetAsync
-    // (task G finding 7)
     private GameMechanics.Magic.MagicSchoolInfoList? schoolInfos;
 
     private async Task LoadSchoolInfosAsync()
@@ -987,7 +986,7 @@
         }
         catch
         {
-            // A failed read changes nothing (review finding 6): what was read before stands - nothing the
+            // A failed read changes nothing: what was read before stands - nothing the
             // first time - and the next pick tries again
         }
     }
@@ -1000,8 +999,8 @@
             || string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType)
             || schoolInfos == null)
             return "";
-        // Compared the way PowerCasting.DamageTypeFor compares the school, active schools only (task D finding
-        // 7, task C finding 5): an inactive school's color sets nothing, so it hints nothing here either
+        // Compared the way PowerCasting.DamageTypeFor compares the school, active schools only: an inactive
+        // school's color sets nothing, so it hints nothing here either
         var school = schoolInfos.FirstOrDefault(s => s.IsActive && string.Equals(s.Id, schoolId, StringComparison.OrdinalIgnoreCase));
         return string.IsNullOrWhiteSpace(school?.DamageType)
             ? ""
@@ -1009,9 +1008,9 @@
     }
 
     // The note under the choice, when the power deals damage and asks mana of any one school: what the colors
-    // give - the schools the caster could pay the mana:any cost from only (task G finding 6: the dropdown's own
+    // give - the schools the caster could pay the mana:any cost from only (the dropdown's own
     // list, AnySchoolChoices; a school whose pool can't hold what it would pay is not a choice, so its color
-    // says nothing here). Null when no such school sets a damage type (task E finding 5): the color paid sets
+    // says nothing here). Null when no such school sets a damage type: the color paid sets
     // nothing, and a note ending in an empty list would say nothing
     private string? AnySchoolDamageNote
     {

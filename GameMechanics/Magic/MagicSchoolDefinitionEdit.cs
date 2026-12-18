@@ -181,9 +181,8 @@ public class MagicSchoolDefinitionEdit : BusinessBase<MagicSchoolDefinitionEdit>
         if (string.IsNullOrWhiteSpace(ManaSkillId))
             using (BypassPropertyChecks)
                 ManaSkillId = ManaSkills.IdFor(Id);
-        // The canonical name is stored (task C finding 6): "energy" reads as Energy, but "Energy" is what is
+        // The canonical name is stored: "energy" reads as Energy, but "Energy" is what is
         // saved; whitespace is nothing ("the spell's own") and stores null, never the whitespace itself
-        // (task H finding 5)
         if (DamageType is { } damageType
             && (string.IsNullOrWhiteSpace(damageType) || GameMechanics.Combat.DamageTypeNames.IsKnown(damageType)))
             using (BypassPropertyChecks)

@@ -684,7 +684,7 @@ public sealed class MapQueries
             return null;
         // A cast's completion principal for the caster (ThreaPrincipal.ForCastCompletion) carries no PlayerId
         // claim, so IsOwnToken reads nothing of it: the token of the character it acts on is its own token to
-        // it too (task H finding 4, only for the completion principal) - a chain's re-plan reads a hidden
+        // it too (only for the completion principal) - a chain's re-plan reads a hidden
         // caster's own posture as the caster itself reads it
         var user = asUser ?? _applicationContext.User;
         var ownToken = AccessChecks.IsOwnToken(user, token)
@@ -819,7 +819,7 @@ public sealed class MapQueries
     // The table's GM (or an administrator) and its NPC agent see every token. `asUser`: the caller the read
     // is made for instead of the ambient one (a full-round cast's completion, reading with the rights the
     // cast started with in the time system's own flow and unit of work). Internal: the cast's start reads the
-    // rights this way too (PowerCastingService.StartedWithStaff, task G finding 2 - one rule, not a copy)
+    // rights this way too (PowerCastingService.StartedWithStaff - one rule, not a copy)
     internal async Task<bool> SeesAllAsync(Guid tableId, IPrincipal? asUser = null)
     {
         var user = asUser ?? _applicationContext.User;
@@ -827,8 +827,8 @@ public sealed class MapQueries
             || ThreaPrincipal.AgentTableId(user) == tableId
             // A server-made principal for a cast's completion reading with the staff rights the cast started
             // with (ThreaPrincipal.ForCastCompletion, design/POWERS.md "Built (stage 10c)"): it reads every
-            // token of the table the cast started at - the table the staff claim is scoped to (task D finding
-            // 6) - as the GM's or the agent's cast started with did, and no token of any other
+            // token of the table the cast started at - the table the staff claim is scoped to - as the GM's or
+            // the agent's cast started with did, and no token of any other
             || ThreaPrincipal.IsServerStaff(user)
                 && ThreaPrincipal.ServerStaffTableId(user) == tableId;
     }

@@ -189,7 +189,7 @@ public class CastPayload
     public string? AnySchool { get; set; }
 
     /// <summary>Whether the cast started with staff rights - the table's GM's or an administrator's, or its
-    /// NPC agent's (the agent acts for the GM) - rather than a player's own (stage 10c, review finding 5):
+    /// NPC agent's (the agent acts for the GM) - rather than a player's own (stage 10c):
     /// the completion re-plans an area's, a chain's or a place's aim with the equivalent rights, so a hidden
     /// NPC the cast reaches stays a target it reaches, as it was when the cast started. False for a cast a
     /// player started with their own rights, and for one stored before this (optional, so stored casts stay
@@ -197,7 +197,7 @@ public class CastPayload
     [JsonPropertyName("staffRights")]
     public bool StaffRights { get; set; }
 
-    /// <summary>The table the cast started at (task D finding 6): the table whose GM's, an administrator's
+    /// <summary>The table the cast started at: the table whose GM's, an administrator's
     /// or its NPC agent's rights the cast started with (<see cref="StaffRights"/>). The completion's staff
     /// map rights are scoped to it - they read that table's map with them, and no token of any other.
     /// <see cref="Guid.Empty"/> for a cast started with no table, and for one stored before this
@@ -569,7 +569,7 @@ public static class PowerCasting
     }
 
     /// <summary>What an attack's, an area's or a chain's log line says of its damage when the color paid for
-    /// `mana:any` decided its type (task G finding 5), as the place's line names it
+    /// `mana:any` decided its type, as the place's line names it
     /// (<see cref="PowerCastingService.PlaceWhat"/>): "Piercing damage (life's color)". Null when the color decided
     /// nothing - no any-school mana, none paid, or the paid school sets no damage type - and the line stays as it
     /// was.</summary>
@@ -578,7 +578,7 @@ public static class PowerCasting
             ? null
             : $"{damageType.Trim()} damage ({colorNote})";
 
-    // Only an active school's color decides (task C finding 5): the screens list the active schools only, so an
+    // Only an active school's color decides: the screens list the active schools only, so an
     // inactive school's color sets nothing here either - the power's own damage type stands
     private static MagicSchoolDefinition? School(string schoolId, IReadOnlyList<MagicSchoolDefinition> schools) =>
         schools.FirstOrDefault(s => s.IsActive && string.Equals(s.Id, schoolId, StringComparison.OrdinalIgnoreCase));

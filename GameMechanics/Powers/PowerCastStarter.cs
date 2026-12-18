@@ -17,11 +17,11 @@ namespace GameMechanics.Powers;
 /// <summary>Whom an area or a chain reaches: its targets (as stored), the names of characters an area covers that the
 /// caller isn't shown (for the GM's line), and the area as placed, for its map effect. <see cref="NoMap"/>: the map
 /// wasn't there to plan from - the aim was there, but a re-plan at a full-round cast's completion found no battle map
-/// up (task E finding 2: the completion tells the GM to resolve the cast by hand). <see cref="NoAim"/>: the cast stored
-/// no aim to re-plan from (it started without a map and named its targets - task G finding 1), so the targets are only
+/// up (the completion tells the GM to resolve the cast by hand). <see cref="NoAim"/>: the cast stored
+/// no aim to re-plan from (it started without a map and named its targets), so the targets are only
 /// whom the cast stored; when none of them is reached now, the reason is that they are gone or out of reach, not the
-/// map's absence (task I finding 3). <see cref="Refusal"/>: the aim isn't there anymore to plan from (task I finding 1:
-/// the completion says why in its line, and the GM resolves the cast by hand).</summary>
+/// map's absence. <see cref="Refusal"/>: the aim isn't there anymore to plan from (the completion says why in
+/// its line, and the GM resolves the cast by hand).</summary>
 public sealed record PickedTargets(IReadOnlyList<Character> Targets, IReadOnlyList<string> Hidden, MapTemplate? Area,
     double MetersPerSquare, bool AimedAtCaster = false, bool NoMap = false, bool NoAim = false, string? Refusal = null);
 
@@ -93,7 +93,7 @@ public class PowerCastStarter
         var roster = await _tableDal.GetTableCharactersAsync(table.Id);
         // The staff rights are this table's rule, read the one way the cast's start and completion read them
         // (MapQueries.SeesAllAsync: the table's own GM by the player's id, its NPC agent) - not a GameMaster
-        // role anywhere (task H finding 2: one rule at both ends, so what the start accepts the completion
+        // role anywhere - one rule at both ends, so what the start accepts the completion
         // keeps); the cast's start reads them the same way PowerCastingService.StartedWithStaff does
         var staff = await _mapQueries.SeesAllAsync(table.Id);
         var range = PowerCasting.RangeWith(settings, x);
@@ -181,7 +181,7 @@ public class PowerCastStarter
     // players see. The table's GM and its NPC agent (stage 12: the agent acts for the GM) may cast on a hidden
     // NPC - read as this table's rule, the one way the cast's start and completion read the staff rights
     // (MapQueries.SeesAllAsync, as PowerCastingService.StartedWithStaff and the completion's staff rights do;
-    // task H finding 2: one rule at both ends - not a GameMaster role anywhere, so a GM-role user playing at
+    // one rule at both ends - not a GameMaster role anywhere, so a GM-role user playing at
     // another's table can't name a hidden NPC here, cast now or full round). Shared by the cast
     // (CastOnCasterAsync), an area's or a chain's named targets (PickTargetsAsync) and the agent's pre-check
     // (CheckTargetAndMapAsync), so the pre-check refuses what the cast would refuse.
@@ -208,18 +208,18 @@ public class PowerCastStarter
     /// order while each is still a valid next link (at the table, alive, seen by the caster as the cast picked them,
     /// the first within range, each next within a jump with a line between them): the chain ends at the first that
     /// isn't. An area the cast started without a map stored no aim (it named its targets then): it is not re-planned
-    /// on a map that may have gone up since - the stored targets are what it reaches (task G finding 1), and when
+    /// on a map that may have gone up since - the stored targets are what it reaches, and when
     /// none of them is reached now, the reason is that they are gone or out of reach, not the map's absence
-    /// (<see cref="PickedTargets.NoAim"/>, task I finding 3). It never refuses the cast - the cast is spent
+    /// (<see cref="PickedTargets.NoAim"/>). It never refuses the cast - the cast is spent
     /// whatever it reaches - but an area whose aim isn't there anymore to plan from carries the refusal
-    /// (<see cref="PickedTargets.Refusal"/>, task I finding 1: the completion says why in its line, and the GM
+    /// (<see cref="PickedTargets.Refusal"/>: the completion says why in its line, and the GM
     /// resolves the cast by hand), as the place's completion does.
     /// <paramref name="others"/> are the characters the time system has loaded with the completion (fresher than the
     /// stored rows where one is there). <paramref name="asUser"/> is the caller the read is made for - the cast's own
     /// rights, the server-made principal for its caster (design/POWERS.md "Built (stage 10c)") - passed explicitly
     /// instead of the ambient context's: the completion runs in the time system's flow and unit of work (a second
     /// connection inside its batch would wait on its write lock), so the reads carry the rights with them rather
-    /// than swapping the shared context's user (task E finding 1).
+    /// than swapping the shared context's user.
     /// </summary>
     public async Task<PickedTargets> ReplanManyAsync(CharacterEdit caster, CastablePower power, CastAreaPayload? aim,
         IReadOnlyList<int> targetIds, int x, Guid tableId, IReadOnlyDictionary<int, CharacterEdit>? others,
@@ -229,17 +229,17 @@ public class PowerCastStarter
         var chain = settings.Delivery.Kind == PowerDeliveryKind.Chain;
         var range = PowerCasting.RangeWith(settings, x);
 
-        // Whether the cast started with staff rights, read as the chain's map read reads them (task D finding 6:
-        // the rights are the cast's, scoped to the table the cast started at; task E finding 1: they come with the
-        // cast, passed explicitly, not the ambient caller's). The table-scoped rule only (task I finding 5, as
-        // SeesAllAsync reads them): the cast's completion principal carries the staff rights the cast started with
-        // scoped to that table, or the table's NPC agent runs it - never a GameMaster role anywhere
+        // Whether the cast started with staff rights, read as the chain's map read reads them (the rights are the
+        // cast's, scoped to the table the cast started at; they come with the cast, passed explicitly, not the
+        // ambient caller's). The table-scoped rule only, as SeesAllAsync reads them: the cast's completion
+        // principal carries the staff rights the cast started with scoped to that table, or the table's NPC agent
+        // runs it - never a GameMaster role anywhere
         var staff = ThreaPrincipal.AgentTableId(asUser) == tableId
                     || ThreaPrincipal.IsServerStaff(asUser)
                         && ThreaPrincipal.ServerStaffTableId(asUser) == tableId;
 
         // A character still a valid link: at the table the caster is at, alive, and - for a cast without the staff
-        // rights, a player's - an NPC the players aren't shown (task G finding 4: the GM hid it since the cast
+        // rights, a player's - an NPC the players aren't shown (the GM hid it since the cast
         // picked it, as CheckTargetAtTableAsync refuses one when the cast picks it; a staff cast may reach it, as it
         // started seeing all). The characters the time system loaded with the completion are checked first: one it
         // holds that died since the cast started is out (its save is the batch's, not the stored row's yet)
@@ -261,11 +261,11 @@ public class PowerCastStarter
 
         if (chain)
         {
-            // What the caster sees of each one, read once as the cast picked them (task C finding 3): the chain
+            // What the caster sees of each one, read once as the cast picked them: the chain
             // ends at the first target the caster can't see, by the same rule PickTargetsAsync uses - staff
             // rights see all (the cast started with them: the completion reads with the equivalent rights, its
-            // staff rights scoped to the table the cast started at - task D finding 6, as SeesAllAsync reads them;
-            // task E finding 1: the rights are the cast's, passed explicitly, not the ambient caller's)
+            // staff rights scoped to the table the cast started at, as SeesAllAsync reads them; the rights are the
+            // cast's, passed explicitly, not the ambient caller's)
             var facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, targetIds, asUser);
             var onMap = !staff && await _mapQueries.PostureOfAsync(tableId, caster.Id, asUser) != null;
             var kept = new List<Character>();
@@ -299,7 +299,7 @@ public class PowerCastStarter
         }
 
         // An area the cast started without a map stored no aim (it named its targets then): the completion does
-        // not re-plan it on a map that may have gone up since - there is no aim to plan from (task G finding 1) -
+        // not re-plan it on a map that may have gone up since - there is no aim to plan from -
         // the stored targets are what it reaches, each still a valid link
         if (aim is null)
         {
@@ -310,7 +310,7 @@ public class PowerCastStarter
                 if (row != null)
                     named.Add(row);
             }
-            // No aim and no map read (task I finding 3 - not NoMap): the cast stored named targets, so when
+            // No aim and no map read (not NoMap): the cast stored named targets, so when
             // none of them is reached now, the reason is that they are gone or out of reach, not the map's
             // absence (a map may even have gone up since: the completion does not re-plan it)
             return new PickedTargets(named, [], null, 0, NoAim: true);
@@ -322,7 +322,7 @@ public class PowerCastStarter
             aim is { AtCharacterId: null } spot ? new MapPoint(spot.X, spot.Y) : null, aim.AtCharacterId, asUser);
         if (!plan.Known)
         {
-            // Without a battle map (it was taken down, or the caster's token is off the scene - task E finding 2),
+            // Without a battle map (it was taken down, or the caster's token is off the scene),
             // the ones the cast stored (whom the caster named), still at the table and alive; the completion knows
             // the map wasn't there to plan from, and tells the GM when the cast stored none and reaches no one
             var targets = new List<Character>();
@@ -334,7 +334,7 @@ public class PowerCastStarter
             }
             return new PickedTargets(targets, [], null, 0, NoMap: true);
         }
-        // The aim isn't there anymore to plan from (task I finding 1): the completion says why in its line, and
+        // The aim isn't there anymore to plan from: the completion says why in its line, and
         // the GM resolves the cast by hand - nothing is in the area
         if (plan.Refusal != null)
             return new PickedTargets([], [], null, 0, Refusal: plan.Refusal);
