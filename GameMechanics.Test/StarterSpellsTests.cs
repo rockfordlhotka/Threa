@@ -569,7 +569,15 @@ public class StarterSpellsTests : TestBase
             .CompleteAsync(alia, FullRoundActions.Current(alia)!.Payload,
                 new Dictionary<int, CharacterEdit> { [bo.Id] = await Characters.FetchAsync(bo.Id) });
 
-        var interaction = Services!.GetRequiredService<ITargetingInteractionManager>().GetActiveInteractionForDefender(bo.Id);
+        // The post-commit work runs on its own task apart from the caller's flow (task D finding 5): wait for
+        // the exchange it starts
+        var targeting = Services!.GetRequiredService<ITargetingInteractionManager>();
+        var interaction = targeting.GetActiveInteractionForDefender(bo.Id);
+        for (var waited = 0; interaction == null && waited < 100; waited++)
+        {
+            await Task.Delay(20);
+            interaction = targeting.GetActiveInteractionForDefender(bo.Id);
+        }
         Assert.IsNotNull(interaction, "the completion started the exchange");
         StringAssert.Contains(done!.Line, "Bo defends against AV");
         StringAssert.Contains(outcome.Message + done.Line, "Basic damage");

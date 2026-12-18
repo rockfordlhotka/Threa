@@ -1553,7 +1553,8 @@ own code, extracted into shared helpers, never a second copy of it.
   casting-time ladder (+1 TV a step, decision 37) stays an option, no longer a necessity. `CastPayload` carries what
   the completion needs that it doesn't have yet - an area's or place's aim (the same inputs the cast-now path plans
   from), a chain's picked targets in order, the any-school choice actually paid, and whether the cast started with
-  staff rights - as new optional properties, so stored casts stay readable.
+  staff rights and at which table it started (the staff rights are scoped to that table) - as new optional
+  properties, so stored casts stay readable.
 - **Completing it** (`PowerCastResolver.CompleteAsync`, run by `FullRoundActionCompleter` from the time system and
   solo play): rolled as now, a failure's penalty as now. On a success the cast-now path's own work runs once the time
   system's save commits, as a server-made principal for the cast's completion - `ThreaPrincipal.ForCastCompletion`,
@@ -1564,14 +1565,18 @@ own code, extracted into shared helpers, never a second copy of it.
   map reads run in DI scopes of their own as the rights the cast started with (`AsCharacter.RunAsAsync`: the shared
   `ApplicationContext`'s user is never swapped - in Blazor that would push the auth state to the GM's circuit, and
   any concurrent portal call would run as the caster) - the same completion principal, carrying the staff rights a
-  GM's or the NPC agent's cast started with (`CastPayload.StaffRights`), so a hidden NPC the cast reaches stays a
-  target it reaches. The post-commit work runs the same way, in a scope of its own - set to the same principal, so
-  work that loads and saves characters through the data portal is authorized as the completion's, not anonymously
-  (the scope that made the cast may be disposed by then) - and a failure is logged and told to the GM on the table's
-  GM-only channel, never thrown into the committed save or left unobserved. A sustained power whose
+  GM's or the NPC agent's cast started with (`CastPayload.StaffRights`), scoped to the table the cast started at
+  (`CastPayload.StaffTableId`, `ThreaPrincipal.ServerStaffTableId`): they read that table's map with them, and no
+  token of any other, so a hidden NPC the cast reaches stays a target it reaches. The post-commit work runs in a scope of its own, apart from the caller's flow (the scope that
+  made the cast may be disposed by then): the cast's exchanges run as the completion's principal, and a place's
+  trigger dispatch as the ambient the time system had - the time system's own user, with its rights - so work that
+  loads and saves characters through the data portal is authorized, not anonymously - and a failure is logged and
+  told to the GM on the table's GM-only channel, never thrown into the committed save or left unobserved. A sustained power whose
   completion is refused drops its concentration, and the parts - the pump paid - stay in the line:
   - **A single-target attack:** the target is re-checked (gone, dead, or the map now out of its reach or sight:
-    "nothing happens"), then the targeted exchange is started exactly as the cast-now path builds it (AV the roll's
+    "nothing happens") - the refusal read as the cast-now path's, with the time system's own ambient user, and when
+    the ambient can't read the map, as the cast started reading it - then the targeted exchange is started exactly as
+    the cast-now path builds it (AV the roll's
     total, the damage bonus with X plus the pump, the effect, the duration points, the reach, the sustain link, and
     the map facts read at completion - the range, the cover and the sight between the two - riding it, as the
     cast-now path's do) - the builder is shared (`PowerCastingService.AttackData`, started through
@@ -1589,9 +1594,12 @@ own code, extracted into shared helpers, never a second copy of it.
     hidden targets' are split onto the GM's line as `StartManyAsync` does). No one in the area now: "completes, but
     no one is in the area".
   - **A place:** the region is drawn at completion as `CastOnPlaceAsync`'s success path does, re-validating the aim
-    now (in range and sight; refused, "nothing happens") and sharing its code; the trigger's damage is the resolved
-    type (`PowerPlaces.Draw`'s `dealtDamageType`); its post-commit start runs as the completion's principal, so the
-    trigger acts on whoever is inside through the data portal as the completion, not anonymously.
+    now (in range and sight; refused, "nothing happens") and sharing its code - the line and the GM's notes naming
+    its effect, as the cast-now path's do; the trigger's damage is the resolved type (`PowerPlaces.Draw`'s
+    `dealtDamageType`); its post-commit start's trigger dispatch runs as the ambient the time system had, as the
+    scene triggers do for whoever fires them and as the cast-now path runs it as the caller - not as the completion's
+    principal for the caster, which reaches the caster alone - so the trigger acts on whoever is inside through the
+    data portal.
   The shared code is extracted into `PowerCastStarter` (picking and re-planning the targets, starting the exchange
   and the offers) and used by the cast-now and the completion path alike - no duplicate code paths.
 - **The color paid for `{M}` sets the damage type (decision 51):** `MagicSchoolDefinition.DamageType` - a nullable

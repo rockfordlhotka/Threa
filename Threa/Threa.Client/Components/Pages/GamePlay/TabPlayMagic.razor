@@ -1001,8 +1001,9 @@
             || string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType)
             || schoolInfos == null)
             return "";
-        // Compared the way PowerCasting.DamageTypeFor compares the school (review finding 7)
-        var school = schoolInfos.FirstOrDefault(s => string.Equals(s.Id, schoolId, StringComparison.OrdinalIgnoreCase));
+        // Compared the way PowerCasting.DamageTypeFor compares the school, active schools only (task D finding
+        // 7, task C finding 5): an inactive school's color sets nothing, so it hints nothing here either
+        var school = schoolInfos.FirstOrDefault(s => s.IsActive && string.Equals(s.Id, schoolId, StringComparison.OrdinalIgnoreCase));
         return string.IsNullOrWhiteSpace(school?.DamageType)
             ? ""
             : $" — {school!.DamageType!.Trim()} damage";

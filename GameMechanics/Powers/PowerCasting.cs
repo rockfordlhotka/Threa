@@ -197,6 +197,14 @@ public class CastPayload
     [JsonPropertyName("staffRights")]
     public bool StaffRights { get; set; }
 
+    /// <summary>The table the cast started at (task D finding 6): the table whose GM's, an administrator's
+    /// or its NPC agent's rights the cast started with (<see cref="StaffRights"/>). The completion's staff
+    /// map rights are scoped to it - they read that table's map with them, and no token of any other.
+    /// <see cref="Guid.Empty"/> for a cast started with no table, and for one stored before this
+    /// (optional, so stored casts stay readable).</summary>
+    [JsonPropertyName("staffTableId")]
+    public Guid StaffTableId { get; set; }
+
     public string Serialize() => JsonSerializer.Serialize(this);
 }
 

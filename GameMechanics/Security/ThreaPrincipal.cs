@@ -56,9 +56,18 @@ public static class ThreaPrincipal
     /// Claim of a server-made principal that reads with the staff rights a cast started with
     /// (<see cref="ForCastCompletion"/>): the time system completes a full-round cast as the server, and
     /// the cast's completion re-plans an area, a chain or a place's aim with the rights the cast itself
-    /// started with (design/POWERS.md "Built (stage 10c)").
+    /// started with (design/POWERS.md "Built (stage 10c)"). Scoped to one table with
+    /// <see cref="CastStaffTableClaim"/>: the staff rights read the map of the table the cast started at,
+    /// and no token of any other (task D finding 6).
     /// </summary>
     public const string ServerStaffClaim = "threa:server_staff";
+
+    /// <summary>
+    /// Claim of a server-made principal's staff rights, scoped to the table they were read at
+    /// (<see cref="ForCastCompletion"/>): the id of the table the cast started at. The staff rights
+    /// see every token of that table's map only (task D finding 6).
+    /// </summary>
+    public const string CastStaffTableClaim = "threa:cast_staff_table";
 
     /// <summary>
     /// Claim of a server-made principal for a cast's completion (<see cref="ForCastCompletion"/>): it may
@@ -75,9 +84,11 @@ public static class ThreaPrincipal
     /// exchanges it starts), reading the map with the staff rights the cast started with when
     /// <paramref name="staffRights"/> (the cast started with the table's GM's or an administrator's rights,
     /// or with its NPC agent's - the agent acts for the GM), so a hidden NPC the cast reaches stays a
-    /// target it reaches at completion, as it was when the cast started. Never make one for anything else.
+    /// target it reaches at completion, as it was when the cast started. The staff rights are scoped to
+    /// the table the cast started at (<paramref name="staffTableId"/>: task D finding 6) - they see every
+    /// token of that table's map and no token of any other. Never make one for anything else.
     /// </summary>
-    internal static ClaimsPrincipal ForCastCompletion(int characterId, bool staffRights)
+    internal static ClaimsPrincipal ForCastCompletion(int characterId, bool staffRights, Guid staffTableId)
     {
         var claims = new List<Claim>
         {
@@ -85,16 +96,29 @@ public static class ThreaPrincipal
             new Claim(CastCompletionClaim, "1")
         };
         if (staffRights)
+        {
             claims.Add(new Claim(ServerStaffClaim, "1"));
+            claims.Add(new Claim(CastStaffTableClaim, staffTableId.ToString("D")));
+        }
         return new(new ClaimsIdentity(claims, "threa:server"));
     }
+
+    /// <summary>The table a server-made principal's staff rights are scoped to
+    /// (<see cref="ForCastCompletion"/>, <see cref="CastStaffTableClaim"/>), or null when it carries no
+    /// staff rights or no table with them.</summary>
+    public static Guid? ServerStaffTableId(IPrincipal? principal) =>
+        principal is ClaimsPrincipal { Identity.IsAuthenticated: true } p
+        && Guid.TryParse(p.FindFirst(CastStaffTableClaim)?.Value, out var id)
+            ? id
+            : null;
 
     /// <summary>Whether this is a server-made principal for a cast's completion (<see cref="ForCastCompletion"/>).</summary>
     public static bool IsCastCompletion(IPrincipal? principal) =>
         principal is ClaimsPrincipal { Identity.IsAuthenticated: true } p && p.FindFirst(CastCompletionClaim) != null;
 
     /// <summary>Whether this is a server-made principal reading with the staff rights a cast started with
-    /// (<see cref="ForCastCompletion"/>).</summary>
+    /// (<see cref="ForCastCompletion"/>). The rights are scoped to the table the cast started at
+    /// (<see cref="ServerStaffTableId"/>): a read checks the table against it (task D finding 6).</summary>
     public static bool IsServerStaff(IPrincipal? principal) =>
         principal is ClaimsPrincipal { Identity.IsAuthenticated: true } p && p.FindFirst(ServerStaffClaim) != null;
 

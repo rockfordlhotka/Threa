@@ -231,10 +231,12 @@ public class PowerCastStarter
         {
             // What the caster sees of each one, read once as the cast picked them (task C finding 3): the chain
             // ends at the first target the caster can't see, by the same rule PickTargetsAsync uses - staff
-            // rights see all (the cast started with them: the completion reads with the equivalent rights)
+            // rights see all (the cast started with them: the completion reads with the equivalent rights, its
+            // staff rights scoped to the table the cast started at - task D finding 6, as SeesAllAsync reads them)
             var facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, targetIds);
             var user = _applicationContext.User;
-            var onMap = !(ThreaPrincipal.IsStaff(user) || ThreaPrincipal.IsServerStaff(user)
+            var onMap = !(ThreaPrincipal.IsStaff(user)
+                          || ThreaPrincipal.ServerStaffTableId(user) == tableId
                           || ThreaPrincipal.AgentTableId(user) == tableId)
                 && await _mapQueries.PostureOfAsync(tableId, caster.Id) != null;
             var kept = new List<Character>();

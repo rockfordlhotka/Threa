@@ -807,8 +807,10 @@ public sealed class MapQueries
         || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId
         // A server-made principal for a cast's completion reading with the staff rights the cast started
         // with (ThreaPrincipal.ForCastCompletion, design/POWERS.md "Built (stage 10c)"): it reads every
-        // token, as the GM's or the agent's cast started with did
-        || ThreaPrincipal.IsServerStaff(_applicationContext.User);
+        // token of the table the cast started at - the table the staff claim is scoped to (task D finding
+        // 6) - as the GM's or the agent's cast started with did, and no token of any other
+        || ThreaPrincipal.IsServerStaff(_applicationContext.User)
+            && ThreaPrincipal.ServerStaffTableId(_applicationContext.User) == tableId;
 
     // The table's active scene with its tokens and walls in meters, or null when there is none
     private async Task<ActiveMapScene?> LoadActiveSceneAsync(Guid tableId)
