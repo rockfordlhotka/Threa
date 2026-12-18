@@ -1009,17 +1009,26 @@
             : $" — {school!.DamageType!.Trim()} damage";
     }
 
-    // The note under the choice, when the power deals damage and asks mana of any one school: what the colors give
-    private string? AnySchoolDamageNote => selected != null
-        && !string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType)
-        && PowerCasting.AnyManaAmount(selected.Power) > 0
-        && schoolInfos != null
-        ? $"The color paid sets the damage type ({(string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType) ? "" : selected.Power.Outcome.DamageType.Trim())} otherwise): "
-            + string.Join("; ", schoolInfos
+    // The note under the choice, when the power deals damage and asks mana of any one school: what the colors give.
+    // Null when no active school sets a damage type (task E finding 5): the color paid sets nothing, and a note
+    // ending in an empty list would say nothing
+    private string? AnySchoolDamageNote
+    {
+        get
+        {
+            if (selected == null || string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType)
+                || PowerCasting.AnyManaAmount(selected.Power) <= 0 || schoolInfos == null)
+                return null;
+            var colors = schoolInfos
                 .Where(s => s.IsActive && !string.IsNullOrWhiteSpace(s.DamageType))
                 .OrderBy(s => s.DisplayOrder)
-                .Select(s => $"{s.Name} — {s.DamageType!.Trim()}"))
-        : null;
+                .Select(s => $"{s.Name} — {s.DamageType!.Trim()}")
+                .ToList();
+            return colors.Count == 0
+                ? null
+                : $"The color paid sets the damage type ({selected.Power.Outcome.DamageType.Trim()} otherwise): {string.Join("; ", colors)}";
+        }
+    }
 
     // Decision 51: settle the cast form's any-one-school choice when what's chosen or the pools changed (the
     // character reloaded, the generic payment moved onto another school's mana): a school chosen that is no

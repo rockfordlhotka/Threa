@@ -76,10 +76,13 @@ public static class AccessChecks
         return (await Dal<ITableDal>(applicationContext).GetTableCharactersAsync(tableId)).Any(tc => tc.PlayerId == me);
     }
 
-    /// <summary>Whether the caller runs the table: its game master, or an administrator.</summary>
-    public static async Task<bool> IsTableGameMasterAsync(ApplicationContext applicationContext, Guid tableId)
+    /// <summary>Whether the caller runs the table: its game master, or an administrator.
+    /// <paramref name="asUser"/>: the caller the check is made for instead of the ambient one (a full-round
+    /// cast's completion reading a map in the time system's flow, with the rights the cast started with;
+    /// design/POWERS.md "Built (stage 10c)").</summary>
+    public static async Task<bool> IsTableGameMasterAsync(ApplicationContext applicationContext, Guid tableId, IPrincipal? asUser = null)
     {
-        var user = applicationContext.User;
+        var user = asUser ?? applicationContext.User;
         if (ThreaPrincipal.IsAdministrator(user))
             return true;
         if (ThreaPrincipal.PlayerId(user) is not { } me)
@@ -125,10 +128,13 @@ public static class AccessChecks
     /// as its caster (design/POWERS.md "Built (stage 10c)"), reading the map the caster reads and starting
     /// the cast's exchanges as the caster. A plain <see cref="ThreaPrincipal.ForCharacter"/> isn't (it
     /// reads and changes its one character and nothing else).
+    /// <paramref name="asUser"/>: the caller the check is made for instead of the ambient one - a full-round
+    /// cast's completion reads the map in the time system's own flow and unit of work, with the rights the
+    /// cast started with passed to it explicitly (the shared context's user is never swapped).
     /// </summary>
-    public static async Task<bool> IsTableMemberAsync(ApplicationContext applicationContext, Guid tableId)
+    public static async Task<bool> IsTableMemberAsync(ApplicationContext applicationContext, Guid tableId, IPrincipal? asUser = null)
     {
-        var user = applicationContext.User;
+        var user = asUser ?? applicationContext.User;
         if (ThreaPrincipal.IsAdministrator(user))
             return true;
         // A server-made principal for a cast's completion (ThreaPrincipal.ForCastCompletion): its caster's tables only

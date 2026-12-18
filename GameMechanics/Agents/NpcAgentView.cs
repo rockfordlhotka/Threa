@@ -452,10 +452,14 @@ public class NpcAgentView
             IReadOnlyList<string>? anySchoolDamage = null;
             if (schools != null && settings.Outcome.DamageType != null && PowerCasting.AnyManaAmount(settings) > 0)
             {
-                anySchoolDamage = [.. schools
+                // Null when no active school sets a damage type (task E finding 5): the color paid sets nothing,
+                // and an empty list would say there is nothing to say
+                var colors = schools
                     .Where(s => !string.IsNullOrWhiteSpace(s.DamageType))
                     .OrderBy(s => s.DisplayOrder)
-                    .Select(s => $"{s.Name} — {s.DamageType!.Trim()} damage")];
+                    .Select(s => $"{s.Name} — {s.DamageType!.Trim()} damage")
+                    .ToList();
+                anySchoolDamage = colors.Count == 0 ? null : colors;
             }
             string? healing = settings.Outcome.Healing switch
             {

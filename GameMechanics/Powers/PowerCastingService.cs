@@ -332,8 +332,8 @@ public class PowerCastResolver
         if (target == null)
             return Line($"{caster.Name}'s casting of {name} completes, but {cast.TargetName} isn't here: nothing happens.");
         // Where the target is now, as a targeted exchange reads the map again when it resolves; the facts ride
-        // the attack's exchange too (review finding 3), read as the cast reads the map (review finding 1: a
-        // scope of its own as the rights the cast started with)
+        // the attack's exchange too (review finding 3), read as the cast reads the map (task E finding 1: in the
+        // time system's flow and unit of work, with the rights the cast started with passed explicitly)
         MapTargetFacts? mapFacts = null;
         if (!ReferenceEquals(target, caster))
         {
@@ -347,7 +347,10 @@ public class PowerCastResolver
 
         var now = caster.CurrentGameTimeSeconds;
         var roll = Roll(power, cast.Boost, cast.MultipleActionPenalty, cast.ExtraTV);
-        var (parts, sustainId) = OnCaster(caster, power, roll, target.Id, target.Name, cast.FailRounds);
+        // A full-round place's sustain names "a place", as the cast-now path's does (CastOnPlaceAsync): the
+        // caster is not what the place is sustained on (task E finding 4)
+        var sustainedTarget = PowerCasting.IsPlace(power.Power) ? "a place" : target.Name;
+        var (parts, sustainId) = OnCaster(caster, power, roll, target.Id, sustainedTarget, cast.FailRounds);
         PowerPaid pumped = new(0, 0, []);
         if (roll.Succeeded && cast.Pump > 0)
         {
@@ -359,9 +362,11 @@ public class PowerCastResolver
 
         // Stage 10c: a power attack, an area, a chain or a place completes as the cast-now path does it - the
         // exchange it starts, the targets it re-plans, the region it draws - once the time system's save commits.
-        // The time system runs as the server, not as the player: the completion's map reads run in scopes of their
-        // own as the rights the cast started with (review finding 1 and 5), and the exchanges are started as the
-        // caster's server-made principal. The same order the cast now routes in (CastOnCasterAsync): an area or a
+        // The time system runs as the server, not as the player: the completion's map reads run in the time
+        // system's own flow and unit of work - its batch holds the write lock, and a second connection would wait
+        // on it (task E finding 1) - with the rights the cast started with passed to them explicitly, and the
+        // exchanges are started as the caster's server-made principal. The same order the cast now routes in
+        // (CastOnCasterAsync): an area or a
         // chain first (it may well be an attack, whose completion re-plans its targets rather than starting one
         // exchange on a single target), then a place, then the single-target attack. A sustained power whose
         // completion is refused drops its concentration (review finding 2), and the parts - the pump paid - stay
@@ -440,18 +445,19 @@ public class PowerCastResolver
         // power's own damage type stands, whatever school's mana it was paid with
         var schools = cast.AnySchool != null ? await _schools.GetAllSchoolsAsync() : [];
         var damageType = PowerCasting.DamageTypeFor(settings, cast.AnySchool, schools);
-        parts.Add(PowerCastStarter.WhatMany(settings, roll, [target.Name]));
         var tableId = caster.TableIds.FirstOrDefault();
         if (tableId == Guid.Empty)
         {
             // The exchange can't be started (review finding 2): the sustained concentration drops, and the parts
-            // (the pump paid) stay in the line
+            // (the pump paid) stay in the line. No "defends" part (task E finding 3): nobody defends - the GM
+            // resolves the cast by hand, and the line doesn't say otherwise
             if (DropSustain(caster, sustainId) is { } dropped)
                 parts.Add(dropped);
             return new CastCompletion(
                 Describe(caster.Name, power.Name, target.Name, roll, parts, "completes"),
                 [$"GM: {caster.Name} isn't at a table anymore: resolve {caster.Name}'s {power.Name} on {target.Name} by hand (AV {roll.Total})."]);
         }
+        parts.Add(PowerCastStarter.WhatMany(settings, roll, [target.Name]));
 
         // The map facts read at completion ride the exchange, as the cast-now path's do (review finding 3):
         // the range, the cover and the sight between the two are read again when it resolves
@@ -523,11 +529,14 @@ public class PowerCastResolver
     /// <summary>
     /// A full-round area's or chain's completion: what it reaches is re-planned now from the map as it stands (the
     /// aim the cast stored: who is in the area now; a chain's stored targets kept in order while each is still a
-    /// valid next link, the chain ending at the first that isn't), read as the cast started reading it (review
-    /// finding 5: with the staff rights the cast started with, when it had them), then per target what the cast-now
-    /// path does once its caster is saved (the exchanges, the offers, the map effect), after the save commits, as
-    /// the caster's server-made principal. No one in the area now, and a chain that reaches no one: the line says
-    /// so, the cast stays spent; a sustained power that reaches no one drops its concentration (review finding 2).
+    /// valid next link, the chain ending at the first that isn't), read in the time system's own flow and unit of
+    /// work with the rights the cast started with (task E finding 1: with the staff rights the cast started with,
+    /// when it had them, passed explicitly - the batch holds its write lock, and a second connection would wait on
+    /// it), then per target what the cast-now path does once its caster is saved (the exchanges, the offers, the
+    /// map effect), after the save commits, as the caster's server-made principal. No one in the area now, and a
+    /// chain that reaches no one: the line says so, the cast stays spent - and when the map was taken down before
+    /// the completion and the cast stored no targets to fall back on, the GM is told to resolve the cast by hand
+    /// (task E finding 2); a sustained power that reaches no one drops its concentration (review finding 2).
     /// </summary>
     private async Task<CastCompletion> CompleteManyAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
         IReadOnlyDictionary<int, CharacterEdit>? others, CastRoll roll, List<string> parts, long now, int pumpedAmount,
@@ -550,16 +559,19 @@ public class PowerCastResolver
                 [$"GM: {caster.Name} isn't at a table anymore: resolve {caster.Name}'s {power.Name} by hand."]);
         }
 
-        // What it reaches now, read as the cast started reading the map (a scope of its own as the rights the
-        // cast started with - review findings 1 and 5). The map read failing (task D finding 4): the cast stays
-        // spent, the parts - the pump paid - stay in the line, the sustained concentration drops, and the GM
-        // resolves the cast by hand, as MapNowAsync catches its own read's failure
+        // What it reaches now, read as the cast started reading the map (task E finding 1: in this flow and unit
+        // of work - the time system's batch holds its write lock, and a second connection - a new scope, a
+        // suppressed flow - would wait on it - with the cast's rights passed explicitly, the server-made
+        // principal for its caster, carrying the staff rights the cast started with scoped to the table it
+        // started at). The map read failing (task D finding 4): the cast stays spent, the parts - the pump paid -
+        // stay in the line, the sustained concentration drops, and the GM resolves the cast by hand, as
+        // MapNowAsync catches its own read's failure
+        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId);
         PickedTargets replan;
         try
         {
-            replan = await AsCastReaderAsync(caster, cast, services =>
-                services.GetRequiredService<PowerCastStarter>()
-                    .ReplanManyAsync(caster, power, cast.Area, cast.TargetIds, cast.X, tableId, others));
+            replan = await _starter.ReplanManyAsync(caster, power, cast.Area, cast.TargetIds, cast.X, tableId, others,
+                principal);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -606,13 +618,17 @@ public class PowerCastResolver
         // power's own damage type stands, whatever school's mana it was paid with
         var manySchools = cast.AnySchool != null ? await _schools.GetAllSchoolsAsync() : [];
         var damageType = PowerCasting.DamageTypeFor(settings, cast.AnySchool, manySchools);
+        // The map was taken down before the completion and the cast stored no targets to fall back on (task E
+        // finding 2): "no one is in the area" alone would leave the GM to guess - a GM-only line tells them to
+        // resolve the cast by hand (AV, SV, what it does), as the place's no-map note does
+        if (replan.NoMap && replan.Targets.Count == 0)
+            gmLines.Add($"GM: there's no battle map up: resolve {caster.Name}'s {power.Name} by hand "
+                + $"(AV {roll.Total}, SV {PowerCasting.Signed(roll.SuccessValue)}, {DoesWhat(settings, effectName, damageType)}).");
         var many = _starter.BuildMany(tableId, caster, power, replan, roll, cast.X + pumpedAmount, cast.X, cast.Subtle,
             casterHidden, effectName, now, damageType);
         var reached = replan.Targets.Count == 0 ? "anyone" : Names(replan.Targets);
         // The exchanges start and the post-commit scope runs as the cast completion's principal for the caster
-        // (task C findings 2 and 4), the staff rights it may read the map with scoped to the table the cast
-        // started at (task D finding 6)
-        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId);
+        // (task C findings 2 and 4) - the same one the completion's map reads were made with (task E finding 1)
         // The by-hand notes of targets the players are shown stay on the players' line only as the cast's own
         // would (task C finding 1): a hidden caster's or a subtle cast's notes are the GM's only, and the
         // hidden targets' are split onto the GM's line as StartManyAsync does (many.HiddenTargets)
@@ -631,13 +647,33 @@ public class PowerCastResolver
         return new CastCompletion(Describe(caster.Name, power.Name, null, roll, parts, "completes"), gmLines);
     }
 
+    // What the power does where it lands, for the GM's by-hand note (task E finding 2): its damage and its effect,
+    // or what it waits for, on each target the cast would have reached
+    private static string DoesWhat(PowerSettings settings, string? effectName, string? damageType)
+    {
+        if (PowerCasting.IsAttack(settings))
+        {
+            var what = new List<string>();
+            var damage = damageType ?? settings.Outcome.DamageType;
+            if (!string.IsNullOrWhiteSpace(damage))
+                what.Add($"{damage!.Trim()} damage{(settings.Outcome.BaseDamage > 0 ? $" ({settings.Outcome.BaseDamage} base)" : "")}");
+            if (effectName != null)
+                what.Add(effectName);
+            return what.Count > 0 ? $"{string.Join(" and ", what)} on each it reaches" : "its effect on each it reaches";
+        }
+        if (PowerOffers.Holds(settings))
+            return "each it reaches waits to accept or resist it";
+        return effectName != null ? $"{effectName} on each it reaches" : "its effect on each it reaches";
+    }
+
     /// <summary>
     /// A full-round place's completion: the aim re-planned now (in range and sight, as the cast checked it when it
-    /// started; read as the cast started reading it - review finding 5), then the region drawn as the cast-now path
-    /// draws it - in this unit of work, its trigger doing the power to whoever is in it - and once the save commits
-    /// the region's explosion plays and whoever is in it is acted on. Refused now: nothing happens, the cast stays
-    /// spent; a sustained place whose completion is refused drops its concentration, and the parts - the pump paid -
-    /// stay in the line (review finding 2). Without a map: the GM applies it by hand.
+    /// started; read in the time system's own flow and unit of work with the rights the cast started with passed
+    /// explicitly - task E finding 1), then the region drawn as the cast-now path draws it - in this unit of work,
+    /// its trigger doing the power to whoever is in it - and once the save commits the region's explosion plays and
+    /// whoever is in it is acted on. Refused now: nothing happens, the cast stays spent; a sustained place whose
+    /// completion is refused drops its concentration, and the parts - the pump paid - stay in the line (review
+    /// finding 2). Without a map: the GM applies it by hand.
     /// </summary>
     private async Task<CastCompletion> CompletePlaceAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
         CastRoll roll, List<string> parts, Guid? sustainId, long now, int pumpedAmount)
@@ -689,15 +725,19 @@ public class PowerCastResolver
         var casterHidden = Messaging.ActivityLogVisibility.HiddenFromPlayers(caster);
         var name = PowerPlaces.RegionName(caster.Name, power.Name, subtle);
 
-        // Where it goes now, read as the cast started reading the map (a scope of its own as the rights the cast
-        // started with - review findings 1 and 5). The map read failing (task D finding 4): the cast stays spent,
-        // the parts - the pump paid - stay in the line, the sustained concentration drops, and the GM resolves the
-        // cast by hand, as MapNowAsync catches its own read's failure
-        Task<MapAreaPlan> PlanAsync(int x) => AsCastReaderAsync(caster, cast, services =>
-            services.GetRequiredService<MapQueries>().PlanAreaAsync(tableId, caster.Id,
-                PowerCasting.TemplateKind(settings.Delivery.AreaShape), settings.Delivery.AreaMeters ?? 0,
-                PowerCasting.RangeWith(settings, x),
-                cast.Area is { AtCharacterId: null } spot ? new MapPoint(spot.X, spot.Y) : null, cast.Area?.AtCharacterId));
+        // Where it goes now, read as the cast started reading the map (task E finding 1: in this flow and unit of
+        // work - the time system's batch holds its write lock, and a second connection - a new scope, a suppressed
+        // flow - would wait on it - with the cast's rights passed explicitly, the server-made principal for its
+        // caster, carrying the staff rights the cast started with scoped to the table it started at). The map read
+        // failing (task D finding 4): the cast stays spent, the parts - the pump paid - stay in the line, the
+        // sustained concentration drops, and the GM resolves the cast by hand, as MapNowAsync catches its own
+        // read's failure
+        var principal = ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId);
+        Task<MapAreaPlan> PlanAsync(int x) => _mapQueries.PlanAreaAsync(tableId, caster.Id,
+            PowerCasting.TemplateKind(settings.Delivery.AreaShape), settings.Delivery.AreaMeters ?? 0,
+            PowerCasting.RangeWith(settings, x),
+            cast.Area is { AtCharacterId: null } spot ? new MapPoint(spot.X, spot.Y) : null, cast.Area?.AtCharacterId,
+            principal);
         MapAreaPlan plan;
         try
         {
@@ -814,20 +854,6 @@ public class PowerCastResolver
         }
     }
 
-    /// <summary>
-    /// Runs <paramref name="work"/> in a DI scope of its own, as the rights the cast started with (review findings
-    /// 1 and 5): the shared <see cref="ApplicationContext"/> user is never swapped - in Blazor that would push
-    /// the auth state to the GM's circuit, and any concurrent portal call would run as the caster - so each map
-    /// read the completion needs is a new scope apart from the caller's async flow (<see cref="AsCharacter"/>;
-    /// the time system runs as the server, not as the player), with the cast completion's principal for the
-    /// caster (<see cref="ThreaPrincipal.ForCastCompletion"/>, carrying the staff rights when the cast started
-    /// with them - task C finding 4): a hidden NPC the cast reaches stays a target it reaches, as it was when
-    /// the cast started. It is the only principal the map's checks read as a member of every table its caster
-    /// is at (design/POWERS.md "Built (stage 10c)").
-    /// </summary>
-    private Task<T> AsCastReaderAsync<T>(CharacterEdit caster, CastPayload cast, Func<IServiceProvider, Task<T>> work) =>
-        AsCharacter.RunAsAsync(_scopes, ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId), work);
-
     // A line for the table once the time system's save commits (a full-round cast's own follow-up)
     private void PublishLine(Guid tableId, string message, bool gmOnly)
     {
@@ -848,7 +874,11 @@ public class PowerCastResolver
     /// its rights (task D finding 3: the refusal a cast's completion gives is no weaker than the cast-now path's,
     /// and a target the players can't see is not let off unchecked because the completion reads as the caster
     /// alone) - and, when the ambient can't read the map (a caller the table doesn't know), as the cast started
-    /// reading it (<see cref="AsCastReaderAsync"/>), so the completion never loses the caster's own map read.</summary>
+    /// reading it, so the completion never loses the caster's own map read. Both reads run in this flow and unit
+    /// of work (task E finding 1: the time system's batch holds its write lock, and a second connection would
+    /// wait on it); the cast's own read carries its rights explicitly - the server-made principal for its caster,
+    /// with the staff rights the cast started with scoped to the table it started at - instead of swapping the
+    /// shared context's user.</summary>
     private async Task<(MapTargetFacts? Facts, string? Refusal)> MapNowAsync(CharacterEdit caster, CastPayload cast,
         CastablePower power, CharacterEdit target, int x)
     {
@@ -867,12 +897,9 @@ public class PowerCastResolver
         }
         try
         {
-            return await AsCastReaderAsync(caster, cast, async services =>
-            {
-                var facts = await services.GetRequiredService<MapQueries>()
-                    .GetFactsAsync(tableId, caster.Id, target.Id);
-                return (facts, PowerCasting.MapRefusal(facts, power, target.Name, x));
-            });
+            var facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, target.Id,
+                ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId));
+            return (facts, PowerCasting.MapRefusal(facts, power, target.Name, x));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

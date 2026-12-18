@@ -1029,7 +1029,8 @@ public class PowerFullRoundTests : TestBase
     {
         // Review finding 4: the completion's post-commit work runs in a scope of its own - the scope that made
         // the cast may be disposed by then. The completion here is made from a scope disposed before it runs:
-        // its map read and its post-commit exchange still work, each in a fresh scope
+        // its map read (in the caller's flow and unit - task E finding 1) and its post-commit exchange still
+        // work, the exchange's in a fresh scope
         var alia = await CasterAsync();
         var bo = await CharacterAsync("Bo", 43);
         await Casting.CastAsync(alia.Id, Bolt(bo.Id));
@@ -1665,5 +1666,160 @@ public class PowerFullRoundTests : TestBase
         StringAssert.Contains(done!.Line, "it couldn't be drawn on the map");
         StringAssert.Contains(done.Line, "nothing to sustain", "the drop note stays in the line");
         Assert.IsFalse(alia.Effects.Any(e => e.Name == "Sustaining: Fire Field"), "the concentration dropped");
+    }
+
+    // ----- the fourth code review's findings (task E) -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundChain_TheCompletionRunsInTheTimeSystemsUnit_AVisionCacheMissJoinsTheBatch()
+    {
+        // Task E finding 1: the completion's map reads run in the ambient flow and unit - the time system's
+        // batch holds its BEGIN IMMEDIATE lock, and a second connection (a new scope, a suppressed flow)
+        // would wait on it (~30 s then SQLITE_BUSY). The completion runs as the time system runs it, inside
+        // a unit of work; the scene's vision was computed at the cast (its cache warm), and Bo moves while
+        // the casting is going, so the completion's read computes the vision again: its exploration write
+        // (SceneVisibility saves through its own unit of work) must join the batch's unit, not open a
+        // second connection and wait on its write lock
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Chain, Range = 3, ChainJumps = 2, ChainMeters = 10 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        var cy = await CharacterAsync("Cy", 44);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 6, 2), (cy.Id, 12, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(null, bo.Id, cy.Id));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // Bo moves while the casting is still going: the scene's state changed, so the completion's map
+        // read computes the vision again (a cache miss) and saves the exploration rows through a unit of work
+        await MoveTokenAsync(bo.Id, 7, 2);
+
+        CastTotal(alia, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        cy = await Characters.FetchAsync(cy.Id);
+        var unit = Services!.GetRequiredService<IUnitOfWork>();
+        var exploration = Services!.GetRequiredService<ISceneExplorationDal>();
+
+        // The completion inside the time system's unit of work: it must complete promptly - the vision write
+        // joins the batch's unit instead of a second connection waiting on its write lock
+        var completion = unit.RunAsync(() => Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [cy.Id] = cy }));
+        var finished = await Task.WhenAny(completion, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.AreEqual(completion, finished,
+            "the completion's map reads must run in the ambient unit: a vision-cache miss must not open a second connection and wait on the batch's write lock");
+        var done = await completion;
+
+        // The chain reached Bo and Cy (Bo at 7 m off, within Range 3; Cy a jump off): the exchanges started,
+        // no by-hand note - the map was read in the batch's unit - and the vision's exploration rows went
+        // in with it
+        StringAssert.Contains(done!.Line, "Bo and Cy defend against AV 12");
+        Assert.AreEqual(0, done.GmNotes.Count, "the map was read in the batch's unit: no by-hand note");
+        await WaitForExchangesAsync(bo.Id, cy.Id);
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(bo.Id), "the chain reaches Bo at completion");
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(cy.Id), "and Cy - the jump still within 10 m");
+        Assert.IsTrue((await exploration.GetExplorationAsync(_sceneId)).Count > 0,
+            "the vision-cache miss's exploration write joined the batch's unit");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundArea_TheMapTakenDownByCompletion_TheGmIsToldToResolveItByHand()
+    {
+        // Task E finding 2: the map was taken down before the completion and the cast stored no targets to
+        // fall back on (it was aimed at a spot on the map): "no one is in the area" alone would leave the GM
+        // to guess - a GM-only line tells them to resolve the cast by hand (AV, SV, what it does), as the
+        // place's no-map note does
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        // An area aimed at a spot on the map: no targets stored to fall back on
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(X: 4, Y: 2)));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // The map is taken down while the casting is still going
+        await Tables.SetActiveSceneAsync(_tableId, null);
+
+        CastTotal(alia, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "no one is in the area");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "there's no battle map up");
+        StringAssert.Contains(note, "resolve Alia's Blast by hand");
+        StringAssert.Contains(note, "AV 12");
+        StringAssert.Contains(note, "SV +4");
+        StringAssert.Contains(note, "Energy damage (3 base) and Scorched on each it reaches");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_CasterOffEveryTableByCompletion_TheLineDoesNotSayDefends()
+    {
+        // Task E finding 3: the exchange can't be started without a table, and no one defends: the "defends"
+        // part is only added once the table check passes, so the line doesn't say otherwise while it asks
+        // the GM to resolve the cast by hand
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // The GM takes Alia off her table while the casting is still going
+        await Tables.RemoveCharacterFromTableAsync(_tableId, alia.Id);
+        alia = await Characters.FetchAsync(alia.Id);
+
+        CastTotal(alia, 12);
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "completes");
+        Assert.IsFalse(done.Line.Contains("defends"), "no one defends: the line doesn't say otherwise");
+        Assert.IsFalse(done.Line.Contains("waiting for"), "and the cast waits for no one");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "isn't at a table anymore");
+        StringAssert.Contains(note, "resolve Alia's Bolt on Bo by hand (AV 12)");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlace_TheSustainedConcentrationNamesAPlace()
+    {
+        // Task E finding 4: a full-round place's sustain names "a place", as the cast-now path's does
+        // (CastOnPlaceAsync): the caster is not what the place is sustained on
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained };
+        }, skillId: "field", skillName: "Fire Field");
+
+        // No map up: the completion's no-map branch (the GM applies the place by hand); the sustained
+        // concentration OnCaster makes at completion is what the line and the effect name
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(X: 4, Y: 2),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        alia.Effects.RemoveEffect(alia.Effects.Single(e => e.EffectType == EffectType.Concentration).Id);
+
+        CastTotal(alia, 12, "field");
+        var done = await Completer.CompleteAsync(alia, action.Payload, null);
+
+        StringAssert.Contains(done!.Line, "sustained for 1 FAT a round");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "there's no battle map up");
+        StringAssert.Contains(note, "apply Alia's Fire Field");
+        var sustained = alia.Effects.Single(e => e.Name == "Sustaining: Fire Field");
+        StringAssert.Contains(sustained.Description, "Sustaining Fire Field on a place",
+            "the place's sustain names a place, as the cast-now path's does");
     }
 }

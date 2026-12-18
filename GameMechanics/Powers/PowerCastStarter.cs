@@ -15,9 +15,11 @@ using Threa.Dal.Dto;
 namespace GameMechanics.Powers;
 
 /// <summary>Whom an area or a chain reaches: its targets (as stored), the names of characters an area covers that the
-/// caller isn't shown (for the GM's line), and the area as placed, for its map effect.</summary>
+/// caller isn't shown (for the GM's line), and the area as placed, for its map effect. <see cref="NoMap"/>: the map
+/// wasn't there to plan from (a re-plan at a full-round cast's completion found no battle map up), so the targets are
+/// only whom the cast stored (task E finding 2: the completion tells the GM to resolve the cast by hand).</summary>
 public sealed record PickedTargets(IReadOnlyList<Character> Targets, IReadOnlyList<string> Hidden, MapTemplate? Area,
-    double MetersPerSquare, bool AimedAtCaster = false);
+    double MetersPerSquare, bool AimedAtCaster = false, bool NoMap = false);
 
 /// <summary>A power attack cast and paid, its exchange started once the caster is saved (stage 5a).</summary>
 public sealed record PendingAttack(Guid TableId, string CasterName, int TargetId, string TargetName, TargetingAttackerData Data);
@@ -201,10 +203,15 @@ public class PowerCastStarter
     /// isn't. Never refuses: the cast is spent whatever it reaches (nothing is in the area, or the chain reached no
     /// one, and the line says so).
     /// <paramref name="others"/> are the characters the time system has loaded with the completion (fresher than the
-    /// stored rows where one is there). Runs as the caller it is given (the caster's server-made principal).
+    /// stored rows where one is there). <paramref name="asUser"/> is the caller the read is made for - the cast's own
+    /// rights, the server-made principal for its caster (design/POWERS.md "Built (stage 10c)") - passed explicitly
+    /// instead of the ambient context's: the completion runs in the time system's flow and unit of work (a second
+    /// connection inside its batch would wait on its write lock), so the reads carry the rights with them rather
+    /// than swapping the shared context's user (task E finding 1).
     /// </summary>
     public async Task<PickedTargets> ReplanManyAsync(CharacterEdit caster, CastablePower power, CastAreaPayload? aim,
-        IReadOnlyList<int> targetIds, int x, Guid tableId, IReadOnlyDictionary<int, CharacterEdit>? others)
+        IReadOnlyList<int> targetIds, int x, Guid tableId, IReadOnlyDictionary<int, CharacterEdit>? others,
+        IPrincipal asUser)
     {
         var settings = power.Power;
         var chain = settings.Delivery.Kind == PowerDeliveryKind.Chain;
@@ -232,13 +239,13 @@ public class PowerCastStarter
             // What the caster sees of each one, read once as the cast picked them (task C finding 3): the chain
             // ends at the first target the caster can't see, by the same rule PickTargetsAsync uses - staff
             // rights see all (the cast started with them: the completion reads with the equivalent rights, its
-            // staff rights scoped to the table the cast started at - task D finding 6, as SeesAllAsync reads them)
-            var facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, targetIds);
-            var user = _applicationContext.User;
-            var onMap = !(ThreaPrincipal.IsStaff(user)
-                          || ThreaPrincipal.ServerStaffTableId(user) == tableId
-                          || ThreaPrincipal.AgentTableId(user) == tableId)
-                && await _mapQueries.PostureOfAsync(tableId, caster.Id) != null;
+            // staff rights scoped to the table the cast started at - task D finding 6, as SeesAllAsync reads them;
+            // task E finding 1: the rights are the cast's, passed explicitly, not the ambient caller's)
+            var facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, targetIds, asUser);
+            var onMap = !(ThreaPrincipal.IsStaff(asUser)
+                          || ThreaPrincipal.ServerStaffTableId(asUser) == tableId
+                          || ThreaPrincipal.AgentTableId(asUser) == tableId)
+                && await _mapQueries.PostureOfAsync(tableId, caster.Id, asUser) != null;
             var kept = new List<Character>();
             for (var i = 0; i < targetIds.Count; i++)
             {
@@ -249,7 +256,7 @@ public class PowerCastStarter
                 // The caster sees each one it aims: a target the map can't say of, with a token on the scene,
                 // isn't seen (a token not shown to the players, as PickTargetsAsync reads it)
                 if (fact is { Known: true, CanSee: false }
-                    || onMap && !fact.Known && await _mapQueries.HasTokenAsync(tableId, targetIds[i]))
+                    || onMap && !fact.Known && await _mapQueries.HasTokenAsync(tableId, targetIds[i], asUser))
                     break;
                 if (i == 0)
                 {
@@ -272,10 +279,12 @@ public class PowerCastStarter
         // An area: from wherever it was aimed, who is in it now
         var plan = await _mapQueries.PlanAreaAsync(tableId, caster.Id, PowerCasting.TemplateKind(settings.Delivery.AreaShape),
             settings.Delivery.AreaMeters ?? 0, range,
-            aim is { AtCharacterId: null } spot ? new MapPoint(spot.X, spot.Y) : null, aim?.AtCharacterId);
+            aim is { AtCharacterId: null } spot ? new MapPoint(spot.X, spot.Y) : null, aim?.AtCharacterId, asUser);
         if (!plan.Known)
         {
-            // Without a battle map, the ones the cast stored (whom the caster named), still at the table and alive
+            // Without a battle map (it was taken down, or the caster's token is off the scene - task E finding 2),
+            // the ones the cast stored (whom the caster named), still at the table and alive; the completion knows
+            // the map wasn't there to plan from, and tells the GM when the cast stored none and reaches no one
             var targets = new List<Character>();
             foreach (var id in targetIds.Distinct())
             {
@@ -283,7 +292,7 @@ public class PowerCastStarter
                 if (row != null)
                     targets.Add(row);
             }
-            return new PickedTargets(targets, [], null, 0);
+            return new PickedTargets(targets, [], null, 0, NoMap: true);
         }
         if (plan.Refusal != null)
             return new PickedTargets([], [], null, 0); // the aim isn't there anymore: nothing is in the area

@@ -1562,10 +1562,14 @@ own code, extracted into shared helpers, never a second copy of it.
   runs as the server, not as the player). It is the one principal `AccessChecks.IsTableMemberAsync` reads as a member
   of every table the character is at - a plain `ThreaPrincipal.ForCharacter` is not, it reads and changes its one
   character only - reading the map the caster reads and starting the cast's exchanges as the caster. The completion's
-  map reads run in DI scopes of their own as the rights the cast started with (`AsCharacter.RunAsAsync`: the shared
-  `ApplicationContext`'s user is never swapped - in Blazor that would push the auth state to the GM's circuit, and
-  any concurrent portal call would run as the caster) - the same completion principal, carrying the staff rights a
-  GM's or the NPC agent's cast started with (`CastPayload.StaffRights`), scoped to the table the cast started at
+  map reads run in the time system's own flow and unit of work - its batch holds the write lock up front, and a
+  second connection (a new scope, a suppressed flow) would wait on it until SQLITE_BUSY - with the rights the cast
+  started with passed to them explicitly: the `MapQueries` methods the completion uses take the caller the read is
+  made for (`asUser`), which their access checks (`AccessChecks.IsTableMemberAsync`, `SeesAllAsync`) read instead of
+  the shared context's user - the shared `ApplicationContext`'s user is never swapped (in Blazor that would push the
+  auth state to the GM's circuit, and any concurrent portal call would run as the caster). The rights are the
+  same completion principal, carrying the staff rights a GM's or the NPC agent's cast started with
+  (`CastPayload.StaffRights`), scoped to the table the cast started at
   (`CastPayload.StaffTableId`, `ThreaPrincipal.ServerStaffTableId`): they read that table's map with them, and no
   token of any other, so a hidden NPC the cast reaches stays a target it reaches. The post-commit work runs in a scope of its own, apart from the caller's flow (the scope that
   made the cast may be disposed by then): the cast's exchanges run as the completion's principal, and a place's
@@ -1592,7 +1596,9 @@ own code, extracted into shared helpers, never a second copy of it.
     exchanges, the offers, the map effect's playback; the by-hand notes of targets the players are shown on the
     players' line only as the cast's own would be - a hidden caster's or a subtle cast's are the GM's only, and the
     hidden targets' are split onto the GM's line as `StartManyAsync` does). No one in the area now: "completes, but
-    no one is in the area".
+    no one is in the area" - and when the map was taken down before the completion and the cast stored no targets
+    to fall back on, a GM-only line goes with it: resolve the cast by hand (AV, SV, what it does), as the place's
+    no-map note does.
   - **A place:** the region is drawn at completion as `CastOnPlaceAsync`'s success path does, re-validating the aim
     now (in range and sight; refused, "nothing happens") and sharing its code - the line and the GM's notes naming
     its effect, as the cast-now path's do; the trigger's damage is the resolved type (`PowerPlaces.Draw`'s
@@ -1645,7 +1651,12 @@ own code, extracted into shared helpers, never a second copy of it.
   damage place on the caster's own square damages them at completion, its trigger running as the completion's
   principal and not anonymously; a chain link the caster can't see at completion ends the chain there; an inactive
   school's color sets nothing; `DamageTypeNames.IsKnown` is the five names only and the school edit stores the
-  canonical name; and a sustained place whose region can't be drawn keeps its sustain note in the line. The seeded
+  canonical name; and a sustained place whose region can't be drawn keeps its sustain note in the line. The fourth
+  code review's findings: a completion whose map read hits a vision-cache miss completes promptly inside the time
+  system's unit of work (the reads run in its flow and unit, the cast's rights passed to them explicitly, never a
+  second connection waiting on the batch's write lock); an area whose map was taken down before the completion, with
+  no stored targets to fall back on, tells the GM to resolve it by hand; a caster off every table by completion gets
+  no "defends" in the line; and a full-round place's sustained concentration names "a place". The seeded
   "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag
