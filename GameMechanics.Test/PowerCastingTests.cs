@@ -375,7 +375,7 @@ public class PowerCastingTests : TestBase
         RollFor(after, sv: 2);
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>()
             .CompleteAsync(after, action.Payload, null);
-        StringAssert.Contains(done, "Alia's casting of Ward completes");
+        StringAssert.Contains(done!.Line, "Alia's casting of Ward completes");
     }
 
     [TestMethod]
@@ -591,7 +591,9 @@ public class PowerCastingTests : TestBase
 
         var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
 
-        StringAssert.Contains(ex.Message, "Solara is cut off here");
+        // Stage 11: the cast is refused by PowerSuppression.Refusal before anything is paid (design/POWERS.md
+        // "Built (stage 11)"), naming the source it draws on by its name and where it is cut off (review finding 4)
+        StringAssert.Contains(ex.Message, "draws on Solara, which is cut off here");
     }
 
     [TestMethod]
@@ -615,8 +617,8 @@ public class PowerCastingTests : TestBase
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>()
             .CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
 
-        StringAssert.Contains(done, "Alia's casting of Ward on Bo completes");
-        StringAssert.Contains(done, "waiting for Bo to accept or resist it");
+        StringAssert.Contains(done!.Line, "Alia's casting of Ward on Bo completes");
+        StringAssert.Contains(done!.Line, "waiting for Bo to accept or resist it");
         Assert.IsFalse(bo.Effects.Any(e => e.Name == "Warded"), "not before Bo answers");
         await AcceptAsync(OfferTracker.WaitingFor(bo.Id).Single().OfferId);
         bo = await Characters.FetchAsync(bo.Id);
@@ -634,7 +636,7 @@ public class PowerCastingTests : TestBase
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>()
             .CompleteAsync(alia, FullRoundActions.Current(alia)!.Payload);
 
-        StringAssert.Contains(done, "Bo isn't here: nothing happens");
+        StringAssert.Contains(done!.Line, "Bo isn't here: nothing happens");
     }
 
     [TestMethod]
@@ -695,7 +697,7 @@ public class PowerCastingTests : TestBase
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>()
             .CompleteAsync(alia, FullRoundActions.Current(alia)!.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
 
-        StringAssert.Contains(done, "Bo is dead: nothing happens");
+        StringAssert.Contains(done!.Line, "Bo is dead: nothing happens");
         Assert.IsFalse(bo.Effects.Any(e => e.Name == "Warded"));
     }
 
@@ -713,8 +715,8 @@ public class PowerCastingTests : TestBase
 
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(alia, payload);
 
-        StringAssert.Contains(done, "its effect was deleted");
-        StringAssert.Contains(done, "nothing to sustain");
+        StringAssert.Contains(done!.Line, "its effect was deleted");
+        StringAssert.Contains(done!.Line, "nothing to sustain");
         Assert.IsFalse(alia.Effects.Any(e => e.EffectType == EffectType.Concentration), "no drain for nothing");
     }
     // ----- powering and Drive (stage 3b) -----
@@ -947,8 +949,8 @@ public class PowerCastingTests : TestBase
         RollFor(alia, sv: 0);
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(alia, action.Payload, null);
 
-        StringAssert.Contains(done, "pumped 2 (FAT)");
-        StringAssert.Contains(done, "(+3 rounds)");
+        StringAssert.Contains(done!.Line, "pumped 2 (FAT)");
+        StringAssert.Contains(done!.Line, "(+3 rounds)");
         Assert.AreEqual(3, alia.Fatigue.PendingDamage);
     }
     [TestMethod]
@@ -997,8 +999,8 @@ public class PowerCastingTests : TestBase
         DriveFor(alia, sv: 0);
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(alia, action.Payload, null);
 
-        StringAssert.Contains(done, "Drive 3 VIT");
-        StringAssert.Contains(done, "pumped 3 (FAT)");
+        StringAssert.Contains(done!.Line, "Drive 3 VIT");
+        StringAssert.Contains(done!.Line, "pumped 3 (FAT)");
         Assert.AreEqual(3, alia.Vitality.PendingDamage);
     }
     // ----- action options (stage 3c) -----
@@ -1146,7 +1148,7 @@ public class PowerCastingTests : TestBase
         Assert.AreEqual(1, action.Payload.Cast!.ExtraTV);
         RollFor(alia, sv: 0, tv: 9);
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(alia, action.Payload, null);
-        StringAssert.Contains(done, "vs TV 9");
+        StringAssert.Contains(done!.Line, "vs TV 9");
     }
 
     [TestMethod]

@@ -376,6 +376,8 @@
                                                         Color="@GetEffectIconColor(effect)" />
                                             <div>
                                                 <strong>@effect.Name</strong>
+                                                @* Stage 11: a suppressed effect stays on but does nothing until the suppression lifts *@
+                                                <EffectSuppressionNote Effect="effect" Character="Character" />
                                                 @if (!string.IsNullOrEmpty(effect.Source))
                                                 {
                                                     <br /><small class="text-muted">@effect.Source</small>

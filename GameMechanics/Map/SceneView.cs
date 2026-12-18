@@ -342,23 +342,23 @@ public class SceneView : ReadOnlyBase<SceneView>
     private Task FetchAsync(Guid tableId, [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal,
         [Inject] IChildDataPortal<SceneTokenList> tokenPortal, [Inject] IChildDataPortal<MapWallList> wallPortal,
         [Inject] SceneVisibility visibility, [Inject] ApplicationContext applicationContext,
-        [Inject(AllowNull = true)] IPortraitDownloads? portraits) =>
-        LoadAsync(tableId, null, tableDal, sceneDal, tokenPortal, wallPortal, visibility, applicationContext, portraits);
+        [Inject] ICharacterDal characters, [Inject(AllowNull = true)] IPortraitDownloads? portraits) =>
+        LoadAsync(tableId, null, tableDal, sceneDal, tokenPortal, wallPortal, visibility, applicationContext, characters, portraits);
 
     /// <summary>The table's GM sees the scene as character <paramref name="viewAs"/> sees it, or as the party (<see cref="ViewAsParty"/>).</summary>
     [Fetch]
     private async Task FetchAsync(Guid tableId, int viewAs, [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal,
         [Inject] IChildDataPortal<SceneTokenList> tokenPortal, [Inject] IChildDataPortal<MapWallList> wallPortal,
         [Inject] SceneVisibility visibility, [Inject] ApplicationContext applicationContext,
-        [Inject(AllowNull = true)] IPortraitDownloads? portraits)
+        [Inject] ICharacterDal characters, [Inject(AllowNull = true)] IPortraitDownloads? portraits)
     {
         // The GM only (SceneViewRule)
-        await LoadAsync(tableId, viewAs, tableDal, sceneDal, tokenPortal, wallPortal, visibility, applicationContext, portraits);
+        await LoadAsync(tableId, viewAs, tableDal, sceneDal, tokenPortal, wallPortal, visibility, applicationContext, characters, portraits);
     }
 
     private async Task LoadAsync(Guid tableId, int? viewAs, ITableDal tableDal, ISceneDal sceneDal,
         IChildDataPortal<SceneTokenList> tokenPortal, IChildDataPortal<MapWallList> wallPortal,
-        SceneVisibility visibility, ApplicationContext applicationContext, IPortraitDownloads? portraits)
+        SceneVisibility visibility, ApplicationContext applicationContext, ICharacterDal characters, IPortraitDownloads? portraits)
     {
         Lights = [];
         Beacons = [];
@@ -420,6 +420,10 @@ public class SceneView : ReadOnlyBase<SceneView>
         }
         PlayersSeeAll = scene.PlayersSeeAll;
         var tokens = await sceneDal.GetTokensAsync(scene.Id);
+        // Suppressed lights and vision are out of the map too (design/POWERS.md "Built (stage 11)"; review
+        // finding 3): the token's lists are read with them from SQL over the stored effects, so they are
+        // rebuilt here with suppression, from the characters' stored effects, before anything reads them
+        await SceneTokenSuppression.ApplyAsync(tokens, table, characters);
         // Stage 23: a portrait from another site that has no stored copy yet (a character that had it
         // before stored portraits, or one whose download is still running) is asked for in the background;
         // the maps fetch their views again once it is stored

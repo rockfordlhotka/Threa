@@ -266,7 +266,7 @@ public class ActionTakesSettingsTests : TestBase
         Assert.IsNull(outcome.Roll);
         Assert.AreEqual("Hold the door (WIL)", outcome.Name);
         Assert.AreEqual($"Alia's Hold the door (WIL), takes effect: AS {willAS + 1} + 4dF+ (+1) = {willAS + 2} vs TV 9, " +
-                        $"{(willAS + 2 >= 9 ? "success" : "failure")} (SV {(willAS + 2 - 9 >= 0 ? "+" : "")}{willAS + 2 - 9})", done);
+                        $"{(willAS + 2 >= 9 ? "success" : "failure")} (SV {(willAS + 2 - 9 >= 0 ? "+" : "")}{willAS + 2 - 9})", done!.Line);
     }
 
     [TestMethod]
@@ -277,7 +277,7 @@ public class ActionTakesSettingsTests : TestBase
 
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(c, FullRoundActions.Current(c)!.Payload);
 
-        Assert.AreEqual("Alia's Light the torch takes effect.", done);
+        Assert.AreEqual("Alia's Light the torch takes effect.", done!.Line);
     }
 
     private async Task<Guid> AddTableAsync()
@@ -374,7 +374,7 @@ public class ActionTakesSettingsTests : TestBase
         StringAssert.Contains(outcome.Message, "Vex begins using Healing salve, taking a full round: it takes effect at the end of the round");
         Assert.AreEqual((false, 3), beforeCompletion, "nothing applied or used up until it completes");
         Assert.IsTrue(FullRoundActions.IsHolding(c) || c.ActionPoints.Locked > 0, "the round's other AP is held");
-        Assert.AreEqual("Vex uses Healing salve: Soothed (5 rounds).", done);
+        Assert.AreEqual("Vex uses Healing salve: Soothed (5 rounds).", done!.Line);
         Assert.IsTrue(c.Effects.Any(e => e.Name == "Soothed"));
         Assert.AreEqual(2, (await k.Items.GetItemAsync(salve.Id)).StackSize, "used up when it completes");
     }
@@ -413,7 +413,7 @@ public class ActionTakesSettingsTests : TestBase
         StringAssert.Contains(outcome.Message, "Vex begins turning Glow on (Ring of Light), taking a full round: on at the end of the round (1 AP)");
         Assert.IsFalse(onBefore, "not on until it completes");
         Assert.AreEqual((0, 1), heldAfterStart, "its 1 AP paid, the rest held");
-        Assert.AreEqual("Vex turns Glow on (Ring of Light).", done);
+        Assert.AreEqual("Vex turns Glow on (Ring of Light).", done!.Line);
         Assert.AreEqual(0, off.TakesRounds, "switching off is at once");
         Assert.IsFalse((await Characters.FetchAsync(k.CharacterId)).Effects.Any(e => e.Name == "Glow"));
     }
@@ -464,7 +464,7 @@ public class ActionTakesSettingsTests : TestBase
 
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(c, FullRoundActions.Current(c)!.Payload);
 
-        StringAssert.StartsWith(done, "Vex's Use Healing salve is done, but not carried out:");
+        StringAssert.StartsWith(done!.Line, "Vex's Use Healing salve is done, but not carried out:");
         Assert.IsFalse(c.Effects.Any(e => e.Name == "Soothed"));
         Assert.AreEqual(3, (await k.Items.GetItemAsync(salve.Id)).StackSize);
     }
@@ -480,7 +480,7 @@ public class ActionTakesSettingsTests : TestBase
 
         var done = await Services!.GetRequiredService<FullRoundActionCompleter>().CompleteAsync(c, FullRoundActions.Current(c)!.Payload);
 
-        Assert.AreEqual("Vex's Use Healing salve is done, but not carried out: the item no longer exists.", done);
+        Assert.AreEqual("Vex's Use Healing salve is done, but not carried out: the item no longer exists.", done!.Line);
         Assert.IsFalse(c.Effects.Any(e => e.Name == "Soothed"));
     }
 

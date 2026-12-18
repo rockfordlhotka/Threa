@@ -210,6 +210,17 @@
                                                 Color="@GetEffectIconColor(effect)" />
                                     <div>
                                         <span class="small fw-bold">@effect.Name</span>
+                                        @* Stage 11 (design/POWERS.md "Built (stage 11)"): the power that put it on,
+                                           what can suppress it, and whether it is suppressed now *@
+                                        <EffectSuppressionNote Effect="effect" Character="Character" />
+                                        @if (GameMechanics.Effects.EffectState.Deserialize(effect.BehaviorState) is { PowerTags: { Count: > 0 } } powerState)
+                                        {
+                                            @foreach (var tag in powerState.PowerTags)
+                                            {
+                                                <span class="badge bg-light text-dark border ms-1"
+                                                      title="The power that put this on carries this tag: what can suppress it">@tag</span>
+                                            }
+                                        }
                                         @if (!string.IsNullOrEmpty(effect.Source))
                                         {
                                             <br /><small class="text-muted">@effect.Source</small>

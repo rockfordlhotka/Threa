@@ -29,8 +29,12 @@ public static class PlayView
         }
         var source = string.IsNullOrEmpty(effect.Source) ? "" : $" (Source: {effect.Source})";
         var description = string.IsNullOrEmpty(effect.Description) ? "" : $": {effect.Description}";
+        // Stage 11 (design/POWERS.md "Built (stage 11)"): a suppressed effect stays on but does nothing
+        var suppressed = character == null
+            ? null
+            : GameMechanics.Powers.PowerSuppression.SuppressionReason(character, effect);
 
-        return $"{effect.Name}{description}{duration}{source}";
+        return $"{effect.Name}{description}{duration}{source}{(suppressed == null ? "" : $" (suppressed: {suppressed})")}";
     }
 
     public static string EffectColor(GameMechanics.EffectRecord effect) => effect.EffectType switch

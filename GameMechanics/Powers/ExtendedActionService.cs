@@ -513,6 +513,18 @@ public class ExtendedActionService
                 return ChangeOutcome.Refuse($"{power.Name} isn't a ritual: cast it as any power.");
             if (caster.CannotActReason is { } cannotAct)
                 return ChangeOutcome.Refuse($"{cannotAct}: {caster.Name} can't begin {power.Name}.");
+            // At a table everything is timed from the table's clock (a character's can lag it): the clock comes
+            // up first, so the suppression check reads the cut-offs at the table's time (the third review's finding 3)
+            var now = CharacterChronicle.TableTime(table);
+            if (caster.CurrentGameTimeSeconds < now)
+                caster.CurrentGameTimeSeconds = now;
+            // Suppressed on the character (stage 11): a ritual begun from it can't be worked while suppressed.
+            // The source is said by its name: what the character carries, and the library's for any it doesn't
+            // (the third review's finding 6)
+            if (PowerSuppression.Refusal(caster, power.Name, power.Power,
+                    await PowerSuppression.MissingSourceNamesAsync(caster, power.Power, _sources.GetSourceAsync))
+                    is { } suppressed)
+                return ChangeOutcome.Refuse(suppressed);
             // The join's own check before the action is set up, so a refusal leaves no half-set-up action
             if (caster.GetConcentrationType() == ExtendedActions.ConcentrationType)
                 return ChangeOutcome.Refuse($"{caster.Name} is already taking part in another extended action.");
@@ -564,7 +576,6 @@ public class ExtendedActionService
             }
 
             var ritual = power.Power.Ritual!;
-            var now = CharacterChronicle.TableTime(table);
 
             var action = new ExtendedAction
             {
@@ -712,6 +723,18 @@ public class ExtendedActionService
 
             if (caster.CannotActReason is { } cannotAct)
                 return ChangeOutcome.Refuse($"{cannotAct}: {caster.Name} can't begin {power.Name}.");
+            // At a table everything is timed from the table's clock (a character's can lag it): the clock comes
+            // up first, so the suppression check reads the cut-offs at the table's time (the third review's finding 3)
+            var now = CharacterChronicle.TableTime(table);
+            if (caster.CurrentGameTimeSeconds < now)
+                caster.CurrentGameTimeSeconds = now;
+            // Suppressed on the character (stage 11): an enchanting begun from it can't be worked while suppressed.
+            // The source is said by its name: what the character carries, and the library's for any it doesn't
+            // (the third review's finding 6)
+            if (PowerSuppression.Refusal(caster, power.Name, power.Power,
+                    await PowerSuppression.MissingSourceNamesAsync(caster, power.Power, _sources.GetSourceAsync))
+                    is { } suppressed)
+                return ChangeOutcome.Refuse(suppressed);
             if (caster.GetConcentrationType() == ExtendedActions.ConcentrationType)
                 return ChangeOutcome.Refuse($"{caster.Name} is already taking part in another extended action.");
             var running = await _actions.GetForTableAsync(table.Id);
@@ -719,7 +742,6 @@ public class ExtendedActionService
                 return ChangeOutcome.Refuse($"{itemName} is already being enchanted.");
 
             var ritual = power.Power.Ritual ?? new PowerRitual();
-            var now = CharacterChronicle.TableTime(table);
             var action = new ExtendedAction
             {
                 TableId = table.Id,
@@ -1014,9 +1036,23 @@ public class ExtendedActionService
             if (byGm && !character.IsNpc && request.Boost > 0)
                 return StepOutcome.Refuse("The GM rolls for a player's character without a boost.", lines);
 
-            // At a table everything is timed from the table's clock (a character's can lag it)
+            // At a table everything is timed from the table's clock (a character's can lag it). The step's
+            // suppression check reads it (a source's cut-off runs on the clock), so it comes first (the third
+            // review's finding 3)
             if (character.CurrentGameTimeSeconds < now)
                 character.CurrentGameTimeSeconds = now;
+
+            // The step of a power begun from it (a ritual's, an enchanting's; stage 11): the power suppressed on
+            // the character can't be worked on - the step is refused before anything is paid. A participant who
+            // doesn't have the power (a helper stepping with a skill of their own) has none of its to be suppressed.
+            // The source is said by its name: what the character carries, and the library's for any it doesn't
+            // (the third review's finding 6)
+            if (action.PowerSkillId is { Length: > 0 } powerSkillId
+                && PowerCasting.Find(character, powerSkillId) is { } stepPower
+                && PowerSuppression.Refusal(character, stepPower.Name, stepPower.Power,
+                    await PowerSuppression.MissingSourceNamesAsync(character, stepPower.Power, _sources.GetSourceAsync))
+                    is { } suppressed)
+                return StepOutcome.Refuse(suppressed, lines);
 
             // The step's payment, planned the one way (PowerPoolPayment): its pool costs - a school's mana and an
             // outside source together, two on one pool one cost of the sum - and the power poured in from an
@@ -1294,6 +1330,10 @@ public class ExtendedActionService
                 what = delivery.Parts;
                 // A hidden NPC leader's or target's completion is the GM's line only, as its offer is
                 completionGmOnly = completionGmOnly || delivery.GmOnly;
+                // The GM's eyes only (the third review's finding 2): the delivery's GM notes (a dispel's "still
+                // sustains"), each its own GM-only line
+                foreach (var note in delivery.GmNotes ?? [])
+                    lines.Add(new LogLine(note, GmSource, true));
             }
             line ??= action.PowerSkillId is { Length: > 0 }
                 ? ExtendedActions.RitualCompleteLine(action, what)
@@ -1330,9 +1370,11 @@ public class ExtendedActionService
 
     // What a ritual's completion delivers (stage 8b, rule 5): the parts of the completion line, or null when the
     // outcome is reported for the GM (rule 3: an attack, area, chain or place delivery, or a check against the
-    // target's defense or resistance; or the leader, the power or the target gone, dead or off the table), and
-    // whether the completion line is the GM's only (a hidden NPC leader's or target's is, as its offer is)
-    private sealed record RitualDelivery(List<string>? Parts, bool GmOnly);
+    // target's defense or resistance; or the leader, the power or the target gone, dead or off the table),
+    // whether the completion line is the GM's only (a hidden NPC leader's or target's is, as its offer is), and
+    // the notes for the GM's eyes only (the third review's finding 2: a dispel's "still sustains", as GM-only
+    // lines, never in the completion line the players see)
+    private sealed record RitualDelivery(List<string>? Parts, bool GmOnly, IReadOnlyList<string>? GmNotes = null);
 
     // A ritual begun from a power (stage 8b, rule 5): the outcome is the cast's roll stand-in - SV = running AV -
     // TV - and the power poured in is the action's power held. The leader (the caster, as stored) is loaded here
@@ -1398,6 +1440,8 @@ public class ExtendedActionService
             leader.CurrentGameTimeSeconds = now;
 
         var parts = new List<string>();
+        // The GM's eyes only (the third review's finding 2): a dispel's "still sustains" notes from the landing
+        var gmNotes = new List<string>();
         var (onCaster, sustainId) = _castResolver.OnCaster(leader, power, roll, targetId,
             self ? leader.Name : targetRow!.Name, PowerCasting.FailPenaltyRounds(settings));
         parts.AddRange(onCaster);
@@ -1409,6 +1453,7 @@ public class ExtendedActionService
                 // It lands on the leader, as a cast on oneself does; the power held buys what the pump buys
                 var landing = await _castResolver.LandAsync(leader, power, leader.Name, roll, sustainId, now, points);
                 parts.InsertRange(0, landing.All);
+                gmNotes.AddRange(landing.GmNotes);
                 if (sustainId != null)
                     parts.Add(landing.EffectLanded
                         ? PowerCastResolver.SustainNote(power)
@@ -1434,7 +1479,7 @@ public class ExtendedActionService
         }
 
         leader = await leader.SaveAsync();
-        return new RitualDelivery(parts, targetHidden || leaderHidden);
+        return new RitualDelivery(parts, targetHidden || leaderHidden, gmNotes);
     }
 
     // What a stage 9 completion (an enchanting or a gem move) delivers: the table's line, and whether it's

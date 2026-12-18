@@ -74,8 +74,8 @@ public static partial class EffectLights
         }
     }
 
-    /// <summary>The light an effect gives now, or null.</summary>
-    public static EffectLightDto? Of(EffectRecord effect) => effect.IsActive ? Of(effect.BehaviorState) : null;
+    /// <summary>The light an effect gives now, or null; a suppressed one gives none while suppressed (stage 11).</summary>
+    public static EffectLightDto? Of(EffectRecord effect) => effect.IsActive && !effect.IsSuppressed ? Of(effect.BehaviorState) : null;
 
     /// <summary>
     /// The lights a character's active effects give now (those not expired by its clock), as the map
@@ -86,11 +86,26 @@ public static partial class EffectLights
             .Where(e => e.IsActive && !(e.ExpiresAtEpochSeconds is { } expires && expires <= character.CurrentGameTimeSeconds))
             .Select(Of).OfType<EffectLightDto>().ToList();
 
-    /// <summary>The lights stored effects give (a character as stored, at its clock <paramref name="now"/>).</summary>
-    public static IReadOnlyList<EffectLightDto> On(IEnumerable<CharacterEffect> effects, long now) =>
-        effects
+    /// <summary>
+    /// The lights stored effects give (a character as stored, at its clock <paramref name="now"/>), suppressed
+    /// ones out (design/POWERS.md "Built (stage 11)"): <paramref name="isSourceCutOff"/> says whether an outside
+    /// source is cut off for the character now - its table's cut-off or its own (null: never, a character whose
+    /// sources are all connected). The rule <see cref="Powers.PowerSuppression"/> computes in one place, the
+    /// same the character's own read makes (<see cref="On(CharacterEdit)"/>), so the map and the sheet agree
+    /// (review finding 3). An effect expired by the clock gives no light (as always).
+    /// </summary>
+    public static IReadOnlyList<EffectLightDto> On(IEnumerable<CharacterEffect> effects, long now,
+        Func<string, bool>? isSourceCutOff = null)
+    {
+        var suppressed = Powers.PowerSuppression.Compute(
+            effects.Select(e => new Powers.PowerSuppression.SuppressionRow(e.Id, e.IsActive,
+                e.ExpiresAtEpochSeconds, EffectState.Deserialize(e.CustomProperties))).ToList(),
+            now, isSourceCutOff ?? (_ => false));
+        return effects
             .Where(e => e.IsActive && !(e.ExpiresAtEpochSeconds is { } expires && expires <= now))
+            .Where(e => !suppressed.SuppressedIds.Contains(e.Id))
             .Select(e => Of(e.CustomProperties)).OfType<EffectLightDto>().ToList();
+    }
 
     /// <summary>
     /// <paramref name="behaviorState"/> with its light set to <paramref name="light"/> (removed when null

@@ -137,8 +137,22 @@ public sealed class HitOutcome
     public IReadOnlyList<string> DurabilityChanges { get; init; } = [];
     public IReadOnlyList<string> EffectsApplied { get; init; } = [];
 
+    /// <summary>
+    /// What a power's dispel removed from the defender when its hit landed (stage 11), each line logged on its
+    /// own ("Dispel bolt removes Haste from Bo."), not as an on-hit effect (review finding 7).
+    /// </summary>
+    public IReadOnlyList<string> EffectsDispelled { get; init; } = [];
+
     /// <summary>A power's RV reading the app doesn't apply itself ("Sense: RVr Good", stage 5d), for the GM; null for none.</summary>
     public string? ScaleReading { get; init; }
+
+    /// <summary>
+    /// Lines for the GM's eyes only (the third review's finding 2), never the public "Warning: ..." line: a
+    /// dispel's "still sustains" notes ("&lt;caster&gt; still sustains &lt;effect&gt;, which was dispelled: end
+    /// it."), which <see cref="ExchangePayments.LogHit"/> logs GM-only. Empty when there are none.
+    /// </summary>
+    public IReadOnlyList<string> GmNotes { get; init; } = [];
+
     public string? Warning { get; init; }
 }
 
@@ -1229,6 +1243,10 @@ public class CombatService
             : [new OnHit(resolution.SuccessValue, resolution.SuccessValue, resolution.HitLocation,
                 resolution.FATDamage > 0 || resolution.VITDamage > 0)];
         List<string> effects = [];
+        List<string> dispelled = [];
+        // The GM's eyes only (the third review's finding 2): a dispel's "still sustains" notes, logged GM-only,
+        // never the public "Warning: ..." line
+        List<string> gmNotes = [];
         string? warning = null;
         try
         {
@@ -1239,6 +1257,20 @@ public class CombatService
         {
             // Non-fatal: the damage still applies
             warning = $"Could not apply weapon on-hit effects: {ex.Message}";
+        }
+
+        // Dispel (stage 11): what the power's tags remove goes off the target BEFORE the power's own effect is
+        // added, as a cast's does (review finding 1: a dispel on the hit must not strip the effect it just put
+        // on; suppressed or not; each removal ends what it is linked to as removing it by hand does)
+        if (interaction.AttackerData.PowerAttack is { DispelTags: { Count: > 0 } } dispelling)
+        {
+            var dispel = Powers.PowerDispel.RemoveTagged(defender, dispelling.DispelTags);
+            foreach (var name in dispel.Removed)
+                dispelled.Add($"{dispelling.PowerName} removes {name} from {defender.Name}");
+            // A sustained effect removed from a character it isn't on: the GM is told when its caster isn't
+            // loaded here, as a sustained power's "nothing to sustain" tells (review finding 4) - on the GM's
+            // channel only (the third review's finding 2)
+            gmNotes.AddRange(dispel.GmNotes);
         }
 
         // A power attack's effect (stage 5a): from the power's template, as a cast on a willing target puts it on
@@ -1261,8 +1293,10 @@ public class CombatService
                 // Stage 5d: a power reading RVe or RVx lasts its template's duration that many times, by the hit's SV
                 // (a resisted offer's by its cast's, as accepting would have given)
                 var times = Powers.PowerScales.DurationTimes(cast.Scale, cast.ScaleSV ?? resolution.SuccessValue);
+                // Stage 11: the effect carries the power's tags and the outside sources its cost drew on
                 if (defender.Effects.AddEffect(Powers.PowerEffects.Create(_effectPortal, template, interaction.AttackerName,
-                        cast.SustainId, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _, times)))
+                        cast.SustainId, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _, times,
+                        cast.PowerTags, cast.PowerSources)))
                 {
                     effects.Add(template.Name);
                     powerEffectLanded = true;
@@ -1297,7 +1331,9 @@ public class CombatService
             Wounds = resolution.WoundCount,
             DurabilityChanges = durability,
             EffectsApplied = effects,
+            EffectsDispelled = dispelled,
             ScaleReading = scaleReading,
+            GmNotes = gmNotes,
             Warning = warning
         };
     }

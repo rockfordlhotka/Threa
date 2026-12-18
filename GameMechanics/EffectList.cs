@@ -22,6 +22,70 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
 
   #endregion
 
+  #region Suppression cache
+
+  // The character's suppression set (design/POWERS.md "Built (stage 11)"), cached for reads: every
+  // EffectRecord.IsSuppressed reads it instead of re-parsing every effect's state. Null when stale: it is
+  // dropped whenever the effects, the character's clock or its source cut-offs change, and recomputed on the
+  // next read (review finding 6). Not serialized: a clone starts without one.
+  [NonSerialized]
+  private SuppressionState? _suppression;
+
+  /// <summary>
+  /// The character's suppression set now: the tags suppressed (a suppressor always suppresses, whether or not it
+  /// is itself suppressed), by which effects, and the outside sources cut off for it. Recomputed when stale.
+  /// </summary>
+  internal SuppressionState Suppression
+  {
+    get
+    {
+      if (_suppression == null)
+        _suppression = ComputeSuppression();
+      return _suppression;
+    }
+  }
+
+  /// <summary>
+  /// Drops the cached suppression set, so the next read recomputes it: called wherever a change suppression
+  /// reads could land - the effects, the character's clock or its source cut-offs (correctness over speed).
+  /// </summary>
+  internal void InvalidateSuppression() => _suppression = null;
+
+  // The suppression set over the character's effects, by the rule in one place (design/POWERS.md "Built
+  // (stage 11)"; Powers.PowerSuppression.Compute): the same rule the stored rows the light and sight DTO
+  // overloads read are computed by, so the sheet and the battle map suppress the same way (review finding 3).
+  // An effect expired by the character's clock suppresses nothing and is not suppressed itself (review finding
+  // 5, as EffectLights.On and EffectVision.On read them).
+  private SuppressionState ComputeSuppression()
+  {
+    var character = Parent as CharacterEdit;
+    return Powers.PowerSuppression.Compute(
+      this.Select(e => new Powers.PowerSuppression.SuppressionRow(e.Id, e.IsActive, e.ExpiresAtEpochSeconds,
+        EffectState.Deserialize(e.BehaviorState))).ToList(),
+      character?.CurrentGameTimeSeconds ?? 0,
+      character is { } c ? c.IsCutOffFrom : _ => false);
+  }
+
+  #endregion
+
+  #region List changes
+
+  // Any add or remove (however it is made: AddEffect, a behavior, the time system, a direct Add/Remove) drops
+  // the cached suppression set
+  protected override void InsertItem(int index, EffectRecord item)
+  {
+    base.InsertItem(index, item);
+    InvalidateSuppression();
+  }
+
+  protected override void RemoveItem(int index)
+  {
+    base.RemoveItem(index);
+    InvalidateSuppression();
+  }
+
+  #endregion
+
   #region Effect Management
 
   /// <summary>
@@ -303,20 +367,25 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
 
     foreach (var effect in this.Where(e => e.IsActive))
     {
-      // Call OnTick
-      var tickResult = effect.Behavior.OnTick(effect, Character);
-      if (tickResult.ShouldExpireEarly)
+      // A suppressed effect does nothing while suppressed (stage 11): its tick is not run, but its clock runs on -
+      // it still expires on time
+      if (!effect.IsSuppressed)
       {
-        // Distinguish between early completion (success) and early removal (interruption)
-        if (tickResult.ExpireAsComplete)
+        // Call OnTick
+        var tickResult = effect.Behavior.OnTick(effect, Character);
+        if (tickResult.ShouldExpireEarly)
         {
-          toCompleteEarly.Add(effect);
+          // Distinguish between early completion (success) and early removal (interruption)
+          if (tickResult.ExpireAsComplete)
+          {
+            toCompleteEarly.Add(effect);
+          }
+          else
+          {
+            toRemoveEarly.Add(effect);
+          }
+          continue;
         }
-        else
-        {
-          toRemoveEarly.Add(effect);
-        }
-        continue;
       }
 
       // Check for natural expiration using epoch time
@@ -355,20 +424,29 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
       return;
     effect.Behavior.OnExpire(effect, Character);
     var next = effect.NextEffect;
+    // What put the ending effect on (the power's tags and the outside sources its cost drew on, stage 11)
+    // carries into the next effect's state, so the chain stays suppressible and dispellable with its power
+    // (the third review's finding 4)
+    var state = EffectState.Deserialize(effect.BehaviorState);
     Remove(effect);
     if (next != null)
-      StartNextEffect(next, endedAt, effect.Name);
+      StartNextEffect(next, endedAt, effect.Name, state.PowerTags, state.PowerSources);
   }
 
   /// <summary>
   /// Starts <paramref name="next"/> on the character at game time <paramref name="startAt"/>
   /// (through <see cref="AddEffect"/>, so its behavior's stacking rules and OnApply run).
   /// </summary>
+  /// <param name="powerTags">The ending effect's power tags (stage 11), carried into the next effect's state
+  /// so the chain stays what the power's suppression and dispel read (the third review's finding 4); null: none.</param>
+  /// <param name="powerSources">The ending effect's outside sources, carried the same way; null: none.</param>
   /// <returns>The effect, or null if its behavior refused it.</returns>
-  public EffectRecord? StartNextEffect(NextEffect next, long startAt, string? endedEffectName = null)
+  public EffectRecord? StartNextEffect(NextEffect next, long startAt, string? endedEffectName = null,
+      IReadOnlyList<string>? powerTags = null, IReadOnlyList<string>? powerSources = null)
   {
     var portal = ApplicationContext.GetRequiredService<IChildDataPortal<EffectRecord>>();
-    var effect = portal.CreateChild(next.EffectType, next.Name, (string?)null, next.DurationSeconds, next.BehaviorState, startAt);
+    var effect = portal.CreateChild(next.EffectType, next.Name, (string?)null, next.DurationSeconds,
+        EffectState.WithPower(next.BehaviorState, powerTags, powerSources), startAt);
     effect.Description = next.Description;
     effect.IconName = next.IconName;
     effect.Source = endedEffectName;
@@ -729,4 +807,50 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
   }
 
   #endregion
+}
+
+/// <summary>
+/// A character's suppression set as of the effects, the clock and the source cut-offs' last change
+/// (design/POWERS.md "Built (stage 11)", review finding 6): which tags are suppressed (a suppressor always
+/// suppresses, whether or not it is itself suppressed), by which effects, and which outside sources are cut
+/// off. <see cref="EffectList.Suppression"/> computes it and invalidation drops it; every
+/// <see cref="EffectRecord.IsSuppressed"/> reads it instead of re-parsing the effects.
+/// </summary>
+internal sealed class SuppressionState
+{
+  // tag (OrdinalIgnoreCase) -> the ids of the active effects suppressing it
+  private readonly Dictionary<string, HashSet<Guid>> _suppressorsByTag;
+
+  internal SuppressionState(Dictionary<string, HashSet<Guid>> suppressorsByTag,
+    HashSet<string> cutOffSources, HashSet<Guid> suppressedIds)
+  {
+    _suppressorsByTag = suppressorsByTag;
+    CutOffSources = cutOffSources;
+    SuppressedIds = suppressedIds;
+    Tags = new HashSet<string>(suppressorsByTag.Keys, StringComparer.OrdinalIgnoreCase);
+  }
+
+  /// <summary>The tags suppressed on the character: the union over its active effects' <c>Suppresses</c>.</summary>
+  internal IReadOnlySet<string> Tags { get; }
+
+  /// <summary>The outside source ids the character's effects draw on that are cut off for it.</summary>
+  internal HashSet<string> CutOffSources { get; }
+
+  /// <summary>The ids of the character's active effects suppressed now.</summary>
+  internal HashSet<Guid> SuppressedIds { get; }
+
+  /// <summary>
+  /// Whether <paramref name="tag"/> is suppressed by an effect other than <paramref name="exceptId"/>: an
+  /// effect is exempt only from its OWN suppression (an anti-magic shell inside another anti-magic field is
+  /// suppressed; alone it isn't).
+  /// </summary>
+  internal bool SuppressedByOther(string tag, Guid exceptId) =>
+    _suppressorsByTag.TryGetValue(tag, out var ids) && ids.Any(id => id != exceptId);
+
+  /// <summary>
+  /// The ids of the active effects suppressing <paramref name="tag"/> (a suppressor always suppresses, whether
+  /// or not it is itself suppressed).
+  /// </summary>
+  internal IReadOnlyCollection<Guid> SuppressorsOf(string tag) =>
+    _suppressorsByTag.TryGetValue(tag, out var ids) ? ids : [];
 }

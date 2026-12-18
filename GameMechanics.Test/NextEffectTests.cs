@@ -1,6 +1,7 @@
 using Csla;
 using GameMechanics.Effects;
 using GameMechanics.Effects.Behaviors;
+using GameMechanics.Powers;
 using GameMechanics.Time;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -339,4 +340,26 @@ public class NextEffectTests : TestBase
     Assert.AreEqual(1, result.SuccessIds.Count, string.Join("; ", result.Errors));
     Assert.AreEqual("Stim Crash", Single(await portal.FetchAsync(c.Id), "Stim").NextEffect?.Name);
   }
+
+  [TestMethod]
+  public void EndOfRound_NextEffectStarts_CarriesThePowersTagsAndSources()
+  {
+    var (c, portal) = NewCharacter();
+    // An effect a power put on (magical, drawing on the outside source solara) with a follow-up: when it runs
+    // its course the follow-up starts carrying the same tags and sources, so the chain stays suppressible and
+    // dispellable with its power (the third review's finding 4)
+    Add(c, portal, EffectType.Condition, "First", 6,
+        new EffectState { PowerTags = [PowerTags.Magical], PowerSources = ["solara"] },
+        Next("Second", 3, new EffectState()));
+
+    c.Effects.EndOfRound(Start + 6);
+
+    var second = Single(c, "Second");
+    var state = EffectState.Deserialize(second.BehaviorState);
+    CollectionAssert.AreEqual(new[] { PowerTags.Magical }, state.PowerTags!.ToList(),
+        "the follow-up carries the power's tag");
+    CollectionAssert.AreEqual(new[] { "solara" }, state.PowerSources!.ToList(),
+        "and the outside source its cost drew on");
+  }
+
 }

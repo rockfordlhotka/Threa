@@ -177,6 +177,7 @@ public sealed class MapSearch
     private readonly CombatService _combat;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ApplicationContext _applicationContext;
+    private readonly ICharacterDal _characters;
     private readonly IActivityLogService? _activityLog;
     private readonly IMapUpdateService? _updates;
     private readonly ITimeEventPublisher? _publisher;
@@ -184,8 +185,8 @@ public sealed class MapSearch
 
     public MapSearch(ITableDal tableDal, ISceneDal sceneDal, ISceneExplorationDal explorationDal, SceneVisibility visibility,
         IDataPortal<CharacterEdit> characterPortal, CombatService combat, IUnitOfWork unitOfWork, ApplicationContext applicationContext,
-        IActivityLogService? activityLog = null, IMapUpdateService? updates = null, ITimeEventPublisher? publisher = null,
-        ILogger<MapSearch>? logger = null)
+        ICharacterDal characters, IActivityLogService? activityLog = null, IMapUpdateService? updates = null,
+        ITimeEventPublisher? publisher = null, ILogger<MapSearch>? logger = null)
     {
         _tableDal = tableDal;
         _sceneDal = sceneDal;
@@ -195,6 +196,7 @@ public sealed class MapSearch
         _combat = combat;
         _unitOfWork = unitOfWork;
         _applicationContext = applicationContext;
+        _characters = characters;
         _activityLog = activityLog;
         _updates = updates;
         _publisher = publisher;
@@ -395,6 +397,9 @@ public sealed class MapSearch
             return SearchOutcome.Refused(NoMap);
         }
         var tokens = await _sceneDal.GetTokensAsync(scene.Id);
+        // Suppressed lights and vision are out (design/POWERS.md "Built (stage 11)"; review finding 3):
+        // what the searcher sees reads them with the tokens
+        await SceneTokenSuppression.ApplyAsync(tokens, table, _characters);
         if (tokens.FirstOrDefault(t => t.Kind == SceneTokenKind.Character && t.CharacterId == characterId) is not { } token)
             return SearchOutcome.Refused(WallMessages.NoTokenOnMap);
         if (!SceneVisibility.IsPartyToken(token))

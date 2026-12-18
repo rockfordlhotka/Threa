@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Csla;
 using GameMechanics.Effects;
 using Threa.Dal.Dto;
@@ -25,8 +26,14 @@ public static class PowerEffects
     /// <param name="source">Whom it shows as its source (the caster, or <see cref="PowerCastResolver.UnknownSource"/>).</param>
     /// <param name="durationTimes">How many times its template's duration a timed one lasts (stage 5d: the power's RVe or
     /// RVx, <see cref="PowerScales.DurationTimes"/>; 1 otherwise), before <paramref name="durationPoints"/>.</param>
+    /// <param name="powerTags">The power's tags (<see cref="PowerTags"/>), recorded in the effect's state (stage 11):
+    /// what can suppress the effect and what a dispel's tags remove it with. Null or empty: the effect carries no tags
+    /// (it is never suppressed or dispelled by tag).</param>
+    /// <param name="powerSources">The outside sources the power's cost drew on (their ids), recorded in the effect's state
+    /// (stage 11): cut off, they pause the effect. Null or empty: none.</param>
     public static EffectRecord Create(IChildDataPortal<EffectRecord> portal, EffectTemplateDto template, string source,
-        Guid? sustainId, long now, int durationPoints, out bool longer, int durationTimes = 1)
+        Guid? sustainId, long now, int durationPoints, out bool longer, int durationTimes = 1,
+        IReadOnlyList<string>? powerTags = null, IReadOnlyList<string>? powerSources = null)
     {
         var sustained = sustainId != null;
         var timed = IsTimed(template);
@@ -36,8 +43,10 @@ public static class PowerEffects
         var times = !sustained && timed ? Math.Max(1, durationTimes) : 1;
         var duration = sustained ? null : EffectTemplate.DurationSecondsOf(template.DurationType,
             (template.DefaultDurationValue ?? 0) * times + (longer ? durationPoints : 0));
+        // Stage 11: what put the effect on (the power's tags and the outside sources its cost drew on) is recorded
+        // in its state, so suppression and dispel can read it back off the effect itself
         var effect = portal.CreateChild(template.EffectType, template.Name, (string?)null, duration,
-            template.StateJson ?? new EffectState().Serialize(), now);
+            EffectState.WithPower(template.StateJson ?? new EffectState().Serialize(), powerTags, powerSources), now);
         effect.Description = template.Description;
         effect.Source = source;
         if (sustained)

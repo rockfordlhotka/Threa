@@ -253,6 +253,15 @@ public class SceneTokenCharacterDto
     public bool IsCold { get; set; }
 
     /// <summary>
+    /// Whether any of its active (not expired) effects' states carry power tags, outside sources or a
+    /// suppression - the SQL read sets it over the stored rows. GameMechanics' suppression reads the tokens
+    /// with it: when no token's effects carry any of them, no suppressor is on the scene and nothing can be
+    /// paused, so the tokens keep what the SQL read gave them without another query (the third review's
+    /// finding 5).
+    /// </summary>
+    public bool SuppressionRelevant { get; set; }
+
+    /// <summary>
     /// Its species' size as stored (<see cref="Species.Size"/>; stage 20): the token's footprint unless the GM
     /// sized the token. Null when the species has none (or is gone): Medium.
     /// </summary>

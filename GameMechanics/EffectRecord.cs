@@ -120,6 +120,31 @@ public class EffectRecord : BusinessBase<EffectRecord>
     set => SetProperty(IsActiveProperty, value);
   }
 
+  /// <summary>
+  /// Whether this effect is suppressed on its character (design/POWERS.md "Built (stage 11)"): the power that put it on
+  /// carries a tag another effect suppresses on the character (its own suppression of a tag it carries doesn't count
+  /// against it), or it drew on an outside source cut off for it (<see cref="Powers.PowerSuppression.IsEffectSuppressed"/>).
+  /// A suppressed effect stays on but does nothing while suppressed: its modifiers, light, vision, blocked requirements
+  /// and per-tick numbers are not read, and its clock runs on (it still expires on time). Not stored - read from the
+  /// character's effect list's cached suppression set, which is invalidated whenever the effects, the clock or the
+  /// source cut-offs change; an effect stored without power tags is never suppressed by tag (only a source cut-off
+  /// can stop it).
+  /// </summary>
+  public bool IsSuppressed => Parent is EffectList list && list.Parent is GameMechanics.CharacterEdit
+    && list.Suppression.SuppressedIds.Contains(Id);
+
+  protected override void OnPropertyChanged(Csla.Core.IPropertyInfo propertyInfo)
+  {
+    base.OnPropertyChanged(propertyInfo);
+    // A change to anything PowerSuppression.Compute reads off the effect - whether it is active, the game time
+    // it expires at, its id, and the state carrying its tags, its sources and what it suppresses - drops the
+    // character's cached suppression set (review finding 6; the third review's finding 1: an expiry change is
+    // what the rule reads to tell an expired effect from one that runs on)
+    if (propertyInfo == IsActiveProperty || propertyInfo == ExpiresAtEpochSecondsProperty
+        || propertyInfo == BehaviorStateProperty || propertyInfo == IdProperty)
+      (Parent as EffectList)?.InvalidateSuppression();
+  }
+
   public static readonly PropertyInfo<string?> BehaviorStateProperty = RegisterProperty<string?>(nameof(BehaviorState));
   /// <summary>
   /// Arbitrary state data used by the effect behavior implementation.
@@ -299,7 +324,8 @@ public class EffectRecord : BusinessBase<EffectRecord>
   /// </summary>
   public IEnumerable<EffectModifier> GetAttributeModifiers(string attributeName, int baseValue)
   {
-    if (!IsActive)
+    // A suppressed effect does nothing while suppressed (stage 11)
+    if (!IsActive || IsSuppressed)
       return [];
     return Behavior.GetAttributeModifiers(this, attributeName, baseValue);
   }
@@ -309,7 +335,8 @@ public class EffectRecord : BusinessBase<EffectRecord>
   /// </summary>
   public IEnumerable<EffectModifier> GetAbilityScoreModifiers(string skillName, string attributeName, int currentAS)
   {
-    if (!IsActive)
+    // A suppressed effect does nothing while suppressed (stage 11)
+    if (!IsActive || IsSuppressed)
       return [];
     return Behavior.GetAbilityScoreModifiers(this, skillName, attributeName, currentAS);
   }
@@ -319,7 +346,8 @@ public class EffectRecord : BusinessBase<EffectRecord>
   /// </summary>
   public IEnumerable<EffectModifier> GetSuccessValueModifiers(string actionType, int currentSV)
   {
-    if (!IsActive)
+    // A suppressed effect does nothing while suppressed (stage 11)
+    if (!IsActive || IsSuppressed)
       return [];
     return Behavior.GetSuccessValueModifiers(this, actionType, currentSV);
   }

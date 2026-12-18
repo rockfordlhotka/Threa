@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Threa.Dal.Dto;
 
 namespace GameMechanics.Powers;
@@ -86,6 +87,17 @@ public static class PowerTags
         SkillCategory.Theology => Divine,
         _ => null
     };
+
+    /// <summary>The known tags among <paramref name="tags"/>, in order, once each; null for none
+    /// (like <see cref="PowerRequirementNames.Clean"/>).</summary>
+    public static List<string>? Clean(IEnumerable<string>? tags)
+    {
+        var known = All.Where(t => tags?.Contains(t, StringComparer.OrdinalIgnoreCase) == true).ToList();
+        return known.Count > 0 ? known : null;
+    }
+
+    /// <summary>Whether <paramref name="tag"/> is one of the known tags (<see cref="All"/>).</summary>
+    public static bool IsKnown(string tag) => All.Contains(tag, StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>Which skills are powers.</summary>

@@ -27,7 +27,8 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
     [McpServerTool(Name = "get_npc", Title = "Get NPC",
         ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Gets one NPC's full sheet: attributes, skills with ability scores (AS), equipped " +
-                 "items, active effects, combat stance (set_stance) and pools, PowerPools: its mana, one per school whose mana skill " +
+                 "items, active effects (each with a Suppressed reason when it is suppressed - the effect stays on " +
+                 "the character but does nothing while suppressed), combat stance (set_stance) and pools, PowerPools: its mana, one per school whose mana skill " +
                  "it has (Kind \"mana:fire\", Current and Max, the skill's level), and LastConcentrationCheck: the roll of " +
                  "the last skill it used that needs concentration first (use_skill), made when that concentration " +
                  "completed, or why it wasn't rolled. Size: its species' size (Tiny, Small, Medium, Large, Huge): its token's " +

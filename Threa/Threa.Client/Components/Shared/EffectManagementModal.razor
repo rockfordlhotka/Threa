@@ -37,6 +37,19 @@
                             </span>
                         </div>
                         <div class="card-body">
+                            @* Stage 11 (design/POWERS.md "Built (stage 11)"): the power that put it on (what can
+                               suppress it) and whether it is suppressed now *@
+                            <EffectSuppressionNote Effect="effect" Character="Character" />
+                            @if (state.PowerTags is { Count: > 0 })
+                            {
+                                <div class="mb-2">
+                                    @foreach (var tag in state.PowerTags)
+                                    {
+                                        <span class="badge bg-light text-dark border me-1"
+                                              title="The power that put this on carries this tag: what can suppress it">@tag</span>
+                                    }
+                                </div>
+                            }
                             @if (!string.IsNullOrEmpty(effect.Description ?? state.Description))
                             {
                                 <p class="card-text text-muted small text-truncate mb-2"

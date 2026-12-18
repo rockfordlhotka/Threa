@@ -214,6 +214,17 @@ public static class ItemPowers
         return Math.Max(0, drain.Level - (now - drain.At) / drain.Seconds * drain.Amount);
     }
 
+    /// <summary>
+    /// <paramref name="behaviorState"/> with what put an effect on recorded in it (design/POWERS.md "Built (stage
+    /// 11)"): the item power's tags and the outside sources its cost drew on, so suppression and dispel can read
+    /// them back off the effect itself. An effect without power settings is left as it is (it carries no tags and
+    /// is never suppressed or dispelled by tag); every other key is kept.
+    /// </summary>
+    public static string? StampPower(string? behaviorState, ItemEffectDefinition definition) =>
+        definition.Power is { } power
+            ? Effects.EffectState.WithPower(behaviorState, power.Tags, PowerSuppression.SourceIdsOf(power))
+            : behaviorState;
+
     /// <summary><paramref name="behaviorState"/> marked as draining (<see cref="DrainKey"/>), every other key kept.</summary>
     public static string MarkDrain(string? behaviorState, Drain drain)
     {

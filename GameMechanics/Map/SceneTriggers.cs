@@ -269,6 +269,7 @@ public sealed class SceneTriggers
 {
     private readonly ITableDal _tableDal;
     private readonly ISceneDal _sceneDal;
+    private readonly ICharacterDal _characters;
     private readonly IEffectTemplateDal _templateDal;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IDataPortal<CharacterEdit> _characterPortal;
@@ -287,14 +288,15 @@ public sealed class SceneTriggers
 
     public SceneTriggers(ITableDal tableDal, ISceneDal sceneDal, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork,
         IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal, TriggerPromptQueue prompts,
-        SceneVisibility? visibility = null, IMapUpdateService? updates = null, IActivityLogService? activityLog = null,
-        ITimeEventPublisher? publisher = null, ILogger<SceneTriggers>? logger = null, Combat.CombatService? combat = null,
-        MapEffectPublisher? mapEffects = null)
+        ICharacterDal characters, SceneVisibility? visibility = null, IMapUpdateService? updates = null,
+        IActivityLogService? activityLog = null, ITimeEventPublisher? publisher = null, ILogger<SceneTriggers>? logger = null,
+        Combat.CombatService? combat = null, MapEffectPublisher? mapEffects = null)
     {
         _combat = combat;
         _mapEffects = mapEffects;
         _tableDal = tableDal;
         _sceneDal = sceneDal;
+        _characters = characters;
         _templateDal = templateDal;
         _unitOfWork = unitOfWork;
         _characterPortal = characterPortal;
@@ -424,7 +426,11 @@ public sealed class SceneTriggers
         FogMask looked;
         try
         {
-            var now = CharacterChronicle.TableTime(await _tableDal.GetTableAsync(tableId));
+            var table = await _tableDal.GetTableAsync(tableId);
+            // Suppressed lights and vision are out (design/POWERS.md "Built (stage 11)"; review finding 3):
+            // what the party sees reads them with the tokens
+            await SceneTokenSuppression.ApplyAsync(tokens, table, _characters);
+            var now = CharacterChronicle.TableTime(table);
             var vision = await _visibility.GetAsync(scene, tokens, now);
             // Stage 24: where any party character has looked (explored, or sees now), as a player's
             // SceneView sends the doors there: per character or shared, the party's doors
@@ -634,7 +640,10 @@ public sealed class SceneTriggers
                     // Its map effect (stage 25) plays at the token once the effect is saved; none from a power's place
                     // that can't be seen (decision 80, Rocky 2026-12-16: it would show players where a silence starts)
                     await EffectSetter.ApplyTemplateAsync(tableId, characterId, template, _characterPortal, _effectPortal, _tableDal, _unitOfWork,
-                        region.Power is { Visible: false } && !region.Darkness ? null : _mapEffects);
+                        region.Power is { Visible: false } && !region.Darkness ? null : _mapEffects,
+                        // Stage 11: what put the effect on - a power's place's trigger carries the power's tags and
+                        // the outside sources its cost drew on; a trigger the GM made has none
+                        region.Power?.PowerTags, region.Power?.PowerSources);
                     await PublishCharacterAsync(tableId, characterId, template.Name);
                     // On the character's sheet anyway; named to the table only if the party sees them
                     return new TriggerOutcome($"put {template.Name} on {NameOf(token)}",

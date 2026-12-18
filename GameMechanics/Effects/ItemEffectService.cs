@@ -496,6 +496,9 @@ public class ItemEffectService
     {
       // Create the effect from the item definition, timed from the character's clock
       var effect = await _effectPortal.CreateChildAsync(effectDef, (Guid?)itemId, character.CurrentGameTimeSeconds);
+      // Stage 11: what put the effect on (the item power's tags and the outside sources its cost drew on) is
+      // recorded in its state; an effect without power settings carries none
+      effect.BehaviorState = Items.ItemPowers.StampPower(effect.BehaviorState, effectDef);
 
       // Add to character's effects
       if (character.Effects.AddEffect(effect))

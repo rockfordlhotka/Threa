@@ -53,9 +53,29 @@
                         var isActive = IsEffectActive(implant.Item.Id, effect);
                         var canAfford = effect.ToggleApCost == 0 || (Character?.ActionPoints.Available ?? 0) >= effect.ToggleApCost;
                         var onRounds = ItemActivationService.ToggleOnRounds(effect);
+                        @* Stage 11 (design/POWERS.md "Built (stage 11)"): an item power whose power is
+                           suppressed on the character can't be switched on (nothing paid); one that is on
+                           does nothing until the suppression lifts. The third review's finding 7: the note for
+                           one that is ON reads the character's actual effect record (IsSuppressed /
+                           SuppressionReason), not the definition's activation refusal - the refusal still
+                           disables switching on one that is off. *@
+                        var switchRefusal = Character != null && effect.Power is { } power
+                            ? GameMechanics.Powers.PowerSuppression.Refusal(Character, effect.Name, power)
+                            : null;
+                        var activeRecord = isActive
+                            ? Character?.Effects.FirstOrDefault(e => e.SourceItemId == implant.Item.Id && e.Name == effect.Name)
+                            : null;
+                        var suppressedNote = activeRecord != null && activeRecord.IsSuppressed
+                            ? GameMechanics.Powers.PowerSuppression.SuppressionReason(Character!, activeRecord)
+                            : null;
                         <div class="list-group-item d-flex justify-content-between align-items-center">
                             <div>
                                 <strong>@effect.Name</strong>
+                                @if (isActive && suppressedNote != null)
+                                {
+                                    <small class="text-muted fst-italic ms-1" title="@suppressedNote"
+                                           data-testid="effect-suppressed-note">(suppressed)</small>
+                                }
                                 @if (!string.IsNullOrEmpty(effect.Description))
                                 {
                                     <div class="small text-muted">@effect.Description</div>
@@ -106,7 +126,8 @@
                                 else
                                 {
                                     <button class="btn btn-sm btn-outline-success"
-                                            disabled="@(isToggling || !canAfford)"
+                                            disabled="@(isToggling || !canAfford || switchRefusal != null)"
+                                            title="@switchRefusal"
                                             @onclick="() => ToggleOn(implant.Item.Id, effect)">
                                         <i class="bi bi-toggle2-off"></i> Activate
                                     </button>

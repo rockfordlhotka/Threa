@@ -113,6 +113,21 @@ public sealed record PowerAttackData
 
     /// <summary>Whether the target resists this power instead of defending (<see cref="ResistWith"/>).</summary>
     public bool IsResisted => !string.IsNullOrWhiteSpace(ResistWith);
+
+    /// <summary>
+    /// Dispel (design/POWERS.md "Built (stage 11)"): the tags of the effects this power removes from its target when
+    /// its hit lands (suppressed or not), or null or empty for none; each removal ends what it is linked to as
+    /// removing it by hand does (<see cref="Powers.PowerDispel"/>).
+    /// </summary>
+    public IReadOnlyList<string>? DispelTags { get; init; }
+
+    /// <summary>
+    /// The power's tags (<see cref="Powers.PowerTags"/>) and the outside sources its cost drew on (source ids):
+    /// what a hit's effect carries in its state (stage 11), so it is suppressed and dispelled as the power is.
+    /// Null: none.
+    /// </summary>
+    public IReadOnlyList<string>? PowerTags { get; init; }
+    public IReadOnlyList<string>? PowerSources { get; init; }
 }
 
 /// <summary>

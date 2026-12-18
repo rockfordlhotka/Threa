@@ -90,6 +90,30 @@ public class EffectState
     public List<string>? BlocksRequirements { get; set; }
 
     /// <summary>
+    /// The tags this effect suppresses on its character (design/POWERS.md "Built (stage 11)"): an anti-magic
+    /// condition's <c>magical</c>, a null field's <c>psionic</c>, an EMP's <c>powered</c>
+    /// (<see cref="Powers.PowerTags"/>); whoever carries the effect has those tags' powers suppressed and their
+    /// lasting effects paused. A suppressed effect's own <see cref="Suppresses"/> doesn't suppress. Null: none.
+    /// </summary>
+    public List<string>? Suppresses { get; set; }
+
+    /// <summary>
+    /// The tags of the power that put the effect on (design/POWERS.md "Built (stage 11)": <see cref="Powers.PowerTags"/>,
+    /// e.g. <c>["magical"]</c>), recorded when a power (a cast, a ritual's landing, a place's effect, an item power
+    /// switched on or used, an enchantment's) puts it on. What can suppress it. Null: none - an effect stored before
+    /// this stage, or put on by something that isn't a power (a GM's template, an item effect without power
+    /// settings, a drug), has no tags and is never suppressed or dispelled by tag.
+    /// </summary>
+    public List<string>? PowerTags { get; set; }
+
+    /// <summary>
+    /// The outside sources the power that put the effect on drew on for its cost (their ids, from the
+    /// <c>source:&lt;id&gt;</c> costs; design/POWERS.md "Built (stage 11)"): cut off, they pause the effect as a
+    /// suppressed tag does. Null: none.
+    /// </summary>
+    public List<string>? PowerSources { get; set; }
+
+    /// <summary>
     /// Behavior tags that activate different handlers.
     /// Examples: ["modifier", "end-of-round-trigger", "narrative", "equipment-driven"]
     /// </summary>
@@ -156,11 +180,12 @@ public class EffectState
     public string Serialize() => JsonSerializer.Serialize(this);
 
     // What the GM's effect form sets (EffectForm); the rest of a stored state is the behavior's own
+    // (what a power recorded in it - PowerTags, PowerSources - is not the form's: it carries through an edit)
     private static readonly string[] FormKeys =
     [
         nameof(Description), nameof(ASModifier), nameof(AttributeModifiers), nameof(SkillModifiers),
         nameof(FatDamagePerTick), nameof(VitDamagePerTick), nameof(FatHealingPerTick), nameof(VitHealingPerTick),
-        nameof(Light), nameof(Vision), nameof(BlocksRequirements)
+        nameof(Light), nameof(Vision), nameof(BlocksRequirements), nameof(Suppresses)
     ];
 
     /// <summary>
@@ -189,6 +214,32 @@ public class EffectState
                 result[key] = value.DeepClone();
         }
         return result.ToJsonString();
+    }
+
+    /// <summary>
+    /// The behavior state JSON with what put an effect on recorded in it (design/POWERS.md "Built (stage 11)"):
+    /// the power's tags and the outside sources its cost drew on. Every other key (the behavior's own state, the
+    /// light and sight, what a power recorded before) is kept; a state that isn't a JSON object starts afresh.
+    /// Nulls and empty lists leave <paramref name="stateJson"/> as it was.
+    /// </summary>
+    public static string? WithPower(string? stateJson, IReadOnlyList<string>? powerTags, IReadOnlyList<string>? powerSources)
+    {
+        if ((powerTags is null or { Count: 0 }) && (powerSources is null or { Count: 0 }))
+            return stateJson;
+        JsonObject obj;
+        try
+        {
+            obj = string.IsNullOrWhiteSpace(stateJson) ? [] : JsonNode.Parse(stateJson) as JsonObject ?? [];
+        }
+        catch (JsonException)
+        {
+            obj = [];
+        }
+        if (powerTags is { Count: > 0 } tags)
+            obj[nameof(PowerTags)] = JsonSerializer.SerializeToNode(tags.Distinct().ToList());
+        if (powerSources is { Count: > 0 } sources)
+            obj[nameof(PowerSources)] = JsonSerializer.SerializeToNode(sources.Distinct().ToList());
+        return obj.ToJsonString();
     }
 
     /// <summary>

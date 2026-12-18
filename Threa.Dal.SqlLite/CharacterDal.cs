@@ -91,6 +91,45 @@ namespace Threa.Dal.Sqlite
             }
         }
 
+        public async Task<List<Character>> GetCharactersByIdsAsync(IEnumerable<int> ids)
+        {
+            var wanted = ids.Distinct().ToList();
+            if (wanted.Count == 0)
+                return [];
+            using var connection = _db.Open();
+            try
+            {
+                // One query for all of them (the third review's finding 5): ids with no row are simply not there
+                var sql = "SELECT Id, PlayerId, Json, Version FROM Characters WHERE Id IN ("
+                          + string.Join(", ", wanted.Select((_, i) => "@C" + i)) + ")";
+                using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                for (int i = 0; i < wanted.Count; i++)
+                    command.Parameters.AddWithValue("@C" + i, wanted[i]);
+                using var reader = await command.ExecuteReaderAsync();
+                List<Character> characters = new();
+                while (reader.Read())
+                {
+                    int characterId = reader.GetInt32(0);
+                    int playerId = reader.GetInt32(1);
+                    string json = reader.GetString(2);
+                    var obj = System.Text.Json.JsonSerializer.Deserialize<Character>(json);
+                    if (obj != null)
+                    {
+                        obj.Id = characterId;
+                        obj.PlayerId = playerId;
+                        obj.Version = reader.GetInt32(3);
+                        characters.Add(obj);
+                    }
+                }
+                return characters;
+            }
+            catch (Exception ex)
+            {
+                throw new OperationFailedException("Error getting characters", ex);
+            }
+        }
+
         public async Task<List<Character>> GetCharactersAsync(int playerId)
         {
             using var connection = _db.Open();

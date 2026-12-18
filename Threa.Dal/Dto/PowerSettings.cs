@@ -282,6 +282,16 @@ public class PowerOutcome
     /// powers stored before it was kept: the GM turns it off for a silence.
     /// </summary>
     public bool Visible { get; set; } = true;
+
+    /// <summary>
+    /// Dispel (design/POWERS.md "Built (stage 11)"): the tags of the effects this power removes from its targets
+    /// when it lands (Self/Other, an attack's hit, an area's or chain's targets, an accepted offer's): every effect
+    /// on the target carrying any of the tags goes, suppressed or not, and each removal ends what it is linked to
+    /// as removing it by hand does (<c>GameMechanics.Powers.PowerDispel</c>). The power may also put on an effect
+    /// template as usual. Effects with no tags stay, and a place is not ended by a dispel (the GM ends it), nor is
+    /// an enchantment removed from an item. Empty: the power dispels nothing.
+    /// </summary>
+    public List<string> DispelTags { get; set; } = [];
 }
 
 /// <summary>

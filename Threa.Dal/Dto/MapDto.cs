@@ -343,6 +343,15 @@ public class MapRegionPowerDto
     /// place is drawn on players' maps. True for places drawn before it was kept.
     /// </summary>
     public bool Visible { get; set; } = true;
+
+    /// <summary>
+    /// The power's tags (<c>PowerTags</c>) and the outside sources its cost drew on (source ids): what its region's
+    /// trigger puts on someone carries them in the effect's state (design/POWERS.md "Built (stage 11)"), so a place's
+    /// effect is suppressed and dispelled as the power is. Null for a place drawn before they were kept, and for a
+    /// region a trigger was made on by hand: its effect has no tags and is never suppressed or dispelled by tag.
+    /// </summary>
+    public List<string>? PowerTags { get; set; }
+    public List<string>? PowerSources { get; set; }
 }
 
 /// <summary>When a region's trigger fires (design/BATTLE_MAP.md "Regions and triggers").</summary>

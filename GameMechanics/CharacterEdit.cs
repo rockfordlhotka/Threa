@@ -182,6 +182,17 @@ namespace GameMechanics
       _lastConcentrationResult = null;
     }
 
+    protected override void OnPropertyChanged(Csla.Core.IPropertyInfo propertyInfo)
+    {
+      base.OnPropertyChanged(propertyInfo);
+      // Suppression reads the clock (a source's cut-off runs on it) and the character's own cut-offs: a change
+      // to either drops the effects' cached suppression set (design/POWERS.md "Built (stage 11)"; review
+      // finding 6), so the next read recomputes it
+      if (propertyInfo == CurrentGameTimeSecondsProperty || propertyInfo == SourceOutagesJsonProperty
+          || propertyInfo == TableSourcesJsonProperty)
+        Effects?.InvalidateSuppression();
+    }
+
     protected override void OnChildChanged(ChildChangedEventArgs e)
     {
       if (!IsBeingSaved)
@@ -1413,7 +1424,9 @@ namespace GameMechanics
         Fatigue.Value = (int)Math.Min(Fatigue.BaseValue, (long)Fatigue.Value + rounds);
       foreach (var effect in Effects)
       {
-        if (effect.IsActive)
+        // A suppressed effect does nothing while suppressed (stage 11): its counters do not move, but its clock
+        // runs on (the time above), so it still expires on time
+        if (effect.IsActive && !effect.IsSuppressed)
           effect.Behavior.SkipQuietRounds(effect, this, rounds);
       }
     }
@@ -1554,6 +1567,7 @@ namespace GameMechanics
         nameof(PoolsJson),
         nameof(SourceOutagesJson),
         nameof(TableSourcesJson),
+        nameof(SourceNamesJson),
         nameof(Threa.Dal.Dto.Character.SourceOutages),
         nameof(IsBeingSaved),
         nameof(LastConcentrationResult),
@@ -1603,6 +1617,7 @@ namespace GameMechanics
       [Inject] IDataPortal<Reference.SpeciesList> speciesPortal,
       [Inject] Threa.Dal.ISkillDal skillDal,
       [Inject] ITableDal tableDal,
+      [Inject] Threa.Dal.IPowerSourceDal sourceDal,
       [Inject] ICharacterItemDal itemDal,
       [Inject] IMagicSchoolDal schoolDal,
       [Inject(AllowNull = true)] ILogger<CharacterEdit>? logger)
@@ -1613,6 +1628,11 @@ namespace GameMechanics
       LoadProperty(TableIdsProperty, string.Join(',', tables.Select(t => t.Id)));
       // Outside sources as they stand at its table (design/POWERS.md stage 2d) and its own cut-offs
       LoadSources(existing, tables.FirstOrDefault());
+      // The library's source names with them (the third review's finding 6): what suppression says the source by
+      var names = new Dictionary<string, string>(StringComparer.Ordinal);
+      foreach (var source in await sourceDal.GetAllSourcesAsync())
+          names[source.Id] = source.Name;
+      LoadProperty(SourceNamesJsonProperty, JsonSerializer.Serialize(names));
       using (BypassPropertyChecks)
       {
         Csla.Data.DataMapper.Map(existing, this, mapIgnore);
@@ -1784,10 +1804,17 @@ namespace GameMechanics
         var existing = await dal.GetCharacterAsync(Id);
         var portraitBefore = existing.ImageUrl;
         // Stage 14 (design/BATTLE_MAP.md "Carried lights"): the lights and the fuel-burning effects as
-        // stored, before this save changes them (copies: the effects' update reuses the stored objects)
-        var lightsBefore = GameMechanics.Effects.EffectLights.On(existing.Effects, existing.CurrentGameTimeSeconds);
+        // stored, before this save changes them (copies: the effects' update reuses the stored objects).
+        // The suppression the stored rows carry (design/POWERS.md "Built (stage 11)"; review finding 3): the
+        // character's own cut-offs as stored and the table's states as loaded, so the comparison below is like
+        // for like with the read it is compared against - a light or a sight setting suppressed before the save
+        // is not a change this save makes
+        Func<string, bool> storedCutOff = sourceId => GameMechanics.Powers.PowerSources.CutOffAt(
+            TableSource(sourceId)?.Outages, existing.SourceOutages.GetValueOrDefault(sourceId),
+            existing.CurrentGameTimeSeconds) != null;
+        var lightsBefore = GameMechanics.Effects.EffectLights.On(existing.Effects, existing.CurrentGameTimeSeconds, storedCutOff);
         // Stage 15: and what its effects do to sight (darkness, invisibility, senses) and whether it's cold
-        var visionBefore = GameMechanics.Effects.EffectVision.On(existing.Effects, existing.CurrentGameTimeSeconds);
+        var visionBefore = GameMechanics.Effects.EffectVision.On(existing.Effects, existing.CurrentGameTimeSeconds, storedCutOff);
         var coldBefore = existing.IsCold;
         // The fuel lights removed since the load (gone from the list once the effects are saved): their
         // items' fuel is written back first, so a burnt-out torch's other effects leave with it
