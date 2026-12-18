@@ -12,6 +12,7 @@ using GameMechanics.Magic;
 using GameMechanics.Messaging.InMemory;
 using GameMechanics.Powers;
 using GameMechanics.Security;
+using GameMechanics.Time;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -40,8 +41,16 @@ public class PowerFullRoundTests : TestBase
     /// <summary>Records the map effects published (an area's blast, a chain's beams, a place's explosion).</summary>
     private sealed class CapturedEffects : IMapEffectService
     {
+        /// <summary>While true, publishing throws: the map effect's playback fails. False in every other test.</summary>
+        public Func<bool> Fail { get; set; } = () => false;
+
         public List<MapEffectMessage> Published { get; } = [];
-        public void Publish(MapEffectMessage message) => Published.Add(message);
+        public void Publish(MapEffectMessage message)
+        {
+            if (Fail())
+                throw new InvalidOperationException("The map effect couldn't be published.");
+            Published.Add(message);
+        }
         public IDisposable Subscribe(Guid tableId, Action<MapEffectMessage> onMessage) => throw new NotSupportedException();
     }
 
@@ -119,9 +128,15 @@ public class PowerFullRoundTests : TestBase
     /// False in every other test.</summary>
     private bool _failSceneWrite;
 
-    /// <summary>The schools' read that fails: the completion's school read throws,
-    /// and the completion falls back to the power's own damage type. False in every other test.</summary>
-    private bool _failSchoolRead;
+    /// <summary>The schools' read that fails, from this call on (1: every read - the completion's school read
+    /// failing, which falls back to the power's own damage type; 2: the agent view's powers read failing, the
+    /// character its sheet is built from being fetched first, and a fetch reads the schools once for its pools).
+    /// 0 in every other test, and no read fails then.</summary>
+    private int _failSchoolReadFromCall;
+
+    /// <summary>How many times the schools have been read, counted across every consumer (the character
+    /// fetch's pools read and the agent view's powers read alike), as the failing read starts from a call on.</summary>
+    private int _schoolReadCalls;
 
     /// <summary>The scene DAL whose scene reads fail while <see cref="_failSceneRead"/>
     /// and whose scene write fails while <see cref="_failSceneWrite"/>: what the map query
@@ -154,10 +169,11 @@ public class PowerFullRoundTests : TestBase
             : base.SaveSceneDocumentAsync(scene);
     }
 
-    /// <summary>The schools' DAL whose read fails while <see cref="_failSchoolRead"/>:
-    /// what the completion's color read uses - <c>_schools.GetAllSchoolsAsync()</c> - fails, and the
-    /// completion falls back to the power's own damage type. Everything else goes through to the real
-    /// school DAL.</summary>
+    /// <summary>The schools' DAL whose read fails from the call <see cref="_failSchoolReadFromCall"/> asks
+    /// for: what the completion's color read and the agent view's powers read use -
+    /// <c>_schools.GetAllSchoolsAsync()</c> - fails (the completion falls back to the power's own damage
+    /// type, the agent view's powers come without their any-school colors). Everything else goes through
+    /// to the real school DAL.</summary>
     private sealed class FailingSchoolDal : Threa.Dal.Sqlite.MagicSchoolDal, IMagicSchoolDal
     {
         private readonly Func<bool> _fail;
@@ -187,9 +203,12 @@ public class PowerFullRoundTests : TestBase
         services.AddTransient<ISceneDal>(sp =>
             new FailingSceneDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>(), () => _failSceneRead,
                 () => _failSceneWrite));
-        // The same for the schools' read that fails
+        // The same for the schools' read that fails, from the call the test asks for (counted across
+        // every consumer: the character fetch's pools read and the agent view's powers read alike)
         services.AddTransient<IMagicSchoolDal>(sp =>
-            new FailingSchoolDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>(), () => _failSchoolRead));
+            new FailingSchoolDal(sp.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>(),
+                () => _failSchoolReadFromCall > 0
+                      && System.Threading.Interlocked.Increment(ref _schoolReadCalls) >= _failSchoolReadFromCall));
     }
 
     private IDataPortal<CharacterEdit> Characters => Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
@@ -734,7 +753,7 @@ public class PowerFullRoundTests : TestBase
     }
 
     [TestMethod]
-    public void DamageTypeFor_ThePaidSchoolSetsItWhenThePowerAsksAnySchoolMana()
+    public void DamageTypeFor_ThePowerAsksAnySchoolMana_ThePaidSchoolsColorSetsTheTypeWhenItSetsOne()
     {
         var schools = new List<MagicSchoolDefinition>
         {
@@ -872,7 +891,7 @@ public class PowerFullRoundTests : TestBase
     }
 
     [TestMethod]
-    public async Task IsTableMember_TheCastCompletionPrincipalIsAMemberForItsCastersTablesOnly()
+    public async Task IsTableMember_TheCastCompletionPrincipal_IsAMemberForItsCastersTablesOnly()
     {
         // The cast completion's principal (ThreaPrincipal.ForCastCompletion) - and only it -
         // is a member of every table its caster is at: the time system completes a full-round cast as its
@@ -903,7 +922,7 @@ public class PowerFullRoundTests : TestBase
     }
 
     [TestMethod]
-    public async Task SeesAll_TheCastCompletionStaffClaimSeesOnlyTheTableTheCastStartedAt()
+    public async Task SeesAll_TheCastCompletionStaffClaim_SeesOnlyTheTableTheCastStartedAt()
     {
         // The staff rights the cast completion reads the map with are scoped to the table
         // the cast started at (ThreaPrincipal.ForCastCompletion's staff table claim, the table id the cast
@@ -1584,7 +1603,7 @@ public class PowerFullRoundTests : TestBase
     }
 
     [TestMethod]
-    public void DamageTypeFor_AnInactiveSchoolsColorSetsNothing()
+    public void DamageTypeFor_ThePaidSchoolIsInactive_ThePowerOwnTypeStands()
     {
         // The screens list the active schools only, so an inactive school's color sets
         // nothing where the damage type is worked out either: the power's own type stands
@@ -2149,7 +2168,7 @@ public class PowerFullRoundTests : TestBase
         CastTotal(alia, 12);
         bo = await Characters.FetchAsync(bo.Id);
 
-        _failSchoolRead = true;
+        _failSchoolReadFromCall = 1;
         try
         {
             var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
@@ -2161,7 +2180,7 @@ public class PowerFullRoundTests : TestBase
         }
         finally
         {
-            _failSchoolRead = false;
+            _failSchoolReadFromCall = 0;
         }
     }
 
@@ -2749,5 +2768,129 @@ public class PowerFullRoundTests : TestBase
         var note = done.GmNotes.Single();
         StringAssert.Contains(note, "its effect has been deleted");
         StringAssert.Contains(note, "resolve it by hand (AV 12)");
+    }
+
+    // ----- the moment of completion, a map effect that can't play, and the agent's powers -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlace_CompletingInASkip_ItEndsAtTheCompletionMomentPlusItsDuration()
+    {
+        // The time system drives a full-round action's completion round by round inside a time skip, with the
+        // table's clock already at the skip's end (the table moved on before the characters were processed):
+        // the place ends on the moment it completes - the character's clock as the time system advances it -
+        // plus its duration, not on the table's clock at the skip's end
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+        }, skillId: "field", skillName: "Fire Field");
+        await SceneAsync((alia.Id, 2, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(X: 3, Y: 2),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsNotNull(FullRoundActions.Current(alia), "the casting is going");
+
+        // A minute's skip: the casting completes in its first round, the table's clock already at the skip's end
+        CastTotal(alia, 12, "field");
+        await Services!.GetRequiredService<TableTimeService>().AdvanceTimeAsync(_tableId, 60);
+
+        var region = (await PlacesAsync()).Single();
+        Assert.AreEqual(Start + 3 + 60, region.Power!.EndsAtSeconds ?? 0,
+            "the moment the casting completed (the skip's first round) plus the place's duration, not the table's clock at the skip's end");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlace_OneRoundAdvanceWithTheClockAhead_TheTablesTimeEndsIt()
+    {
+        // An ordinary one-round advance still ends the place on the table's clock, even when the caster's
+        // clock runs ahead of it: the completion reads the earlier of the character's clock and the table's,
+        // and an advance never leaves the character's clock behind the table's
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Duration };
+        }, skillId: "field", skillName: "Fire Field");
+        await SceneAsync((alia.Id, 2, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(X: 3, Y: 2),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+
+        // The caster's clock runs ahead of the table's while the casting is still going
+        alia = await Characters.FetchAsync(alia.Id);
+        alia.CurrentGameTimeSeconds = Start + 300;
+        alia = await alia.SaveAsync();
+
+        CastTotal(alia, 12, "field");
+        await Services!.GetRequiredService<TableTimeService>().AdvanceRoundsAsync(_tableId, 1);
+
+        var region = (await PlacesAsync()).Single();
+        Assert.AreEqual(Start + 3 + 60, region.Power!.EndsAtSeconds ?? 0,
+            "the table's clock after the round plus the place's duration, not the caster's clock ahead of it");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundArea_TheMapEffectFailing_TheExchangesStayStartedAndTheGmIsTold()
+    {
+        // The map effect's playback fails (the publisher throws): the exchange the area started stays
+        // started - the failure is the effect's own, logged and told to the GM ("the area's map effect
+        // couldn't be shown"), never the whole cast reported as unreached
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 2 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+        var lines = new List<ActivityLogMessage>();
+        using var subscription = Services!.GetRequiredService<IActivityLogService>().Subscribe(_tableId, lines.Add);
+
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id)));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // The map effect's playback fails from here on
+        _effects.Fail = () => true;
+        CastTotal(alia, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        await WaitForExchangesAsync(bo.Id);
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(bo.Id), "the exchange the area started stays started");
+        await WaitForLineAsync(lines, l => l.Message.Contains("map effect couldn't be shown"));
+        var note = lines.Single(l => l.Message.Contains("map effect couldn't be shown"));
+        Assert.IsTrue(note.GmOnly, "the note is the GM's only");
+        Assert.IsFalse(lines.Any(l => l.Message.Contains("didn't reach")),
+            "the started exchanges are not reported as unreached");
+    }
+
+    [TestMethod]
+    public async Task AgentView_TheSchoolsReadFailing_ThePowersComeWithoutTheirAnySchoolDamage()
+    {
+        // The NPC agent's get_npc survives the schools' read failing: the sheet still comes, the powers
+        // without their any-school colors (every power's damage type stands as its own), logged and never thrown
+        var brigand = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            skillId: "anyblast", skillName: "Any Blast", name: "Brigand", npc: true,
+            moreSkills: [("Life Mana", 5)]);
+
+        // The character the sheet is built from is fetched first, and the fetch reads the schools once
+        // for its pools: the powers list's read is the second one, and it is the one that fails
+        _failSchoolReadFromCall = 2;
+        var detail = await Services!.GetRequiredService<NpcAgentView>().GetNpcAsync(_tableId, brigand.Id);
+        var power = detail.Powers!.Single(p => p.Id == "anyblast");
+        Assert.IsNull(power.AnySchoolDamage, "the schools read failed: the power lists no any-school colors");
+        Assert.AreEqual("Energy, 3 base", power.Damage, "the power's own damage type stands");
     }
 }

@@ -402,11 +402,16 @@ public class PowerCastStarter
     /// <summary>
     /// Starts what an area's or a chain's success does to each target (stage 6): each attack's exchange and each
     /// offer, then the map effect (the area's blast, the chain's beams). One that can't be started leaves the cast
-    /// spent, and its line asks the GM to resolve that one by hand. <paramref name="caller"/> is the cast's own
+    /// spent, and its line asks the GM to resolve that one by hand; a map effect that can't play leaves what was
+    /// started as it is, the GM told the effect couldn't be shown - the failure is the effect's own, never the
+    /// whole cast reported as unreached. <paramref name="caller"/> is the cast's own
     /// principal: the caller for the cast now, a server-made principal for the caster for a completion
-    /// (design/POWERS.md "Built (stage 10c)").
+    /// (design/POWERS.md "Built (stage 10c)"). <paramref name="targetStarted"/> is said with each target's name
+    /// once its exchange or offer has started (what a caller tracking its own progress needs: a full-round
+    /// cast's completion names only the targets it hadn't started when a failure stops it).
     /// </summary>
-    public async Task<StartManyResult> StartManyAsync(int casterId, PendingMany many, IPrincipal caller)
+    public async Task<StartManyResult> StartManyAsync(int casterId, PendingMany many, IPrincipal caller,
+        Action<string>? targetStarted = null)
     {
         var interactions = new List<Guid>();
         var notes = new List<string>();
@@ -416,21 +421,50 @@ public class PowerCastStarter
         {
             var started = await StartAttackAsync(casterId, outcome, attack, caller);
             if (started.InteractionId is { } id)
+            {
                 interactions.Add(id);
+                targetStarted?.Invoke(attack.TargetName);
+            }
             else
                 // A target the players aren't shown is named on the GM's line only
                 (many.HiddenTargets.Contains(attack.TargetId) ? gmNotes : notes).Add($"It didn't reach {attack.TargetName} (GM: resolve it by hand, AV {attack.Data.PowerAttack?.AV}).");
         }
-        var offers = many.Offers.Select(o => _offers.Add(o).OfferId).ToList();
+        var offers = new List<Guid>();
+        foreach (var offer in many.Offers)
+        {
+            offers.Add(_offers.Add(offer).OfferId);
+            targetStarted?.Invoke(offer.TargetName);
+        }
         // What it does is seen even when its casting isn't (Rocky 2026-12-15): a subtle cast, or a caster the players can't
         // see, still plays, but never at the caster: no beam from their token, no blast centred on it, a cone's or line's
-        // blast only over its far half
+        // blast only over its far half. A playback that fails is caught here on its own - logged and told to the
+        // GM - so the exchanges and offers it follows are never taken down with it, nor reported as unreached
         if ((many.ShowsCaster || !many.AimedAtCaster) && many.Area is { } area)
-            await _mapEffects.PlayAreaAsync(many.TableId, area, many.MetersPerSquare, clearOfCaster: !many.ShowsCaster,
-                gmOnly: !many.Visible);
+        {
+            try
+            {
+                await _mapEffects.PlayAreaAsync(many.TableId, area, many.MetersPerSquare, clearOfCaster: !many.ShowsCaster,
+                    gmOnly: !many.Visible);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "The area's map effect couldn't be shown at table {TableId}", many.TableId);
+                gmNotes.Add("The area's map effect couldn't be shown.");
+            }
+        }
         if (many.Chain.Count > 0)
-            await _mapEffects.PlayChainAsync(many.TableId, casterId, many.Chain, fromCaster: many.ShowsCaster,
-                gmOnly: !many.Visible);
+        {
+            try
+            {
+                await _mapEffects.PlayChainAsync(many.TableId, casterId, many.Chain, fromCaster: many.ShowsCaster,
+                    gmOnly: !many.Visible);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "The chain's map effect couldn't be shown at table {TableId}", many.TableId);
+                gmNotes.Add("The chain's map effect couldn't be shown.");
+            }
+        }
         return new StartManyResult(interactions, offers, notes, gmNotes);
     }
 

@@ -688,6 +688,9 @@
     private List<GameMechanics.GamePlay.TableCharacterInfo> targets = [];
     private Guid? targetsTableId;
     private CastablePower? selected;
+    // The power picked last: a pick whose awaits are still in flight when another power is picked is
+    // superseded by it and bails out of those awaits, rather than reset the later pick's screen
+    private int pickCount;
     private int targetId;
     // A ritual begun from a power (stage 8b, decision 59): the power being begun, and whom it's begun for
     private CastablePower? beginning;
@@ -852,18 +855,28 @@
 
     private async Task Select(CastablePower power)
     {
+        // The pick this call owns: another power picked meanwhile supersedes it
+        var pick = ++pickCount;
         // One form at a time: the begin and enchant screens close when a power is picked to cast
         beginning = null;
         enchanting = null;
         // The table's characters as they are now (someone may have joined, died or been hidden since)
         targetsTableId = null;
         await OnParametersSetAsync();
-        selected = power;
+        if (pick != pickCount)
+            return; // another power was picked meanwhile: the later pick owns the screen
         // Decision 51 (stage 10c): the schools' damage types, for the any-one-school choice's hint - read when
         // a power is picked, not on every OnParametersSetAsync (one load per pick, no double
-        // load; a failed read is left to the next pick to retry)
+        // load; a failed read is left to the next pick to retry) - before the screen is set to this power,
+        // so a pick landing while the read is in flight can't leave one power's screen and the other's
+        // fields behind
         if (PowerCasting.AnyManaAmount(power.Power) > 0)
+        {
             await LoadSchoolInfosAsync();
+            if (pick != pickCount)
+                return; // another power was picked meanwhile: the later pick owns the screen
+        }
+        selected = power;
         targetId = Character?.Id ?? 0;
         areaAt = 0;
         areaX = 0;
@@ -914,12 +927,16 @@
         if (Table == null || Character == null
             || selected?.Power.Delivery.Kind is not (PowerDeliveryKind.Area or PowerDeliveryKind.Place))
             return;
-        var delivery = selected.Power.Delivery;
+        var power = selected;
+        var delivery = power.Power.Delivery;
         try
         {
             var plan = await mapQueries.PlanAreaAsync(Table.Id, Character.Id, PowerCasting.TemplateKind(delivery.AreaShape),
-                delivery.AreaMeters ?? 0, PowerCasting.RangeWith(selected.Power, x),
+                delivery.AreaMeters ?? 0, PowerCasting.RangeWith(power.Power, x),
                 areaAt == -1 ? new GameMechanics.Map.MapPoint(areaX, areaY) : null, areaAt > 0 ? areaAt : null);
+            // A power picked meanwhile has its own preview: this one's answer is no longer the screen's
+            if (!ReferenceEquals(selected, power))
+                return;
             areaMapKnown = plan.Known;
             areaMapCatchesCaster = plan.CatchesCaster;
         }

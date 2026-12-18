@@ -429,10 +429,22 @@ public class NpcAgentView
         var result = new List<AgentPower>();
         // Decision 51 (stage 10c): the schools' colors' damage types, for the powers that deal damage and ask
         // mana of any one school - read once before the loop, and only when some power needs it;
-        // only the active schools are listed
-        var schools = powers.Any(p => !string.IsNullOrWhiteSpace(p.Power.Outcome.DamageType) && PowerCasting.AnyManaAmount(p.Power) > 0)
-            ? (await _schools.GetAllSchoolsAsync()).Where(s => s.IsActive).ToList()
-            : null;
+        // only the active schools are listed. A read failing leaves the powers without their any-school
+        // colors (every power's damage type stands as its own): the sheet is the agent's to read, and the
+        // schools' read failing never fails it
+        List<MagicSchoolDefinition>? schools = null;
+        if (powers.Any(p => !string.IsNullOrWhiteSpace(p.Power.Outcome.DamageType) && PowerCasting.AnyManaAmount(p.Power) > 0))
+        {
+            try
+            {
+                schools = (await _schools.GetAllSchoolsAsync()).Where(s => s.IsActive).ToList();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger?.LogWarning(ex, "The schools couldn't be read for {Npc}'s powers: the powers' any-school colors are left out",
+                    npc.Name);
+            }
+        }
         foreach (var power in powers)
         {
             var settings = power.Power;

@@ -511,7 +511,7 @@ public class PowerCastResolver
         var noteGmOnly = cast.Subtle || Messaging.ActivityLogVisibility.HiddenFromPlayers(caster)
             || !ReferenceEquals(target, caster) && target.IsNpc && !target.VisibleToPlayers;
         _unitOfWork.AfterCommit(() => RunAfterCommit(tableId, principal,
-            $"{caster.Name}'s {power.Name} didn't reach {target.Name} (GM: resolve it by hand, AV {roll.Total}).",
+            () => $"{caster.Name}'s {power.Name} didn't reach {target.Name} (GM: resolve it by hand, AV {roll.Total}).",
             async services =>
             {
                 var starter = services.GetRequiredService<PowerCastStarter>();
@@ -528,14 +528,16 @@ public class PowerCastResolver
     /// <see cref="AsCharacter.RunAsAsync"/> does: <see cref="ExecutionContext.SuppressFlow"/> with
     /// <see cref="Task.Run(Func{Task})"/> - neither the caller's unit of work nor its flow
     /// comes along), fire-and-forget (AfterCommit is synchronous): a failure is logged and told to the GM on
-    /// the table's GM-only channel (<paramref name="failureLine"/>), never thrown into the (already committed)
-    /// save or left unobserved. The scope runs as <paramref name="principal"/>: the cast completion's principal
+    /// the table's GM-only channel, never thrown into the (already committed)
+    /// save or left unobserved. <paramref name="failureLine"/> is built when a failure happens and covers only
+    /// what the work hadn't started by then (an area's or a chain's line names only the targets left: what
+    /// started is said per target as it starts, and the map effect's playback failure is caught on its own). The scope runs as <paramref name="principal"/>: the cast completion's principal
     /// for the caster for the work that changes the caster alone - an exchange's starts - and
     /// the ambient the time system had for a place's trigger dispatch (it acts on whoever is
     /// inside the place through the data portal, as the scene triggers do for whoever fires them, and only the
     /// completion's principal would reach the caster).
     /// </summary>
-    private void RunAfterCommit(Guid tableId, IPrincipal principal, string failureLine, Func<IServiceProvider, Task> work)
+    private void RunAfterCommit(Guid tableId, IPrincipal principal, Func<string> failureLine, Func<IServiceProvider, Task> work)
     {
         // Apart from the caller's async flow, as AsCharacter.RunAsAsync does
         Task run;
@@ -557,8 +559,9 @@ public class PowerCastResolver
             }
             catch (Exception ex)
             {
-                _logger?.LogWarning(ex, "{FailureLine}", failureLine);
-                PublishLine(tableId, failureLine, gmOnly: true);
+                var line = failureLine();
+                _logger?.LogWarning(ex, "{FailureLine}", line);
+                PublishLine(tableId, line, gmOnly: true);
             }
         }
     }
@@ -716,7 +719,10 @@ public class PowerCastResolver
                 + $"(AV {roll.Total}, SV {PowerCasting.Signed(roll.SuccessValue)}, {DoesWhat(settings, effectName, damageType)}).");
         var many = _starter.BuildMany(tableId, caster, power, replan, roll, cast.X + pumpedAmount, cast.X, cast.Subtle,
             casterHidden, effectName, now, damageType);
-        var reached = replan.Targets.Count == 0 ? "anyone" : Names(replan.Targets);
+        // The targets the post-commit work hasn't started yet, in order: the work says what a target's exchange or
+        // offer started, and a failure it reports - one the per-target starts and the map effect's playback don't
+        // catch - names only these, never the targets it had started before failing
+        var unstarted = new List<string>(replan.Targets.Select(t => t.Name));
         // The exchanges start and the post-commit scope runs as the cast completion's principal for the caster
         // - the same one the completion's map reads were made with
         // The by-hand notes of targets the players are shown stay on the players' line only as the cast's own
@@ -724,11 +730,11 @@ public class PowerCastResolver
         // hidden targets' are split onto the GM's line as StartManyAsync does (many.HiddenTargets)
         var notesGmOnly = casterHidden || cast.Subtle;
         _unitOfWork.AfterCommit(() => RunAfterCommit(many.TableId, principal,
-            $"{caster.Name}'s {power.Name} didn't reach {reached} (GM: resolve it by hand, AV {roll.Total}).",
+            () => $"{caster.Name}'s {power.Name} didn't reach {(unstarted.Count == 0 ? "anyone" : PowerCasting.JoinNames(unstarted))} (GM: resolve it by hand, AV {roll.Total}).",
             async services =>
             {
                 var starter = services.GetRequiredService<PowerCastStarter>();
-                var started = await starter.StartManyAsync(caster.Id, many, principal);
+                var started = await starter.StartManyAsync(caster.Id, many, principal, name => unstarted.Remove(name));
                 foreach (var note in started.Notes)
                     PublishLine(many.TableId, note, gmOnly: notesGmOnly);
                 foreach (var note in started.GmNotes)
@@ -922,10 +928,14 @@ public class PowerCastResolver
                 [$"GM: there's no battle map up: apply {caster.Name}'s {power.Name} {where} by hand ({PowerCastingService.PlaceShape(settings)}; {what} {lasts})."]);
         }
 
-        // The place ends on the table's clock, which ends it (a caster's own clock can be ahead of it or lag
-        // it): the table's time as it stands at completion, read as the cast-now place path reads it
+        // The place ends on the moment it completes, timed on the clock that ends it: the table's clock, as
+        // the cast-now place path reads it, as it stands at completion - but the time system drives a
+        // completion inside a time skip round by round, the table's clock already at the skip's end while the
+        // character's clock stands at the round the completion happens in (the moment it completes), and an
+        // ordinary advance never leaves the character's clock behind the table's (it can run ahead of it):
+        // the earlier of the character's clock and the table's, never ahead of the table's own time
         var table = await _tableDal.GetTableForCharacterAsync(caster.Id);
-        var placeNow = table != null ? CharacterChronicle.TableTime(table) : now;
+        var placeNow = table != null ? Math.Min(now, CharacterChronicle.TableTime(table)) : now;
         var from = new MapRegionPowerDto
         {
             CasterId = caster.Id,
@@ -960,7 +970,7 @@ public class PowerCastResolver
             // committed) save or left unobserved
             var triggerPrincipal = _applicationContext.User;
             _unitOfWork.AfterCommit(() => RunAfterCommit(tableId, triggerPrincipal,
-                $"{caster.Name}'s {power.Name} didn't reach the place it was aimed at (GM: resolve it by hand, AV {roll.Total}).",
+                () => $"{caster.Name}'s {power.Name} didn't reach the place it was aimed at (GM: resolve it by hand, AV {roll.Total}).",
                 async services => await services.GetRequiredService<PowerPlaces>().StartAsync(tableId, sceneId, region,
                     plan.Template!, plan.MetersPerSquare, subtle || casterHidden, plan.AimedAtCaster,
                     PowerCasting.IsVisible(settings))));

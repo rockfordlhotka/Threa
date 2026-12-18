@@ -1622,7 +1622,11 @@ own code, extracted into shared helpers, never a second copy of it.
     targets, each still at the table and alive. Then per target what `StartManyAsync` does (the
     exchanges, the offers, the map effect's playback; the by-hand notes of targets the players are shown on the
     players' line only as the cast's own would be - a hidden caster's or a subtle cast's are the GM's only, and the
-    hidden targets' are split onto the GM's line as `StartManyAsync` does). No one in the area now: "completes, but
+    hidden targets' are split onto the GM's line as `StartManyAsync` does). A map effect's playback that fails is
+    caught on its own - logged, the GM told the area's (or the chain's) map effect couldn't be shown - so the
+    exchanges it follows are never taken down with it nor reported as unreached; a failure the post-commit work
+    still reports names only the targets it hadn't started by then (what started is said per target as it
+    starts). No one in the area now: "completes, but
     no one is in the area" - and a GM-only line goes with it: resolve the cast by hand (AV, SV, what it does), as
     the place's no-map note does, with the real reason: the aim was there but the map was taken
     down before the completion and the cast stored no targets to fall back on, or the cast
@@ -1639,9 +1643,11 @@ own code, extracted into shared helpers, never a second copy of it.
     sustained place whose effect template has no duration of its own, the GM having taken it out while the casting
     was going, is refused: the effect would outlast the place, the concentration drops, and the GM is told to give
     the effect a duration or apply the cast by hand - and sharing its code - the line and the GM's notes naming
-    its effect, as the cast-now path's do; it ends on the table's clock as it stands at completion (read as the
-    cast-now place path reads it), not on the caster's own clock, which can be ahead of or behind the table's; the
-    trigger's damage is the resolved type (`PowerPlaces.Draw`'s
+    its effect, as the cast-now path's do; it ends on the moment it completes, timed never ahead of the table's
+    clock, which ends it: the table's time as it stands at completion (read as the cast-now place path reads it)
+    for an ordinary advance - a caster's clock can run ahead of it - but the character's clock as the time system
+    advances it round by round for a completion inside a time skip, the table's clock being already at the skip's
+    end by then; the trigger's damage is the resolved type (`PowerPlaces.Draw`'s
     `dealtDamageType`); its post-commit start's trigger dispatch runs as the ambient the time system had, as the
     scene triggers do for whoever fires them and as the cast-now path runs it as the caller - not as the completion's
     principal for the caster, which reaches the caster alone - so the trigger acts on whoever is inside through the
@@ -1687,12 +1693,15 @@ own code, extracted into shared helpers, never a second copy of it.
   castable yet" or forces a faster step (the "Faster by" select is the option it always was, defaulting to the full
   round); where the any-school choice is shown it says what damage type each choice gives when the power deals damage
   ("Life - Piercing damage") - the schools' infos read when a power that asks any-school mana is picked (not on
-  every parameter set, so a pick loads them once; a failed read left to be retried, not cached as none), the ids
+  every parameter set, so a pick loads them once; a failed read left to be retried, not cached as none), read
+  before the screen is set to the picked power and a pick another power supersedes bailing out of its awaits
+  rather than leave one power's screen and another's fields behind, the ids
   compared as `PowerCasting.DamageTypeFor` compares them (case-insensitive), and only the active schools' colors
   the caster could pay the `mana:any` cost from listed - the any-school choice's own list
   (`PowerCasting.AnySchoolPools`), a school whose pool can't hold what it would pay not being a choice, so its
   color says nothing; the NPC agent's `get_npc` power list carries it too (`AgentPower.AnySchoolDamage`: those
-  schools only, the schools read once and only when a power needs it).
+  schools only, the schools read once and only when a power needs it), a schools read failing leaving the powers
+  without their any-school colors rather than failing the sheet.
 - **Tests:** `PowerFullRoundTests` - a full-round attack starts paid and completes into an exchange with the right AV
   and damage; a target dead or moved out of reach by completion gets nothing; a failed completion gives the fail
   penalty; a full-round area hits whoever is in it at completion (not at start); a full-round chain drops a link that
@@ -1746,7 +1755,13 @@ own code, extracted into shared helpers, never a second copy of it.
   - its aim gone, or its effect deleted - tells the GM to resolve it by hand, as the attack's and the area's
   completions do; the no-aim area's players' line says none of its targets can be reached; and migration 34's note
   says the editor stores "the spell's own" as the absent key, so a school without a value gets the default again
-  on a re-run (the explicit-null test is gone - the editor never stores one). The seeded
+  on a re-run (the explicit-null test is gone - the editor never stores one). The tenth review's findings: a
+  place completing inside a time skip ends at the moment it completes plus its duration (the character's clock as
+  the time system advances it round by round, the table's clock being already at the skip's end by then), while a
+  one-round advance with the caster's clock ahead of the table's still ends it on the table's clock; a map
+  effect's playback that fails leaves the exchanges it started reported as started, the GM told the area's map
+  effect couldn't be shown, and the started ones never reported as unreached; and the agent's powers list
+  survives the schools' read failing (the powers come without their any-school colors). The seeded
   "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag
