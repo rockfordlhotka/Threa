@@ -796,6 +796,30 @@ public class PowerFullRoundTests : TestBase
     }
 
     [TestMethod]
+    public async Task EnsureSchema_FreshDatabase_CoreSchoolsGetTheirDamageTypeDefaults()
+    {
+        // Task I finding 4: migration 2's seed is a released migration's - it stays as it was, setting no
+        // DamageType - and migration 34 sets the defaults where absent on every database, new ones included
+        // (it runs after 2): a fresh database gets fire Energy, water Energy, light Energy and life Piercing
+        InitServices(seedData: false);
+        var db = Services!.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>();
+        db.EnsureSchema();
+
+        async Task<string?> DamageTypeOf(string schoolId)
+        {
+            using var connection = db.Open();
+            using var command = connection.CreateCommand(
+                $"SELECT json_extract(Json, '$.DamageType') FROM MagicSchools WHERE Id = '{schoolId}'");
+            return command.ExecuteScalar() as string;
+        }
+
+        Assert.AreEqual("Energy", await DamageTypeOf("fire"));
+        Assert.AreEqual("Energy", await DamageTypeOf("water"));
+        Assert.AreEqual("Energy", await DamageTypeOf("light"));
+        Assert.AreEqual("Piercing", await DamageTypeOf("life"));
+    }
+
+    [TestMethod]
     public async Task EnsureSchema_SchoolDamageTypes_SetOnlyWhereAbsent_AndIdempotent()
     {
         InitServices(seedData: false);
@@ -1850,8 +1874,11 @@ public class PowerFullRoundTests : TestBase
             p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained };
         }, skillId: "field", skillName: "Fire Field");
 
-        // No map up: the completion's no-map branch (the GM applies the place by hand); the sustained
-        // concentration OnCaster makes at completion is what the line and the effect name
+        // A map up at the start (the spot aim is stored - task I finding 2 stores the aim only when the start
+        // planned on a map) and taken down before the completion: the completion's no-map branch (the GM applies
+        // the place by hand); the sustained concentration OnCaster makes at completion is what the line and the
+        // effect name
+        await SceneAsync((alia.Id, 2, 2));
         var outcome = await Casting.CastAsync(alia.Id, new CastRequest
         {
             SkillId = "field",
@@ -1862,6 +1889,9 @@ public class PowerFullRoundTests : TestBase
         alia = await Characters.FetchAsync(alia.Id);
         var action = FullRoundActions.Current(alia)!;
         alia.Effects.RemoveEffect(alia.Effects.Single(e => e.EffectType == EffectType.Concentration).Id);
+
+        // The map is taken down while the casting is still going
+        await Tables.SetActiveSceneAsync(_tableId, null);
 
         CastTotal(alia, 12, "field");
         var done = await Completer.CompleteAsync(alia, action.Payload, null);
@@ -2392,9 +2422,10 @@ public class PowerFullRoundTests : TestBase
     [TestMethod]
     public async Task Cast_FullRoundSubtlePlace_NoMapAtCompletion_ThePlayersGetTheSeenLine()
     {
-        // Task H finding 3: the no-map branch - the place starts without a map (its aim stored) and the
-        // map isn't up at the completion either: the GM applies it by hand, and a subtle cast's players
-        // still get the seen line, by the power's name (the place not being drawn)
+        // Task H finding 3: the no-map branch - the place starts with a map up (its aim stored - task I
+        // finding 2 stores the aim only when the start planned on a map) and the map is taken down before
+        // the completion: the GM applies it by hand, and a subtle cast's players still get the seen line, by
+        // the power's name (the place not being drawn)
         var alia = await CasterAsync(p =>
         {
             p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
@@ -2409,7 +2440,8 @@ public class PowerFullRoundTests : TestBase
         }, skillId: "field", skillName: "Fire Field");
         var bo = await CharacterAsync("Bo", 43);
 
-        // No map up: the place starts with its spot aim stored
+        // A map up at the start: the place starts with its spot aim stored
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
         var outcome = await Casting.CastAsync(alia.Id, new CastRequest
         {
             SkillId = "field",
@@ -2421,6 +2453,9 @@ public class PowerFullRoundTests : TestBase
         alia = await Characters.FetchAsync(alia.Id);
         var action = FullRoundActions.Current(alia)!;
         Assert.IsNotNull(action.Payload.Cast!.Area, "the spot aim is stored");
+
+        // The map is taken down while the casting is still going
+        await Tables.SetActiveSceneAsync(_tableId, null);
 
         CastTotal(alia, 12, "field");
         var done = await Completer.CompleteAsync(alia, action.Payload, null);
@@ -2479,5 +2514,121 @@ public class PowerFullRoundTests : TestBase
         Assert.IsFalse(seen!.Contains("Alia"), seen);
         StringAssert.Contains(seen, "Fire Field: Scorched and SV 5 Energy damage on whoever comes in for 1 minute.");
         Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
+    }
+
+    // ----- the eighth code review's findings (task I) -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundArea_AimRefusedAtCompletion_TheLineSaysWhyAndTheGmResolvesItByHand()
+    {
+        // Task I finding 1: the area's aim isn't there anymore to plan from at completion (Bo walked out of
+        // range): the completion says why in its line ("..., but <refusal> Nothing happens.") and the GM
+        // resolves the cast by hand (AV, SV, what it does), as CompletePlaceAsync's refused aim says why - and
+        // no exchange starts
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        // An area aimed at Bo's token, within range
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id)));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // Bo walks away while the casting is still going: the aim isn't there anymore at completion
+        await MoveTokenAsync(bo.Id, 20, 2);
+        bo = await Characters.FetchAsync(bo.Id);
+
+        CastTotal(alia, 12, "blast");
+        var done = await Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        // The line says why: the aim isn't there anymore, nothing happens
+        StringAssert.Contains(done!.Line, "but That spot is out of range");
+        StringAssert.Contains(done.Line, "Nothing happens");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+        // The GM's by-hand note: the reason, the AV, the SV and what the cast does
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "resolve it by hand");
+        StringAssert.Contains(note, "AV 12");
+        StringAssert.Contains(note, "SV +4");
+        StringAssert.Contains(note, "Energy damage (3 base) and Scorched on each it reaches");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundArea_StartedWithAnAimButNoMap_ItReachesItsNamedTargetsWhenAMapGoesUp()
+    {
+        // Task I finding 2: the area started without a map but with an aim and named targets: the start's plan
+        // wasn't Known, so the cast stores no aim - the completion takes its no-aim branch and reaches the
+        // named targets it stored even though a map went up since (it does not re-plan on that map)
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        var cy = await CharacterAsync("Cy", 44);
+
+        // No map up, an aim and the named targets: the cast starts on the named targets, storing no aim
+        var outcome = await Casting.CastAsync(alia.Id, Blast(new CastArea(AtCharacterId: bo.Id), bo.Id, cy.Id));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.IsNull(action.Payload.Cast!.Area, "the cast stored no aim: its start planned without a map");
+        CollectionAssert.AreEqual(new[] { bo.Id, cy.Id }, action.Payload.Cast!.TargetIds.ToArray());
+
+        // The table gets a map while the casting is still going: the aim would plan on it now
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 6, 2), (cy.Id, 7.5, 2));
+
+        CastTotal(alia, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        cy = await Characters.FetchAsync(cy.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [cy.Id] = cy });
+
+        // The completion reaches the targets the cast stored - not re-planned on the map that went up since
+        StringAssert.Contains(done!.Line, "Bo and Cy defend against AV 12");
+        Assert.AreEqual(0, done.GmNotes.Count, "no by-hand note: the cast reached its stored targets");
+        await WaitForExchangesAsync(bo.Id, cy.Id);
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(bo.Id), "the cast reaches the target it stored");
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(cy.Id), "and the one after it");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAreaNoMap_NamedTargetsGoneByCompletion_TheGmIsToldTheyCantBeReached()
+    {
+        // Task I finding 3: the area started without a map and named its targets; all of them are gone by
+        // completion: the GM-only note says the real reason - none of its named targets can be reached now -
+        // not "there's no battle map up": the stored targets are checked whatever the map, so its absence is
+        // not why nobody is reached
+        var alia = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
+            skillId: "blast", skillName: "Blast");
+        var bo = await CharacterAsync("Bo", 43);
+        var cy = await CharacterAsync("Cy", 44);
+
+        // No map up: the cast names its targets and stores them, no aim
+        var outcome = await Casting.CastAsync(alia.Id, Blast(null, bo.Id, cy.Id));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        Assert.IsNull(action.Payload.Cast!.Area, "the cast stored no aim: it started without a map");
+
+        // Both named targets die while the casting is still going
+        bo = await Characters.FetchAsync(bo.Id);
+        bo.DiedAtGameTime = Start + 1;
+        cy = await Characters.FetchAsync(cy.Id);
+        cy.DiedAtGameTime = Start + 1;
+
+        CastTotal(alia, 12, "blast");
+        var done = await Completer.CompleteAsync(alia, action.Payload,
+            new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [cy.Id] = cy });
+
+        StringAssert.Contains(done!.Line, "no one is in the area");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "named targets can be reached now");
+        StringAssert.Contains(note, "resolve it by hand");
+        StringAssert.Contains(note, "AV 12");
+        StringAssert.Contains(note, "SV +4");
+        StringAssert.Contains(note, "Energy damage (3 base) and Scorched on each it reaches");
+        Assert.IsFalse(note.Contains("there's no battle map up"), "the real reason: the named targets, not the map");
     }
 }

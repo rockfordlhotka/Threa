@@ -1552,9 +1552,10 @@ own code, extracted into shared helpers, never a second copy of it.
   reads "X begins casting P on T (a full round): it lands when the casting completes." Casting a step down the
   casting-time ladder (+1 TV a step, decision 37) stays an option, no longer a necessity. `CastPayload` carries what
   the completion needs that it doesn't have yet - an area's or place's aim (the same inputs the cast-now path plans
-  from), a chain's picked targets in order, the any-school choice actually paid, and whether the cast started with
-  staff rights and at which table it started (the staff rights are scoped to that table) - as new optional
-  properties, so stored casts stay readable.
+  from, stored only when the start planned on a map: task I finding 2 - without one the completion takes its no-aim
+  branch, the cast reaching the targets it named even if a map goes up since), a chain's picked targets in order,
+  the any-school choice actually paid, and whether the cast started with staff rights and at which table it started
+  (the staff rights are scoped to that table) - as new optional properties, so stored casts stay readable.
 - **Completing it** (`PowerCastResolver.CompleteAsync`, run by `FullRoundActionCompleter` from the time system and
   solo play): rolled as now, a failure's penalty as now. On a success the cast-now path's own work runs once the time
   system's save commits, as a server-made principal for the cast's completion - `ThreaPrincipal.ForCastCompletion`,
@@ -1580,7 +1581,9 @@ own code, extracted into shared helpers, never a second copy of it.
   the cast now, the area's and the chain's named targets and the agent's pre-check) and the chain's picking
   (`PickTargetsAsync`) ask `MapQueries.SeesAllAsync` rather than a role anywhere, so a GameMaster-role user playing
   at another's table can neither name a hidden NPC nor start a cast with the rights: what the start accepts the
-  completion keeps. The post-commit work runs in a scope of its own, apart from the caller's flow (the scope that
+  completion keeps, and the completion's re-plan reads them the table-scoped way too (`ReplanManyAsync`: the staff
+  claim scoped to the table, or the table's NPC agent - never a GameMaster role anywhere, task I finding 5). The
+  post-commit work runs in a scope of its own, apart from the caller's flow (the scope that
   made the cast may be disposed by then): the cast's exchanges run as the completion's principal, and a place's
   trigger dispatch as the ambient the time system had - the time system's own user, with its rights - so work that
   loads and saves characters through the data portal is authorized, not anonymously - and a failure is logged and
@@ -1612,15 +1615,20 @@ own code, extracted into shared helpers, never a second copy of it.
     `PickTargetsAsync` uses, staff rights seeing all - and for a cast without them, an NPC the players aren't shown
     ending the chain there too, as `CheckTargetAtTableAsync` would have refused one when the cast picked it), the
     first within range and each next within a jump with a line between them - the chain ending at the first that
-    isn't). An area or a chain that started without a map stored no aim (it named its targets then): the completion
+    isn't). An area or a chain that started without a map stored no aim (it named its targets then - the aim is
+    stored only when the start planned on a map, task I finding 2): the completion
     does not re-plan it on a map that may have gone up since - there is no aim to plan from - it reaches the stored
     targets, each still at the table and alive. Then per target what `StartManyAsync` does (the
     exchanges, the offers, the map effect's playback; the by-hand notes of targets the players are shown on the
     players' line only as the cast's own would be - a hidden caster's or a subtle cast's are the GM's only, and the
     hidden targets' are split onto the GM's line as `StartManyAsync` does). No one in the area now: "completes, but
-    no one is in the area" - and when the map was taken down before the completion and the cast stored no targets
-    to fall back on, a GM-only line goes with it: resolve the cast by hand (AV, SV, what it does), as the place's
-    no-map note does.
+    no one is in the area" - and a GM-only line goes with it: resolve the cast by hand (AV, SV, what it does), as
+    the place's no-map note does, with the real reason (task I finding 3): the aim was there but the map was taken
+    down before the completion and the cast stored no targets to fall back on (task E finding 2), or the cast
+    stored no aim and none of its named targets can be reached now. An area whose aim isn't there anymore to plan
+    from - out of range now, the aimed character gone - says why in its line ("..., but <refusal> Nothing
+    happens.") and tells the GM to resolve the cast by hand, dropping the sustain, as the place's refused aim does
+    (task I finding 1).
   - **A place:** the region is drawn at completion as `CastOnPlaceAsync`'s success path does, re-validating the aim
     now (in range and sight; refused, "nothing happens"), re-checking the cast-now path's own start check - a
     sustained place whose effect template has no duration of its own, the GM having taken it out while the casting
@@ -1663,7 +1671,10 @@ own code, extracted into shared helpers, never a second copy of it.
   absent (`json_set` where `json_type(Json, '$.DamageType') IS NULL` - SQL NULL only when the key is missing, so the
   GM's own value wins, an explicit null ("the spell's own") survives a re-run, and a re-run changes nothing): fire
   Energy, water Energy, light Energy, life Piercing - each the majority damage type of that school's seeded starter
-  spells. The same values are in `MagicSchoolDal.GetHardcodedSchools` for a new database.
+  spells. Migration 2's seed stays as it was - a released migration's seed is never changed (task I finding 4):
+  `MagicSchoolDal.GetHardcodedSchools` sets no DamageType, and `DamageType` is not stored (the key absent) when
+  null - migration 34 runs after it on every database, new ones included, so a fresh database gets the defaults
+  here.
 - **The screens:** the Magic tab's cast screen no longer shows a full-round attack, area, chain or place as "not
   castable yet" or forces a faster step (the "Faster by" select is the option it always was, defaulting to the full
   round); where the any-school choice is shown it says what damage type each choice gives when the power deals damage
@@ -1713,7 +1724,14 @@ own code, extracted into shared helpers, never a second copy of it.
   target check reads the staff rights as this table's rule (one rule at both ends), so a GameMaster-role user
   playing at another's table can't name a hidden NPC, cast now or full round; a subtle place's completion gives
   the players the seen line in the drawn, no-map and no-aim branches; the school edit stores null for a whitespace
-  damage type; and the completion principal reads the caster's own token as its own. The seeded
+  damage type; and the completion principal reads the caster's own token as its own. The eighth code review's
+  findings: an area's aim refused at completion says why in the line and tells the GM to resolve the cast by hand,
+  dropping the sustain, as the place's refused aim does; an area's, chain's and place's aim is stored only when the
+  start planned on a map, so an area started without a map reaches its named targets even when a map goes up since;
+  the no-aim branch's by-hand note says none of the named targets can be reached now, not "there's no battle map
+  up"; a fresh database gets the four core schools' damage-type defaults from migration 34 (migration 2's seed
+  stays as it was, and `DamageType` is not stored when null); and the re-plan's staff rights read the table-scoped
+  rule only, never a role. The seeded
   "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag

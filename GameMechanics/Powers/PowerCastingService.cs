@@ -572,11 +572,14 @@ public class PowerCastResolver
     /// when it had them, passed explicitly - the batch holds its write lock, and a second connection would wait on
     /// it), then per target what the cast-now path does once its caster is saved (the exchanges, the offers, the
     /// map effect), after the save commits, as the caster's server-made principal. No one in the area now, and a
-    /// chain that reaches no one: the line says so, the cast stays spent - and when the map was taken down before
-    /// the completion and the cast stored no targets to fall back on, the GM is told to resolve the cast by hand
-    /// (task E finding 2); a sustained power that reaches no one drops its concentration (review finding 2).
-    /// Its effect deleted since the cast started refuses the completion before the map is re-read, as the
-    /// cast-now path refuses such a cast when it starts (task F finding 2).
+    /// chain that reaches no one: the line says so, the cast stays spent, and a GM-only line tells the GM to
+    /// resolve the cast by hand with the real reason (task I finding 3): no map was up at the completion and the
+    /// cast stored no targets to fall back on (task E finding 2), or the cast stored no aim and none of its named
+    /// targets can be reached now. An area whose aim isn't there anymore to plan from carries the refusal into
+    /// its line ("..., but &lt;refusal&gt; Nothing happens.") and the GM's by-hand note, dropping the sustain, as the
+    /// place's refused aim does (task I finding 1). A sustained power that reaches no one drops its concentration
+    /// (review finding 2). Its effect deleted since the cast started refuses the completion before the map is
+    /// re-read, as the cast-now path refuses such a cast when it starts (task F finding 2).
     /// </summary>
     private async Task<CastCompletion> CompleteManyAsync(CharacterEdit caster, CastablePower power, CastPayload cast,
         IReadOnlyDictionary<int, CharacterEdit>? others, CastRoll roll, List<string> parts, long now, int pumpedAmount,
@@ -650,6 +653,20 @@ public class PowerCastResolver
                 Describe(caster.Name, power.Name, null, roll, parts, "completes"),
                 [$"GM: the map couldn't be read at completion: resolve {caster.Name}'s {power.Name} by hand (AV {roll.Total})."]);
         }
+        // The aim isn't there anymore to plan from (task I finding 1): the area can't be placed now - the line
+        // says why ("..., but <refusal> Nothing happens."), the GM resolves the cast by hand (AV, SV, what it
+        // does), and a sustained concentration drops, as CompletePlaceAsync's refused aim does (defensive: an
+        // area or a chain can't be sustained - PowerCasting.NotYet - so there is none to drop today)
+        if (replan.Refusal is { } refusal)
+        {
+            parts.Add($"but {refusal} Nothing happens");
+            if (DropSustain(caster, sustainId) is { } dropped)
+                parts.Add(dropped);
+            return new CastCompletion(
+                Describe(caster.Name, power.Name, null, roll, parts, "completes"),
+                [$"GM: {caster.Name}'s {power.Name} can't land: {refusal} - resolve it by hand (AV {roll.Total}, SV {PowerCasting.Signed(roll.SuccessValue)}, {DoesWhat(settings, effectName, damageType)})."]);
+        }
+
         var hiddenNpc = replan.Targets.Where(t => t.IsNpc && !t.VisibleToPlayers).ToList();
         var shownTargets = replan.Targets.Except(hiddenNpc).ToList();
         var casterHidden = Messaging.ActivityLogVisibility.HiddenFromPlayers(caster);
@@ -681,10 +698,17 @@ public class PowerCastResolver
         if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } told)
             parts.Add(told);
 
-        // The map was taken down before the completion and the cast stored no targets to fall back on (task E
-        // finding 2): "no one is in the area" alone would leave the GM to guess - a GM-only line tells them to
-        // resolve the cast by hand (AV, SV, what it does), as the place's no-map note does
-        if (replan.NoMap && replan.Targets.Count == 0)
+        // Nothing is reached: "no one is in the area" alone would leave the GM to guess - a GM-only line tells
+        // them to resolve the cast by hand (AV, SV, what it does), as the place's no-map note does - and says the
+        // real reason (task I finding 3). The cast stored no aim (it started without a map and named its targets):
+        // when none of them is reached now, they are gone or out of reach, not the map's absence (a map may even
+        // have gone up since - the completion does not re-plan it on it). The aim was there but no map was up at
+        // the completion (task E finding 2: the map was taken down, or the caster's token is off the scene, and
+        // the cast stored no targets to fall back on): the no-map note
+        if (replan.NoAim && replan.Targets.Count == 0)
+            gmLines.Add($"GM: none of {caster.Name}'s {power.Name}'s named targets can be reached now: resolve it by hand "
+                + $"(AV {roll.Total}, SV {PowerCasting.Signed(roll.SuccessValue)}, {DoesWhat(settings, effectName, damageType)}).");
+        else if (replan.NoMap && replan.Targets.Count == 0)
             gmLines.Add($"GM: there's no battle map up: resolve {caster.Name}'s {power.Name} by hand "
                 + $"(AV {roll.Total}, SV {PowerCasting.Signed(roll.SuccessValue)}, {DoesWhat(settings, effectName, damageType)}).");
         var many = _starter.BuildMany(tableId, caster, power, replan, roll, cast.X + pumpedAmount, cast.X, cast.Subtle,
@@ -1541,10 +1565,12 @@ public class PowerCastingService
                     MaxDrives = request.MaxDrives,
                     ExtraTV = extraTV,
                     Subtle = subtle,
-                    // The aim the completion re-plans from (stage 10c), the any-school choice actually paid,
-                    // and whether the cast started with staff rights (review finding 5), scoped to the table
-                    // the cast started at (task D finding 6)
-                    Area = CastAreaPayload.From(request.Area),
+                    // The aim the completion re-plans from (stage 10c), stored only when the start planned on
+                    // a map (task I finding 2): without one there is no aim to draw at - the completion takes
+                    // its no-aim branch (the GM applies the cast by hand) even if a map went up since. The
+                    // any-school choice actually paid, and whether the cast started with staff rights
+                    // (review finding 5), scoped to the table the cast started at (task D finding 6)
+                    Area = plan.Known ? CastAreaPayload.From(request.Area) : null,
                     AnySchool = paidSchool,
                     StaffRights = await StartedWithStaff(table.Id),
                     StaffTableId = table.Id
@@ -1826,10 +1852,13 @@ public class PowerCastingService
                     MaxDrives = request.MaxDrives,
                     ExtraTV = extraTV,
                     Subtle = subtle,
-                    // The aim and the picked targets the completion re-plans from (stage 10c), the any-school
-                    // choice actually paid (decision 51), and whether the cast started with staff rights
-                    // (review finding 5), scoped to the table the cast started at (task D finding 6)
-                    Area = CastAreaPayload.From(request.Area),
+                    // The aim and the picked targets the completion re-plans from (stage 10c): the aim is stored
+                    // only when the start planned on a map (task I finding 2) - without one the cast named its
+                    // targets and stores them, and the completion reaches them (its no-aim branch) even if a map
+                    // went up since. The any-school choice actually paid (decision 51), and whether the cast
+                    // started with staff rights (review finding 5), scoped to the table the cast started at
+                    // (task D finding 6)
+                    Area = picked.Area != null ? CastAreaPayload.From(request.Area) : null,
                     TargetIds = [.. request.TargetIds],
                     AnySchool = paidSchool,
                     StaffRights = await StartedWithStaff(table.Id),

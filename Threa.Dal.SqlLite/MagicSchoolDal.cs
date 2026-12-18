@@ -115,16 +115,19 @@ public class MagicSchoolDal : IMagicSchoolDal
     }
 
     /// <summary>
-    /// Core magic schools, inserted when the MagicSchools table is first created.
+    /// Core magic schools, inserted when the MagicSchools table is first created (migration 2's seed). It sets no
+    /// DamageType: a released migration's seed is never changed (task I finding 4), and migration 34
+    /// (AddSchoolDamageTypes) sets the four core schools' defaults where absent on every database, new ones
+    /// included - it runs after 2.
     /// </summary>
     internal static List<MagicSchoolDefinition> GetHardcodedSchools()
     {
         return
         [
-            new MagicSchoolDefinition { DamageType = "Energy", Id = "fire", Name = "Fire", Description = "Fire magic channels the raw power of flame and heat.", ShortDescription = "Offensive magic of flame and heat", ColorCode = "#FF4500", IsActive = true, IsCore = true, ManaSkillId = "fire-mana", DisplayOrder = 1, TypicalSpellTypes = "Offensive damage, area control, illumination" },
-            new MagicSchoolDefinition { DamageType = "Energy", Id = "water", Name = "Water", Description = "Water magic encompasses the fluid nature of water and ice.", ShortDescription = "Ice, healing, and purification", ColorCode = "#4169E1", IsActive = true, IsCore = true, ManaSkillId = "water-mana", DisplayOrder = 2, TypicalSpellTypes = "Healing, ice attacks, purification" },
-            new MagicSchoolDefinition { DamageType = "Energy", Id = "light", Name = "Light", Description = "Light magic harnesses the power of illumination and truth.", ShortDescription = "Illumination, truth, and protection", ColorCode = "#FFD700", IsActive = true, IsCore = true, ManaSkillId = "light-mana", DisplayOrder = 3, TypicalSpellTypes = "Illumination, truth detection, protection" },
-            new MagicSchoolDefinition { DamageType = "Piercing", Id = "life", Name = "Life", Description = "Life magic taps into the vital force of living things.", ShortDescription = "Healing, growth, and vitality", ColorCode = "#32CD32", IsActive = true, IsCore = true, ManaSkillId = "life-mana", DisplayOrder = 4, TypicalSpellTypes = "Healing, growth enhancement, vitality buffs" }
+            new MagicSchoolDefinition { Id = "fire", Name = "Fire", Description = "Fire magic channels the raw power of flame and heat.", ShortDescription = "Offensive magic of flame and heat", ColorCode = "#FF4500", IsActive = true, IsCore = true, ManaSkillId = "fire-mana", DisplayOrder = 1, TypicalSpellTypes = "Offensive damage, area control, illumination" },
+            new MagicSchoolDefinition { Id = "water", Name = "Water", Description = "Water magic encompasses the fluid nature of water and ice.", ShortDescription = "Ice, healing, and purification", ColorCode = "#4169E1", IsActive = true, IsCore = true, ManaSkillId = "water-mana", DisplayOrder = 2, TypicalSpellTypes = "Healing, ice attacks, purification" },
+            new MagicSchoolDefinition { Id = "light", Name = "Light", Description = "Light magic harnesses the power of illumination and truth.", ShortDescription = "Illumination, truth, and protection", ColorCode = "#FFD700", IsActive = true, IsCore = true, ManaSkillId = "light-mana", DisplayOrder = 3, TypicalSpellTypes = "Illumination, truth detection, protection" },
+            new MagicSchoolDefinition { Id = "life", Name = "Life", Description = "Life magic taps into the vital force of living things.", ShortDescription = "Healing, growth, and vitality", ColorCode = "#32CD32", IsActive = true, IsCore = true, ManaSkillId = "life-mana", DisplayOrder = 4, TypicalSpellTypes = "Healing, growth enhancement, vitality buffs" }
         ];
     }
 

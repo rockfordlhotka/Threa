@@ -16,11 +16,14 @@ namespace GameMechanics.Powers;
 
 /// <summary>Whom an area or a chain reaches: its targets (as stored), the names of characters an area covers that the
 /// caller isn't shown (for the GM's line), and the area as placed, for its map effect. <see cref="NoMap"/>: the map
-/// wasn't there to plan from (a re-plan at a full-round cast's completion found no battle map up, or the cast started
-/// without one and stored no aim to re-plan from - task G finding 1), so the targets are only whom the cast stored
-/// (task E finding 2: the completion tells the GM to resolve the cast by hand).</summary>
+/// wasn't there to plan from - the aim was there, but a re-plan at a full-round cast's completion found no battle map
+/// up (task E finding 2: the completion tells the GM to resolve the cast by hand). <see cref="NoAim"/>: the cast stored
+/// no aim to re-plan from (it started without a map and named its targets - task G finding 1), so the targets are only
+/// whom the cast stored; when none of them is reached now, the reason is that they are gone or out of reach, not the
+/// map's absence (task I finding 3). <see cref="Refusal"/>: the aim isn't there anymore to plan from (task I finding 1:
+/// the completion says why in its line, and the GM resolves the cast by hand).</summary>
 public sealed record PickedTargets(IReadOnlyList<Character> Targets, IReadOnlyList<string> Hidden, MapTemplate? Area,
-    double MetersPerSquare, bool AimedAtCaster = false, bool NoMap = false);
+    double MetersPerSquare, bool AimedAtCaster = false, bool NoMap = false, bool NoAim = false, string? Refusal = null);
 
 /// <summary>A power attack cast and paid, its exchange started once the caster is saved (stage 5a).</summary>
 public sealed record PendingAttack(Guid TableId, string CasterName, int TargetId, string TargetName, TargetingAttackerData Data);
@@ -205,9 +208,12 @@ public class PowerCastStarter
     /// order while each is still a valid next link (at the table, alive, seen by the caster as the cast picked them,
     /// the first within range, each next within a jump with a line between them): the chain ends at the first that
     /// isn't. An area the cast started without a map stored no aim (it named its targets then): it is not re-planned
-    /// on a map that may have gone up since - the stored targets are what it reaches (task G finding 1). Never
-    /// refuses: the cast is spent whatever it reaches (nothing is in the area, or the chain reached no one, and the
-    /// line says so).
+    /// on a map that may have gone up since - the stored targets are what it reaches (task G finding 1), and when
+    /// none of them is reached now, the reason is that they are gone or out of reach, not the map's absence
+    /// (<see cref="PickedTargets.NoAim"/>, task I finding 3). It never refuses the cast - the cast is spent
+    /// whatever it reaches - but an area whose aim isn't there anymore to plan from carries the refusal
+    /// (<see cref="PickedTargets.Refusal"/>, task I finding 1: the completion says why in its line, and the GM
+    /// resolves the cast by hand), as the place's completion does.
     /// <paramref name="others"/> are the characters the time system has loaded with the completion (fresher than the
     /// stored rows where one is there). <paramref name="asUser"/> is the caller the read is made for - the cast's own
     /// rights, the server-made principal for its caster (design/POWERS.md "Built (stage 10c)") - passed explicitly
@@ -225,10 +231,12 @@ public class PowerCastStarter
 
         // Whether the cast started with staff rights, read as the chain's map read reads them (task D finding 6:
         // the rights are the cast's, scoped to the table the cast started at; task E finding 1: they come with the
-        // cast, passed explicitly, not the ambient caller's)
-        var staff = ThreaPrincipal.IsStaff(asUser)
-                    || ThreaPrincipal.ServerStaffTableId(asUser) == tableId
-                    || ThreaPrincipal.AgentTableId(asUser) == tableId;
+        // cast, passed explicitly, not the ambient caller's). The table-scoped rule only (task I finding 5, as
+        // SeesAllAsync reads them): the cast's completion principal carries the staff rights the cast started with
+        // scoped to that table, or the table's NPC agent runs it - never a GameMaster role anywhere
+        var staff = ThreaPrincipal.AgentTableId(asUser) == tableId
+                    || ThreaPrincipal.IsServerStaff(asUser)
+                        && ThreaPrincipal.ServerStaffTableId(asUser) == tableId;
 
         // A character still a valid link: at the table the caster is at, alive, and - for a cast without the staff
         // rights, a player's - an NPC the players aren't shown (task G finding 4: the GM hid it since the cast
@@ -302,7 +310,10 @@ public class PowerCastStarter
                 if (row != null)
                     named.Add(row);
             }
-            return new PickedTargets(named, [], null, 0, NoMap: true);
+            // No aim and no map read (task I finding 3 - not NoMap): the cast stored named targets, so when
+            // none of them is reached now, the reason is that they are gone or out of reach, not the map's
+            // absence (a map may even have gone up since: the completion does not re-plan it)
+            return new PickedTargets(named, [], null, 0, NoAim: true);
         }
 
         // An area: from wherever it was aimed, who is in it now
@@ -323,8 +334,10 @@ public class PowerCastStarter
             }
             return new PickedTargets(targets, [], null, 0, NoMap: true);
         }
+        // The aim isn't there anymore to plan from (task I finding 1): the completion says why in its line, and
+        // the GM resolves the cast by hand - nothing is in the area
         if (plan.Refusal != null)
-            return new PickedTargets([], [], null, 0); // the aim isn't there anymore: nothing is in the area
+            return new PickedTargets([], [], null, 0, Refusal: plan.Refusal);
         var caught = new List<Character>();
         foreach (var target in plan.Targets)
         {

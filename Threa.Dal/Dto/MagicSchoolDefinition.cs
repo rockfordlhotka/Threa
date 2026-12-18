@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Threa.Dal.Dto;
 
 /// <summary>
@@ -66,7 +68,10 @@ public class MagicSchoolDefinition
     /// The damage type this school's color gives a power paid with its mana (design/POWERS.md decision 51,
     /// stage 10c): a <c>GameMechanics.Combat.DamageType</c> name (Bashing, Cutting, Piercing, Projectile,
     /// Energy), or null for "the spell's own" - the power's own damage type stands. Only read for powers that
-    /// ask mana of any one school (<c>mana:any</c>); schools are stored as JSON, so no column.
+    /// ask mana of any one school (<c>mana:any</c>); schools are stored as JSON, so no column. Not stored
+    /// (the key absent) when null, so migration 34's "set only where absent" check reads a school the seed
+    /// or the editor left without one as unset (task I finding 4).
     /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DamageType { get; set; }
 }

@@ -108,7 +108,10 @@ database backup restored too (the old image deletes from the dropped tables).
 school's `DamageType` when it sets one, the power's own otherwise. The four core schools' defaults (Rocky: each the
 majority damage type of that school's seeded starter spells) are **(default)** fire Energy, water Energy, light
 Energy, life Piercing. `MagicSchoolDefinition.DamageType` is a nullable string; schools are stored as JSON, so no
-column. `MagicSchoolDal.GetHardcodedSchools` sets the same values for new databases.
+column. Migration 2's seed (`MagicSchoolDal.GetHardcodedSchools`) stays as it was - a released migration is never
+changed - and sets no `DamageType`; this migration runs after it on every database, new ones included, so a fresh
+database gets the defaults here. `DamageType` is not stored (the key absent) when null, so this migration's "only
+where absent" check reads a school the seed or the editor left without one as unset.
 
 **Changes:**
 ```sql
