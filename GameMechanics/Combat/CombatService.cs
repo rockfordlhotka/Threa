@@ -137,6 +137,12 @@ public sealed class HitOutcome
     public IReadOnlyList<string> DurabilityChanges { get; init; } = [];
     public IReadOnlyList<string> EffectsApplied { get; init; } = [];
 
+    /// <summary>
+    /// What a power's dispel removed from the defender when its hit landed (stage 11), each line logged on its
+    /// own ("Dispel bolt removes Haste from Bo."), not as an on-hit effect (review finding 7).
+    /// </summary>
+    public IReadOnlyList<string> EffectsDispelled { get; init; } = [];
+
     /// <summary>A power's RV reading the app doesn't apply itself ("Sense: RVr Good", stage 5d), for the GM; null for none.</summary>
     public string? ScaleReading { get; init; }
     public string? Warning { get; init; }
@@ -1229,6 +1235,7 @@ public class CombatService
             : [new OnHit(resolution.SuccessValue, resolution.SuccessValue, resolution.HitLocation,
                 resolution.FATDamage > 0 || resolution.VITDamage > 0)];
         List<string> effects = [];
+        List<string> dispelled = [];
         string? warning = null;
         try
         {
@@ -1239,6 +1246,20 @@ public class CombatService
         {
             // Non-fatal: the damage still applies
             warning = $"Could not apply weapon on-hit effects: {ex.Message}";
+        }
+
+        // Dispel (stage 11): what the power's tags remove goes off the target BEFORE the power's own effect is
+        // added, as a cast's does (review finding 1: a dispel on the hit must not strip the effect it just put
+        // on; suppressed or not; each removal ends what it is linked to as removing it by hand does)
+        if (interaction.AttackerData.PowerAttack is { DispelTags: { Count: > 0 } } dispelling)
+        {
+            var dispel = Powers.PowerDispel.RemoveTagged(defender, dispelling.DispelTags);
+            foreach (var name in dispel.Removed)
+                dispelled.Add($"{dispelling.PowerName} removes {name} from {defender.Name}");
+            // A sustained effect removed from a character it isn't on: the GM is told when its caster isn't
+            // loaded here, as a sustained power's "nothing to sustain" tells (review finding 4)
+            if (dispel.GmNotes.Count > 0)
+                warning = warning == null ? string.Join(" ", dispel.GmNotes) : $"{warning} {string.Join(" ", dispel.GmNotes)}";
         }
 
         // A power attack's effect (stage 5a): from the power's template, as a cast on a willing target puts it on
@@ -1271,13 +1292,6 @@ public class CombatService
                 }
             }
         }
-        // Dispel (stage 11): what the power's tags remove goes off the target when its hit lands, as a cast's does
-        // (suppressed or not; each removal ends what it is linked to as removing it by hand does)
-        if (interaction.AttackerData.PowerAttack is { DispelTags: { Count: > 0 } } dispelling)
-        {
-            foreach (var name in Powers.PowerDispel.RemoveTagged(defender, dispelling.DispelTags))
-                effects.Add($"{dispelling.PowerName} removes {name} from {defender.Name}");
-        }
         // A sustained power with an effect that hit but didn't put it on (deleted, refused): the caster's aftermath can't
         // see that, so the GM is told
         if (interaction.AttackerData.PowerAttack is { SustainId: not null, EffectTemplateId: not null } sustained && !powerEffectLanded)
@@ -1306,6 +1320,7 @@ public class CombatService
             Wounds = resolution.WoundCount,
             DurabilityChanges = durability,
             EffectsApplied = effects,
+            EffectsDispelled = dispelled,
             ScaleReading = scaleReading,
             Warning = warning
         };

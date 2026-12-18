@@ -13,50 +13,37 @@ namespace GameMechanics.Powers;
 /// effect template suppresses it), and an outside source the GM cut off stops whatever draws on it. A suppressed
 /// power can't be activated (nothing paid), and its lasting effects pause while suppressed: they stay on the
 /// character but do nothing until the suppression lifts (nothing is stored; restoring the source or the
-/// cut-off ending un-suppresses them on the next read).
+/// cut-off ending un-suppresses them on the next read). A suppressor always suppresses, whether or not it is
+/// itself suppressed (default): the suppressed tags are the union over the character's active effects in one
+/// pass - no fixed point, no cycles. The set is cached on the character's effect list and read by every
+/// <see cref="EffectRecord.IsSuppressed"/> (design/POWERS.md "Built (stage 11)"; review finding 6).
 /// </summary>
 public static class PowerSuppression
 {
     /// <summary>
     /// The tags suppressed on <paramref name="character"/> now: the union of <see cref="EffectState.Suppresses"/>
-    /// over its active effects that aren't themselves suppressed - a suppressed anti-magic doesn't suppress.
+    /// over its active effects, whether or not those effects are themselves suppressed - a suppressor always
+    /// suppresses (default), so two effects that suppress each other's tags both suppress, and both are paused.
+    /// One pass, no fixed point: stable whatever else the character has. Read from the character's effect list's
+    /// cache, which is invalidated whenever the effects, the clock or the source cut-offs change.
     /// </summary>
-    public static IReadOnlySet<string> SuppressedTags(CharacterEdit character)
-    {
-        var suppressed = SuppressedEffectIds(character);
-        var tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var effect in character.Effects)
-        {
-            if (!effect.IsActive || suppressed.Contains(effect.Id))
-                continue;
-            foreach (var tag in EffectState.Deserialize(effect.BehaviorState).Suppresses ?? [])
-                tags.Add(tag);
-        }
-        return tags;
-    }
+    public static IReadOnlySet<string> SuppressedTags(CharacterEdit character) => character.Effects.Suppression.Tags;
 
     /// <summary>
-    /// Whether <paramref name="tags"/> (a power's, or an effect's) are suppressed on <paramref name="character"/>
-    /// now: any of them suppressed on the character, or any outside source they drew on cut off for it (the
-    /// table's cut-off or the character's own, <see cref="CharacterEdit.IsCutOffFrom"/>). An effect reading its
-    /// own suppression passes what it suppresses (<paramref name="selfSuppresses"/>): a suppression doesn't
-    /// suppress itself - an effect whose own tags include what it suppresses still works (an anti-magic shell
-    /// that is itself a spell). A power with no tags is never suppressed by tag (only a source cut-off can
-    /// stop it).
+    /// Whether <paramref name="tags"/> (a power's) are suppressed on <paramref name="character"/> now: any of
+    /// them suppressed on the character, or any outside source they drew on cut off for it (the table's cut-off
+    /// or the character's own, <see cref="CharacterEdit.IsCutOffFrom"/>). A power with no tags is never
+    /// suppressed by tag (only a source cut-off can stop it).
     /// </summary>
-    public static bool IsSuppressed(CharacterEdit character, IReadOnlyList<string>? tags, IReadOnlyList<string>? sourceIds,
-        IReadOnlyList<string>? selfSuppresses = null)
+    public static bool IsSuppressed(CharacterEdit character, IReadOnlyList<string>? tags, IReadOnlyList<string>? sourceIds)
     {
         if (tags is { Count: > 0 })
         {
             var suppressed = SuppressedTags(character);
             foreach (var tag in tags)
             {
-                if (!suppressed.Contains(tag))
-                    continue;
-                if (selfSuppresses != null && selfSuppresses.Any(s => string.Equals(s, tag, StringComparison.OrdinalIgnoreCase)))
-                    continue; // it suppresses what it carries: it still works
-                return true;
+                if (suppressed.Contains(tag))
+                    return true;
             }
         }
         if (sourceIds is { Count: > 0 } && sourceIds.Any(character.IsCutOffFrom))
@@ -78,7 +65,7 @@ public static class PowerSuppression
         {
             if (!suppressed.Contains(tag))
                 continue;
-            var by = SuppressorName(character, tag);
+            var by = SuppressorName(character, tag, exceptId: null);
             return $"{powerName} is {tag}, and {Noun(tag)} is suppressed here{(by == null ? "" : $" ({by})")}.";
         }
         foreach (var sourceId in SourceIdsOf(power) ?? [])
@@ -91,43 +78,42 @@ public static class PowerSuppression
 
     /// <summary>
     /// Whether <paramref name="effect"/> on <paramref name="character"/> is suppressed: the power that put it on
-    /// carries a tag suppressed on the character (its own suppression of a tag it carries doesn't count against
-    /// it), or drew on an outside source cut off for the character. A suppressed effect stays on but does
-    /// nothing while suppressed: every reader of its numbers routes through this
-    /// (<see cref="EffectRecord.IsSuppressed"/>).
+    /// carries a tag another effect suppresses on the character, or drew on an outside source cut off for the
+    /// character. An effect is exempt only from its OWN suppression (review finding 3): when deciding whether
+    /// effect E is suppressed, the suppressed tags are computed from every active effect except E - an
+    /// anti-magic shell (magical, suppressing magic) inside another anti-magic field is suppressed; alone it
+    /// isn't. A suppressed effect stays on but does nothing while suppressed: every reader of its numbers
+    /// routes through this (<see cref="EffectRecord.IsSuppressed"/>).
     /// </summary>
-    public static bool IsEffectSuppressed(CharacterEdit character, EffectRecord effect)
-    {
-        var state = EffectState.Deserialize(effect.BehaviorState);
-        return IsSuppressed(character, state.PowerTags, state.PowerSources, state.Suppresses);
-    }
+    public static bool IsEffectSuppressed(CharacterEdit character, EffectRecord effect) =>
+        character.Effects.Suppression.SuppressedIds.Contains(effect.Id);
 
     /// <summary>
     /// Why <paramref name="effect"/> on <paramref name="character"/> is suppressed now, for a screen to say it
     /// ("magic is suppressed here (Anti-magic field)." / "draws on solara, which is cut off."; both when both),
     /// or null when it is not suppressed: the tag suppressed by which effect, or the source cut off. The same
-    /// reading <see cref="IsEffectSuppressed"/> makes (the effect's own suppression of a tag it carries doesn't
-    /// count against it).
+    /// reading <see cref="IsEffectSuppressed"/> makes: a tag the effect itself suppresses is not why it is
+    /// suppressed (another effect's suppression of it is).
     /// </summary>
     public static string? SuppressionReason(CharacterEdit character, EffectRecord effect)
     {
-        var state = EffectState.Deserialize(effect.BehaviorState);
-        if (!IsSuppressed(character, state.PowerTags, state.PowerSources, state.Suppresses))
+        if (!IsEffectSuppressed(character, effect))
             return null;
+        var state = EffectState.Deserialize(effect.BehaviorState);
         var reasons = new List<string>();
-        var suppressed = SuppressedTags(character);
+        var suppression = character.Effects.Suppression;
         foreach (var tag in state.PowerTags ?? [])
         {
-            if (!suppressed.Contains(tag))
+            // The tag is suppressed by an effect other than this one: its own suppression of a tag it carries
+            // doesn't suppress it, another effect's does
+            if (!suppression.SuppressedByOther(tag, effect.Id))
                 continue;
-            if ((state.Suppresses ?? []).Any(s => string.Equals(s, tag, StringComparison.OrdinalIgnoreCase)))
-                continue; // it suppresses what it carries: not why it is suppressed
-            var by = SuppressorName(character, tag);
+            var by = SuppressorName(character, tag, effect.Id);
             reasons.Add($"{Noun(tag)} is suppressed here{(by == null ? "" : $" ({by})")}");
         }
         foreach (var sourceId in state.PowerSources ?? [])
         {
-            if (character.IsCutOffFrom(sourceId))
+            if (suppression.CutOffSources.Contains(sourceId))
                 reasons.Add($"draws on {sourceId}, which is cut off");
         }
         return reasons.Count > 0 ? string.Join("; ", reasons) : null;
@@ -149,56 +135,16 @@ public static class PowerSuppression
         return ids.Count > 0 ? ids : null;
     }
 
-    // The ids of the character's active effects that are suppressed now. Suppression reads against the effects
-    // that aren't suppressed themselves (a suppressed anti-magic doesn't suppress), and the two settle into
-    // each other, so it is read until it stops changing (a cap for a cycle no rule makes).
-    private static HashSet<Guid> SuppressedEffectIds(CharacterEdit character)
+    // The name of an active effect that suppresses the tag and isn't the effect being read (a suppressor always
+    // suppresses, whether or not it is itself suppressed), for the refusal's "(Anti-magic field)", or null when
+    // none is found. A power's refusal passes no effect to exclude.
+    private static string? SuppressorName(CharacterEdit character, string tag, Guid? exceptId)
     {
-        var parsed = character.Effects
-            .Where(e => e.IsActive)
-            .Select(e => (Effect: e, State: EffectState.Deserialize(e.BehaviorState)))
-            .ToList();
-        var suppressed = new HashSet<Guid>();
-        for (var pass = 0; pass <= parsed.Count; pass++)
+        foreach (var id in character.Effects.Suppression.SuppressorsOf(tag))
         {
-            // The tags the effects that aren't suppressed suppress
-            var tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (effect, state) in parsed)
-            {
-                if (suppressed.Contains(effect.Id))
-                    continue;
-                foreach (var tag in state.Suppresses ?? [])
-                    tags.Add(tag);
-            }
-            var next = new HashSet<Guid>();
-            foreach (var (effect, state) in parsed)
-            {
-                // An effect whose own tags include what it suppresses still works: its own suppression of a tag
-                // it carries doesn't suppress it
-                var byTag = (state.PowerTags ?? []).Any(t => tags.Contains(t)
-                    && !(state.Suppresses ?? []).Any(s => string.Equals(s, t, StringComparison.OrdinalIgnoreCase)));
-                var bySource = (state.PowerSources ?? []).Any(character.IsCutOffFrom);
-                if (byTag || bySource)
-                    next.Add(effect.Id);
-            }
-            if (next.SetEquals(suppressed))
-                break;
-            suppressed = next;
-        }
-        return suppressed;
-    }
-
-    // The name of an active effect that isn't suppressed and suppresses the tag, for the refusal's "(Anti-magic
-    // field)", or null when none is found
-    private static string? SuppressorName(CharacterEdit character, string tag)
-    {
-        var suppressed = SuppressedEffectIds(character);
-        foreach (var effect in character.Effects)
-        {
-            if (!effect.IsActive || suppressed.Contains(effect.Id))
+            if (exceptId is Guid except && id == except)
                 continue;
-            var state = EffectState.Deserialize(effect.BehaviorState);
-            if ((state.Suppresses ?? []).Any(s => string.Equals(s, tag, StringComparison.OrdinalIgnoreCase)))
+            if (character.Effects.FirstOrDefault(e => e.Id == id) is { } effect)
                 return effect.Name;
         }
         return null;

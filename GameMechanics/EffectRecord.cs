@@ -122,14 +122,25 @@ public class EffectRecord : BusinessBase<EffectRecord>
 
   /// <summary>
   /// Whether this effect is suppressed on its character (design/POWERS.md "Built (stage 11)"): the power that put it on
-  /// carries a tag suppressed on the character, or drew on an outside source cut off for it
-  /// (<see cref="Powers.PowerSuppression.IsEffectSuppressed"/>). A suppressed effect stays on but does nothing while
-  /// suppressed: its modifiers, light, vision, blocked requirements and per-tick numbers are not read, and its clock runs
-  /// on (it still expires on time). Not stored - a read of the character's effects now; an effect stored without power
-  /// tags is never suppressed by tag (only a source cut-off can stop it).
+  /// carries a tag another effect suppresses on the character (its own suppression of a tag it carries doesn't count
+  /// against it), or it drew on an outside source cut off for it (<see cref="Powers.PowerSuppression.IsEffectSuppressed"/>).
+  /// A suppressed effect stays on but does nothing while suppressed: its modifiers, light, vision, blocked requirements
+  /// and per-tick numbers are not read, and its clock runs on (it still expires on time). Not stored - read from the
+  /// character's effect list's cached suppression set, which is invalidated whenever the effects, the clock or the
+  /// source cut-offs change; an effect stored without power tags is never suppressed by tag (only a source cut-off
+  /// can stop it).
   /// </summary>
-  public bool IsSuppressed => Parent?.Parent is GameMechanics.CharacterEdit character
-    && GameMechanics.Powers.PowerSuppression.IsEffectSuppressed(character, this);
+  public bool IsSuppressed => Parent is EffectList list && list.Parent is GameMechanics.CharacterEdit
+    && list.Suppression.SuppressedIds.Contains(Id);
+
+  protected override void OnPropertyChanged(Csla.Core.IPropertyInfo propertyInfo)
+  {
+    base.OnPropertyChanged(propertyInfo);
+    // A change to what suppression reads - whether the effect is active and the state carrying its tags, its
+    // sources and what it suppresses - drops the character's cached suppression set (review finding 6)
+    if (propertyInfo == IsActiveProperty || propertyInfo == BehaviorStateProperty)
+      (Parent as EffectList)?.InvalidateSuppression();
+  }
 
   public static readonly PropertyInfo<string?> BehaviorStateProperty = RegisterProperty<string?>(nameof(BehaviorState));
   /// <summary>

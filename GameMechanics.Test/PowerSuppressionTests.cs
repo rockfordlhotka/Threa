@@ -147,11 +147,11 @@ public class PowerSuppressionTests : TestBase
     }
 
     [TestMethod]
-    public void SuppressionItselfSuppressed_DoesNotSuppress()
+    public void SuppressionItselfSuppressed_StillSuppresses()
     {
         var (c, portal) = NewCharacter();
         // An EMP suppressing psionic, and an anti-magic field that is itself a psionic effect: the EMP suppresses
-        // the field, so the field's magic suppression doesn't count
+        // the field - but a suppressor always suppresses (default), so the field's magic suppression still counts
         PutOn(c, portal, "EMP", new EffectState { Suppresses = [PowerTags.Psionic] });
         PutOn(c, portal, "Anti-magic field", new EffectState
         {
@@ -160,8 +160,74 @@ public class PowerSuppressionTests : TestBase
         });
         PutOn(c, portal, "Haste", MagicalBuff(2));
 
-        Assert.AreEqual(2, c.Effects.GetAttributeModifier("STR", 10),
-            "a suppression effect that is itself suppressed doesn't suppress");
+        Assert.IsTrue(PowerSuppression.IsEffectSuppressed(c, c.Effects.Single(e => e.Name == "Anti-magic field")),
+            "the field is suppressed (it carries a tag the EMP suppresses)");
+        Assert.AreEqual(0, c.Effects.GetAttributeModifier("STR", 10),
+            "a suppression effect that is itself suppressed still suppresses: Haste (magical) is paused");
+    }
+
+    [TestMethod]
+    public void MutualSuppression_BothSuppressBothPause_AnExtraEffectChangesNothing()
+    {
+        // Two effects that suppress each other's tags (default: a suppressor always suppresses, whether or not it
+        // is itself suppressed): both suppress, and both are paused. An unrelated extra effect changes nothing
+        foreach (var withExtra in new[] { false, true })
+        {
+            var (c, portal) = NewCharacter();
+            PutOn(c, portal, "Field A", new EffectState
+            {
+                Suppresses = [PowerTags.Magical],
+                PowerTags = [PowerTags.Psionic],
+                AttributeModifiers = new() { ["STR"] = 5 }
+            });
+            PutOn(c, portal, "Field B", new EffectState
+            {
+                Suppresses = [PowerTags.Psionic],
+                PowerTags = [PowerTags.Magical],
+                AttributeModifiers = new() { ["STR"] = 7 }
+            });
+            if (withExtra)
+                PutOn(c, portal, "Haste", MagicalBuff(2));
+
+            CollectionAssert.AreEqual(new[] { PowerTags.Magical, PowerTags.Psionic },
+                PowerSuppression.SuppressedTags(c).OrderBy(t => t, StringComparer.Ordinal).ToList(),
+                "both tags are suppressed: each suppressor always suppresses");
+            Assert.IsTrue(PowerSuppression.IsEffectSuppressed(c, c.Effects.Single(e => e.Name == "Field A")));
+            Assert.IsTrue(PowerSuppression.IsEffectSuppressed(c, c.Effects.Single(e => e.Name == "Field B")),
+                "both fields are suppressed: each carries a tag the other suppresses");
+            Assert.AreEqual(0, c.Effects.GetAttributeModifier("STR", 10),
+                "both fields are paused: their modifiers are not read");
+            if (withExtra)
+                Assert.IsTrue(PowerSuppression.IsEffectSuppressed(c, c.Effects.Single(e => e.Name == "Haste")),
+                    "the unrelated effect (magical) is suppressed too");
+        }
+    }
+
+    [TestMethod]
+    public void SelfExemption_OnlyFromItsOwnSuppression_ShellInsideAFieldIsSuppressed()
+    {
+        // An effect is exempt only from its OWN suppression: an anti-magic shell (magical, suppressing magic)
+        // alone still works, but inside another anti-magic field it is suppressed like anything else magical
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Anti-magic shell", new EffectState
+        {
+            Suppresses = [PowerTags.Magical],
+            PowerTags = [PowerTags.Magical],
+            AttributeModifiers = new() { ["STR"] = 1 }
+        });
+        Assert.AreEqual(1, c.Effects.GetAttributeModifier("STR", 10), "alone it works");
+        Assert.IsFalse(PowerSuppression.IsEffectSuppressed(c, c.Effects.Single(e => e.Name == "Anti-magic shell")));
+
+        PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical));
+        Assert.IsTrue(PowerSuppression.IsEffectSuppressed(c, c.Effects.Single(e => e.Name == "Anti-magic shell")),
+            "inside another anti-magic field the shell is suppressed");
+        Assert.AreEqual(0, c.Effects.GetAttributeModifier("STR", 10),
+            "the shell is paused: its own modifier is not read");
+
+        // Its own suppression still suppresses (a suppressor always suppresses): magic stays suppressed here
+        PutOn(c, portal, "Haste", MagicalBuff(2));
+        Assert.IsTrue(PowerSuppression.IsEffectSuppressed(c, c.Effects.Single(e => e.Name == "Haste")),
+            "Haste (magical) is suppressed by the fields");
     }
 
     [TestMethod]
@@ -214,7 +280,7 @@ public class PowerSuppressionTests : TestBase
     }
 
     [TestMethod]
-    public void SuppressedTags_TheUnionOverActiveEffectsThatAreNotSuppressed()
+    public void SuppressedTags_TheUnionOverAllActiveEffects()
     {
         var (c, portal) = NewCharacter();
         PutOn(c, portal, "Anti-magic field", new EffectState
@@ -224,11 +290,14 @@ public class PowerSuppressionTests : TestBase
         });
         PutOn(c, portal, "Null field", AntiMagic(PowerTags.Psionic));
 
-        // The anti-magic field is psionic: the null field suppresses psionic, so the field is suppressed and
-        // its magic and divine suppression doesn't count; the null field (no tags) still suppresses psionic
+        // The anti-magic field is psionic: the null field suppresses psionic, so the field is itself suppressed -
+        // but a suppressor always suppresses (default), so its magic and divine still count too
         var tags = PowerSuppression.SuppressedTags(c);
-        CollectionAssert.AreEqual(new[] { PowerTags.Psionic }, tags.OrderBy(t => t).ToList(),
-            "only the null field's psionic: the anti-magic field is itself suppressed");
+        CollectionAssert.AreEqual(new[] { PowerTags.Divine, PowerTags.Magical, PowerTags.Psionic },
+            tags.OrderBy(t => t, StringComparer.Ordinal).ToList(),
+            "the union over all the active effects, suppressed suppressors included");
+        Assert.IsTrue(PowerSuppression.IsEffectSuppressed(c, c.Effects.Single(e => e.Name == "Anti-magic field")),
+            "the field is suppressed (it carries a tag the null field suppresses)");
     }
 
     // ----- the reason a screen says with a suppressed effect (task B's "(suppressed)" title) -----
@@ -721,9 +790,117 @@ public class PowerSuppressionTests : TestBase
         var hit = await Payments.ApplyHitAsync(Caller, id);
 
         Assert.IsTrue(hit.Outcome!.Applied);
-        CollectionAssert.Contains(hit.Outcome.EffectsApplied.ToList(), "Ward removes Haste from Bo");
+        // The dispel's removals are their own lines, not "on-hit effects applied" (review finding 7)
+        CollectionAssert.Contains(hit.Outcome.EffectsDispelled.ToList(), "Ward removes Haste from Bo");
+        Assert.IsFalse(hit.Outcome.EffectsApplied.Contains("Ward removes Haste from Bo"));
         bo = await Characters.FetchAsync(bo.Id);
         Assert.IsFalse(bo.Effects.Any(e => e.Name == "Haste"), "the hit's dispel removes the defender's magical effect");
         Assert.IsTrue(bo.Effects.Any(e => e.Name == "Old blessing"), "effects with no tags stay");
+    }
+
+    [TestMethod]
+    public async Task Dispel_AttackHit_GoesBeforeThePowerOwnEffect_WhichStays()
+    {
+        // A dispel power that also puts on an effect carrying its own dispel tag (review finding 1): the hit's
+        // dispel goes first, as a cast's does, so the effect it puts on is not stripped by it
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.TargetDefense, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Attack, Range = 3 };
+            p.Outcome = new PowerOutcome
+            {
+                DamageType = "Energy", BaseDamage = 3, DispelTags = [PowerTags.Magical],
+                EffectTemplateId = _templateId
+            };
+        });
+        var bo = await CharacterAsync("Bo", 43, ("Fire Mana", 5));
+        await AddStoredEffectAsync(bo.Id, "Haste", MagicalBuff(2));
+
+        RollFor(alia, sv: 4);
+        var id = (await Casting.CastAsync(alia.Id, Ward(bo.Id))).InteractionId!.Value;
+        await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 5 });
+        var hit = await Payments.ApplyHitAsync(Caller, id);
+
+        Assert.IsTrue(hit.Outcome!.Applied);
+        CollectionAssert.Contains(hit.Outcome.EffectsDispelled.ToList(), "Ward removes Haste from Bo");
+        CollectionAssert.Contains(hit.Outcome.EffectsApplied.ToList(), "Warded");
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.IsFalse(bo.Effects.Any(e => e.Name == "Haste"), "the defender's magical effect is removed");
+        Assert.IsTrue(bo.Effects.Any(e => e.Name == "Warded"),
+            "the power's own effect (magical, like its dispel tag) goes on after the dispel and stays");
+    }
+
+    // ----- a dispel of a sustained effect on a character it isn't on -----
+
+    /// <summary>
+    /// Two characters in memory under one service provider: <paramref name="casterName"/> sustains "Warded"
+    /// (magical) on Bo - the effect is on Bo, the concentration it is linked to is on the caster.
+    /// </summary>
+    private (CharacterEdit Caster, CharacterEdit Target, Guid SustainId) SustainedPair(string casterName)
+    {
+        var provider = InitServices();
+        var portal = provider.GetRequiredService<IChildDataPortal<EffectRecord>>();
+        var caster = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        caster.Name = casterName;
+        caster.CurrentGameTimeSeconds = 1000;
+        var target = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(43);
+        target.Name = "Bo";
+        target.CurrentGameTimeSeconds = 1000;
+        var concentration = portal.CreateChild(EffectType.Concentration, $"Sustaining: {casterName}", (string?)null,
+            (long?)null, ConcentrationBehavior.CreateSustainedConcentrationState(casterName), caster.CurrentGameTimeSeconds);
+        Assert.IsTrue(caster.Effects.AddEffect(concentration));
+        var effect = portal.CreateChild(EffectType.Condition, "Warded", (string?)null, (long?)null,
+            new EffectState { PowerTags = [PowerTags.Magical] }.Serialize(), target.CurrentGameTimeSeconds);
+        effect.SourceEffectId = concentration.Id;
+        effect.Source = casterName;
+        Assert.IsTrue(target.Effects.AddEffect(effect));
+        return (caster, target, concentration.Id);
+    }
+
+    [TestMethod]
+    public void Dispel_SustainedOnAnotherCharacter_EndsTheLoadedCastersConcentration_TellsTheGmWhenNot()
+    {
+        // The caster is loaded in the same unit of work: the dispel on Bo ends the caster's concentration too
+        var (caster, target, sustainId) = SustainedPair("Alia");
+        var loaded = PowerDispel.RemoveTagged(target, [PowerTags.Magical], [caster]);
+        CollectionAssert.AreEqual(new[] { "Warded" }, loaded.Removed.ToList());
+        CollectionAssert.AreEqual(Array.Empty<string>(), loaded.GmNotes.ToList());
+        Assert.IsFalse(caster.Effects.Any(e => e.Id == sustainId), "the caster's sustaining concentration ends");
+
+        // The caster isn't loaded: the GM is told to end it, as a sustained power's "nothing to sustain" tells
+        var (caster2, target2, sustainId2) = SustainedPair("Alia");
+        var notLoaded = PowerDispel.RemoveTagged(target2, [PowerTags.Magical]);
+        CollectionAssert.AreEqual(new[] { "Warded" }, notLoaded.Removed.ToList());
+        CollectionAssert.AreEqual(new[] { "Alia still sustains Warded, which was dispelled: end it." },
+            notLoaded.GmNotes.ToList());
+        Assert.IsTrue(caster2.Effects.Any(e => e.Id == sustainId2), "the concentration is left for the GM to end");
+    }
+
+    [TestMethod]
+    public void Dispel_EndsALinkedConcentration_WithoutAnInterruptionPenalty()
+    {
+        var (c, portal) = NewCharacter();
+        // A post-use skill concentration that gives a penalty when broken, with an effect linked to it
+        var concentration = portal.CreateChild(EffectType.Concentration, "Concentrating: Lockpicking", (string?)null,
+            (long?)null,
+            ConcentrationBehavior.CreatePostUseSkillState("lockpicking", "Lockpicking", 3,
+                interruptionDebuff: new InterruptionDebuffConfig
+                {
+                    Name = "Lockpicking Concentration Broken", DurationRounds = 2, GlobalAsPenalty = -1
+                }),
+            c.CurrentGameTimeSeconds);
+        Assert.IsTrue(c.Effects.AddEffect(concentration));
+        var linked = portal.CreateChild(EffectType.Condition, "Warded", (string?)null, (long?)null,
+            new EffectState { PowerTags = [PowerTags.Magical] }.Serialize(), c.CurrentGameTimeSeconds);
+        linked.SourceEffectId = concentration.Id;
+        Assert.IsTrue(c.Effects.AddEffect(linked));
+
+        // The dispel removes the effect and ends its concentration: a dispel is not an interruption, so no
+        // penalty debuff is applied (review finding 5)
+        var result = PowerDispel.RemoveTagged(c, [PowerTags.Magical]);
+        CollectionAssert.AreEqual(new[] { "Warded" }, result.Removed.ToList());
+        Assert.IsFalse(c.Effects.Any(e => e.Id == concentration.Id), "the linked concentration ends");
+        Assert.IsFalse(c.Effects.Any(e => e.EffectType == EffectType.Debuff),
+            "no interruption penalty debuff is applied");
     }
 }

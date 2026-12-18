@@ -182,6 +182,17 @@ namespace GameMechanics
       _lastConcentrationResult = null;
     }
 
+    protected override void OnPropertyChanged(Csla.Core.IPropertyInfo propertyInfo)
+    {
+      base.OnPropertyChanged(propertyInfo);
+      // Suppression reads the clock (a source's cut-off runs on it) and the character's own cut-offs: a change
+      // to either drops the effects' cached suppression set (design/POWERS.md "Built (stage 11)"; review
+      // finding 6), so the next read recomputes it
+      if (propertyInfo == CurrentGameTimeSecondsProperty || propertyInfo == SourceOutagesJsonProperty
+          || propertyInfo == TableSourcesJsonProperty)
+        Effects?.InvalidateSuppression();
+    }
+
     protected override void OnChildChanged(ChildChangedEventArgs e)
     {
       if (!IsBeingSaved)

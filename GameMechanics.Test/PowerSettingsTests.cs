@@ -125,6 +125,43 @@ public class PowerSettingsTests : TestBase
     }
 
     [TestMethod]
+    public async Task DispelTags_StoredInCanonicalPowerTagNames()
+    {
+        // Review finding 8: the dispel tags are stored in their canonical PowerTags names - the comparison is
+        // case-insensitive, and what is read, set and loaded is normalized (PowerTags.Clean), so the rule and
+        // a dispel's matching agree whatever case the tag was given in
+        var skill = await NewSpellAsync();
+        var power = skill.Power;
+        power.SetDispelTag("MAGICAL", true);
+        power.SetDispelTag("Divine", true);
+        CollectionAssert.AreEqual(new[] { PowerTags.Magical, PowerTags.Divine }, power.DispelTags.ToArray());
+        Assert.IsTrue(power.HasDispelTag("magicAL"));
+        Assert.IsTrue(power.HasDispelTag("DIVINE"));
+        Assert.IsFalse(power.HasDispelTag(PowerTags.Powered));
+
+        // An unknown tag is still refused by the rule, as before
+        power.SetDispelTag("plasma", true);
+        Assert.IsFalse(skill.IsSavable, "an unknown dispel tag is not a tag: the known tags are the PowerTags");
+        power.SetDispelTag("plasma", false);
+        Assert.IsTrue(skill.IsSavable, Broken(skill) + Broken(power));
+
+        skill = await skill.SaveAsync();
+        var loaded = await Skills.FetchAsync("ember-dart");
+        CollectionAssert.AreEqual(new[] { PowerTags.Magical, PowerTags.Divine }, loaded.Power.DispelTags.ToArray());
+        Assert.IsTrue(loaded.Power.HasDispelTag("magical"));
+
+        // Settings stored with a non-canonical tag (before the normalization) are normalized on load too
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
+        {
+            Id = "loose-tag", Name = "Loose Tag", Category = SkillCategory.Spell, PrimaryAttribute = "INT",
+            IsMagic = true, Untrained = 5, Trained = 3,
+            Power = new PowerSettings { Outcome = new PowerOutcome { DispelTags = ["MAGICAL"] } }
+        });
+        var reloaded = await Skills.FetchAsync("loose-tag");
+        CollectionAssert.AreEqual(new[] { PowerTags.Magical }, reloaded.Power.DispelTags.ToArray());
+    }
+
+    [TestMethod]
     public async Task Category_MadeASpell_GetsTheMagicalTag()
     {
         var skill = await NewSpellAsync();

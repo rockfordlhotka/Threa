@@ -346,17 +346,26 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         private set => SetProperty(DispelTagsTextProperty, value);
     }
 
-    /// <summary>The tags the power removes effects with when it lands (<see cref="PowerTags"/>).</summary>
-    public IReadOnlyList<string> DispelTags => SplitTags(DispelTagsText);
+    /// <summary>
+    /// The tags the power removes effects with when it lands (<see cref="PowerTags"/>), in their canonical
+    /// names: what is read and what is stored is normalized with <see cref="PowerTags.Clean"/>, so the rule
+    /// (<see cref="DispelTagsRule"/>) and a dispel's matching (<see cref="PowerDispel.RemoveTagged"/>, which
+    /// compares case-insensitively) agree whatever case the tag was given in (review finding 8).
+    /// </summary>
+    public IReadOnlyList<string> DispelTags => PowerTags.Clean(SplitTags(DispelTagsText)) ?? [];
 
-    public bool HasDispelTag(string tag) => DispelTags.Contains(tag);
+    public bool HasDispelTag(string tag) =>
+        DispelTags.Any(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>Gives the power's dispel a tag or takes it away (design/POWERS.md "Built (stage 11)").</summary>
+    /// <summary>
+    /// Gives the power's dispel a tag or takes it away (design/POWERS.md "Built (stage 11)"): the comparison is
+    /// case-insensitive and the tag is stored in its canonical <see cref="PowerTags"/> name.
+    /// </summary>
     public void SetDispelTag(string tag, bool on)
     {
-        var tags = DispelTags.Where(t => t != tag).ToList();
+        var tags = DispelTags.Where(t => !string.Equals(t, tag, StringComparison.OrdinalIgnoreCase)).ToList();
         if (on)
-            tags.Add(tag);
+            tags.Add(PowerTags.All.FirstOrDefault(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase)) ?? tag);
         DispelTagsText = JoinTags(tags);
     }
 
@@ -706,9 +715,10 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         }
     }
 
-    /// <summary>A power that takes pumped FAT or an X says what a point of power buys.</summary>
-    // Stage 11: a power's dispel removes effects with its tags, so its dispel tags are the known ones
-    // (PowerTags): an unknown tag would never match an effect's and would only mislead the GM
+    /// <summary>
+    /// Stage 11: a power's dispel removes effects with its tags, so its dispel tags are the known ones
+    /// (<see cref="PowerTags"/>): an unknown tag would never match an effect's and would only mislead the GM.
+    /// </summary>
     private sealed class DispelTagsRule : Csla.Rules.BusinessRule
     {
         public DispelTagsRule() : base(DispelTagsTextProperty)
@@ -725,6 +735,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         }
     }
 
+    /// <summary>A power that takes pumped FAT or an X says what a point of power buys.</summary>
     private sealed class PumpRule : Csla.Rules.BusinessRule
     {
         public PumpRule() : base(PumpBuysProperty)
@@ -805,7 +816,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             Lasting = settings.Lasting?.Kind ?? PowerLastingKind.Instant;
             SustainTier = settings.Lasting?.SustainTier ?? PowerSustainTier.Minor;
             LoadProperty(TagsTextProperty, JoinTags(settings.Tags ?? []));
-            LoadProperty(DispelTagsTextProperty, JoinTags(settings.Outcome?.DispelTags ?? []));
+            LoadProperty(DispelTagsTextProperty, JoinTags(PowerTags.Clean(settings.Outcome?.DispelTags) ?? []));
         }
     }
 

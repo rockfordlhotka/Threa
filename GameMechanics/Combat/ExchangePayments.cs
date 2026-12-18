@@ -1065,6 +1065,10 @@ public sealed class ExchangePayments : IDisposable
             _activityLog.Publish(interaction.TableId, $"{interaction.DefenderName}'s armor damaged: {string.Join(", ", outcome.DurabilityChanges)}", source, ActivityCategory.Combat);
         if (outcome.EffectsApplied.Count > 0)
             _activityLog.Publish(interaction.TableId, $"On-hit effects applied to {interaction.DefenderName}: {string.Join(", ", outcome.EffectsApplied)}", source, ActivityCategory.Combat);
+        // A dispel's removals are their own lines ("Dispel bolt removes Haste from Bo."), not on-hit effects
+        // (review finding 7)
+        foreach (var line in outcome.EffectsDispelled)
+            _activityLog.Publish(interaction.TableId, $"{line}.", source, ActivityCategory.Combat);
         if (outcome.ScaleReading != null)
             _activityLog.Publish(interaction.TableId, $"{outcome.ScaleReading} (GM: apply it)", source, ActivityCategory.Combat);
         if (outcome.Warning != null)

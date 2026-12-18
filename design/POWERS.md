@@ -1545,14 +1545,19 @@ the effects lists' "(suppressed)", and the refusals where a suppressed power is 
   **(default)** A field is a place: an anti-magic field, null field or EMP zone is a stage 7 place (or a battle map
   region trigger) whose effect template suppresses the tag — whoever is inside has the effect and is suppressed;
   no second area mechanic is built.
-- **`PowerSuppression`** (static): `SuppressedTags(character)` (the union of `Suppresses` over its active effects
-  that aren't themselves suppressed), `IsSuppressed(character, tags, sourceIds)` (any tag suppressed, or any source
-  cut off for the character: the table's cut-off or the character's own, `CharacterEdit.IsCutOffFrom`),
-  `Refusal(character, name, power)` ("Fire bolt is magical, and magic is suppressed here (Anti-magic field)." /
-  "Fire bolt draws on solara, which is cut off." — the source by its id: a static refusal has no source's name
-  at hand), and `IsEffectSuppressed(character, effect)`. Suppression is read against the effects that aren't
-  suppressed themselves until it settles (a cap for a cycle no rule makes); nothing is stored — restoring a source
-  or a cut-off ending un-suppresses on the next read.
+- **`PowerSuppression`** (static): `SuppressedTags(character)` (the union of `Suppresses` over its active effects,
+  whether or not those effects are themselves suppressed), `IsSuppressed(character, tags, sourceIds)` (any tag
+  suppressed, or any source cut off for the character: the table's cut-off or the character's own,
+  `CharacterEdit.IsCutOffFrom`), `Refusal(character, name, power)` ("Fire bolt is magical, and magic is suppressed
+  here (Anti-magic field)." / "Fire bolt draws on solara, which is cut off." — the source by its id: a static
+  refusal has no source's name at hand), and `IsEffectSuppressed(character, effect)`. **(default)** A suppressor
+  always suppresses: the suppressed tags are the union in one pass — no fixed point, no cycles, stable whatever
+  else the character has (so two effects that suppress each other's tags both suppress, and both are paused).
+  An effect is suppressed by a tag another effect suppresses — its own suppression of a tag it carries doesn't
+  count against it, but another effect's does (an anti-magic shell inside another anti-magic field is suppressed;
+  alone it isn't). The set (tags and cut-off sources) is cached on the character's effect list and read by every
+  `EffectRecord.IsSuppressed`, invalidated whenever the effects, the clock or the source cut-offs change; nothing
+  is stored — restoring a source or a cut-off ending un-suppresses on the next read.
 - **Suppressed powers can't be activated** (`PowerSuppression.Refusal`, before anything is paid): a cast
   (`PowerCasting.Refusal`, so the Magic tab's reason shows it), a reaction and a counter
   (`PowerCasting.ReactionRefusal`), a full-round cast completing (it fails as a broken casting would: nothing paid
@@ -1562,23 +1567,30 @@ the effects lists' "(suppressed)", and the refusals where a suppressed power is 
   stop it).
 - **Lasting effects pause while suppressed:** `EffectRecord.IsSuppressed` (computed from the character) gates every
   reader — attribute/skill/AS modifiers, light, vision, blocked requirements (`PowerOptions.Blocked`), per-tick
-  damage and healing (`EffectList.EndOfRound` doesn't run a suppressed effect's tick) — and its `Suppresses` (a
-  suppressed anti-magic doesn't suppress). **(default)** Its clock keeps running: a suppressed effect still expires
+  damage and healing (`EffectList.EndOfRound` doesn't run a suppressed effect's tick). A suppressed effect still
+  loses everything else; its own suppression of a tag it carries is the only exemption it has. **(default)** A
+  suppressor always suppresses, whether or not it is itself suppressed: so two effects that suppress each other's
+  tags both suppress, and both are paused. **(default)** Its clock keeps running: a suppressed effect still expires
   on time (suppression is not a freeze), and a sustained power's concentration and an item power's drain keep going
-  (the caster chose to keep it up). **(default)** A suppression doesn't suppress itself: an effect whose own tags
-  include what it suppresses still works (an anti-magic shell that is itself a spell). This closes stage 2d's gap:
-  cutting a source off pauses effects already running from it.
+  (the caster chose to keep it up). **(default)** An effect is exempt only from its OWN suppression: alone, an
+  anti-magic shell that is itself a spell still works (its own tags include what it suppresses); inside another
+  anti-magic field it is suppressed like anything else magical. This closes stage 2d's gap: cutting a source off
+  pauses effects already running from it.
 - **Places:** a place power whose region's effect is suppressed for a character who enters still puts its effect on
   them (it is just suppressed); **(default)** the place itself is not switched off.
 - **Dispel:** `PowerOutcome.DispelTags` (`PowerSettingsEdit` carries it and rules they are known tags) — a power
   that removes effects with those tags from its targets when it lands (Self/Other, an attack's hit, an area's or
   chain's targets, an accepted offer per stage 5c), through `PowerDispel.RemoveTagged`: every effect on the target
   with any of the tags goes, suppressed or not, each removal ending what it is linked to as removing it by hand
-  does (a caster's sustaining concentration ends; an item power's switched-on effect switches off and writes back
-  its drain, `ItemPowers.Ended`), logged ("Dispel removes Haste from Bo."). Effects with no tags stay. No roll per
-  effect: the cast's own roll (and the target's resistance, stage 5b, if the power has one) decides. It may also
-  put on an effect template as usual — what it removes goes first, so the effect it puts on stays whatever its
-  tags are. **(default)** Dispel doesn't end a place (the GM ends it) and doesn't remove an enchantment from an item.
+  does (a caster's sustaining concentration ends — without an interruption penalty, a dispel not being an
+  interruption; an item power's switched-on effect switches off and writes back its drain, `ItemPowers.Ended`),
+  logged ("Dispel removes Haste from Bo."). A sustained effect on a character it isn't on: its caster's
+  concentration ends too when the caster is loaded in the same unit of work; else the GM is told ("<caster> still
+  sustains <effect>, which was dispelled: end it."), as a sustained power's "nothing to sustain" is. Effects with
+  no tags stay. No roll per effect: the cast's own roll (and the target's resistance, stage 5b, if the power has
+  one) decides. It may also put on an effect template as usual — what it removes goes first, so the effect it
+  puts on stays whatever its tags are (a cast's landing and an attack's hit alike). **(default)** Dispel doesn't
+  end a place (the GM ends it) and doesn't remove an enchantment from an item.
 - **Where:** the effect form's "Blocks casting's" boxes have their neighbour, "Suppresses" - one checkbox per tag
   (`EffectFormFields`, so the `/gamemaster/effects` template library and the GM's effect form on a character both
   own it); the skill editor's power section's outcome has "Dispels" - one checkbox per tag (`PowerSettingsEditor`,

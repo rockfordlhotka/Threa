@@ -72,6 +72,8 @@ namespace GameMechanics
       var all = StoredSourceOutages();
       all[sourceId] = PowerSources.CutOff(all.GetValueOrDefault(sourceId), CurrentGameTimeSeconds, until);
       SourceOutagesJson = JsonSerializer.Serialize(all);
+      // Correctness over speed: the property change drops the effects' cached suppression set too
+      Effects?.InvalidateSuppression();
     }
 
     /// <summary>Ends the character's own cut-off from source <paramref name="sourceId"/> now (the table's stays).</summary>
@@ -86,6 +88,8 @@ namespace GameMechanics
       else
         all[sourceId] = restored;
       SourceOutagesJson = JsonSerializer.Serialize(all);
+      // Correctness over speed: the property change drops the effects' cached suppression set too
+      Effects?.InvalidateSuppression();
     }
   }
 }

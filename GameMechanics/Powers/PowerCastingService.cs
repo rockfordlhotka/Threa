@@ -158,15 +158,17 @@ public class PowerCastResolver
     /// <see cref="PowerCasting.BuysNow"/> says (+1 healing, +1 of the effect's duration unit).</param>
     /// <param name="subtle">A subtle cast (decision 39): the effect doesn't name its caster as its source.</param>
     public Task<CastLanding> LandAsync(CharacterEdit target, CastablePower power, string casterName, CastRoll roll,
-        Guid? sustainId, long now, int points = 0, bool subtle = false) =>
-        LandAsync(target, power.Name, power.Power, casterName, roll, sustainId, now, points, subtle);
+        Guid? sustainId, long now, int points = 0, bool subtle = false,
+        IReadOnlyCollection<CharacterEdit>? loadedCharacters = null) =>
+        LandAsync(target, power.Name, power.Power, casterName, roll, sustainId, now, points, subtle, loadedCharacters);
 
     /// <summary>
     /// <see cref="LandAsync(CharacterEdit, CastablePower, string, CastRoll, Guid?, long, int, bool)"/> for a power known
     /// by its name and settings (an accepted offer, stage 5c, which keeps those rather than the caster's skill).
     /// </summary>
     public async Task<CastLanding> LandAsync(CharacterEdit target, string powerName, PowerSettings settings, string casterName,
-        CastRoll roll, Guid? sustainId, long now, int points = 0, bool subtle = false)
+        CastRoll roll, Guid? sustainId, long now, int points = 0, bool subtle = false,
+        IReadOnlyCollection<CharacterEdit>? loadedCharacters = null)
     {
         var power = new { Name = powerName, Power = settings };
         var buys = points > 0 ? PowerCasting.BuysNow(power.Power) : PowerPumpBuys.None;
@@ -178,11 +180,15 @@ public class PowerCastResolver
             target.CurrentGameTimeSeconds = now;
 
         // Dispel (stage 11): what the power's tags remove goes first, so the effect it puts on stays whatever
-        // its tags are; the cast's own roll decided it (no roll per effect)
+        // its tags are; the cast's own roll decided it (no roll per effect). A sustained effect removed from a
+        // character it isn't on: the GM is told when its caster isn't loaded in this unit of work (review
+        // finding 4), as a sustained power's "nothing to sustain" is
         if (settings.Outcome.DispelTags is { Count: > 0 } dispelTags)
         {
-            foreach (var name in PowerDispel.RemoveTagged(target, dispelTags))
+            var dispel = PowerDispel.RemoveTagged(target, dispelTags, loadedCharacters);
+            foreach (var name in dispel.Removed)
                 parts.Add($"{powerName} removes {name} from {target.Name}");
+            parts.AddRange(dispel.GmNotes);
         }
 
         if (power.Power.Outcome.EffectTemplateId is int templateId)
@@ -322,7 +328,12 @@ public class PowerCastResolver
             return Describe(caster.Name, power.Name, target.Name, roll, parts, "completes");
         }
 
-        var landing = await LandAsync(target, power, caster.Name, roll, sustainId, now, cast.X + pumped.Amount, cast.Subtle);
+        // The caster and the characters the time system loaded with it: a dispel of a sustained effect on
+        // another character ends the caster's concentration when the caster is among them (review finding 4)
+        var loaded = new List<CharacterEdit> { caster };
+        if (others != null)
+            loaded.AddRange(others.Values);
+        var landing = await LandAsync(target, power, caster.Name, roll, sustainId, now, cast.X + pumped.Amount, cast.Subtle, loaded);
         if (cast.Subtle)
             cast.SeenLine = SeenOf(target.Name, landing);
         parts.InsertRange(0, landing.All);

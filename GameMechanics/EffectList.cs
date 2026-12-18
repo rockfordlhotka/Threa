@@ -22,6 +22,93 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
 
   #endregion
 
+  #region Suppression cache
+
+  // The character's suppression set (design/POWERS.md "Built (stage 11)"), cached for reads: every
+  // EffectRecord.IsSuppressed reads it instead of re-parsing every effect's state. Null when stale: it is
+  // dropped whenever the effects, the character's clock or its source cut-offs change, and recomputed on the
+  // next read (review finding 6). Not serialized: a clone starts without one.
+  [NonSerialized]
+  private SuppressionState? _suppression;
+
+  /// <summary>
+  /// The character's suppression set now: the tags suppressed (a suppressor always suppresses, whether or not it
+  /// is itself suppressed), by which effects, and the outside sources cut off for it. Recomputed when stale.
+  /// </summary>
+  internal SuppressionState Suppression
+  {
+    get
+    {
+      if (_suppression == null)
+        _suppression = ComputeSuppression();
+      return _suppression;
+    }
+  }
+
+  /// <summary>
+  /// Drops the cached suppression set, so the next read recomputes it: called wherever a change suppression
+  /// reads could land - the effects, the character's clock or its source cut-offs (correctness over speed).
+  /// </summary>
+  internal void InvalidateSuppression() => _suppression = null;
+
+  // The suppression set over the character's active effects, in one pass (design/POWERS.md "Built (stage 11)"):
+  // a suppressor always suppresses, whether or not it is itself suppressed - no fixed point, no cycles, stable
+  // whatever else the character has. Each effect's own suppression against it: an effect is suppressed by a tag
+  // another effect suppresses - its own suppression of a tag it carries doesn't count against it (an anti-magic
+  // shell inside another anti-magic field is suppressed; alone it isn't) - or by an outside source cut off.
+  private SuppressionState ComputeSuppression()
+  {
+    var character = Parent as CharacterEdit;
+    var parsed = this.Where(e => e.IsActive)
+      .Select(e => (Effect: e, State: EffectState.Deserialize(e.BehaviorState)))
+      .ToList();
+    // The ids of the active effects suppressing each tag
+    var suppressors = new Dictionary<string, HashSet<Guid>>(StringComparer.OrdinalIgnoreCase);
+    foreach (var (effect, state) in parsed)
+      foreach (var tag in state.Suppresses ?? [])
+      {
+        if (!suppressors.TryGetValue(tag, out var ids))
+          suppressors[tag] = ids = [];
+        ids.Add(effect.Id);
+      }
+    // The outside sources the effects draw on that are cut off for the character (its table's or its own)
+    var cutOff = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var (_, state) in parsed)
+      foreach (var sourceId in state.PowerSources ?? [])
+        if (!cutOff.Contains(sourceId) && character?.IsCutOffFrom(sourceId) == true)
+          cutOff.Add(sourceId);
+    var suppressedIds = new HashSet<Guid>();
+    foreach (var (effect, state) in parsed)
+    {
+      var byTag = (state.PowerTags ?? []).Any(t =>
+          suppressors.TryGetValue(t, out var ids) && ids.Any(id => id != effect.Id));
+      var bySource = (state.PowerSources ?? []).Any(cutOff.Contains);
+      if (byTag || bySource)
+        suppressedIds.Add(effect.Id);
+    }
+    return new SuppressionState(suppressors, cutOff, suppressedIds);
+  }
+
+  #endregion
+
+  #region List changes
+
+  // Any add or remove (however it is made: AddEffect, a behavior, the time system, a direct Add/Remove) drops
+  // the cached suppression set
+  protected override void InsertItem(int index, EffectRecord item)
+  {
+    base.InsertItem(index, item);
+    InvalidateSuppression();
+  }
+
+  protected override void RemoveItem(int index)
+  {
+    base.RemoveItem(index);
+    InvalidateSuppression();
+  }
+
+  #endregion
+
   #region Effect Management
 
   /// <summary>
@@ -734,4 +821,50 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
   }
 
   #endregion
+}
+
+/// <summary>
+/// A character's suppression set as of the effects, the clock and the source cut-offs' last change
+/// (design/POWERS.md "Built (stage 11)", review finding 6): which tags are suppressed (a suppressor always
+/// suppresses, whether or not it is itself suppressed), by which effects, and which outside sources are cut
+/// off. <see cref="EffectList.Suppression"/> computes it and invalidation drops it; every
+/// <see cref="EffectRecord.IsSuppressed"/> reads it instead of re-parsing the effects.
+/// </summary>
+internal sealed class SuppressionState
+{
+  // tag (OrdinalIgnoreCase) -> the ids of the active effects suppressing it
+  private readonly Dictionary<string, HashSet<Guid>> _suppressorsByTag;
+
+  internal SuppressionState(Dictionary<string, HashSet<Guid>> suppressorsByTag,
+    HashSet<string> cutOffSources, HashSet<Guid> suppressedIds)
+  {
+    _suppressorsByTag = suppressorsByTag;
+    CutOffSources = cutOffSources;
+    SuppressedIds = suppressedIds;
+    Tags = new HashSet<string>(suppressorsByTag.Keys, StringComparer.OrdinalIgnoreCase);
+  }
+
+  /// <summary>The tags suppressed on the character: the union over its active effects' <c>Suppresses</c>.</summary>
+  internal IReadOnlySet<string> Tags { get; }
+
+  /// <summary>The outside source ids the character's effects draw on that are cut off for it.</summary>
+  internal HashSet<string> CutOffSources { get; }
+
+  /// <summary>The ids of the character's active effects suppressed now.</summary>
+  internal HashSet<Guid> SuppressedIds { get; }
+
+  /// <summary>
+  /// Whether <paramref name="tag"/> is suppressed by an effect other than <paramref name="exceptId"/>: an
+  /// effect is exempt only from its OWN suppression (an anti-magic shell inside another anti-magic field is
+  /// suppressed; alone it isn't).
+  /// </summary>
+  internal bool SuppressedByOther(string tag, Guid exceptId) =>
+    _suppressorsByTag.TryGetValue(tag, out var ids) && ids.Any(id => id != exceptId);
+
+  /// <summary>
+  /// The ids of the active effects suppressing <paramref name="tag"/> (a suppressor always suppresses, whether
+  /// or not it is itself suppressed).
+  /// </summary>
+  internal IReadOnlyCollection<Guid> SuppressorsOf(string tag) =>
+    _suppressorsByTag.TryGetValue(tag, out var ids) ? ids : [];
 }
