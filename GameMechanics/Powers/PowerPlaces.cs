@@ -165,7 +165,7 @@ public sealed class PowerPlaces
             {
                 await _mapEffects.PlayAreaAsync(tableId, template, metersPerSquare, clearOfCaster, gmOnly: !visible);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
                 _logger?.LogWarning(ex, "The place's explosion at table {TableId} didn't play", tableId);
             }

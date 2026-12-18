@@ -1920,7 +1920,7 @@ public class PowerFullRoundTests : TestBase
         bo = await Characters.FetchAsync(bo.Id);
         var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
 
-        StringAssert.Contains(done!.Line, "no one is in the area");
+        StringAssert.Contains(done!.Line, "there's no battle map up");
         Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
         var note = done.GmNotes.Single();
         StringAssert.Contains(note, "there's no battle map up");
@@ -1954,7 +1954,7 @@ public class PowerFullRoundTests : TestBase
         Assert.IsFalse(done.Line.Contains("defends"), "no one defends: the line doesn't say otherwise");
         Assert.IsFalse(done.Line.Contains("waiting for"), "and the cast waits for no one");
         var note = done.GmNotes.Single();
-        StringAssert.Contains(note, "isn't at a table anymore");
+        StringAssert.Contains(note, "isn't at the table the cast started at anymore");
         StringAssert.Contains(note, "resolve Alia's Bolt on Bo by hand (AV 12)");
     }
 
@@ -3007,7 +3007,7 @@ public class PowerFullRoundTests : TestBase
         var done = await Completer.CompleteAsync(alia, action.Payload,
             new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo, [cy.Id] = cy });
 
-        StringAssert.Contains(done!.Line, "no one is in the area");
+        StringAssert.Contains(done!.Line, "there's no battle map up");
         Assert.IsNull(Targeting.GetActiveInteractionForDefender(alia.Id), "no exchange on the caster");
         Assert.IsNull(Targeting.GetActiveInteractionForDefender(cy.Id), "no exchange on the ally outside the area");
         var note = done.GmNotes.Single();

@@ -64,7 +64,7 @@ public partial class Play
         // table: a full-round cast completing here schedules its post-commit work - the exchange it starts,
         // the offer, the place's start - on the unit, and it runs once the unit commits, after the save,
         // never before it (that work reads the characters as stored when it starts)
-        await UnitOfWork.RunAsync(async () =>
+        try { await UnitOfWork.RunAsync(async () =>
         {
             // Process game mechanics for each round (AP recovery, pending pools, effects)
             for (int i = 0; i < count; i++)
@@ -77,8 +77,9 @@ public partial class Play
             }
 
             AddLogEntry($"Advanced {count} round(s) (Round {localCurrentRound})", ActivityCategory.Time);
-            await SaveCharacterAsync();
-        });
+            await SaveInRoundsUnitAsync();
+        }); }
+        catch (LocalRoundsNotSavedException) { }
         StateHasChanged();
     }
 
@@ -117,7 +118,7 @@ public partial class Play
         // table: a full-round cast completing here schedules its post-commit work - the exchange it starts,
         // the offer, the place's start - on the unit, and it runs once the unit commits, after the save,
         // never before it (that work reads the characters as stored when it starts)
-        await UnitOfWork.RunAsync(async () =>
+        try { await UnitOfWork.RunAsync(async () =>
         {
             // Process game mechanics (AP recovery, VIT/FAT recovery, effect expiration) as the rounds the skip
             // covers, stopping where a concentration completes to carry it out (a pre-use skill's roll), as at a table
@@ -137,8 +138,9 @@ public partial class Play
             string timeDesc = skip.Description;
 
             AddLogEntry($"Advanced time by {timeDesc}", ActivityCategory.Time);
-            await SaveCharacterAsync();
-        });
+            await SaveInRoundsUnitAsync();
+        }); }
+        catch (LocalRoundsNotSavedException) { }
         StateHasChanged();
     }
 
@@ -168,6 +170,21 @@ public partial class Play
     // inside one unit, as the time system runs a batch at a table, so a completed cast's post-commit work
     // (its exchange, its offer, its place's start) runs once the save commits, never before it
     [Inject] private Threa.Dal.IUnitOfWork UnitOfWork { get; set; } = default!;
+
+    // Saves the character inside the rounds' unit of work. The owner's save reports a failure (it shows the error and
+    // returns null) rather than throwing; here a failed save must roll the unit back, so nothing the rounds did - a
+    // place drawn, a completed cast's post-commit work (its exchange, offer, place start) - outlives an unsaved caster
+    private async Task SaveInRoundsUnitAsync()
+    {
+        if (character == null)
+            return;
+        if (await ((Threa.Services.ICharacterOwner)this).SaveCharacterAsync(character) == null)
+            throw new LocalRoundsNotSavedException();
+    }
+
+    // Thrown inside the rounds' unit of work when the character's save failed (already shown to the player): rolls the
+    // unit back, and is caught around it
+    private sealed class LocalRoundsNotSavedException : Exception;
 
     // The injected roller for solo play's rounds (CLAUDE.md: everything that rolls takes it)
     [Inject] private GameMechanics.IDiceRoller Dice { get; set; } = default!;

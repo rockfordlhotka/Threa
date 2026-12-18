@@ -498,7 +498,7 @@ public class PowerCastResolver
                 parts.Add(dropped);
             return new CastCompletion(
                 Describe(caster.Name, power.Name, target.Name, roll, parts, "completes"),
-                [$"GM: {caster.Name} isn't at a table anymore: resolve {caster.Name}'s {power.Name} on {target.Name} by hand (AV {roll.Total})."]);
+                [$"GM: {caster.Name} isn't at the table the cast started at anymore: resolve {caster.Name}'s {power.Name} on {target.Name} by hand (AV {roll.Total})."]);
         }
         parts.Add(PowerCastStarter.WhatMany(settings, roll, [target.Name]));
         // The color named when it decided the damage type, as the place's line names it
@@ -624,7 +624,7 @@ public class PowerCastResolver
                 parts.Add(dropped);
             return new CastCompletion(
                 Describe(caster.Name, power.Name, null, roll, parts, "completes"),
-                [$"GM: {caster.Name} isn't at a table anymore: resolve {caster.Name}'s {power.Name} by hand."]);
+                [$"GM: {caster.Name} isn't at the table the cast started at anymore: resolve {caster.Name}'s {power.Name} by hand."]);
         }
 
         // Its effect: still there, as the cast-now path checks when the cast starts - deleted or taken out of
@@ -709,6 +709,7 @@ public class PowerCastResolver
             // reason, as the GM-only note does - not the area's "no one is in the area"
             parts.Add(chain ? "it reaches no one"
                 : replan.NoAim ? "none of its targets can be reached"
+                : replan.NoMap ? "there's no battle map up"
                 : "no one is in the area");
         // The color named when it decided the damage type, as the place's line names it - and only when the
         // cast reaches someone: with no one reached there is nothing the color decided for
@@ -823,7 +824,7 @@ public class PowerCastResolver
                 parts.Add(dropped);
             return new CastCompletion(
                 Describe(caster.Name, power.Name, null, roll, parts, "completes"),
-                [$"GM: {caster.Name} isn't at a table anymore: resolve {caster.Name}'s {power.Name} by hand."]);
+                [$"GM: {caster.Name} isn't at the table the cast started at anymore: resolve {caster.Name}'s {power.Name} by hand."]);
         }
 
         // The effect re-read now, as the cast-now path reads it: its name is what the place's

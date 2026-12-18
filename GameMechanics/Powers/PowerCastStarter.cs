@@ -449,8 +449,9 @@ public class PowerCastStarter
                 await _mapEffects.PlayAreaAsync(many.TableId, area, many.MetersPerSquare, clearOfCaster: !many.ShowsCaster,
                     gmOnly: !many.Visible);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
+                // Every failure, a cancellation included: the cast is committed and its exchanges started
                 _logger.LogWarning(ex, "The area's map effect couldn't be shown at table {TableId}", many.TableId);
                 gmNotes.Add("The area's map effect couldn't be shown.");
             }
@@ -462,8 +463,9 @@ public class PowerCastStarter
                 await _mapEffects.PlayChainAsync(many.TableId, casterId, many.Chain, fromCaster: many.ShowsCaster,
                     gmOnly: !many.Visible);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
+                // Every failure, a cancellation included: the cast is committed and its exchanges started
                 _logger.LogWarning(ex, "The chain's map effect couldn't be shown at table {TableId}", many.TableId);
                 gmNotes.Add("The chain's map effect couldn't be shown.");
             }
