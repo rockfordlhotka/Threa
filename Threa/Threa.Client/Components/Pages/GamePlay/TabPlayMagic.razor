@@ -862,6 +862,10 @@
         targetsTableId = null;
         await OnParametersSetAsync();
         selected = power;
+        // Decision 51 (stage 10c, review finding 6): the schools' damage types, for the any-one-school
+        // choice's hint - OnParametersSetAsync ran before the pick, so the first pick loads them here
+        if (PowerCasting.AnyManaAmount(power.Power) > 0)
+            await LoadSchoolInfosAsync();
         targetId = Character?.Id ?? 0;
         areaAt = 0;
         areaX = 0;
@@ -984,7 +988,8 @@
         }
         catch
         {
-            schoolInfos = [];
+            // Left null (review finding 6): a failed read is not cached as an empty list, so the next
+            // pick tries again
         }
     }
 
@@ -996,7 +1001,8 @@
             || string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType)
             || schoolInfos == null)
             return "";
-        var school = schoolInfos.FirstOrDefault(s => s.Id == schoolId);
+        // Compared the way PowerCasting.DamageTypeFor compares the school (review finding 7)
+        var school = schoolInfos.FirstOrDefault(s => string.Equals(s.Id, schoolId, StringComparison.OrdinalIgnoreCase));
         return string.IsNullOrWhiteSpace(school?.DamageType)
             ? ""
             : $" — {school!.DamageType!.Trim()} damage";
@@ -1009,7 +1015,7 @@
         && schoolInfos != null
         ? $"The color paid sets the damage type ({(string.IsNullOrWhiteSpace(selected.Power.Outcome.DamageType) ? "" : selected.Power.Outcome.DamageType.Trim())} otherwise): "
             + string.Join("; ", schoolInfos
-                .Where(s => !string.IsNullOrWhiteSpace(s.DamageType))
+                .Where(s => s.IsActive && !string.IsNullOrWhiteSpace(s.DamageType))
                 .OrderBy(s => s.DisplayOrder)
                 .Select(s => $"{s.Name} — {s.DamageType!.Trim()}"))
         : null;

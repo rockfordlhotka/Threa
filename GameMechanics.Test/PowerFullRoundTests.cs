@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Csla;
+using GameMechanics.Agents;
 using GameMechanics.Combat;
 using GameMechanics.Effects;
 using GameMechanics.Map;
@@ -76,7 +77,8 @@ public class PowerFullRoundTests : TestBase
     /// </summary>
     private async Task<CharacterEdit> CasterAsync(Action<PowerSettings>? power = null,
         ActionTakes takes = ActionTakes.FullRound, int takesRounds = 0,
-        IReadOnlyList<(string Skill, int Level)>? moreSkills = null, string skillId = "bolt", string skillName = "Bolt")
+        IReadOnlyList<(string Skill, int Level)>? moreSkills = null, string skillId = "bolt", string skillName = "Bolt",
+        string name = "Alia", bool npc = false)
     {
         InitServices();
         var scorched = await Services!.GetRequiredService<IEffectTemplateDal>().SaveTemplateAsync(new EffectTemplateDto
@@ -112,14 +114,20 @@ public class PowerFullRoundTests : TestBase
         var skills = new List<(string Skill, int Level)> { ("Fire Mana", 5), (skillName, 3) };
         if (moreSkills != null)
             skills.AddRange(moreSkills);
-        return await CharacterAsync("Alia", 42, [.. skills]);
+        return await CharacterAsync(name, 42, [.. skills], npc: npc);
     }
 
-    private async Task<CharacterEdit> CharacterAsync(string name, int playerId, params (string Skill, int Level)[] skills)
+    private async Task<CharacterEdit> CharacterAsync(string name, int playerId,
+        IReadOnlyList<(string Skill, int Level)>? skills = null, bool npc = false, bool visibleToPlayers = true)
     {
         var character = Characters.Create(playerId);
         character.Name = name;
-        foreach (var (skillName, level) in skills)
+        if (npc)
+        {
+            character.IsNpc = true;
+            character.VisibleToPlayers = visibleToPlayers;
+        }
+        foreach (var (skillName, level) in skills ?? [])
         {
             var skill = await character.Skills.AddSkillAsync(skillName, Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
                 Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
@@ -670,5 +678,245 @@ public class PowerFullRoundTests : TestBase
 
         context.User = ServerPrincipal(cy.Id);
         Assert.IsFalse(await AccessChecks.IsTableMemberAsync(context, _tableId), "Cy is at no table");
+    }
+
+    // ----- the code review's findings on the full-round casts and the {M} color (task B) -----
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_TheCompletionReadsTheMapAsTheCast_TheSharedContextUserIsNeverSwapped()
+    {
+        // Review finding 1: the completion's map reads are scopes of their own as the rights the cast started
+        // with - the shared ApplicationContext's user is never swapped, whoever the ambient caller is. The
+        // ambient here is a player at no table: the read still runs as the caster (the out-of-range refusal
+        // proves it read the map with the caster's membership - a read as the ambient would be refused as a
+        // non-member's, and the cast would go on without the map)
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2)); // 3 m apart, within Range 3
+        await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // Bo walks away while the casting is still going
+        await MoveTokenAsync(bo.Id, 20, 2);
+        bo = await Characters.FetchAsync(bo.Id);
+        SignIn(99); // a player at no table, with no roles: not the cast's caster
+
+        var context = Services!.GetRequiredService<ApplicationContext>();
+        var ambient = context.User;
+        CastTotal(alia, 12);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "out of range");
+        StringAssert.Contains(done.Line, "Nothing happens");
+        Assert.IsNull(Targeting.GetActiveInteractionForDefender(bo.Id), "no exchange");
+        Assert.AreSame(ambient, context.User, "the shared context's user is never swapped");
+    }
+
+    [TestMethod]
+    public async Task Cast_SustainedFullRoundPlace_AimRefusedAtCompletion_LeavesNoConcentration()
+    {
+        // Review finding 2: a sustained full-round place whose aim is refused at completion drops its
+        // concentration (nothing took the power's effect), and the parts - the pump paid - stay in the line
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained };
+            p.Pump = new PowerPump { Fatigue = true, Buys = PowerPumpBuys.Damage };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            Pump = 2,
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        // The full-round action's concentration completes and goes as the casting completes, as the time system
+        // has it (the sustained concentration OnCaster makes at completion is then the character's one)
+        alia.Effects.RemoveEffect(alia.Effects.Single(e => e.EffectType == EffectType.Concentration).Id);
+
+        // Bo walks away while the casting is still going: the aim isn't there anymore at completion
+        await MoveTokenAsync(bo.Id, 20, 2);
+        bo = await Characters.FetchAsync(bo.Id);
+
+        CastTotal(alia, 12, "field");
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "out of range");
+        StringAssert.Contains(done.Line, "pumped", "the pump paid stays in the line");
+        StringAssert.Contains(done.Line, "nothing to sustain");
+        Assert.IsFalse(alia.Effects.Any(e => e.Name == "Sustaining: Fire Field"), "the concentration dropped");
+        Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_TheExchangeCarriesTheMapFactsReadAtCompletion()
+    {
+        // Review finding 3: the full-round attack's exchange carries the map facts read at completion (the range,
+        // the cover and the sight between the two), as the cast-now path's do - not the ones the cast had when it started
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+        await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+
+        // Bo steps closer while the casting is still going: the facts ride the exchange as they are at completion
+        await MoveTokenAsync(bo.Id, 5, 2);
+        bo = await Characters.FetchAsync(bo.Id);
+
+        CastTotal(alia, 12);
+        await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        var interaction = Targeting.GetActiveInteractionForDefender(bo.Id);
+        Assert.IsNotNull(interaction, "the completion started the exchange");
+        Assert.IsTrue(interaction.AttackerData.Map is { Known: true }, "the map facts ride the exchange");
+        // The facts are the ones read at completion, not the ones the cast started with
+        var now = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(_tableId, alia.Id, bo.Id);
+        Assert.AreEqual(now.Meters, interaction.AttackerData.Map!.Meters, 1e-9);
+        Assert.AreEqual(now.RangeValue, interaction.AttackerData.Map!.RangeValue);
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundAttack_TheCompletionWorksFromAScopeOfItsOwn()
+    {
+        // Review finding 4: the completion's post-commit work runs in a scope of its own - the scope that made
+        // the cast may be disposed by then. The completion here is made from a scope disposed before it runs:
+        // its map read and its post-commit exchange still work, each in a fresh scope
+        var alia = await CasterAsync();
+        var bo = await CharacterAsync("Bo", 43);
+        await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        CastTotal(alia, 12);
+        bo = await Characters.FetchAsync(bo.Id);
+
+        FullRoundActionCompleter completer;
+        await using (var scope = Services!.CreateAsyncScope())
+            completer = scope.ServiceProvider.GetRequiredService<FullRoundActionCompleter>();
+
+        var done = await completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
+
+        Assert.IsNotNull(done!.Line, "the completion ran");
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(bo.Id), "the exchange started (the post-commit work ran in a fresh scope)");
+    }
+
+    [TestMethod]
+    public async Task Cast_GmNpcFullRoundArea_HitsAHiddenNpcInTheAreaAtCompletion()
+    {
+        // Review finding 5: the GM's NPC casts a full-round area; the cast starts with the GM's staff rights, so
+        // its completion re-plans with the equivalent rights: a hidden NPC in the area stays a target it reaches,
+        // as it would cast now (its exchange starts, and the GM-only line names it)
+        var brigand = await CasterAsync(p => p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Area, Range = 3, AreaMeters = 3 },
+            skillId: "blast", skillName: "Blast", name: "Brigand", npc: true);
+        var bo = await CharacterAsync("Bo", 43);
+        var grim = await CharacterAsync("Grim", 44, npc: true, visibleToPlayers: false);
+        await SceneAsync((brigand.Id, 2, 2), (bo.Id, 6, 2), (grim.Id, 7.5, 2)); // Grim beside Bo, in the area's 3 m
+
+        var outcome = await Casting.CastAsync(brigand.Id, Blast(new CastArea(AtCharacterId: bo.Id)));
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        brigand = await Characters.FetchAsync(brigand.Id);
+        var action = FullRoundActions.Current(brigand)!;
+
+        CastTotal(brigand, 12, "blast");
+        bo = await Characters.FetchAsync(bo.Id);
+        grim = await Characters.FetchAsync(grim.Id);
+
+        var done = await Completer.CompleteAsync(brigand, action.Payload,
+            new Dictionary<int, CharacterEdit> { [brigand.Id] = brigand, [bo.Id] = bo, [grim.Id] = grim });
+
+        // The hidden NPC is reached as it would be cast now: its exchange starts, not a "apply it by hand" note
+        Assert.IsNotNull(done, "the completion ran");
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(grim.Id), "the hidden NPC is hit");
+        Assert.IsNotNull(Targeting.GetActiveInteractionForDefender(bo.Id), "and Bo with it");
+        Assert.IsTrue(done.GmNotes.Any(note => note.Contains("Grim")), "the GM-only line names the hidden NPC");
+        Assert.IsFalse(done.Line.Contains("Grim"), "the players' line doesn't name the hidden NPC");
+    }
+
+    [TestMethod]
+    public async Task AgentView_AnySchoolDamage_ListsOnlyTheActiveSchools()
+    {
+        // Review finding 7: what an NPC agent's powers list as each school's color gives an any-one-school
+        // mana's damage - only the active schools' (a school the GM retired is not listed, as the Magic tab's
+        // note doesn't list it either)
+        InitServices();
+        await Services!.GetRequiredService<IMagicSchoolDal>().SaveSchoolAsync(new MagicSchoolDefinition
+        {
+            Id = "storm",
+            Name = "Storm",
+            Description = "Retired by the GM",
+            ShortDescription = "What was",
+            ColorCode = "#888888",
+            IsActive = false,
+            IsCore = false,
+            ManaSkillId = "storm-mana",
+            DisplayOrder = 90,
+            DamageType = "Cutting"
+        });
+        var brigand = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }],
+            skillId: "anyblast", skillName: "Any Blast", name: "Brigand", npc: true);
+
+        var detail = await Services!.GetRequiredService<NpcAgentView>().GetNpcAsync(_tableId, brigand.Id);
+        var power = detail.Powers!.Single(p => p.Id == "anyblast");
+        var anySchoolDamage = power.AnySchoolDamage ?? throw new InvalidOperationException("the power lists no school damage");
+
+        CollectionAssert.Contains(anySchoolDamage.ToArray(), "Fire — Energy damage");
+        CollectionAssert.Contains(anySchoolDamage.ToArray(), "Life — Piercing damage");
+        Assert.IsFalse(anySchoolDamage.Any(damage => damage.Contains("Storm")), "the retired school is not listed");
+    }
+
+    [TestMethod]
+    public async Task EnsureSchema_SchoolDamageTypes_KeepsTheGmsExplicitNull()
+    {
+        // Review finding 8: a school stored with "DamageType": null - the GM's own "the spell's own" - keeps it
+        // when migration 34 runs again (json_type is SQL NULL only when the key is missing, so the default is
+        // set only where the property is absent, never over an explicit null)
+        InitServices(seedData: false);
+        var db = Services!.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>();
+        db.EnsureSchema();
+
+        async Task Execute(string sql)
+        {
+            using var connection = db.Open();
+            using var command = connection.CreateCommand(sql);
+            await command.ExecuteNonQueryAsync();
+        }
+        async Task<string?> DamageTypeJsonTypeOf(string schoolId)
+        {
+            using var connection = db.Open();
+            using var command = connection.CreateCommand(
+                $"SELECT json_type(Json, '$.DamageType') FROM MagicSchools WHERE Id = '{schoolId}'");
+            return command.ExecuteScalar() as string;
+        }
+        async Task<string?> DamageTypeOf(string schoolId)
+        {
+            using var connection = db.Open();
+            using var command = connection.CreateCommand(
+                $"SELECT json_extract(Json, '$.DamageType') FROM MagicSchools WHERE Id = '{schoolId}'");
+            return command.ExecuteScalar() as string;
+        }
+
+        // An old database: fire re-applied with an explicit null, the others left as they are
+        await Execute(@"
+            DELETE FROM SchemaVersion WHERE Version >= 34;
+            UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', json('null')) WHERE Id = 'fire';");
+
+        // A restart re-applies migration 34: the explicit null stays (the key is there), the defaults don't move
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<Threa.Dal.Sqlite.SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual("null", await DamageTypeJsonTypeOf("fire"), "the GM's explicit null survives the re-run");
+        Assert.AreEqual("Energy", await DamageTypeOf("water"), "the defaults don't move either");
     }
 }

@@ -1552,22 +1552,33 @@ own code, extracted into shared helpers, never a second copy of it.
   reads "X begins casting P on T (a full round): it lands when the casting completes." Casting a step down the
   casting-time ladder (+1 TV a step, decision 37) stays an option, no longer a necessity. `CastPayload` carries what
   the completion needs that it doesn't have yet - an area's or place's aim (the same inputs the cast-now path plans
-  from), a chain's picked targets in order, and the any-school choice actually paid - as new optional properties, so
-  stored casts stay readable.
+  from), a chain's picked targets in order, the any-school choice actually paid, and whether the cast started with
+  staff rights - as new optional properties, so stored casts stay readable.
 - **Completing it** (`PowerCastResolver.CompleteAsync`, run by `FullRoundActionCompleter` from the time system and
   solo play): rolled as now, a failure's penalty as now. On a success the cast-now path's own work runs once the time
   system's save commits, as a server-made principal for the caster (`ThreaPrincipal.ForCharacter`; the time system
   runs as the server, not as the player, and `AccessChecks.IsTableMemberAsync` now reads that principal as a member
-  of every table the character is at, as it already does for an offer's landing):
+  of every table the character is at, as it already does for an offer's landing). The completion's map reads run in
+  DI scopes of their own as the rights the cast started with (`AsCharacter.RunAsAsync`: the shared
+  `ApplicationContext`'s user is never swapped - in Blazor that would push the auth state to the GM's circuit, and
+  any concurrent portal call would run as the caster) - the caster's own principal, or with the staff rights a GM's
+  or the NPC agent's cast started with (`ThreaPrincipal.ForCharacterWithStaff`, carried in `CastPayload.StaffRights`),
+  so a hidden NPC the cast reaches stays a target it reaches. The post-commit work runs the same way, in a scope of
+  its own (the scope that made the cast may be disposed by then), and a failure is logged and told to the GM on the
+  table's GM-only channel, never thrown into the committed save or left unobserved. A sustained power whose
+  completion is refused drops its concentration, and the parts - the pump paid - stay in the line:
   - **A single-target attack:** the target is re-checked (gone, dead, or the map now out of its reach or sight:
     "nothing happens"), then the targeted exchange is started exactly as the cast-now path builds it (AV the roll's
-    total, the damage bonus with X plus the pump, the effect, the duration points, the reach, the sustain link) -
-    the builder is shared (`PowerCastingService.AttackData`, started through `PowerCastStarter`). If it can't be
-    started, the line asks the GM to resolve it by hand, as the cast-now path does.
-  - **An area or a chain:** re-planned from the map **now** with the stored aim (`PowerCastStarter.ReplanManyAsync`:
-    who is in the area now; a chain's stored targets kept in order while each is still a valid next link, the chain
-    ending at the first that isn't), then per target what `StartManyAsync` does (the exchanges, the offers, the map
-    effect's playback). No one in the area now: "completes, but no one is in the area".
+    total, the damage bonus with X plus the pump, the effect, the duration points, the reach, the sustain link, and
+    the map facts read at completion - the range, the cover and the sight between the two - riding it, as the
+    cast-now path's do) - the builder is shared (`PowerCastingService.AttackData`, started through
+    `PowerCastStarter`). If it can't be started, the line asks the GM to resolve it by hand, as the cast-now path does.
+  - **An area or a chain:** re-planned from the map **now** with the stored aim, read as the cast started reading it
+    (with the staff rights when the cast started with them, so a hidden NPC it reaches stays a target it reaches -
+    `PowerCastStarter.ReplanManyAsync`: who is in the area now; a chain's stored targets kept in order while each is
+    still a valid next link, the chain ending at the first that isn't), then per target what `StartManyAsync` does
+    (the exchanges, the offers, the map effect's playback). No one in the area now: "completes, but no one is in the
+    area".
   - **A place:** the region is drawn at completion as `CastOnPlaceAsync`'s success path does, re-validating the aim
     now (in range and sight; refused, "nothing happens") and sharing its code; the trigger's damage is the resolved
     type (`PowerPlaces.Draw`'s `dealtDamageType`).
@@ -1585,22 +1596,31 @@ own code, extracted into shared helpers, never a second copy of it.
 - **The school's damage type is set and edited:** `MagicSchoolDefinitionEdit.DamageType`, ruled null or a valid
   `DamageType` name (`DamageTypeNames.IsKnown`); the GM's school editor has a "Damage type of its color" select
   ("(the spell's own)" plus the five types), and the school list shows it when one is set. **(default)** Migration 34
-  (`SchemaInitializer.AddSchoolDamageTypes`) sets the four core schools' stored JSON only where it is absent
-  (`json_set` where `json_extract(Json, '$.DamageType') IS NULL`, so the GM's own value wins and a re-run changes
-  nothing): fire Energy, water Energy, light Energy, life Piercing - each the majority damage type of that school's
-  seeded starter spells. The same values are in `MagicSchoolDal.GetHardcodedSchools` for a new database.
+  (`SchemaInitializer.AddSchoolDamageTypes`) sets the four core schools' stored JSON only where the property is
+  absent (`json_set` where `json_type(Json, '$.DamageType') IS NULL` - SQL NULL only when the key is missing, so the
+  GM's own value wins, an explicit null ("the spell's own") survives a re-run, and a re-run changes nothing): fire
+  Energy, water Energy, light Energy, life Piercing - each the majority damage type of that school's seeded starter
+  spells. The same values are in `MagicSchoolDal.GetHardcodedSchools` for a new database.
 - **The screens:** the Magic tab's cast screen no longer shows a full-round attack, area, chain or place as "not
   castable yet" or forces a faster step (the "Faster by" select is the option it always was, defaulting to the full
   round); where the any-school choice is shown it says what damage type each choice gives when the power deals damage
-  ("Life - Piercing damage"), and the NPC agent's `get_npc` power list carries it (`AgentPower.AnySchoolDamage`).
+  ("Life - Piercing damage") - the schools' infos loaded when a power that asks any-school mana is picked (a failed
+  read left to be retried, not cached as none), the ids compared as `PowerCasting.DamageTypeFor` compares them
+  (case-insensitive), and only the active schools' colors listed; the NPC agent's `get_npc` power list carries it too
+  (`AgentPower.AnySchoolDamage`: the active schools only, the schools read once and only when a power needs it).
 - **Tests:** `PowerFullRoundTests` - a full-round attack starts paid and completes into an exchange with the right AV
   and damage; a target dead or moved out of reach by completion gets nothing; a failed completion gives the fail
   penalty; a full-round area hits whoever is in it at completion (not at start); a full-round chain drops a link that
   is no longer valid; a full-round place is drawn at completion; the faster-step option still works; a `mana:any`
   attack paid with a school that sets a DamageType deals that type, one without keeps the power's own; the school
-  edit rule rejects a bad name; migration 34 sets the defaults only where absent and is idempotent; and the
-  server-made principal counts as a table member. The seeded "Basic damage" is cast end to end from the seed without
-  a faster step (`StarterSpellsTests`).
+  edit rule rejects a bad name; migration 34 sets the defaults only where absent and is idempotent, and keeps the
+  GM's explicit null; the server-made principal counts as a table member. And the code review's findings: the
+  completion's map read runs as the cast with the shared context's user never swapped; a sustained full-round place
+  whose aim is refused at completion leaves no concentration and keeps the pump paid in the line; the attack's
+  exchange carries the map facts read at completion; the completion works from a scope of its own; a GM's NPC
+  full-round area hits a hidden NPC in the area at completion, as it would cast now; and the agent's any-school list
+  shows only the active schools. The seeded "Basic damage" is cast end to end from the seed without a faster step
+  (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag
 

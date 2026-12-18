@@ -113,11 +113,13 @@ column. `MagicSchoolDal.GetHardcodedSchools` sets the same values for new databa
 **Changes:**
 ```sql
 UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', @DamageType)
- WHERE Id = @Id AND json_extract(Json, '$.DamageType') IS NULL;  -- per core school id
+ WHERE Id = @Id AND json_type(Json, '$.DamageType') IS NULL;  -- per core school id
 ```
 
-**Note:** Only where the property is absent: the GM's own value wins (the school editor validates it - a `DamageType`
-name or nothing), and a re-run changes nothing. A school the GM added has no default here and is untouched.
+**Note:** Only where the property is absent - `json_type` is SQL NULL only when the key is missing, where
+`json_extract` would also match an explicit null: the GM's own value wins, including an explicit null ("the spell's
+own", which the school editor sets on purpose - it validates a `DamageType` name or nothing), and a re-run changes
+nothing. A school the GM added has no default here and is untouched.
 
 ## Adding New Migrations
 

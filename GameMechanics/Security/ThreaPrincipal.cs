@@ -51,6 +51,34 @@ public static class ThreaPrincipal
     internal static ClaimsPrincipal ForCharacter(int characterId) =>
         new(new ClaimsIdentity([new Claim(CharacterClaim, characterId.ToString(System.Globalization.CultureInfo.InvariantCulture))], "threa:server"));
 
+    /// <summary>
+    /// Claim of a server-made principal that reads with the staff rights a cast started with
+    /// (<see cref="ForCharacterWithStaff"/>): the time system completes a full-round cast as the server, and
+    /// the cast's completion re-plans an area, a chain or a place's aim with the rights the cast itself
+    /// started with (design/POWERS.md "Built (stage 10c)").
+    /// </summary>
+    public const string ServerStaffClaim = "threa:server_staff";
+
+    /// <summary>
+    /// A principal that may read and change character <paramref name="characterId"/> only (as
+    /// <see cref="ForCharacter"/>) and reads the map with the staff rights a cast started with: the cast
+    /// started with the table's GM's or an administrator's rights, or with its NPC agent's (the agent acts
+    /// for the GM), so a hidden NPC the cast reaches stays a target it reaches at completion, as it was when
+    /// the cast started (design/POWERS.md "Built (stage 10c)"). Only GameMechanics makes one, for a cast's
+    /// completion's map reads.
+    /// </summary>
+    internal static ClaimsPrincipal ForCharacterWithStaff(int characterId) =>
+        new(new ClaimsIdentity(
+        [
+            new Claim(CharacterClaim, characterId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new Claim(ServerStaffClaim, "1")
+        ], "threa:server"));
+
+    /// <summary>Whether this is a server-made principal reading with the staff rights a cast started with
+    /// (<see cref="ForCharacterWithStaff"/>).</summary>
+    public static bool IsServerStaff(IPrincipal? principal) =>
+        principal is ClaimsPrincipal { Identity.IsAuthenticated: true } p && p.FindFirst(ServerStaffClaim) != null;
+
     public static bool IsAdministrator(IPrincipal? principal) => principal?.IsInRole(Roles.Administrator) == true;
 
     /// <summary>Game masters and administrators: trusted with every character, NPC and template.</summary>

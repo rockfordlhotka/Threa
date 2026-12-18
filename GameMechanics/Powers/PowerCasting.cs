@@ -188,6 +188,15 @@ public class CastPayload
     [JsonPropertyName("anySchool")]
     public string? AnySchool { get; set; }
 
+    /// <summary>Whether the cast started with staff rights - the table's GM's or an administrator's, or its
+    /// NPC agent's (the agent acts for the GM) - rather than a player's own (stage 10c, review finding 5):
+    /// the completion re-plans an area's, a chain's or a place's aim with the equivalent rights, so a hidden
+    /// NPC the cast reaches stays a target it reaches, as it was when the cast started. False for a cast a
+    /// player started with their own rights, and for one stored before this (optional, so stored casts stay
+    /// readable).</summary>
+    [JsonPropertyName("staffRights")]
+    public bool StaffRights { get; set; }
+
     public string Serialize() => JsonSerializer.Serialize(this);
 }
 

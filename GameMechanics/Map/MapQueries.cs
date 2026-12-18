@@ -277,10 +277,9 @@ public sealed class MapQueries
         if (!await AccessChecks.IsTableMemberAsync(_applicationContext, tableId))
             throw new Csla.Security.SecurityException("Only the table's members can read its map.");
         // The table's GM (or an administrator) and its NPC agent see every token; a player only what
-        // players are shown
-        var seesAll = await AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId)
-            || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId;
-        return await FactsAsync(tableId, attackerId, targetIds, seesAll);
+        // players are shown (SeesAllAsync: and a server-made principal reading a full-round cast's
+        // completion with the staff rights the cast started with)
+        return await FactsAsync(tableId, attackerId, targetIds, await SeesAllAsync(tableId));
     }
 
     /// <summary>
@@ -805,7 +804,11 @@ public sealed class MapQueries
     // The table's GM (or an administrator) and its NPC agent see every token
     private async Task<bool> SeesAllAsync(Guid tableId) =>
         await AccessChecks.IsTableGameMasterAsync(_applicationContext, tableId)
-        || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId;
+        || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId
+        // A server-made principal reading a full-round cast's completion with the staff rights the cast
+        // started with (ThreaPrincipal.ForCharacterWithStaff, design/POWERS.md "Built (stage 10c)"): it
+        // reads every token, as the GM's or the agent's cast started with did
+        || ThreaPrincipal.IsServerStaff(_applicationContext.User);
 
     // The table's active scene with its tokens and walls in meters, or null when there is none
     private async Task<ActiveMapScene?> LoadActiveSceneAsync(Guid tableId)

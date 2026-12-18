@@ -1088,8 +1088,9 @@ internal static class SchemaInitializer
     // design/POWERS.md decision 51 (stage 10c): the damage type a school's color gives a power paid with its mana
     // (mana:any). The four core schools' defaults (Rocky: each the majority damage type of that school's seeded
     // starter spells) - fire, water and light Energy, life Piercing - set only where the school's stored JSON has
-    // no DamageType at all: the GM's own value wins, and a re-run changes nothing. Schools are stored as JSON, so
-    // no column; a school the GM added is untouched (it has no default here).
+    // no DamageType at all: the GM's own value wins - including an explicit null ("the spell's own"), which the
+    // GM set on purpose - and a re-run changes nothing. Schools are stored as JSON, so no column; a school the GM
+    // added is untouched (it has no default here).
     private static void AddSchoolDamageTypes(SqliteConnection connection, SqliteTransaction transaction)
     {
         var defaults = new Dictionary<string, string>
@@ -1103,8 +1104,10 @@ internal static class SchemaInitializer
         {
             using var update = connection.CreateCommand();
             update.Transaction = transaction;
-            // json_set only where the property is absent (json_extract NULL is absent): the GM's value stays
-            update.CommandText = "UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', @DamageType) WHERE Id = @Id AND json_extract(Json, '$.DamageType') IS NULL";
+            // json_set only where the property is absent (review finding 8): json_type is SQL NULL only when the
+            // key is missing - json_extract IS NULL would also match an explicit null, and the GM's "the spell's
+            // own" would not survive a re-run
+            update.CommandText = "UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', @DamageType) WHERE Id = @Id AND json_type(Json, '$.DamageType') IS NULL";
             update.Parameters.AddWithValue("@DamageType", damageType);
             update.Parameters.AddWithValue("@Id", id);
             update.ExecuteNonQuery();
