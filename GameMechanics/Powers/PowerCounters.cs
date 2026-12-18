@@ -204,7 +204,9 @@ public class PowerCounterService
     // The table's powers that can be countered now, as the caller may know of them
     private async Task<IReadOnlyList<Countered>> CandidatesAsync(Guid tableId)
     {
-        var staff = ThreaPrincipal.IsStaff(_applicationContext.User);
+        // The table's GM and its NPC agent (stage 12: the agent acts for the GM) see every cast, hidden NPCs included
+        var staff = ThreaPrincipal.IsStaff(_applicationContext.User)
+            || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId;
         var found = new List<Countered>();
         foreach (var offer in _offers.ForTable(tableId))
         {

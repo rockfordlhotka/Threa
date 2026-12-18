@@ -335,7 +335,9 @@ public class ExtendedActionService
     /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
     public async Task<List<ExtendedAction>> GetForTableAsync(Guid tableId, bool includeEnded = false)
     {
-        if (!await IsGmAsync(tableId))
+        // The table's GM, and its NPC agent (stage 12, design/NPC_AGENT_MCP.md "7. Powers": the agent acts for the
+        // GM, so it sees the GM's view of the table's extended actions, the risk included)
+        if (!await IsGmAsync(tableId) && ThreaPrincipal.AgentTableId(_applicationContext.User) != tableId)
             throw new UnauthorizedAccessException("Only the table's GM can see an extended action's details.");
         return await _actions.GetForTableAsync(tableId, includeEnded);
     }
@@ -566,7 +568,9 @@ public class ExtendedActionService
                     {
                         return ChangeOutcome.Refuse(notHere);
                     }
-                    if (row.IsNpc && !row.VisibleToPlayers && !ThreaPrincipal.IsStaff(_applicationContext.User))
+                    // The table's GM and its NPC agent (stage 12: the agent acts for the GM) may begin it for a hidden NPC
+                    if (row.IsNpc && !row.VisibleToPlayers && !ThreaPrincipal.IsStaff(_applicationContext.User)
+                        && ThreaPrincipal.AgentTableId(_applicationContext.User) != table.Id)
                         return ChangeOutcome.Refuse(notHere);
                     if (row.DiedAtGameTime != null)
                         return ChangeOutcome.Refuse($"{row.Name} is dead: {power.Name} can't be begun for them.");

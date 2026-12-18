@@ -26,7 +26,10 @@ public sealed class NpcAgentTurnTools(NpcTurnWatcher watcher)
                  "(act_in_next_phase), a phase in which NPCs act (P for all of them; attack now), a character " +
                  "attacking an NPC (defend), or the GM calling for a roll from NPCs (RollCall, in or out of combat: " +
                  "answer each NPC with answer_roll_call and the need's CallId), or a power cast on an NPC (PowerOffer: " +
-                 "accept or resist it with answer_power_offer and the need's OfferId). Needs lists everything open, IsNew marks what wasn't in the cursor. " +
+                 "accept or resist it with answer_power_offer and the need's OfferId), or an NPC with a concentration " +
+                 "of its own running (Gathering: it gathers mana; ExtendedConcentration: it works an extended action - " +
+                 "both reported so you know what it's doing, nothing to answer), or the GM calling for an NPC's step " +
+                 "in a running extended action (CalledStep: answer with take_step). Needs lists everything open, IsNew marks what wasn't in the cursor. " +
                  "Pass the returned cursor to the next call so you aren't woken again for the same thing; leave it " +
                  "out the first time (then whatever is open now is returned at once). Status is \"Decide\", or " +
                  "\"TimedOut\" when nothing came up in time: just call again with the cursor. Call it as a task if " +

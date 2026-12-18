@@ -41,6 +41,9 @@ internal static class NpcAgentCallMode
         NpcAgentActionTools.UseSkill, NpcAgentActionTools.Rest, NpcAgentActionTools.Reload, NpcAgentActionTools.Unload,
         NpcAgentActionTools.Treat, NpcAgentActionTools.Equip, NpcAgentActionTools.Unequip,
         NpcAgentActionTools.ToggleEffect, NpcAgentActionTools.UseItem,
+        NpcAgentActionTools.ActivatePower, NpcAgentActionTools.CounterPower,
+        NpcAgentActionTools.RecoverPool, NpcAgentActionTools.JoinExtendedAction,
+        NpcAgentActionTools.TakeStep,
         NpcAgentTurnTools.WaitForNpcTurn
     };
 

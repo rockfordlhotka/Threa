@@ -588,7 +588,10 @@ public class PowerCastingService
             if (!(await _tableDal.GetTableCharactersAsync(table.Id)).Exists(tc => tc.CharacterId == targetId))
                 throw notHere;
             targetRow = await _characterDal.GetCharacterAsync(targetId);
-            if (targetRow.IsNpc && !targetRow.VisibleToPlayers && !ThreaPrincipal.IsStaff(_applicationContext.User))
+            // The table's GM and its NPC agent (stage 12: the agent acts for the GM) may cast on a hidden NPC
+            if (targetRow.IsNpc && !targetRow.VisibleToPlayers
+                && !ThreaPrincipal.IsStaff(_applicationContext.User)
+                && ThreaPrincipal.AgentTableId(_applicationContext.User) != table.Id)
                 throw notHere;
             if (targetRow.DiedAtGameTime != null)
                 throw new PowerCastRefusedException($"{targetRow.Name} is dead: {power.Name} can't help.");

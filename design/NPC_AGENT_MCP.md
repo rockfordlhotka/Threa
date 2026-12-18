@@ -14,6 +14,7 @@ which the agent does at once and the GM watches.
 | Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). RockBot is the client, so use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
 | Turn order | The round timeline, see [Round Phases](TIME_SYSTEM.md#round-phases): phases around a primary phase P. Every character has a regular action at P (or held later, free); in phase 0 everyone declares at once how far they buy back for an extra earlier action (n phases = n × (1 AP + 1 FAT), at P−n); actions after the regular one go in later phases for 1 AP + 1 FAT extra. An NPC's buy-back is a proposal like any other action |
 | Player characters | Agents see what can be **observed**: appearance (height, weight, skin, hair, description, portrait), visible wounds, worn or held gear. Not the sheet, not implants |
+| Powers | Stage 7: the NPC agent casts, counters, gathers and works extended actions **through the same services a player uses**, as proposals the GM approves (no second casting path). The agent acts for the GM on visibility, and a refusal that stops a proposal comes back at once, before anything is queued **(default)** |
 
 ## Endpoint
 
@@ -44,6 +45,9 @@ which the agent does at once and the GM watches.
   be seen of them (appearance, visible wounds, worn or held gear). Their sheets (attributes,
   skills, pools, notes) and implants stay private.
 - Attacks on NPCs that are still in progress.
+- The NPCs' powers and the table's extended actions (stage 7): what each NPC can cast and counter, the pools its
+  items hold and what their powers cost, the extended actions running, and the instants an NPC can cast as a defense.
+  The agent acts for the GM, so these are the GM's view (design/POWERS.md "Built (stage 12)").
 
 ## Stages
 
@@ -134,7 +138,7 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
   hour for the GM, then it's withdrawn; so is one whose call or task the agent cancels.
 - Tools (`Threa/Threa/Mcp/NpcAgentActionTools.cs`): `attack`, `defend`, `buy_back_time`,
   `act_in_next_phase`, `set_stance` (stage 4a), `use_skill` (stage 4b), `rest`, `reload` and
-  `unload` (stage 4c), `treat` (stage 4d), `equip` and `unequip` (stage 4e), `toggle_effect` and `use_item` (stage 4f), `move` (stage 6), and the read tools `get_proposals`, `get_ammo`, `get_inventory` and `get_surroundings` (stage 6). Results are `AgentActionResult`:
+  `unload` (stage 4c), `treat` (stage 4d), `equip` and `unequip` (stage 4e), `toggle_effect` and `use_item` (stage 4f), `move` (stage 6), `activate_power`, `counter_power`, `recover_pool`, `join_extended_action` and `take_step` (stage 7), and the read tools `get_proposals`, `get_ammo`, `get_inventory` and `get_surroundings` (stage 6). Results are `AgentActionResult`:
   `Outcome` (Done, Rejected, Withdrawn, Failed, Cancelled), a message, and for an exchange the
   resolution (hit, AV, TV, SV, location, FAT/VIT damage, wounds).
 - The action tools run as **Tasks** when the client opts in (`WithTasks` with an
@@ -350,3 +354,70 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   knows what is hidden, so there is no `search` tool and the server's Search (`MapSearch`) refuses an
   NPC. Notice TVs and what players' characters found never reach the agent; `get_surroundings` lists
   secret doors as Secret, as before.
+
+### 7. Powers (done)
+
+An NPC agent uses powers the way a player does (design/POWERS.md "Built (stage 12)"): through the same services, as
+GM-approved proposals like `attack`. There is no second casting path: `activate_power` casts through
+`PowerCastingService.CastAsync`, `counter_power` through `PowerCounterService.CounterAsync`, `recover_pool` through
+`ManaGatheringService.StartAsync`, and `join_extended_action` / `take_step` through `ExtendedActionService.JoinAsync` /
+`TakeStepAsync`. A ritual power is never cast: it is begun as an extended action
+(`ExtendedActionService.BeginRitualAsync`, the caster joining at once), its steps pouring the power in.
+
+**What the agent sees:**
+
+- **`get_npc`**: `Powers` (each power via `PowerCasting.Powers`/`Find`: name, skill, school(s), cost in words
+  (`PowerCasting.DescribeCost`), the check (`DescribeCheck`: AS, TV, speed), reach (`DescribeReach`), damage, healing,
+  dispel tags, `Ritual`, and `NotCastable` when it can't be cast now), `ItemPools` (the pools its items hold:
+  `ItemPools.Of`), `Counters` (the powers it can counter now, `PowerCounterService.CounterableAsync`: what they are,
+  who cast them and on whom; the counter is rolled first, its total isn't shown) and `Sources` (the outside sources it
+  can draw on - the ones its powers' costs and its items' recharge name, design/POWERS.md "Built (stage 2d)": library
+  name, limit left, cut off for it).
+- **`get_table_state`**: `ExtendedActions`, the extended actions running at the table (`ExtendedActionService.
+  GetForTableAsync`: id, name, kind, participants, the step TV now, the risk track with how much a failed step adds,
+  and whose step the GM has called for). The agent acts for the GM (a default): it sees the GM's view, the TV even when
+  it's hidden from players.
+- **`get_pending_attacks`**: `Reactions`, the instants the NPC can cast as the defense now
+  (`DefenseOptions.Reactions`); `defend` takes `defense "Power"` and `power` (the instant's skill id or name): the cast
+  is paid as its cast at lock-in, never refunded.
+- **`get_inventory`**: each item's `Pools` (a battery, charges, a light's fuel; what an item power's costs draw on)
+  and `PowerCost` (what the item's power-setting effects cost, in words; `toggle_effect` and `use_item` pay them, and
+  their refusals reach the agent before the GM sees the proposal).
+
+**The tools** (all proposals, kind `Power`, `Counter`, `Gather` or `ExtendedStep`, in the GM's approval queue like
+every other NPC action, `NpcProposalsPanel`):
+
+- **`activate_power`**: a target, an area's, a place's or a chain's aim (`areaX`/`areaY` or `areaAtCharacterId`;
+  `targets`, comma-separated character ids), the action's cost and boost, generic points (2 AP, 1 AP + 1 FAT or a
+  school's mana), the one school's `{M}` (`anySchool`), X and the pump (`xPool`, `pumpPool`: mana or FAT), Drive
+  (`driveVitality`, `maxDrives`), skipping gestures, vocals or components, and faster steps. The same `CastRequest`
+  the Magic tab builds; `PowerCasting.Refusal`/`ReactionRefusal` checked before the queue. A power attack's exchange is
+  waited for, as an `attack`'s is; an offer to a target waits for the target's answer (stage 5c); an area's or a
+  chain's exchanges are reported, not waited on.
+- **`counter_power`** (design/POWERS.md "Built (stage 5e)", decision 33): an offer not yet answered or a power attack's
+  exchange (`kind`, `counteredId`, from `get_npc`' `Counters`), countered with one of the NPC's instants. Paid and
+  rolled whatever the roll, its total at least the countered cast's stopping it. A reaction takes no X, pump, Drive or
+  faster steps.
+- **`recover_pool`** (design/POWERS.md "Built (stage 2b)"): the pool to gather for (its kind, "mana:fire", or a
+  school's name). Refused in combat, as a player's Gather is; the concentration runs until the mana is in, the pool is
+  full, the FAT would run out, or the table's clock moves it.
+- **`join_extended_action`** and **`take_step`** (design/POWERS.md "Built (stage 8a)"): the action's id, from
+  `get_table_state`' `ExtendedActions`; a step's skill, cost and boost, skipped components, and for a ritual the power
+  poured in (`power`, `powerPool`, `anySchool`: mana, FAT or an outside source, all or nothing). Both go through the
+  GM's approval (a default).
+- **`defend`** with `defense "Power"` and `power`: the instant from `get_pending_attacks`' `Reactions`, cast as the
+  defense.
+- **`wait_for_npc_turn`** reports what powers need: `Gathering` (an NPC gathers mana) and `ExtendedConcentration` (an
+  NPC holds an extended action's concentration), reported so the agent isn't surprised by what an NPC is doing,
+  nothing to answer; and `CalledStep` (the GM calls for an NPC's step in a running extended action, decision 29:
+  answer with `take_step`).
+
+**Decisions taken (defaults, Rocky to confirm):**
+
+- **(default)** Refusals before the queue: a cast, a counter or a gathering that can't be proposed now (the pools, the
+  action's cost, combat, the power not known) comes back at once as the tool's error, nothing queued for the GM, as
+  `attack`'s map refusals are (stage 6).
+- **(default)** The agent acts for the GM on visibility (as it already does for the map and the proposals): the powers
+  and extended actions it sees are the GM's view (hidden NPCs, hidden TVs), because the NPCs are the GM's.
+- **(default)** A ritual is begun by the NPC itself (`activate_power` on a ritual power, `BeginRitualAsync`), the
+  caster joining at once; its steps pour the power in.

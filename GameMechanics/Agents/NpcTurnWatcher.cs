@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Csla;
+using GameMechanics.Effects.Behaviors;
 using GameMechanics.GamePlay;
 using GameMechanics.Messaging;
 using GameMechanics.Powers;
@@ -14,7 +15,7 @@ using GameMechanics.Time;
 namespace GameMechanics.Agents;
 
 /// <summary>Something at the table that an NPC agent may need to decide about.</summary>
-/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, RollCall or PowerOffer.</param>
+/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, RollCall, PowerOffer, Gathering, ExtendedConcentration or CalledStep.</param>
 /// <param name="Message">What happened and what the agent can do about it.</param>
 /// <param name="NpcIds">The NPCs concerned (empty when it's the whole table).</param>
 /// <param name="Phase">For a call or a phase: "P-2", "P", "P+1".</param>
@@ -73,22 +74,28 @@ public class NpcTurnWatcher
 
     private readonly IDataPortal<TableEdit> _tablePortal;
     private readonly IDataPortal<TableCharacterList> _characterListPortal;
+    private readonly IDataPortal<CharacterEdit> _characterPortal;
     private readonly ITargetingInteractionManager _targeting;
     private readonly RoundPhaseTracker _roundPhases;
     private readonly RollCallTracker _rollCalls;
     private readonly PowerOfferTracker _offers;
+    private readonly Threa.Dal.IExtendedActionDal _extendedActions;
 
     public NpcTurnWatcher(
         IDataPortal<TableEdit> tablePortal,
         IDataPortal<TableCharacterList> characterListPortal,
+        IDataPortal<CharacterEdit> characterPortal,
         ITargetingInteractionManager targeting,
         RoundPhaseTracker roundPhases,
         RollCallTracker rollCalls,
-        PowerOfferTracker offers)
+        PowerOfferTracker offers,
+        Threa.Dal.IExtendedActionDal extendedActions)
     {
         _offers = offers;
+        _extendedActions = extendedActions;
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
+        _characterPortal = characterPortal;
         _targeting = targeting;
         _roundPhases = roundPhases;
         _rollCalls = rollCalls;
@@ -213,6 +220,8 @@ public class NpcTurnWatcher
             items.AddRange(AttackItems(allNpcIds));
             items.AddRange(RollCallItems(tableId, characters));
             items.AddRange(OfferItems(tableId, characters));
+            items.AddRange(await ConcentrationItemsAsync(allNpcIds, Name));
+            items.AddRange(await StepCallItemsAsync(tableId, allNpcIds, Name));
             return new Situation(false, table.CurrentRound, null, npcIds, items);
         }
 
@@ -258,7 +267,90 @@ public class NpcTurnWatcher
         items.AddRange(AttackItems(allNpcIds));
         items.AddRange(RollCallItems(tableId, characters));
         items.AddRange(OfferItems(tableId, characters));
+        items.AddRange(await ConcentrationItemsAsync(allNpcIds, Name));
+        items.AddRange(await StepCallItemsAsync(tableId, allNpcIds, Name));
         return new Situation(true, round, timeline, npcIds, items);
+    }
+
+    /// <summary>
+    /// The NPCs with a concentration of their own running that the agent should know about (design/POWERS.md
+    /// "Built (stage 12)"): gathering mana (<see cref="ManaGathering"/>, a concentration the time system moves),
+    /// or an extended action's (a ritual or another undertaking; <c>take_step</c> works it, and a broken
+    /// concentration ends it). Not decisions: reported so the agent isn't surprised by what an NPC is doing.
+    /// </summary>
+    private async Task<List<Item>> ConcentrationItemsAsync(IReadOnlyList<int> npcIds, Func<int, string> name)
+    {
+        var items = new List<Item>();
+        foreach (var id in npcIds)
+        {
+            CharacterEdit character;
+            try
+            {
+                character = await _characterPortal.FetchAsync(id);
+            }
+            catch (Threa.Dal.NotFoundException)
+            {
+                continue; // the character is gone
+            }
+            if (ManaGathering.IsGathering(character))
+            {
+                var effect = character.Effects.FirstOrDefault(e => e.EffectType == Threa.Dal.Dto.EffectType.Concentration
+                    && ConcentrationState.FromJson(e.BehaviorState)?.ConcentrationType == ManaGathering.ConcentrationType);
+                var payload = effect == null ? null
+                    : ManaGatheringPayload.FromJson(ConcentrationState.FromJson(effect.BehaviorState)?.DeferredActionPayload);
+                var pool = payload?.PoolName ?? "mana";
+                items.Add(new Item($"gathering:{id}", "Gathering",
+                    $"{name(id)} is gathering {pool}: a concentration under way (an action, an active defense or " +
+                    "an attack breaks it; what came in stays). Nothing to answer; it ends when the mana is in, " +
+                    "the pool is full, the FAT would run out, or the table's clock moves it.",
+                    [id]));
+            }
+            else if (character.GetConcentrationType() == ExtendedActions.ConcentrationType)
+            {
+                var effect = character.Effects.FirstOrDefault(e => e.EffectType == Threa.Dal.Dto.EffectType.Concentration
+                    && ConcentrationState.FromJson(e.BehaviorState)?.ConcentrationType == ExtendedActions.ConcentrationType);
+                var actionName = effect == null ? null : await ActionNameAsync(
+                    ConcentrationState.FromJson(effect.BehaviorState)?.DeferredActionPayload);
+                items.Add(new Item($"extended:{id}", "ExtendedConcentration",
+                    $"{name(id)} holds {actionName ?? "an extended action"}'s concentration (an extended action " +
+                    "under way; a broken concentration ends it). It may take_step in it (join_extended_action " +
+                    "joins another one).",
+                    [id]));
+            }
+        }
+        return items;
+    }
+
+    // The name of an extended action by its id (from a concentration's payload), or null when it's gone
+    private async Task<string?> ActionNameAsync(string? payload)
+    {
+        if (payload == null || !int.TryParse(payload, out var actionId))
+            return null;
+        try
+        {
+            return (await _extendedActions.GetAsync(actionId)).Name;
+        }
+        catch (Threa.Dal.NotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The NPCs the GM has called for a step of (design/POWERS.md "Built (stage 8a)", decision 29: the GM's Call
+    /// marks whose step it is), running extended actions only: answer with <c>take_step</c>.
+    /// </summary>
+    private async Task<List<Item>> StepCallItemsAsync(Guid tableId, IReadOnlyList<int> npcIds, Func<int, string> name)
+    {
+        var items = new List<Item>();
+        var here = npcIds.ToHashSet();
+        foreach (var action in await _extendedActions.GetForTableAsync(tableId))
+            if (action.CalledCharacterId is { } called && here.Contains(called))
+                items.Add(new Item($"stepcall:{action.Id}:{called}", "CalledStep",
+                    $"The GM calls for {name(called)}'s step in {action.Name} (extended action id {action.Id}). " +
+                    "Answer with take_step; a mark, not a called roll.",
+                    [called]));
+        return items;
     }
 
     /// <summary>Attacks on the NPCs that are still waiting for the NPC's defense.</summary>

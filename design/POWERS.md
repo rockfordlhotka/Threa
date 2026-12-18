@@ -652,8 +652,10 @@ Decisions 44, 48 and 65-66. The rule is `ManaGathering` (`GameMechanics/Powers/M
 - **When it ends:** on its own, the time system logs "X finishes gathering Fire Mana: 3 gathered" (or how far it
   got and why it stopped) at the table (`TimeAdvancementService`; GM-only for an NPC players can't see), and solo
   play's clock logs it too.
-- **Not yet:** the NPC agent can't gather (its tools come with activation, stage 3); map regions don't lean a
-  school.
+- **Since stage 12:** the NPC agent gathers with `recover_pool` (`NpcAgentActions.RecoverPoolAsync`: a proposal the GM
+  approves, then `ManaGatheringService.StartAsync`; refused in combat, as a player's Gather is, the refusal coming back
+  at once).
+- **Not yet:** map regions don't lean a school.
 
 ## Built (stage 2c): pools on items
 
@@ -676,7 +678,9 @@ Decisions 17, 22 and 70-72. The rules are `ItemPools` (`GameMechanics/Items/Item
   screen shows an item's battery or charges next to its fuel.
 - **Since stage 3d:** an item power spends its battery or charges ([Built (stage 3d)](#built-stage-3d-items-powers)).
 - **Since stage 4:** a spent enchantment stays in its socket as an inert gem ([Built (stage 4)](#built-stage-4-sockets)).
-- **Not yet:** the NPC agent's `get_npc` doesn't list item pools.
+- **Since stage 12:** the NPC agent sees item pools: `get_npc` lists them as `ItemPools` (`NpcAgentView`), and
+  `get_inventory` lists each item's pools with `PowerCost` {EM} what the item's power-setting effects cost, in words
+  (`toggle_effect` and `use_item` pay them, and their refusals reach the agent before the GM sees the proposal).
 
 ## Built (stage 2d): outside sources
 
@@ -711,9 +715,10 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   (`ItemPools.Current` with the outages, `ItemPools.Of` reading them from the character).
 - **For stage 3:** `PowerSources.SpendRefusal`/`Spend` (cut off, or a limited source with too little; `Spend` gives the
   state to store, in the activation's unit of work) and `CharacterEdit.SourceSpendRefusal`.
+- **Since stage 12:** the NPC agent's `get_npc` shows the sources it can draw on (`Sources`: the ones its powers' costs
+  and its items' recharge name, with the library name, the limit left and whether it's cut off for it).
 - **Not yet:** an item recharging from a limited source doesn't draw its amount down (only powers spending from it
-  will); the NPC agent's `get_npc` doesn't show sources. (Nothing draws on a source: activation, stage 3; a cut-off
-  pausing effects already running from it: built in stage 11.)
+  will). (A cut-off pausing effects already running from it: built in stage 11.)
 
 ## Built (stage 3a): casting a power
 
@@ -766,7 +771,10 @@ one unit of work; `GameMechanics/Powers/PowerCastingService.cs`).
   the action's cost, the boost and how generic points are paid; the cast and its outcome go to the table's log, the
   target's page reloads, and a limited source's card follows its amount. The map's refusal comes from the server (the
   screen doesn't read the map live yet).
-- **Not yet:** the action options (3c), items on this path (3d), the NPC agent (stage 12).
+- **Since stage 12:** the NPC agent casts through this path (`NpcAgentActions.ActivatePowerAsync`: a proposal the GM
+  approves, then `PowerCastingService.CastAsync`, the same `CastRequest` the Magic tab builds; the refusals checked
+  before anything is queued).
+- **Not yet:** the action options (3c), items on this path (3d).
 
 ## Built (stage 3b): powering and Drive
 
@@ -826,8 +834,9 @@ Decisions 36, 37 and 39 and "Action options" / "Suppression" above. The rules ar
 - **No roll:** a power with no roll may skip what's blocked at no cost (there's no TV to raise), but can't be cast faster.
 - **Where:** the Magic tab's cast screen shows the options a power has, any blocked one marked with its effect, the TV
   with them, and whether the cast is subtle.
-- **Not yet:** the NPC agent (stage 12). (Instants as reactions: built in stage 5e. Suppression by tag: built in
-  stage 11.)
+- **Since stage 12:** the NPC agent casts with the same options: `activate_power` (and `counter_power` for instants)
+  takes `skipGestures`, `skipVocals` and `skipComponents`, and a subtle cast's line and concentration note are the GM's,
+  as here. (Instants as reactions: built in stage 5e. Suppression by tag: built in stage 11.)
 
 ## Built (stage 3d): items' powers
 
@@ -866,8 +875,10 @@ paid the one way, `PowerPoolPayment` (`GameMechanics/Powers/PowerPoolPayment.cs`
   at the table (GM-only for an NPC players can't see; one that can't fire is logged once per batch). It stays on until
   switched off or out of power. The warning before a time skip (`TimeSkipPreview`) doesn't play triggers out, and in solo
   play a trigger's pool is spent when it fires, before the character is saved.
-- **Not yet:** the NPC agent sees no item pools (stage 12). (An item power rolled with the
-  wielder's skill: built in stage 5e. Suppression by tag: built in stage 11.)
+- **Since stage 12:** the NPC agent sees an item's pools and what its powers cost (`get_npc`'s `ItemPools`,
+  `get_inventory`'s `Pools` and `PowerCost`); the item's powers play through the agent's `toggle_effect` and `use_item`
+  as they do for a player. (An item power rolled with the wielder's skill: built in stage 5e. Suppression by tag: built
+  in stage 11.)
 
 ## Built (stage 4): sockets
 
@@ -943,8 +954,9 @@ that roll with the wielder's skill (built)**.
 - **The map:** the cast is refused by the map as any cast (`PowerCasting.MapRefusal`); the attack carries the facts, and at
   resolution the exchange is called off when the target is out of the power's reach now (`MapResolution`), out of sight or
   behind a wall, as any attack.
-- **Not yet:** cover against a power at range, map effects for a cast (a later polish); a sustained or full-round attack; the NPC
-  agent casting (stage 12).
+- **Since stage 12:** the NPC agent casts power attacks (`activate_power`): the exchange is waited for, as an `attack`'s
+  is, and the target answers it as any target's does.
+- **Not yet:** cover against a power at range, map effects for a cast (a later polish); a sustained or full-round attack.
 
 ## Built (stage 5b): resistance
 
@@ -1092,7 +1104,10 @@ Rocky accepted them by merging PR #389 (2026-12-15).
 - **Where:** the defender's targeting panel offers "Cast an instant" with the instant to cast; the Play page's Magic
   tab lists the casts the character can counter; the item effect dialog's Power box has "Rolled with" (a skill) and
   its TV.
-- **Not yet:** the NPC agent casting reactions (stage 12); the local Defend screen (no exchange) defending with an
+- **Since stage 12:** the NPC agent casts reactions: `defend` with `defense "Power"` and the instant from
+  `get_pending_attacks`' `Reactions` casts it as the defense (paid as its cast at lock-in, never refunded), and
+  `counter_power` counters an offer or a power attack's exchange through `PowerCounterService.CounterAsync` (decision 33).
+- **Not yet:** the local Defend screen (no exchange) defending with an
   instant; a reaction paid from AP a full-round action holds.
 
 ## Built (stage 6): areas and chains
@@ -1161,7 +1176,10 @@ prevented), and a subtle or hidden caster's visible effect still plays on the ma
   an offer per target, `PowerCastOutcome.InteractionIds`/`OfferIds`, and `GmMessage` for the targets players aren't shown); `MapEffectPublisher` (the blast and the chain's
   beams); the Play page's Magic tab (aim an area at a spot or a character: for a player, one their side sees now; pick a
   chain's targets in order).
-- **Not yet:** casting from the battle map's own area tool (the Magic tab aims), the NPC agent casting (stage 12),
+- **Since stage 12:** the NPC agent aims areas, chains and places with `activate_power` (`areaX`/`areaY` or
+  `areaAtCharacterId` for the aim; `targets`, comma-separated character ids, for a chain's targets in order or an area's
+  without a map), through the same `CastRequest.Area`/`TargetIds` the Magic tab builds.
+- **Not yet:** casting from the battle map's own area tool (the Magic tab aims),
   an area's size read from an RV scale (stage 5d's "Not yet"), an area or a chain that
   takes a full round or longer, and an attacker's view of many exchanges at once (the Play page's and the GM's
   character modal follow one: a caster's page shows the last of its targets' exchanges; each resolves server-side all
@@ -1240,9 +1258,11 @@ rule open, the simplest reading is taken and marked **(default)** for Rocky to c
   `DamageSV`; `EndAsync`, called by `TableTimeService` after round advances, time skips and time sets);
   `MapRegionDto.Power` (`MapRegionPowerDto`); the Play page's Magic tab (a place is aimed as an area is, with the
   caster warning).
+- **Since stage 12:** the NPC agent casts places with `activate_power` (aimed as an area is: `areaX`/`areaY` or
+  `areaAtCharacterId`).
 - **Not yet:** a place that moves with its caster; healing in a
-  place; a place that its targets defend against or resist; a place that takes a full round or longer to cast; the NPC
-  agent casting one (stage 12); a place cast as a ritual (stage 8).
+  place; a place that its targets defend against or resist; a place that takes a full round or longer to cast; a place
+  cast as a ritual (stage 8).
 
 ## Built (stage 8a): extended actions
 
@@ -1295,9 +1315,14 @@ marked **(default)** for Rocky to confirm.
 - **Ending:** **(default)** the GM completes it (Complete): the outcome **SV = running AV - TV** (decision 26), told at the
   table (a hidden TV's, on the GM's line only) with the power held, for the GM to apply in stage 8a; or abandons it. An
   ending takes every participant's concentration off with no interruption penalty.
+- **Since stage 12:** the NPC agent joins (`join_extended_action`) and takes steps (`take_step`: the step's skill, cost
+  and boost, skipped components, and for a ritual the power poured in — mana, FAT or an outside source, all or nothing)
+  in running extended actions, as proposals the GM approves like any other NPC action; `wait_for_npc_turn` reports the
+  GM's call for an NPC's step (`CalledStep`, decision 29) and an NPC holding the action's concentration
+  (`ExtendedConcentration`).
 - **Not yet:** a ritual started from a power, its limits lifted and its outcome delivered as the power's (stage 8b); layers
   that must be reached in turn (a hack's), approaches other than skipping components, outside sources and generic mana as a
-  step's cost (a step's costs are the stepping character's own pools); the NPC agent taking a step (stage 12).
+  step's cost (a step's costs are the stepping character's own pools).
 
 ## Built (stage 8b): rituals as powers
 
@@ -1336,8 +1361,11 @@ steps, its TV priced as any casting but uncapped.
   the ritual's settings and the action), the risk rises by 1, besides a failed step's. **(default)** Power drawn from an
   outside source counts double toward it (`SourcePowerHeld`; `ExtendedActions.PowerRiskRise`): tapping another dimension
   is wilder than your own mana. The GM's ruin line says how much of the power held came from sources.
+- **Since stage 12:** the NPC agent begins rituals with `activate_power` on a ritual power
+  (`ExtendedActionService.BeginRitualAsync`, the caster joining at once), and works them with `take_step` (its power
+  poured in: mana, FAT or an outside source).
 - **Not yet:** a ritual's outcome delivered as an attack, an area, a chain or a place (reported for the GM); aiming a
-  ritual on the battle map; generic mana in a step's cost; the NPC agent beginning one (stage 12).
+  ritual on the battle map; generic mana in a step's cost.
 
 ## Built (stage 9): enchanting
 
@@ -1518,11 +1546,11 @@ The seeded set's two costs that stage 10 stored as data now pay: `{M}` (decision
   "Basic damage" end to end from the seed, its `{M}` paid from the school chosen — a step down the casting-time
   ladder (+1 TV), as it must: it is a full-round attack, and full-round power attacks are not built yet
   ("Built (stage 10)").
+- **Since stage 12:** the NPC agent's cast tool (`activate_power`, `counter_power` and `take_step`'s `anySchool`)
+  passes the school the agent named; what it doesn't name follows the no-choice rules above.
 - **Not yet:** decision 51's "the color paid can set what the spell does (its damage type)" — not built here, the
   seeded any-color spells stand as Energy; full-round power attacks and areas — the 36 seeded attacks, areas and
-  chains that take a full round or longer are cast one step faster (+1 TV) until they are built ("Built (stage 10)");
-  the NPC agent's cast tool (stage 12), when it builds a `CastRequest`,
-  passes no choice, so the no-choice rules above apply.
+  chains that take a full round or longer are cast one step faster (+1 TV) until they are built ("Built (stage 10)").
 
 ## Built (stage 11): suppression by tag
 
@@ -1616,9 +1644,60 @@ the effects lists' "(suppressed)", and the refusals where a suppressed power is 
   `PowerCasting.Refusal`); the implant screen disables a suppressed item power's Activate button the same way, and
   marks one that is on "(suppressed)" (`ActivateImplantMode`; the inventory's Use and the switch screens' refusals
   flow from `ItemActivationService.RefusalAsync`).
-- **Not yet:** freezing a suppressed effect's clock; ending a place by dispel; the NPC agent's own powers
-  (stage 12; its `get_npc` effect list already carries the reason an effect is suppressed,
-  `AgentEffect.Suppressed`).
+- **Since stage 12:** the NPC agent's own powers: its casts go through `PowerCasting.Refusal`, so a suppressed power is
+  refused with the reason (`get_npc`'s `Powers` carry `NotCastableNow` when a power can't be cast now; its effect list
+  already carries the reason an effect is suppressed, `AgentEffect.Suppressed`).
+- **Not yet:** freezing a suppressed effect's clock; ending a place by dispel.
+
+## Built (stage 12): NPC agents use powers
+
+An NPC agent (design/NPC_AGENT_MCP.md "7. Powers") uses powers the way a player does — through the same services, as
+GM-approved proposals like `attack`. There is no second casting path: `activate_power` casts through
+`PowerCastingService.CastAsync`, `counter_power` through `PowerCounterService.CounterAsync`, `recover_pool` through
+`ManaGatheringService.StartAsync`, and `join_extended_action` / `take_step` through `ExtendedActionService.JoinAsync` /
+`TakeStepAsync`. A ritual power is never cast: it is begun as an extended action
+(`ExtendedActionService.BeginRitualAsync`, the caster joining at once), its steps pouring the power in.
+
+- **What the agent sees** (`NpcAgentView`): `get_npc` lists the NPC's powers (`PowerCasting.Powers`/`Find`: name,
+  school(s), cost in words (`PowerCasting.DescribeCost`), the check (`DescribeCheck`), reach (`DescribeReach`), damage,
+  healing, dispel tags, `Ritual`, and `NotCastableNow` when it can't be cast now), its items' pools (`ItemPools.Of`)
+  and the powers it can counter now (`PowerCounterService.CounterableAsync`), and the outside sources it can draw on
+  (`Sources`: name, limit left, cut off); `get_table_state` lists the table's
+  running extended actions (`ExtendedActionService.GetForTableAsync`); `get_pending_attacks` lists the instants the NPC
+  can cast as the defense now (`DefenseOptions.Reactions`); `get_inventory` lists each item's pools and `PowerCost`
+  (what the item's power-setting effects cost, in words; `toggle_effect` and `use_item` pay them).
+- **The proposals** (kinds `Power`, `Counter`, `Gather` and `ExtendedStep`, in the GM's approval queue like every other
+  NPC action, `NpcProposalsPanel`): the cast, with its summary ("Grax casts Fireball at (12, 7): X 2 from fire mana");
+  the counter ("Grax counters Alia's Bolt on Bo with Shadowbolt"); the gathering; joining and stepping an extended
+  action. On approval the state is fetched again, the refusals checked again with it, and the service run.
+  **(default)** A cast, a counter or a gathering that can't be proposed now (a refusal: the pools, the action's cost,
+  combat, the power not known) comes back at once as the tool's error, nothing queued for the GM — as `attack`'s map
+  refusals are (NPC_AGENT_MCP.md stage 6).
+- **The cast** (`NpcAgentActions.ActivatePowerAsync`): a target, an area's or a place's aim (a spot, or a character's
+  token), a chain's targets in order, the action's cost and boost, generic points (2 AP, 1 AP + 1 FAT or a school's
+  mana), the one school's `{M}`, X and the pump (mana or FAT), Drive, skipping gestures, vocals or components, and
+  faster steps — the same `CastRequest` the Magic tab builds (`PowerCasting.Refusal`/`ReactionRefusal` checked before
+  the queue). A power attack's exchange is waited for, as an `attack`'s is; an offer to a target waits for the target's
+  answer (stage 5c); an area's or a chain's exchanges are reported, not waited on.
+- **A reaction** (stage 5e): `defend` with `defense "Power"` and the instant from `get_pending_attacks`' `Reactions`
+  casts it as the defense, paid as its cast at lock-in, never refunded (`CombatService.GetDefenseCost` is null for it);
+  `counter_power` counters an offer or a power attack's exchange (decision 33): paid and rolled whatever the roll, its
+  total at least the countered cast's stopping it.
+- **Gathering** (stage 2b): `recover_pool` starts `ManaGatheringService.StartAsync` out of combat, as a player's Gather
+  does; the concentration runs until the mana is in, the pool is full, the FAT would run out, or the table's clock moves
+  it (an action, an active defense or an attack breaks it; what came in stays).
+- **Extended actions** (stages 8a, 8b): `join_extended_action` and `take_step` (a step's skill, cost and boost, skipped
+  components, and for a ritual the power poured in — mana, FAT or an outside source, all or nothing); `activate_power`
+  on a ritual power begins it. **(default)** Both extended-action proposals go through the GM's approval like every
+  other NPC action.
+- **The turn watcher** (`NpcTurnWatcher`): `wait_for_npc_turn` reports an NPC gathering mana (`Gathering`), an NPC
+  holding an extended action's concentration (`ExtendedConcentration`) — both reported so the agent isn't surprised by
+  what an NPC is doing, nothing to answer — and the GM's call for an NPC's step (`CalledStep`: answer with `take_step`,
+  decision 29).
+- **The agent acts for the GM** (as it does for the map and the proposals): the services see the agent's principal
+  (`ThreaPrincipal.AgentTableId`), which may read and change the table's NPCs and sees the GM's view — hidden NPCs,
+  hidden TVs and the GM's extended-action lines included (`PowerCounters.CandidatesAsync`,
+  `PowerCastingService`'s hidden-target check, `ExtendedActionService`'s ritual and table reads). **(default)**
 
 ## Stages (one PR each)
 
@@ -1658,8 +1737,9 @@ Each stage leaves the app working, and each shared piece is built once and used 
 10. **Starter spells (built)** ("Built (stage 10)", "Built (stage 10b)"). The reviewed set, seeded per school; its `{M}` and X fail costs payable ("Built (stage 10b)").
 11. **Suppression by tag (built)** ("Built (stage 11)"). Anti-magic, null fields, EMP; a source cut off; dispel.
     (Conditions that block a requirement come with stage 3.)
-12. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items), `recover_pool`, and
-    taking a step in an extended action.
+12. **NPC agents (built)** ("Built (stage 12)"). `activate_power` (a proposal like `attack`; covers spells and items —
+    an item's powers through the agent's `toggle_effect` and `use_item`, with their pools and costs visible),
+    `recover_pool`, and taking a step in an extended action.
 13. **Retire the old magic code** with its tables in a migration, which also takes the effect rules out of the
     DAL.
 
