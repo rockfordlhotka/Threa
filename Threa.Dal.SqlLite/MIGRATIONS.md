@@ -95,7 +95,10 @@ DROP TABLE IF EXISTS ItemEffects;
 
 **Note:** This is the first migration that drops tables. The base schema (migration 2) still creates these tables and
 is left as it was - a released migration is never changed - so a fresh database gets them created there and dropped
-here. **(default)** They are dropped even if a row exists; the migration logs nothing.
+here. **(default)** They are dropped even if a row exists; before each drop the table's rows are counted (if
+the table exists), and a table that still holds rows is logged as a warning naming the table and its count (through
+the database's logger). Not reversible: rolling back to an earlier image after 33 has run needs the pre-deploy
+database backup restored too (the old image deletes from the dropped tables).
 
 ## Adding New Migrations
 

@@ -19,11 +19,6 @@ public class CharacterEffect
     public int CharacterId { get; set; }
 
     /// <summary>
-    /// The effect definition this instance is based on.
-    /// </summary>
-    public int EffectDefinitionId { get; set; }
-
-    /// <summary>
     /// The type of this effect.
     /// </summary>
     public EffectType EffectType { get; set; }

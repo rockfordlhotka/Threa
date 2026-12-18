@@ -158,7 +158,7 @@ The following systems provide the foundation for combat:
 - `GameMechanics/Combat/SpecialActions/KnockbackTable.cs` - RVE lookup table (SV → duration seconds)
 - `GameMechanics/Combat/SpecialActions/SpecialActionRequest.cs` - Input for special action resolution
 - `GameMechanics/Combat/SpecialActions/SpecialActionResult.cs` - Output with effect instructions
-- `GameMechanics/Combat/SpecialActions/SpecialActionResolver.cs` - Main resolver with EffectManager integration
+- ~~`GameMechanics/Combat/SpecialActions/SpecialActionResolver.cs` - Main resolver with EffectManager integration~~ (the resolver stays; the EffectManager integration is retired - stage 13, see POWERS.md "Built (stage 13)")
 
 **Implemented Features**:
 - ✅ **Knockback**: No AS penalty, prevents target from acting for RVE seconds (lookup table), critical knocks prone
@@ -170,12 +170,12 @@ The following systems provide the foundation for combat:
 - Use standard action cost (1 AP + 1 FAT or 2 AP)
 - Apply appropriate AS penalties (defined per action type)
 - Use same resolution framework as normal attacks (passive/active defense)
-- Create effects via `EffectManager` for Stunned, Prone, Unconscious
+- ~~Create effects via `EffectManager` for Stunned, Prone, Unconscious~~ (retired in stage 13; see POWERS.md "Built (stage 13)")
 
 **Integration Points**:
-- `EffectManager.ApplyEffectAsync()` for status effects
+- ~~`EffectManager.ApplyEffectAsync()` for status effects~~ (EffectManager retired in stage 13; see POWERS.md "Built (stage 13)")
 - Uses existing "Stunned", "Prone", "Unconscious" effect definitions
-- Fully testable with constructor that omits EffectManager
+- ~~Fully testable with constructor that omits EffectManager~~ (retired in stage 13; the resolver keeps its `IDiceRoller` constructor and its `Resolve`/`ResolveWithTV` pair)
 
 **Tests**: 46 tests in `SpecialActionTests.cs`
 - Knockback duration table mapping

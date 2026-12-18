@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Linq;
@@ -359,6 +360,10 @@ public class DalHardeningTests : TestBase
             }
             Assert.AreEqual(SqliteDatabase.SchemaVersion, Count("SELECT MAX(Version) FROM SchemaVersion"));
             Assert.AreEqual(0, Count("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'ItemEffects'"), "migration 33 retires the old magic tables");
+            Assert.AreEqual(1, Count("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Skills'"),
+                "a table migration 2 creates and 33 doesn't drop is still there (migration 2 ran)");
+            Assert.AreEqual(1, Count("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'EffectTemplates'"),
+                "a table migration 2 creates and 33 doesn't drop is still there (migration 2 ran)");
             Assert.AreEqual(1, Count("SELECT COUNT(*) FROM Species"), "the GM's deleted species stay deleted");
             Assert.IsGreaterThan(0, Count("SELECT COUNT(*) FROM MagicSchools"), "a new table starts with the defaults");
             Assert.AreEqual(2, Count("SELECT COUNT(*) FROM CharacterItems"));
@@ -376,7 +381,9 @@ public class DalHardeningTests : TestBase
 
     // Migration 33 (powers stage 13): the old magic tables. A database that ran every migration
     // but 33's drop still has them - migration 2 created them and nothing removed them yet - with
-    // a row in each. Running 33 drops them and leaves the rest of the schema and its data alone.
+    // a row in each. Running 33 counts each table's rows first and reports the table and its count
+    // (through the database's logger), drops them even so, and leaves the rest of the schema and
+    // its data alone.
     [TestMethod]
     public async Task EnsureSchema_SchemaThirtyTwoDatabase_DropsTheOldMagicTablesAndChangesNothingElse()
     {
@@ -416,8 +423,10 @@ public class DalHardeningTests : TestBase
                 magicSchoolsBefore = Convert.ToInt64(before.ExecuteScalar());
             }
 
-            // A fresh SqliteDatabase - the schema-ready flag is per instance - applies the pending migration
-            var reopened = new SqliteDatabase(dbPath);
+            // A fresh SqliteDatabase - the schema-ready flag is per instance - applies the pending
+            // migration, reporting through its logger each retired table that still holds rows
+            var warnings = new List<string>();
+            var reopened = new SqliteDatabase(dbPath, new CapturingLogger(warnings));
             reopened.EnsureSchema();
 
             using var verify = reopened.Open();
@@ -435,12 +444,37 @@ public class DalHardeningTests : TestBase
             Assert.AreEqual(SqliteDatabase.SchemaVersion, Count("SELECT MAX(Version) FROM SchemaVersion"));
             Assert.AreEqual(magicSchoolsBefore, Count("SELECT COUNT(*) FROM MagicSchools"),
                 "migration 33 leaves the rest of the schema and its data alone");
+            Assert.AreEqual(7, warnings.Count, "every retired table that held a row is reported");
+            foreach (var table in new[] { "SpellDefinitions", "CharacterMana", "SpellLocations", "LocationEffects",
+                         "EffectDefinitions", "CharacterEffects", "ItemEffects" })
+            {
+                Assert.IsTrue(warnings.Any(w => w.Contains(table) && w.Contains("1 row")),
+                    $"the table and its row count are reported for {table}");
+            }
         }
         finally
         {
             SqliteConnection.ClearAllPools();
             foreach (var suffix in new[] { "", "-wal", "-shm" })
                 try { System.IO.File.Delete(dbPath + suffix); } catch { }
+        }
+    }
+
+    // Captures the messages a SqliteDatabase logger receives (the migration 33 warnings a test asserts on)
+    private sealed class CapturingLogger(List<string> messages) : ILogger<SqliteDatabase>
+    {
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => messages.Add(formatter(state, exception));
+
+        private sealed class NullScope : IDisposable
+        {
+            public static readonly NullScope Instance = new();
+
+            public void Dispose() { }
         }
     }
 

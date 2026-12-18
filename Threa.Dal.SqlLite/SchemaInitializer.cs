@@ -19,7 +19,8 @@ namespace Threa.Dal.Sqlite;
 /// </remarks>
 internal static class SchemaInitializer
 {
-    private sealed record Migration(int Version, string Description, Action<SqliteConnection, SqliteTransaction> Apply);
+    private sealed record Migration(int Version, string Description, Action<SqliteConnection, SqliteTransaction> Apply,
+        Action<SqliteConnection, SqliteTransaction, Action<string>?>? ApplyWithWarnings = null);
 
     private static readonly Migration[] Migrations =
     [
@@ -55,13 +56,15 @@ internal static class SchemaInitializer
         new(30, "Powers: a Skillwire's chip slots become its chip sockets", MoveChipSlotsToSockets),
         new(31, "Powers: extended actions (rituals, hacks, crafting) at a table", CreateExtendedActions),
         new(32, "Powers: the starter spells (the reviewed set, seeded per school)", AddStarterSpells),
-        new(33, "Retire the old magic tables (powers stage 13)", RetireOldMagicTables),
+        new(33, "Retire the old magic tables (powers stage 13)", RetireOldMagicTables, RetireOldMagicTables),
     ];
 
     /// <summary>The schema version this code expects.</summary>
     public static int CurrentVersion => Migrations[^1].Version;
 
-    public static void Migrate(SqliteConnection connection)
+    /// <param name="logWarning">Receives a migration's warnings (a retired table that still holds rows,
+    /// migration 33); null keeps them nowhere.</param>
+    public static void Migrate(SqliteConnection connection, Action<string>? logWarning = null)
     {
         // Not allowed inside a transaction; persistent once set
         Execute(connection, null, "PRAGMA journal_mode=WAL;");
@@ -81,7 +84,10 @@ internal static class SchemaInitializer
                 continue;
             try
             {
-                migration.Apply(connection, transaction);
+                if (migration.ApplyWithWarnings is { } applyWithWarnings)
+                    applyWithWarnings(connection, transaction, logWarning);
+                else
+                    migration.Apply(connection, transaction);
             }
             catch (Exception ex)
             {
@@ -324,12 +330,38 @@ internal static class SchemaInitializer
 
     // Migration 33, powers stage 13 (design/POWERS.md decision 20): the old magic pipeline the powers stages
     // replaced is retired, and with it the tables only its DALs read and wrote. The live database has no rows in
-    // any of them (checked on the 2026-12-17 deploy backup), so nothing is lost; they are dropped even if a row
-    // exists, and the migration logs nothing. The base schema (migration 2) still creates them and is left as it
-    // was - a released migration is never changed - so a fresh database gets them dropped here, and a database
-    // that already ran migration 32 gets them dropped now.
+    // any of them (checked on the 2026-12-17 deploy backup). Before each drop the table's rows are counted (if
+    // the table exists): a table that still holds rows is reported - the table and the count - through the
+    // migration's warning (SqliteDatabase passes its logger), and it is dropped even so. The base schema
+    // (migration 2) still creates them and is left as it was - a released migration is never changed - so a fresh
+    // database gets them dropped here, and a database that already ran migration 32 gets them dropped now.
+    private static readonly string[] RetiredMagicTables =
+    [
+        "LocationEffects",
+        "SpellLocations",
+        "SpellDefinitions",
+        "CharacterMana",
+        "EffectDefinitions",
+        "CharacterEffects",
+        "ItemEffects",
+    ];
+
     private static void RetireOldMagicTables(SqliteConnection connection, SqliteTransaction transaction)
+        => RetireOldMagicTables(connection, transaction, null);
+
+    private static void RetireOldMagicTables(SqliteConnection connection, SqliteTransaction transaction, Action<string>? logWarning)
     {
+        foreach (var table in RetiredMagicTables)
+        {
+            if (!TableExists(connection, transaction, table))
+                continue;
+            using var count = connection.CreateCommand();
+            count.Transaction = transaction;
+            count.CommandText = $"SELECT COUNT(*) FROM {table}";
+            long rows = Convert.ToInt64(count.ExecuteScalar());
+            if (rows > 0)
+                logWarning?.Invoke($"Old magic table {table} still holds {rows} row(s); migration 33 drops it.");
+        }
         Execute(connection, transaction, @"
             DROP TABLE IF EXISTS LocationEffects;
             DROP TABLE IF EXISTS SpellLocations;

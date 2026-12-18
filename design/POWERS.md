@@ -1700,7 +1700,9 @@ and its tables go in migration 33. The live database had **0 rows** in every one
   pools the powers stages built are untouched. Their tests went too (`MagicSystemTests`, `SpellEffectTests`,
   `SpellResolverTests`, `EffectsSystemTests`, `ActionResolverTests`); tests that covered live code were kept and
   rewritten against the live path. `SpecialActionResolver` still resolves special actions — its optional
-  `EffectManager` (the old effect pipeline) is the only thing that went with it.
+  `EffectManager` (the old effect pipeline) is the only thing that went with it. Its removed public API: the
+  constructor taking an `EffectManager`, `ResolveAndApplyAsync` and `ResolveWithTVAndApplyAsync` (the resolver
+  keeps its `IDiceRoller` constructor and its `Resolve`/`ResolveWithTV` pair).
 - **The DAL that went:** the interfaces, implementations, DTOs and DI registrations of the old magic data —
   `ISpellDefinitionDal`/`SpellDefinitionDal`/`SpellDefinition`, `IManaDal`/`ManaDal`/`CharacterMana`,
   `ILocationEffectDal`/`LocationEffectDal`/`SpellLocation` (and `LocationEffect`),
@@ -1708,7 +1710,8 @@ and its tables go in migration 33. The live database had **0 rows** in every one
   `IItemEffectDal`/`ItemEffectDal`/`ItemEffect`, and the `EffectImpact`/`EffectImpactType`/`EffectTargetType`/
   `StackBehavior`/`MagicSchool`/`SpellType`/`SkillManaRequirement` DTOs only they used. The **`CharacterEffect` DTO
   stays** — the map reads it (`EffectLights.On`/`EffectVision.On`, `SceneDal`) — only its `Definition` navigation
-  property (whose type went) is gone. The old effect rules (stacking, DoT ticks) lived only in
+  property (whose type went) is gone, and so is its `EffectDefinitionId` (nothing live read it; stored effect JSON
+  with the key is ignored on load). The old effect rules (stacking, DoT ticks) lived only in
   `CharacterEffectDal`/`ItemEffectDal` and nothing live used them, so they went with those DALs; none had to move
   to `GameMechanics`.
 - **Leftovers on live types:** `Skill.ManaRequirements` (and `SkillManaRequirement`) went — old stored skill JSON
@@ -1718,7 +1721,9 @@ and its tables go in migration 33. The live database had **0 rows** in every one
 - **Migration 33** ("Retire the old magic tables"): `DROP TABLE IF EXISTS` for `SpellDefinitions`,
   `CharacterMana`, `SpellLocations`, `LocationEffects`, `EffectDefinitions`, `CharacterEffects` and `ItemEffects` —
   every table whose DAL is gone; nothing live reads `CharacterEffects`/`ItemEffects` (the SQL strings were checked).
-  **(default)** They are dropped even if a row exists; the migration logs nothing. The base schema (migration 2)
+  **(default)** They are dropped even if a row exists; before each drop the table's rows are counted (if the
+  table exists), and a table that still holds rows is reported - the table and its count - as a warning through
+  the database's logger. The base schema (migration 2)
   still creates them and is left as it was — a released migration is never changed — so a fresh database gets them
   created there and dropped in 33.
 - **`ItemEffectDefinition.EffectDefinitionId`:** **(default)** it was to go if nothing live read it, but the GM's

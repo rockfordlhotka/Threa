@@ -93,7 +93,8 @@ Also open, not from the review: #293's battle map questions 25–33 and the "def
    #244 `35db4d9` equip/container rules out of CharacterItemDal (store-only); occupants read inside the equip unit; refused move no
    longer unequips first; container loops refused.
    **Left from C:** effect stacking + DoT ticks in CharacterEffectDal/ItemEffectDal: only EffectManager/Magic (in progress, unused by
-   the app) uses them; deliberately not rewritten unattended: do it with the Magic work. Bonus damage: DONE #245. Then B (UI boundaries). Gotcha: new test characters roll attributes
+   the app) uses them; deliberately not rewritten unattended: do it with the Magic work. (**Superseded by decision 20 /
+   stage 13:** the old magic code and those DALs were retired instead - design/POWERS.md "Built (stage 13)".) Bonus damage: DONE #245. Then B (UI boundaries). Gotcha: new test characters roll attributes
    (FAT base 7..23), so rest tests set FAT 5; an agent test whose refusal could go missing should set a short DecisionTimeout.
    **Latest: #232 MERGED** (`9299f59`, not deployed): NPC agent stances (`set_stance` proposal; `CombatService.SetStance`; stance =
    default defense on the agent's defend and on the players' defense panel). **Next:** propose to Rocky a staged plan for the rest
@@ -186,8 +187,10 @@ or fix db-pull.sh to do that (TODO, small PR).
 - Save model: keep CSLA clone-on-save; one owner per page saves (`ICharacterOwner`) and keeps the
   returned copy; **use command objects (unit of work) for single-field / small updates**.
 - AP: Max AP limits recovery only; a character can hold more AP than Max (done in #206).
-- Magic, the `EffectManager` effect model and the older resolvers are **in progress, never delete
-  them** (effects are also needed for ammo DoT/AoE).
+- ~~Magic, the `EffectManager` effect model and the older resolvers are **in progress, never delete
+  them** (effects are also needed for ammo DoT/AoE).~~ **Superseded by decision 20 / stage 13:** the old magic
+  code was retired instead (design/POWERS.md "Built (stage 13)"); the effects the ammo DoT/AoE needed live on in the
+  live path (on-hit grants carried with the shot, `LoadedAmmoGrants`).
 - Authorization lives in the business objects as CSLA authorization rules (done in #209).
 - Ranged attacks: "the code had a working ranged weapon implementation, go with the code" →
   interpreted as `FirearmAttackResolver` (SV + RV/2 + ammo mod, burst +TV); state that in the PR.

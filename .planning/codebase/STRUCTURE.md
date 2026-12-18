@@ -44,7 +44,7 @@ S:\src\rdl\threa/
 
 **GameMechanics/Effects/:**
 - Purpose: Effect management and application
-- Contains: EffectManager, EffectCalculator, EffectBehaviorFactory, effect behavior implementations (wound, buff, poison, etc.)
+- Contains: ~~EffectManager, EffectCalculator~~ (retired in stage 13 - design/POWERS.md "Built (stage 13)"), EffectBehaviorFactory, effect behavior implementations (wound, buff, poison, etc.)
 - Key files: `S:\src\rdl\threa\GameMechanics\Effects\Behaviors\` - pluggable behavior classes
 
 **GameMechanics/Items/:**
@@ -53,7 +53,7 @@ S:\src\rdl\threa/
 
 **GameMechanics/Magic/:**
 - Purpose: Spell casting and magic system
-- Contains: SpellCastingService, spell effects, mana pools, magic school definitions, spell resolvers
+- Contains: ~~SpellCastingService, spell effects, spell resolvers~~ (retired in stage 13 - design/POWERS.md "Built (stage 13)"); mana pools, magic school definitions
 
 **GameMechanics/Time/:**
 - Purpose: Time tracking and cooldown management
