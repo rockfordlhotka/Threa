@@ -1603,8 +1603,9 @@ own code, extracted into shared helpers, never a second copy of it.
     targeted exchange is started exactly as
     the cast-now path builds it (AV the roll's
     total, the damage bonus with X plus the pump, the effect, the duration points, the reach, the sustain link, and
-    the map facts read at completion - the range, the cover and the sight between the two - riding it, as the
-    cast-now path's do) - the builder is shared (`PowerCastingService.AttackData`, started through
+    the map facts read at completion with the cast's own rights - the range, the cover and the sight between the
+    two as the caster's side sees them, never the ambient caller's - riding it, as the cast-now path's do) - the
+    builder is shared (`PowerCastingService.AttackData`, started through
     `PowerCastStarter`). If it can't be started, the line asks the GM to resolve it by hand, as the cast-now path
     does - the GM's only when the cast-now path would keep it off the players' (a hidden caster, a subtle cast, or
     a target the players aren't shown).
@@ -1613,7 +1614,9 @@ own code, extracted into shared helpers, never a second copy of it.
     `PowerCastStarter.ReplanManyAsync`: who is in the area now; a chain's stored targets kept in order while each is
     still a valid next link - at the table, alive, seen by the caster as the cast picked them (the same rule
     `PickTargetsAsync` uses, staff rights seeing all - and for a cast without them, an NPC the players aren't shown
-    ending the chain there too, as `CheckTargetAtTableAsync` would have refused one when the cast picked it), the
+    ending the chain there too, as `CheckTargetAtTableAsync` would have refused one when the cast picked it; at the
+    table and alive read as `CheckTargetAtTableAsync` reads them - the roster and the stored row - for every id, so
+    one missing from the characters the time system loaded is no link's end), the
     first within range and each next within a jump with a line between them - the chain ending at the first that
     isn't). An area or a chain that started without a map stored no aim (it named its targets then - the aim is
     stored only when the start planned on a map and so are the named targets: an area the start
@@ -1625,8 +1628,8 @@ own code, extracted into shared helpers, never a second copy of it.
     hidden targets' are split onto the GM's line as `StartManyAsync` does). A map effect's playback that fails is
     caught on its own - logged, the GM told the area's (or the chain's) map effect couldn't be shown - so the
     exchanges it follows are never taken down with it nor reported as unreached; a failure the post-commit work
-    still reports names only the targets it hadn't started by then (what started is said per target as it
-    starts). No one in the area now: "completes, but
+    still reports names only the targets it hadn't dealt with by then (what each target's exchange or offer came
+    to is said per target as it is dealt with - started, or reported as one that couldn't be - never twice). No one in the area now: "completes, but
     no one is in the area" - and a GM-only line goes with it: resolve the cast by hand (AV, SV, what it does), as
     the place's no-map note does, with the real reason: the aim was there but the map was taken
     down before the completion and the cast stored no targets to fall back on, or the cast
@@ -1655,11 +1658,13 @@ own code, extracted into shared helpers, never a second copy of it.
     drawn at, and a GM note tells the GM to apply the cast by hand, never a silent "Nothing happens". A subtle
     place's completion carries the players' "seen" line the cast-now place path builds (`PlayersMessage = seen`),
     in the drawn branch and the no-map and no-aim branches alike: what the place does, without its caster.
-    And a failure
-    of the draw at completion - the scene changed, is full, or the write fails, any failure but a cancellation, not
-    only the rule's own - is caught as the map reads' failures are: the cast stays spent, the parts stay in the line,
-    the concentration drops, the GM applies it by hand, and the exception is logged, never thrown into the committed
-    save, which would roll the round's batch back.
+    And a failure of the draw at completion is the rule's own or no: the rule's own `InvalidOperationException` -
+    no scene up, the shape has no area on the map, the scene is full - is caught as the map reads' failures are:
+    the cast stays spent, the parts stay in the line, the line says it couldn't be drawn and why, the concentration
+    drops, and the GM applies it by hand, the exception logged; any other failure propagates out of the completion,
+    for the scene's save is in the time system's unit of work with the draw (the DAL joins the batch's connection
+    and transaction), so rolling the round's batch back undoes it - the place is not drawn and nothing reports a
+    draw that the save would contradict.
   The shared code is extracted into `PowerCastStarter` (picking and re-planning the targets, starting the exchange
   and the offers) and used by the cast-now and the completion path alike - no duplicate code paths.
 - **The color paid for `{M}` sets the damage type (decision 51):** `MagicSchoolDefinition.DamageType` - a nullable
@@ -1672,7 +1677,9 @@ own code, extracted into shared helpers, never a second copy of it.
   the single attack's and the area's and the chain's, cast now and at completion, as the place's line does
   (`PowerCasting.DamageColorPhrase`, "Piercing damage (life's color)", from `DamageColorNote`'s "life's color").
   A completion whose schools read fails falls back to the power's own damage type (logged, never thrown into the
-  committed save, which would roll the round's batch back). An inactive school's color sets nothing
+  committed save, which would roll the round's batch back), and the cast-now path's read is the same guarded one
+  (`PowerCastResolver.SchoolsForColorAsync`), read only when the power sets a damage type and the cast paid
+  any-school mana. An inactive school's color sets nothing
   (the power's own type stands, as the screens - which list the active schools only - read it). Powers without
   `mana:any` are unchanged, and an item's power can't have `mana:any` (already refused, stage 10b).
 - **The school's damage type is set and edited:** `MagicSchoolDefinitionEdit.DamageType`, ruled null or one of the
@@ -1731,9 +1738,10 @@ own code, extracted into shared helpers, never a second copy of it.
   GM resolves the cast by hand). The sixth code review's findings: an area that started without a map still reaches
   its named targets when the table gets a map before the completion, and a place with no stored aim is told to the
   GM to apply by hand; a GameMaster-role user playing at another's table casts without the staff rights, which are
-  this table's GM's (by the player's id) or its agent's; a scene write or a schools read failing at completion is
-  caught - the completion never throws into the round, the place's draw falling back to a GM by-hand note and the
-  schools to the power's own damage type; a player's chain ends at an NPC hidden since the cast; the color that
+  this table's GM's (by the player's id) or its agent's; a schools read failing at completion is
+  caught - the completion never throws into the round, the schools falling back to the power's own damage type
+  (a place's draw failing at completion is the eleventh review's: the rule's own caught as a GM by-hand note, any
+  other failure propagating so the round's batch rolls back); a player's chain ends at an NPC hidden since the cast; the color that
   decided the type is named in the attack's, area's and chain's lines, cast now and at completion; and the
   any-school hints list only the schools the caster can pay from. The seventh code review's findings: a
   single-target attack's completion drops an NPC the GM hid while the casting was going, for a cast without the
@@ -1761,7 +1769,16 @@ own code, extracted into shared helpers, never a second copy of it.
   one-round advance with the caster's clock ahead of the table's still ends it on the table's clock; a map
   effect's playback that fails leaves the exchanges it started reported as started, the GM told the area's map
   effect couldn't be shown, and the started ones never reported as unreached; and the agent's powers list
-  survives the schools' read failing (the powers come without their any-school colors). The seeded
+  survives the schools' read failing (the powers come without their any-school colors). The eleventh review's
+  findings: a player's full-round attack's exchange carries the map facts the caster's side sees, read with the
+  cast's own rights and not the ambient caller's (the refusal stays the ambient's); a place's draw failing at
+  completion with a failure no rule's own propagates out of the completion - the scene's save being in the round's
+  batch's unit, so the rollback undoes it - while the rule's own `InvalidOperationException` is caught as a GM
+  by-hand note; the cast-now path's schools read is the completion's guarded one, read only when the power sets a
+  damage type and the cast paid any-school mana (a `mana:any` healing cast standing when the schools' read throws);
+  a target whose start failed leaves the post-commit work's unreached list, never named twice; a chain link missing
+  from the characters the time system loaded is checked by the table's roster and the stored row, no end of the
+  chain; and `PowerCastResolver` no longer takes the `ExchangePayments` it never used. The seeded
   "Basic damage" is cast end to end from the seed without a faster step (`StarterSpellsTests`).
 
 ## Built (stage 11): suppression by tag

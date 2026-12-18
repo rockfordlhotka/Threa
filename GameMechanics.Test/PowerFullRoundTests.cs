@@ -123,9 +123,9 @@ public class PowerFullRoundTests : TestBase
     /// and the completion catches it as <c>MapNowAsync</c> catches its own. False in every other test.</summary>
     private bool _failSceneRead;
 
-    /// <summary>The scene write that fails: the place's draw at completion throws
-    /// a failure that is no rule's own, and the completion catches it as any failure but a cancellation.
-    /// False in every other test.</summary>
+    /// <summary>The scene write that fails: the place's draw at completion throws a failure that is no
+    /// rule's own, and the completion lets it propagate - the time system's batch rolls back the draw's
+    /// scene save with it. False in every other test.</summary>
     private bool _failSceneWrite;
 
     /// <summary>The schools' read that fails, from this call on (1: every read - the completion's school read
@@ -1079,32 +1079,54 @@ public class PowerFullRoundTests : TestBase
     }
 
     [TestMethod]
-    public async Task Cast_FullRoundAttack_TheExchangeCarriesTheMapFactsReadAtCompletion()
+    public async Task Cast_FullRoundAttackByAPlayer_TheExchangeCarriesTheFactsTheCastersSideSees()
     {
-        // The full-round attack's exchange carries the map facts read at completion (the range,
-        // the cover and the sight between the two), as the cast-now path's do - not the ones the cast had when it started
+        // A player's full-round attack's exchange carries the map facts the caster's side sees, read with the
+        // cast's own rights - not the ones the time system's ambient user (the GM here, seeing every token)
+        // sees. The completion's range/sight refusal stays the ambient's (no weaker than the cast-now path's):
+        // the GM sees Bo and the cast is not refused, but the exchange carries what the caster's side sees -
+        // nothing of Bo in the dark
         var alia = await CasterAsync();
         var bo = await CharacterAsync("Bo", 43);
-        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
-        await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2)); // 3 m apart, within Range 3
+
+        // The cast is the player's own (no staff rights: the table's GM is player 99, who is at no table), so
+        // it is started as the player, not as the GM the tests sign in as
+        var table = await Tables.GetTableAsync(_tableId);
+        table.GameMasterId = 99;
+        await Tables.SaveTableAsync(table);
+        SignIn(42, GameMechanics.Player.Roles.Player);
+        var outcome = await Casting.CastAsync(alia.Id, Bolt(bo.Id));
+        Assert.IsTrue(outcome.Started, outcome.Message);
         alia = await Characters.FetchAsync(alia.Id);
         var action = FullRoundActions.Current(alia)!;
 
-        // Bo steps closer while the casting is still going: the facts ride the exchange as they are at completion
-        await MoveTokenAsync(bo.Id, 5, 2);
-        bo = await Characters.FetchAsync(bo.Id);
+        // The GM darkens the scene while the casting is still going, and each player sees only their own
+        // character's sight: at completion the caster's side sees nothing of Bo, and the ambient (the GM) sees
+        // every token
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster, GameMechanics.Player.Roles.Player);
+        var scene = await Scenes.GetSceneAsync(_sceneId);
+        scene.Document.AmbientLight = 0;
+        await Scenes.SaveSceneDocumentAsync(scene);
+        await Scenes.SetVisionModeAsync(_sceneId, SceneVisionMode.PerCharacter);
 
         CastTotal(alia, 12);
+        bo = await Characters.FetchAsync(bo.Id);
         await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [bo.Id] = bo });
 
         await WaitForExchangesAsync(bo.Id);
         var interaction = Targeting.GetActiveInteractionForDefender(bo.Id);
         Assert.IsNotNull(interaction, "the completion started the exchange");
         Assert.IsTrue(interaction.AttackerData.Map is { Known: true }, "the map facts ride the exchange");
-        // The facts are the ones read at completion, not the ones the cast started with
-        var now = await Services!.GetRequiredService<MapQueries>().GetFactsAsync(_tableId, alia.Id, bo.Id);
-        Assert.AreEqual(now.Meters, interaction.AttackerData.Map!.Meters, 1e-9);
-        Assert.AreEqual(now.RangeValue, interaction.AttackerData.Map!.RangeValue);
+        // The facts are the caster's side's - Bo unseen in the dark - not the ambient's (the GM's), which see him
+        var mapQueries = Services!.GetRequiredService<MapQueries>();
+        var ambient = await mapQueries.GetFactsAsync(_tableId, alia.Id, bo.Id);
+        var castSide = await mapQueries.GetFactsAsync(_tableId, alia.Id, bo.Id, CastCompletionPrincipal(alia.Id));
+        Assert.IsTrue(ambient.CanSee, "the ambient read (the GM's, seeing every token) sees Bo");
+        Assert.IsFalse(castSide.CanSee, "the caster's side sees nothing of Bo in the dark");
+        Assert.AreEqual(castSide.Meters, interaction.AttackerData.Map!.Meters, 1e-9);
+        Assert.AreEqual(castSide.RangeValue, interaction.AttackerData.Map!.RangeValue);
+        Assert.AreNotEqual(ambient.Meters, interaction.AttackerData.Map!.Meters, "the exchange does not carry the ambient's facts");
     }
 
     [TestMethod]
@@ -2099,12 +2121,13 @@ public class PowerFullRoundTests : TestBase
     }
 
     [TestMethod]
-    public async Task Cast_FullRoundPlace_TheSceneWriteFailingAtCompletion_TheGmIsToldAndNothingThrows()
+    public async Task Cast_FullRoundPlace_TheSceneWriteFailingAtCompletion_TheFailurePropagatesSoTheBatchRollsBack()
     {
-        // The place's draw failing at completion - any failure but a cancellation, not only
-        // the rule's own InvalidOperationException - is caught as the map reads' failures are: the cast stays
-        // spent, the parts stay in the line, the GM applies it by hand, and CompleteAsync never throws (an
-        // exception escaping would roll the round's batch back)
+        // The place's draw failing at completion with a failure that is no rule's own (the scene's write
+        // failing) propagates out of the completion: the scene's save is in the time system's unit of work with
+        // the draw (the DAL joins the batch's connection and transaction), so rolling the round's batch back
+        // undoes it - nothing reports a draw that the save would contradict. The rule's own
+        // InvalidOperationException is caught and reported - a test of its own
         var alia = await CasterAsync(p =>
         {
             p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
@@ -2132,19 +2155,69 @@ public class PowerFullRoundTests : TestBase
         {
             CastTotal(alia, 12, "field");
             bo = await Characters.FetchAsync(bo.Id);
-            var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
-
-            StringAssert.Contains(done!.Line, "it couldn't be drawn on the map");
-            StringAssert.Contains(done.Line, "nothing to sustain", "the concentration dropped");
-            Assert.IsFalse(alia.Effects.Any(e => e.Name == "Sustaining: Fire Field"), "the concentration dropped");
+            Exception? thrown = null;
+            try
+            {
+                await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+            }
+            catch (Exception ex)
+            {
+                thrown = ex;
+            }
+            Assert.IsNotNull(thrown, "the failure that is no rule's own propagates out of the completion (the round's batch rolls back)");
+            StringAssert.Contains(thrown!.Message, "couldn't be written");
             Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
-            var note = done.GmNotes.Single();
-            StringAssert.Contains(note, "apply Alia's Fire Field by hand");
         }
         finally
         {
             _failSceneWrite = false;
         }
+    }
+
+    [TestMethod]
+    public async Task Cast_FullRoundPlace_TheSceneFullByCompletion_TheDrawsOwnRuleIsReportedAndTheConcentrationDrops()
+    {
+        // The place's draw refusing by the rule's own hand at completion - the scene is full of regions - is
+        // caught as the rule's own is: the cast stays spent, the line says it couldn't be drawn and why, the
+        // sustained concentration drops, and the GM applies it by hand. (Any other failure of the draw
+        // propagates instead, so the round's batch rolls back - the scene write failing is a test of its own)
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Place, Range = 3, AreaMeters = 3, PlaceSeconds = 60 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 2, EffectTemplateId = _scorchedId };
+            p.Lasting = new PowerLasting { Kind = PowerLastingKind.Sustained };
+        }, skillId: "field", skillName: "Fire Field");
+        var bo = await CharacterAsync("Bo", 43);
+        await SceneAsync((alia.Id, 2, 2), (bo.Id, 4, 2));
+
+        var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+        {
+            SkillId = "field",
+            Area = new CastArea(AtCharacterId: bo.Id),
+            Cost = ActionCost.For(ActionCostType.TwoAP)
+        });
+        Assert.IsTrue(outcome.Started, outcome.Message);
+        alia = await Characters.FetchAsync(alia.Id);
+        var action = FullRoundActions.Current(alia)!;
+        alia.Effects.RemoveEffect(alia.Effects.Single(e => e.EffectType == EffectType.Concentration).Id);
+
+        // The scene fills up while the casting is still going: the draw's own rule refuses the region at completion
+        var scene = await Scenes.GetSceneAsync(_sceneId);
+        for (var i = 0; i < MapRegionChanges.MaxRegions; i++)
+            scene.Document.Regions.Add(new MapRegionDto { Id = Guid.NewGuid(), Shape = MapRegionShape.Circle, Name = $"filler {i}" });
+        await Scenes.SaveSceneDocumentAsync(scene);
+
+        CastTotal(alia, 12, "field");
+        bo = await Characters.FetchAsync(bo.Id);
+        var done = await Completer.CompleteAsync(alia, action.Payload, new Dictionary<int, CharacterEdit> { [alia.Id] = alia, [bo.Id] = bo });
+
+        StringAssert.Contains(done!.Line, "it couldn't be drawn on the map (A map can have at most");
+        StringAssert.Contains(done.Line, "nothing to sustain", "the concentration dropped");
+        Assert.IsFalse(alia.Effects.Any(e => e.Name == "Sustaining: Fire Field"), "the concentration dropped");
+        Assert.AreEqual(0, (await PlacesAsync()).Count, "no region drawn");
+        var note = done.GmNotes.Single();
+        StringAssert.Contains(note, "apply Alia's Fire Field by hand");
     }
 
     [TestMethod]
@@ -2177,6 +2250,42 @@ public class PowerFullRoundTests : TestBase
             // that would have decided the type is not named, for the power's own damage type stands
             StringAssert.Contains(done!.Line, "Bo defends against AV 12");
             Assert.IsFalse(done.Line.Contains("life's color"), "the color decided nothing: nothing to name");
+        }
+        finally
+        {
+            _failSchoolReadFromCall = 0;
+        }
+    }
+
+    [TestMethod]
+    public async Task Cast_AnySchoolHealing_TheSchoolsReadThrowing_TheCastStands()
+    {
+        // A mana:any healing cast: the power sets no damage type, so the cast reads no schools for its
+        // any-school color to decide - the guarded read, as the completion's (the power's own damage type
+        // stands, whatever school's mana it was paid with). The schools' read is rigged to throw from the
+        // cast's third read on: the cast's fetch of the caster is its first (every fetch reads the schools
+        // once for its pools), and its save is the next - a cast that read the schools for its color would
+        // make the throwing read a third time and go down with it. The cast stands on its two reads
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Other, Range = 3 };
+            p.Outcome = new PowerOutcome { Healing = PowerHealing.AtOnceBySV };
+            p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 2 }];
+        }, skillId: "mend", skillName: "Mending", moreSkills: [("Life Mana", 5)]);
+        var bo = await CharacterAsync("Bo", 43);
+
+        _failSchoolReadFromCall = 3;
+        try
+        {
+            var outcome = await Casting.CastAsync(alia.Id, new CastRequest
+            {
+                SkillId = "mend",
+                TargetId = bo.Id,
+                AnySchool = "life",
+                Cost = ActionCost.For(ActionCostType.TwoAP)
+            });
+            Assert.IsTrue(outcome.Started, outcome.Message);
         }
         finally
         {

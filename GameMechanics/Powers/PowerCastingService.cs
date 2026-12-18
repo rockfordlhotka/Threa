@@ -65,7 +65,6 @@ public class PowerCastResolver
     private readonly IServiceScopeFactory _scopes;
     private readonly PowerPlaces _places;
     private readonly PowerCastStarter _starter;
-    private readonly ExchangePayments _exchange;
     private readonly ApplicationContext _applicationContext;
     private readonly IActivityLogService? _activityLog;
     private readonly ILogger<PowerCastResolver>? _logger;
@@ -73,7 +72,7 @@ public class PowerCastResolver
     public PowerCastResolver(IDiceRoller dice, IChildDataPortal<EffectRecord> effectPortal, IEffectTemplateDal templateDal,
         CombatService combat, MapQueries mapQueries, PowerOfferTracker offers, IUnitOfWork unitOfWork,
         IPowerSourceDal sourceDal, ITableDal tableDal, ICharacterDal characterDal, IMagicSchoolDal schools,
-        IServiceScopeFactory scopes, PowerPlaces places, PowerCastStarter starter, ExchangePayments exchange,
+        IServiceScopeFactory scopes, PowerPlaces places, PowerCastStarter starter,
         ApplicationContext applicationContext,
         IActivityLogService? activityLog = null, ILogger<PowerCastResolver>? logger = null)
     {
@@ -91,7 +90,6 @@ public class PowerCastResolver
         _scopes = scopes;
         _places = places;
         _starter = starter;
-        _exchange = exchange;
         _applicationContext = applicationContext;
         _activityLog = activityLog;
         _logger = logger;
@@ -332,8 +330,9 @@ public class PowerCastResolver
         if (target == null)
             return Line($"{caster.Name}'s casting of {name} completes, but {cast.TargetName} isn't here: nothing happens.");
         // Where the target is now, as a targeted exchange reads the map again when it resolves; the facts ride
-        // the attack's exchange too, read as the cast reads the map (in the time system's flow and unit of
-        // work, with the rights the cast started with passed explicitly)
+        // the attack's exchange too, read with the cast's own rights (in the time system's flow and unit of
+        // work, with the rights the cast started with passed explicitly), and the range/sight refusal is read
+        // as the ambient caller reads it - never weaker than the cast-now path's refusal
         MapTargetFacts? mapFacts = null;
         if (!ReferenceEquals(target, caster))
         {
@@ -474,10 +473,10 @@ public class PowerCastResolver
             }
             effectName = template.Name;
         }
-        // The schools are read only when the cast paid any-school mana: without it the
-        // power's own damage type stands, whatever school's mana it was paid with. A read failing falls back to
-        // the power's own type, as the map reads' failures are handled
-        var schools = await SchoolsForColorAsync(cast.AnySchool, caster.Name, power.Name);
+        // The schools are read only when the cast paid any-school mana for a power that sets a damage type:
+        // without either the power's own damage type stands, whatever school's mana it was paid with. A read
+        // failing falls back to the power's own type, as the map reads' failures are handled
+        var schools = await SchoolsForColorAsync(settings, cast.AnySchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, cast.AnySchool, schools);
         var colorNote = PowerCasting.DamageColorNote(settings, cast.AnySchool, schools);
         var tableId = caster.TableIds.FirstOrDefault();
@@ -624,10 +623,10 @@ public class PowerCastResolver
             effectName = template.Name;
         }
 
-        // The schools are read only when the cast paid any-school mana: without it the
-        // power's own damage type stands, whatever school's mana it was paid with. A read failing falls back to
-        // the power's own type, as the map reads' failures are handled
-        var manySchools = await SchoolsForColorAsync(cast.AnySchool, caster.Name, power.Name);
+        // The schools are read only when the cast paid any-school mana for a power that sets a damage type:
+        // without either the power's own damage type stands, whatever school's mana it was paid with. A read
+        // failing falls back to the power's own type, as the map reads' failures are handled
+        var manySchools = await SchoolsForColorAsync(settings, cast.AnySchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, cast.AnySchool, manySchools);
         var colorNote = PowerCasting.DamageColorNote(settings, cast.AnySchool, manySchools);
 
@@ -719,9 +718,10 @@ public class PowerCastResolver
                 + $"(AV {roll.Total}, SV {PowerCasting.Signed(roll.SuccessValue)}, {DoesWhat(settings, effectName, damageType)}).");
         var many = _starter.BuildMany(tableId, caster, power, replan, roll, cast.X + pumpedAmount, cast.X, cast.Subtle,
             casterHidden, effectName, now, damageType);
-        // The targets the post-commit work hasn't started yet, in order: the work says what a target's exchange or
-        // offer started, and a failure it reports - one the per-target starts and the map effect's playback don't
-        // catch - names only these, never the targets it had started before failing
+        // The targets the post-commit work hasn't dealt with yet, in order: the work says what a target's exchange
+        // or offer came to - started, or reported as one that couldn't be - and a failure it reports (one the
+        // per-target starts and the map effect's playback don't catch) names only these, never the targets it had
+        // dealt with before failing: a start that failed is already reported per target, never named twice
         var unstarted = new List<string>(replan.Targets.Select(t => t.Name));
         // The exchanges start and the post-commit scope runs as the cast completion's principal for the caster
         // - the same one the completion's map reads were made with
@@ -830,8 +830,9 @@ public class PowerCastResolver
 
         var damageSV = PowerPlaces.DamageSV(settings, roll.SuccessValue, cast.X + pumpedAmount);
         var paidSchool = cast.AnySchool;
-        // A read failing falls back to the power's own damage type, as the map reads' failures are handled
-        var schools = await SchoolsForColorAsync(paidSchool, caster.Name, power.Name);
+        // The schools are read only when the cast paid any-school mana for a power that sets a damage type, and
+        // a read failing falls back to the power's own damage type, as the map reads' failures are handled
+        var schools = await SchoolsForColorAsync(settings, paidSchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, paidSchool, schools);
         var colorNote = PowerCasting.DamageColorNote(settings, paidSchool, schools);
         // The line and the GM's notes name the cast's effect, as the cast-now path's do
@@ -952,40 +953,22 @@ public class PowerCastResolver
             PowerTags = settings.Tags.Count > 0 ? [.. settings.Tags] : null,
             PowerSources = PowerSuppression.SourceIdsOf(settings) is { Count: > 0 } placeSources ? [.. placeSources] : null
         };
+        int sceneId;
+        MapRegionDto region;
+        bool casterInside;
         try
         {
-            var (sceneId, region, casterInside) = await _places.DrawAsync(tableId, caster.Id, doc => PowerPlaces.Draw(doc, plan.Template!,
+            (sceneId, region, casterInside) = await _places.DrawAsync(tableId, caster.Id, doc => PowerPlaces.Draw(doc, plan.Template!,
                 plan.MetersPerSquare, settings, name, from, settings.Outcome.EffectTemplateId, effectName, damageSV,
                 damageType));
-            parts.Add($"{what} {lasts}");
-            // Warned, never refused (stage 6): as the region's trigger reads it, the caster's token's middle inside
-            if (casterInside)
-                parts.Add(PowerCasting.CaughtWarning(caster.Name, power.Name));
-            // The place started once the time system's save commits, as the cast-now path starts it, in a scope of
-            // its own apart from the caller's flow. Its trigger dispatch
-            // runs as the ambient the time system had: it acts on whoever is inside the place
-            // through the data portal, as the scene triggers do for whoever fires them and as the cast-now path
-            // runs it as the caller - the cast completion's principal for the caster would reach the caster alone
-            // A failure is logged and told to the GM, never thrown into the (already
-            // committed) save or left unobserved
-            var triggerPrincipal = _applicationContext.User;
-            _unitOfWork.AfterCommit(() => RunAfterCommit(tableId, triggerPrincipal,
-                () => $"{caster.Name}'s {power.Name} didn't reach the place it was aimed at (GM: resolve it by hand, AV {roll.Total}).",
-                async services => await services.GetRequiredService<PowerPlaces>().StartAsync(tableId, sceneId, region,
-                    plan.Template!, plan.MetersPerSquare, subtle || casterHidden, plan.AimedAtCaster,
-                    PowerCasting.IsVisible(settings))));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (InvalidOperationException ex)
         {
-            // The scene changed since it was aimed, is full, or the write failed (any failure
-            // but a cancellation, not only the rule's own): the cast stands, the GM applies it by hand - the
-            // exception is logged, never thrown into the (already committed) save, which would roll the round's
-            // batch back, as the map reads' failures are handled
+            // The rule's own refusal - no scene up, the shape has no area on the map, the scene is full: the
+            // cast stands, the GM applies it by hand, and the exception is logged, never thrown into the save
             _logger?.LogWarning(ex, "{Caster}'s {Power} couldn't be drawn at table {TableId}",
                 caster.Name, power.Name, tableId);
-            parts.Add(ex is InvalidOperationException
-                ? $"it couldn't be drawn on the map ({ex.Message})"
-                : "it couldn't be drawn on the map");
+            parts.Add($"it couldn't be drawn on the map ({ex.Message})");
             // Nothing on the map to sustain: the concentration drops, and its note stays in the line, as the
             // other refusals' do
             if (DropSustain(caster, sustainId) is { } dropped)
@@ -994,6 +977,26 @@ public class PowerCastResolver
                 Describe(caster.Name, power.Name, null, roll, parts, "completes"),
                 [$"GM: apply {caster.Name}'s {power.Name} by hand ({what} {lasts})."]);
         }
+        // Any other failure of the draw propagates: the scene's save is in the time system's unit of work with
+        // the draw (the DAL joins the batch's connection and transaction), so rolling the round's batch back
+        // undoes it - the place is not drawn and nothing reports a draw that the save would contradict
+        parts.Add($"{what} {lasts}");
+        // Warned, never refused (stage 6): as the region's trigger reads it, the caster's token's middle inside
+        if (casterInside)
+            parts.Add(PowerCasting.CaughtWarning(caster.Name, power.Name));
+        // The place started once the time system's save commits, as the cast-now path starts it, in a scope of
+        // its own apart from the caller's flow. Its trigger dispatch
+        // runs as the ambient the time system had: it acts on whoever is inside the place
+        // through the data portal, as the scene triggers do for whoever fires them and as the cast-now path
+        // runs it as the caller - the cast completion's principal for the caster would reach the caster alone
+        // A failure is logged and told to the GM, never thrown into the (already
+        // committed) save or left unobserved
+        var triggerPrincipal = _applicationContext.User;
+        _unitOfWork.AfterCommit(() => RunAfterCommit(tableId, triggerPrincipal,
+            () => $"{caster.Name}'s {power.Name} didn't reach the place it was aimed at (GM: resolve it by hand, AV {roll.Total}).",
+            async services => await services.GetRequiredService<PowerPlaces>().StartAsync(tableId, sceneId, region,
+                plan.Template!, plan.MetersPerSquare, subtle || casterHidden, plan.AimedAtCaster,
+                PowerCasting.IsVisible(settings))));
         if (sustainId != null)
             parts.Add(SustainNote(power));
         if (PowerScales.ReportedText(settings, roll.SuccessValue) is { } told2)
@@ -1006,14 +1009,15 @@ public class PowerCastResolver
         return new CastCompletion(Describe(caster.Name, power.Name, null, roll, parts, "completes"), []);
     }
 
-    // The schools the cast's any-school color is read from at completion: only when the cast
-    // paid any-school mana, and a data failure falls back to the power's own damage type - the
-    // read failing, logged, never thrown into the committed save, which would roll the round's batch back, as the
-    // map reads' failures are handled
-    private async Task<IReadOnlyList<MagicSchoolDefinition>> SchoolsForColorAsync(string? paidSchool,
-        string casterName, string powerName)
+    // The schools the cast's any-school color is read from, cast now and at completion alike: read only when
+    // the cast paid any-school mana for a power that sets a damage type (without either, the power's own damage
+    // type stands, whatever school's mana it was paid with), and a data failure falls back to the power's own
+    // damage type - the read failing, logged, never thrown into the committed save, which would roll the round's
+    // batch back, as the map reads' failures are handled
+    internal async Task<IReadOnlyList<MagicSchoolDefinition>> SchoolsForColorAsync(PowerSettings settings,
+        string? paidSchool, string casterName, string powerName)
     {
-        if (paidSchool == null)
+        if (paidSchool == null || string.IsNullOrWhiteSpace(settings.Outcome.DamageType))
             return [];
         try
         {
@@ -1021,7 +1025,7 @@ public class PowerCastResolver
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger?.LogWarning(ex, "The schools couldn't be read at {Caster}'s {Power} completion: the power's own damage type stands",
+            _logger?.LogWarning(ex, "The schools couldn't be read for {Caster}'s {Power}: the power's own damage type stands",
                 casterName, powerName);
             return [];
         }
@@ -1054,42 +1058,43 @@ public class PowerCastResolver
         });
     }
 
-    /// <summary>The map's facts for the cast now, and the refusal they give (the facts ride the
-    /// attack's exchange too, as the cast-now path's do); both null without a map, or when it can't be read: the
-    /// cast goes on as without one. Read as main's completion read it - the time system's own ambient user, with
-    /// its rights (the refusal a cast's completion gives is no weaker than the cast-now path's,
-    /// and a target the players can't see is not let off unchecked because the completion reads as the caster
-    /// alone) - and, when the ambient can't read the map (a caller the table doesn't know), as the cast started
-    /// reading it, so the completion never loses the caster's own map read. Both reads run in this flow and unit
-    /// of work (the time system's batch holds its write lock, and a second connection would
-    /// wait on it); the cast's own read carries its rights explicitly - the server-made principal for its caster,
-    /// with the staff rights the cast started with scoped to the table it started at - instead of swapping the
-    /// shared context's user.</summary>
+    /// <summary>The map's facts for the cast now, and the range/sight refusal: the facts read with the cast's
+    /// own rights - the server-made principal for its caster, passed explicitly, never the ambient caller's, so
+    /// the exchange the attack starts carries what the caster's side sees - and the refusal read as the time
+    /// system's ambient user reads it (often the GM, seeing every token: the refusal a cast's completion gives is
+    /// no weaker than the cast-now path's, and a target the players can't see is not let off unchecked because
+    /// the completion reads as the caster alone), and when the ambient can't read the map (a caller the table
+    /// doesn't know), as the cast's own read gives it, so the completion never loses the caster's own map read.
+    /// Both reads run in this flow and unit of work (the time system's batch holds its write lock, and a second
+    /// connection would wait on it); the cast's own read carries its rights explicitly - the staff rights the
+    /// cast started with scoped to the table it started at - instead of swapping the shared context's user.</summary>
     private async Task<(MapTargetFacts? Facts, string? Refusal)> MapNowAsync(CharacterEdit caster, CastPayload cast,
         CastablePower power, CharacterEdit target, int x)
     {
         if (caster.TableIds.Count == 0)
             return (null, null);
         var tableId = caster.TableIds.First();
+        // The facts that ride the exchange: read with the cast's own rights, as the cast started reading the map
+        MapTargetFacts? facts = null;
         try
         {
-            var facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, target.Id);
-            return (facts, PowerCasting.MapRefusal(facts, power, target.Name, x));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // The ambient can't read the map (a caller the table doesn't know, or the map's own read
-            // failing): the cast's own read, as the cast started with
-        }
-        try
-        {
-            var facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, target.Id,
+            facts = await _mapQueries.GetFactsAsync(tableId, caster.Id, target.Id,
                 ThreaPrincipal.ForCastCompletion(caster.Id, cast.StaffRights, cast.StaffTableId));
-            return (facts, PowerCasting.MapRefusal(facts, power, target.Name, x));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return (null, null);
+            // The cast's own read failing: the cast goes on as without a map, as before
+        }
+        // The range/sight refusal: read as the ambient caller reads it; when the ambient can't read the map, as
+        // the cast's own read gives it
+        try
+        {
+            return (facts, PowerCasting.MapRefusal(await _mapQueries.GetFactsAsync(tableId, caster.Id, target.Id),
+                power, target.Name, x));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (facts, facts != null ? PowerCasting.MapRefusal(facts, power, target.Name, x) : null);
         }
     }
 
@@ -1143,16 +1148,14 @@ public class PowerCastingService
     private readonly MapEffectPublisher _mapEffects;
     private readonly PowerPlaces _places;
     private readonly PowerCastStarter _starter;
-    private readonly IMagicSchoolDal _schools;
 
     public PowerCastingService(IDataPortal<CharacterEdit> characterPortal, ICharacterDal characterDal, ITableDal tableDal,
         PowerPoolPayment pools, IEffectTemplateDal templateDal, IUnitOfWork unitOfWork, CombatService combat,
         PowerCastResolver resolver, MapQueries mapQueries, PowerOfferTracker offers, ApplicationContext applicationContext,
         ILogger<PowerCastingService> logger, ICharacterItemDal itemDal, IItemTemplateDal itemTemplateDal,
         ItemManagementService items, ExchangePayments exchange, MapEffectPublisher mapEffects, PowerPlaces places,
-        PowerCastStarter starter, IMagicSchoolDal schools)
+        PowerCastStarter starter)
     {
-        _schools = schools;
         _starter = starter;
         _places = places;
         _mapEffects = mapEffects;
@@ -1329,9 +1332,11 @@ public class PowerCastingService
 
         // The any-one-school mana (decision 51) actually paid, and the damage type it sets (stage 10c): the color
         // paid for `mana:any` decides the cast's SV damage type when it sets one (PowerCasting.DamageTypeFor),
-        // and names itself in the line when it decided (PowerCasting.DamageColorNote)
+        // and names itself in the line when it decided (PowerCasting.DamageColorNote). The schools are read only
+        // when the power sets a damage type for the color to decide, and a failing read falls back to the
+        // power's own type, as the guarded read at completion does (PowerCastResolver.SchoolsForColorAsync)
         var paidSchool = PowerCasting.AnySchoolOf(caster, AnySchoolPayment.For(power.Power, request), request.AnySchool);
-        var schools = paidSchool != null ? await _schools.GetAllSchoolsAsync() : [];
+        var schools = await _resolver.SchoolsForColorAsync(power.Power, paidSchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(power.Power, paidSchool, schools);
         var colorNote = PowerCasting.DamageColorNote(power.Power, paidSchool, schools);
 
@@ -1539,9 +1544,11 @@ public class PowerCastingService
             payment => PowerCasting.Refusal(caster, power, request, targetIsCaster: false, payment.SourceRefusal, payment.SourceName));
 
         // The any-one-school mana (decision 51) actually paid, and the damage type it sets (stage 10c): the color
-        // paid for `mana:any` decides the place's trigger damage type when it sets one
+        // paid for `mana:any` decides the place's trigger damage type when it sets one. The schools are read only
+        // when the power sets a damage type for the color to decide, and a failing read falls back to the
+        // power's own type, as the guarded read at completion does (PowerCastResolver.SchoolsForColorAsync)
         var paidSchool = PowerCasting.AnySchoolOf(caster, AnySchoolPayment.For(settings, request), request.AnySchool);
-        var schools = paidSchool != null ? await _schools.GetAllSchoolsAsync() : [];
+        var schools = await _resolver.SchoolsForColorAsync(settings, paidSchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, paidSchool, schools);
         var colorNote = PowerCasting.DamageColorNote(settings, paidSchool, schools);
 
@@ -1830,9 +1837,11 @@ public class PowerCastingService
 
         // The any-one-school mana (decision 51) actually paid, and the damage type it sets (stage 10c): the color
         // paid for `mana:any` decides each target's exchange damage type when it sets one, and names itself in
-        // the line when it decided (PowerCasting.DamageColorNote)
+        // the line when it decided (PowerCasting.DamageColorNote). The schools are read only when the power sets
+        // a damage type for the color to decide, and a failing read falls back to the power's own type, as the
+        // guarded read at completion does (PowerCastResolver.SchoolsForColorAsync)
         var paidSchool = PowerCasting.AnySchoolOf(caster, AnySchoolPayment.For(settings, request), request.AnySchool);
-        var schools = paidSchool != null ? await _schools.GetAllSchoolsAsync() : [];
+        var schools = await _resolver.SchoolsForColorAsync(settings, paidSchool, caster.Name, power.Name);
         var damageType = PowerCasting.DamageTypeFor(settings, paidSchool, schools);
         var colorNote = PowerCasting.DamageColorNote(settings, paidSchool, schools);
 

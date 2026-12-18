@@ -241,12 +241,14 @@ public class PowerCastStarter
         // A character still a valid link: at the table the caster is at, alive, and - for a cast without the staff
         // rights, a player's - an NPC the players aren't shown (the GM hid it since the cast
         // picked it, as CheckTargetAtTableAsync refuses one when the cast picks it; a staff cast may reach it, as it
-        // started seeing all). The characters the time system loaded with the completion are checked first: one it
-        // holds that died since the cast started is out (its save is the batch's, not the stored row's yet)
+        // started seeing all). At the table and alive is read as the cast-now check (CheckTargetAtTableAsync) reads
+        // it - the table's roster and the stored row - for every id: where the time system loaded the character
+        // with the completion, that one is preferred (one it holds that died since the cast started is out: its
+        // save is the batch's, not the stored row's yet), but an id missing from them is no link's end - the batch
+        // loads the table's characters as it started, and one that joined since, or whose load failed, is still
+        // checked by the roster and the stored row
         async Task<Character?> LinkAsync(int id)
         {
-            if (others != null && !others.ContainsKey(id))
-                return null; // not at the table anymore
             if (!(await _tableDal.GetTableCharactersAsync(tableId)).Exists(tc => tc.CharacterId == id))
                 return null;
             var row = await _characterDal.GetCharacterAsync(id);
@@ -406,12 +408,13 @@ public class PowerCastStarter
     /// started as it is, the GM told the effect couldn't be shown - the failure is the effect's own, never the
     /// whole cast reported as unreached. <paramref name="caller"/> is the cast's own
     /// principal: the caller for the cast now, a server-made principal for the caster for a completion
-    /// (design/POWERS.md "Built (stage 10c)"). <paramref name="targetStarted"/> is said with each target's name
-    /// once its exchange or offer has started (what a caller tracking its own progress needs: a full-round
-    /// cast's completion names only the targets it hadn't started when a failure stops it).
+    /// (design/POWERS.md "Built (stage 10c)"). <paramref name="targetHandled"/> is said with each target's name
+    /// once its exchange or offer has been dealt with - started, or reported as one that couldn't be (what a
+    /// caller tracking its own progress needs: a full-round cast's completion names only the targets it hadn't
+    /// dealt with when a failure stops it, never a target a failed start already reported).
     /// </summary>
     public async Task<StartManyResult> StartManyAsync(int casterId, PendingMany many, IPrincipal caller,
-        Action<string>? targetStarted = null)
+        Action<string>? targetHandled = null)
     {
         var interactions = new List<Guid>();
         var notes = new List<string>();
@@ -420,11 +423,11 @@ public class PowerCastStarter
         foreach (var attack in many.Attacks)
         {
             var started = await StartAttackAsync(casterId, outcome, attack, caller);
+            // The target is dealt with whether its exchange started or not: a start that failed is already
+            // reported per target (its line), so a caller tracking its own progress never hears of it twice
+            targetHandled?.Invoke(attack.TargetName);
             if (started.InteractionId is { } id)
-            {
                 interactions.Add(id);
-                targetStarted?.Invoke(attack.TargetName);
-            }
             else
                 // A target the players aren't shown is named on the GM's line only
                 (many.HiddenTargets.Contains(attack.TargetId) ? gmNotes : notes).Add($"It didn't reach {attack.TargetName} (GM: resolve it by hand, AV {attack.Data.PowerAttack?.AV}).");
@@ -433,7 +436,7 @@ public class PowerCastStarter
         foreach (var offer in many.Offers)
         {
             offers.Add(_offers.Add(offer).OfferId);
-            targetStarted?.Invoke(offer.TargetName);
+            targetHandled?.Invoke(offer.TargetName);
         }
         // What it does is seen even when its casting isn't (Rocky 2026-12-15): a subtle cast, or a caster the players can't
         // see, still plays, but never at the caster: no beam from their token, no blast centred on it, a cone's or line's
