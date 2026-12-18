@@ -303,20 +303,25 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
 
     foreach (var effect in this.Where(e => e.IsActive))
     {
-      // Call OnTick
-      var tickResult = effect.Behavior.OnTick(effect, Character);
-      if (tickResult.ShouldExpireEarly)
+      // A suppressed effect does nothing while suppressed (stage 11): its tick is not run, but its clock runs on -
+      // it still expires on time
+      if (!effect.IsSuppressed)
       {
-        // Distinguish between early completion (success) and early removal (interruption)
-        if (tickResult.ExpireAsComplete)
+        // Call OnTick
+        var tickResult = effect.Behavior.OnTick(effect, Character);
+        if (tickResult.ShouldExpireEarly)
         {
-          toCompleteEarly.Add(effect);
+          // Distinguish between early completion (success) and early removal (interruption)
+          if (tickResult.ExpireAsComplete)
+          {
+            toCompleteEarly.Add(effect);
+          }
+          else
+          {
+            toRemoveEarly.Add(effect);
+          }
+          continue;
         }
-        else
-        {
-          toRemoveEarly.Add(effect);
-        }
-        continue;
       }
 
       // Check for natural expiration using epoch time

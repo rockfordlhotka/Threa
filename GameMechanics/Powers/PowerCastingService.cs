@@ -177,6 +177,14 @@ public class PowerCastResolver
         if (target.CurrentGameTimeSeconds < now)
             target.CurrentGameTimeSeconds = now;
 
+        // Dispel (stage 11): what the power's tags remove goes first, so the effect it puts on stays whatever
+        // its tags are; the cast's own roll decided it (no roll per effect)
+        if (settings.Outcome.DispelTags is { Count: > 0 } dispelTags)
+        {
+            foreach (var name in PowerDispel.RemoveTagged(target, dispelTags))
+                parts.Add($"{powerName} removes {name} from {target.Name}");
+        }
+
         if (power.Power.Outcome.EffectTemplateId is int templateId)
         {
             // A deleted template (or one taken out of use) is gone
@@ -186,8 +194,11 @@ public class PowerCastResolver
             else
             {
                 var times = PowerScales.DurationTimes(power.Power.Outcome.Scale, roll.SuccessValue);
+                // Stage 11: the effect carries the power's tags and the outside sources its cost drew on, so
+                // suppression and dispel can read them back off the effect
                 var effect = PowerEffects.Create(_effectPortal, template, subtle ? UnknownSource : casterName, sustainId, now,
-                    buys.HasFlag(PowerPumpBuys.Duration) ? points : 0, out var longer, times);
+                    buys.HasFlag(PowerPumpBuys.Duration) ? points : 0, out var longer, times,
+                    settings.Tags, PowerSuppression.SourceIdsOf(settings));
                 landed = target.Effects.AddEffect(effect);
                 var lasting = new List<string>();
                 if (times > 1 && sustainId == null && PowerEffects.IsTimed(template))
@@ -260,6 +271,10 @@ public class PowerCastResolver
         var power = PowerCasting.Find(caster, cast.SkillId);
         if (power == null)
             return $"{caster.Name}'s casting of {name} completes: not cast ({caster.Name} no longer has the power).";
+        // Suppressed on the character now (stage 11): the casting completes as a broken one would - nothing cast,
+        // nothing of its further cost paid (as the paths above, the held AP is the completion's to deal with)
+        if (PowerSuppression.Refusal(caster, power.Name, power.Power) is { } suppressed)
+            return $"{caster.Name}'s casting of {name} completes: not cast ({suppressed}).";
         var target = cast.TargetId == caster.Id ? caster : others?.GetValueOrDefault(cast.TargetId);
         if (target == null)
             return $"{caster.Name}'s casting of {name} completes, but {cast.TargetName} isn't here: nothing happens.";
@@ -821,7 +836,11 @@ public class PowerCastingService
                     SustainId = sustainId,
                     GmOnly = casterHidden,
                     // Rocky 2026-12-16: only a visible place is drawn on players' maps
-                    Visible = PowerCasting.IsVisible(settings)
+                    Visible = PowerCasting.IsVisible(settings),
+                    // Stage 11: what the place's trigger puts on someone carries the power's tags and the outside
+                    // sources its cost drew on, so it is suppressed and dispelled as the power is
+                    PowerTags = settings.Tags.Count > 0 ? [.. settings.Tags] : null,
+                    PowerSources = PowerSuppression.SourceIdsOf(settings) is { Count: > 0 } placeSources ? [.. placeSources] : null
                 };
                 try
                 {
@@ -1344,7 +1363,11 @@ public class PowerCastingService
                 ResistWith = PowerCasting.IsResisted(settings) ? settings.Check.ResistWith?.Trim() : null,
                 EffectName = effectName,
                 Scale = settings.Outcome.Scale,
-                ScaleReported = PowerScales.Reported(settings)
+                ScaleReported = PowerScales.Reported(settings),
+                // Stage 11: what the power removes when its hit lands, and what the effect it puts on carries
+                DispelTags = settings.Outcome.DispelTags,
+                PowerTags = settings.Tags,
+                PowerSources = PowerSuppression.SourceIdsOf(settings)
             }
         };
         return facts is { Known: true }

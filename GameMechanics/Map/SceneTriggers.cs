@@ -634,7 +634,10 @@ public sealed class SceneTriggers
                     // Its map effect (stage 25) plays at the token once the effect is saved; none from a power's place
                     // that can't be seen (decision 80, Rocky 2026-12-16: it would show players where a silence starts)
                     await EffectSetter.ApplyTemplateAsync(tableId, characterId, template, _characterPortal, _effectPortal, _tableDal, _unitOfWork,
-                        region.Power is { Visible: false } && !region.Darkness ? null : _mapEffects);
+                        region.Power is { Visible: false } && !region.Darkness ? null : _mapEffects,
+                        // Stage 11: what put the effect on - a power's place's trigger carries the power's tags and
+                        // the outside sources its cost drew on; a trigger the GM made has none
+                        region.Power?.PowerTags, region.Power?.PowerSources);
                     await PublishCharacterAsync(tableId, characterId, template.Name);
                     // On the character's sheet anyway; named to the table only if the party sees them
                     return new TriggerOutcome($"put {template.Name} on {NameOf(token)}",

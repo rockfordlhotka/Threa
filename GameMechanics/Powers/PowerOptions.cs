@@ -72,12 +72,13 @@ public static class PowerOptions
 
     /// <summary>
     /// The requirements <paramref name="character"/>'s active effects block, each with the name of an effect that
-    /// blocks it (<see cref="EffectState.BlocksRequirements"/>).
+    /// blocks it (<see cref="EffectState.BlocksRequirements"/>); a suppressed effect blocks nothing while suppressed
+    /// (stage 11).
     /// </summary>
     public static IReadOnlyDictionary<string, string> Blocked(CharacterEdit character)
     {
         var blocked = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var effect in character.Effects.Where(e => e.IsActive))
+        foreach (var effect in character.Effects.Where(e => e.IsActive && !e.IsSuppressed))
             foreach (var name in PowerRequirementNames.Clean(EffectState.Deserialize(effect.BehaviorState).BlocksRequirements) ?? [])
                 blocked.TryAdd(name, effect.Name);
         return blocked;

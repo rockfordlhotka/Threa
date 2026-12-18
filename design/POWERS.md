@@ -711,9 +711,9 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   (`ItemPools.Current` with the outages, `ItemPools.Of` reading them from the character).
 - **For stage 3:** `PowerSources.SpendRefusal`/`Spend` (cut off, or a limited source with too little; `Spend` gives the
   state to store, in the activation's unit of work) and `CharacterEdit.SourceSpendRefusal`.
-- **Not yet:** nothing draws on a source (activation, stage 3); cutting one off doesn't pause effects already running
-  from it (suppression, stage 11); an item recharging from a limited source doesn't draw its amount down (only powers
-  spending from it will); the NPC agent's `get_npc` doesn't show sources.
+- **Not yet:** an item recharging from a limited source doesn't draw its amount down (only powers spending from it
+  will); the NPC agent's `get_npc` doesn't show sources. (Nothing draws on a source: activation, stage 3; a cut-off
+  pausing effects already running from it: built in stage 11.)
 
 ## Built (stage 3a): casting a power
 
@@ -826,7 +826,8 @@ Decisions 36, 37 and 39 and "Action options" / "Suppression" above. The rules ar
 - **No roll:** a power with no roll may skip what's blocked at no cost (there's no TV to raise), but can't be cast faster.
 - **Where:** the Magic tab's cast screen shows the options a power has, any blocked one marked with its effect, the TV
   with them, and whether the cast is subtle.
-- **Not yet:** suppression by tag (stage 11), the NPC agent (stage 12). (Instants as reactions: built in stage 5e.)
+- **Not yet:** the NPC agent (stage 12). (Instants as reactions: built in stage 5e. Suppression by tag: built in
+  stage 11.)
 
 ## Built (stage 3d): items' powers
 
@@ -865,8 +866,8 @@ paid the one way, `PowerPoolPayment` (`GameMechanics/Powers/PowerPoolPayment.cs`
   at the table (GM-only for an NPC players can't see; one that can't fire is logged once per batch). It stays on until
   switched off or out of power. The warning before a time skip (`TimeSkipPreview`) doesn't play triggers out, and in solo
   play a trigger's pool is spent when it fires, before the character is saved.
-- **Not yet:** suppression by tag (stage 11); the NPC agent sees no item pools (stage 12). (An item power rolled with the
-  wielder's skill: built in stage 5e.)
+- **Not yet:** the NPC agent sees no item pools (stage 12). (An item power rolled with the
+  wielder's skill: built in stage 5e. Suppression by tag: built in stage 11.)
 
 ## Built (stage 4): sockets
 
@@ -1523,6 +1524,64 @@ The seeded set's two costs that stage 10 stored as data now pay: `{M}` (decision
   the NPC agent's cast tool (stage 12), when it builds a `CastRequest`,
   passes no choice, so the no-choice rules above apply.
 
+## Built (stage 11): suppression by tag
+
+Suppression by tag, outside sources cut off, and dispel ("The shared model" → "Suppression", decisions 12 and 23):
+an effect remembers the power that put it on, a tag suppressed on a character pauses what carries it, and a dispel
+power removes the effects its tags name. The mechanics and tests only — no screens (the skill editor's dispel tags
+come with task B; the Magic tab's reason shows a refusal as it stands).
+
+- **Effects remember what put them on:** `EffectState.PowerTags` and `EffectState.PowerSources` (lists, null when
+  none) record the power's tags (`PowerTags`) and the outside sources its cost drew on (`source:<id>` costs) in the
+  effect's state — set where effects are made from a power: `PowerEffects.Create` (a cast, a ritual's landing, a
+  reaction's outcome, an area's or chain's, an attack's hit, an accepted offer), `ItemPowers.StampPower` (an item
+  power switched on or used, an enchantment's — its bound effect carries the power's tags), and the GM's
+  `EffectSetter.ApplyTemplateAsync` (a place's trigger, from `MapRegionPowerDto.PowerTags`/`PowerSources` the cast
+  carried). **(default)** An effect stored before this stage, or put on by something that isn't a power (a GM's
+  template, an item effect without power settings, a drug), has no tags and is never suppressed or dispelled by tag.
+- **What suppresses:** `EffectState.Suppresses` — an effect template suppresses tags on the character it is on (an
+  anti-magic condition's `magical`, a null field's `psionic`, an EMP's `powered`), beside `BlocksRequirements`
+  (stage 3c's model: the GM's effect form loads/saves it, cleaned to known tags like `PowerRequirementNames.Clean`).
+  **(default)** A field is a place: an anti-magic field, null field or EMP zone is a stage 7 place (or a battle map
+  region trigger) whose effect template suppresses the tag — whoever is inside has the effect and is suppressed;
+  no second area mechanic is built.
+- **`PowerSuppression`** (static): `SuppressedTags(character)` (the union of `Suppresses` over its active effects
+  that aren't themselves suppressed), `IsSuppressed(character, tags, sourceIds)` (any tag suppressed, or any source
+  cut off for the character: the table's cut-off or the character's own, `CharacterEdit.IsCutOffFrom`),
+  `Refusal(character, name, power)` ("Fire bolt is magical, and magic is suppressed here (Anti-magic field)." /
+  "Fire bolt draws on solara, which is cut off." — the source by its id: a static refusal has no source's name
+  at hand), and `IsEffectSuppressed(character, effect)`. Suppression is read against the effects that aren't
+  suppressed themselves until it settles (a cap for a cycle no rule makes); nothing is stored — restoring a source
+  or a cut-off ending un-suppresses on the next read.
+- **Suppressed powers can't be activated** (`PowerSuppression.Refusal`, before anything is paid): a cast
+  (`PowerCasting.Refusal`, so the Magic tab's reason shows it), a reaction and a counter
+  (`PowerCasting.ReactionRefusal`), a full-round cast completing (it fails as a broken casting would: nothing paid
+  back), a ritual's begin and each ritual/enchanting step (the step's power, `ExtendedActionService`), an item
+  power switched on, used, or set off by a trigger (`ItemActivationService`; a trigger logs as one that can't fire
+  is), an enchanted item's use. **(default)** A power with no tags is never suppressed (only a source cut-off can
+  stop it).
+- **Lasting effects pause while suppressed:** `EffectRecord.IsSuppressed` (computed from the character) gates every
+  reader — attribute/skill/AS modifiers, light, vision, blocked requirements (`PowerOptions.Blocked`), per-tick
+  damage and healing (`EffectList.EndOfRound` doesn't run a suppressed effect's tick) — and its `Suppresses` (a
+  suppressed anti-magic doesn't suppress). **(default)** Its clock keeps running: a suppressed effect still expires
+  on time (suppression is not a freeze), and a sustained power's concentration and an item power's drain keep going
+  (the caster chose to keep it up). **(default)** A suppression doesn't suppress itself: an effect whose own tags
+  include what it suppresses still works (an anti-magic shell that is itself a spell). This closes stage 2d's gap:
+  cutting a source off pauses effects already running from it.
+- **Places:** a place power whose region's effect is suppressed for a character who enters still puts its effect on
+  them (it is just suppressed); **(default)** the place itself is not switched off.
+- **Dispel:** `PowerOutcome.DispelTags` (`PowerSettingsEdit` carries it and rules they are known tags) — a power
+  that removes effects with those tags from its targets when it lands (Self/Other, an attack's hit, an area's or
+  chain's targets, an accepted offer per stage 5c), through `PowerDispel.RemoveTagged`: every effect on the target
+  with any of the tags goes, suppressed or not, each removal ending what it is linked to as removing it by hand
+  does (a caster's sustaining concentration ends; an item power's switched-on effect switches off and writes back
+  its drain, `ItemPowers.Ended`), logged ("Dispel removes Haste from Bo."). Effects with no tags stay. No roll per
+  effect: the cast's own roll (and the target's resistance, stage 5b, if the power has one) decides. It may also
+  put on an effect template as usual — what it removes goes first, so the effect it puts on stays whatever its
+  tags are. **(default)** Dispel doesn't end a place (the GM ends it) and doesn't remove an enchantment from an item.
+- **Not yet:** the screens (this task is the mechanics and tests only: the skill editor's dispel tags, task B);
+  freezing a suppressed effect's clock; ending a place by dispel; the NPC agent (stage 12).
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
@@ -1559,8 +1618,8 @@ Each stage leaves the app working, and each shared piece is built once and used 
 9. **Enchanting (built)** ("Built (stage 9)"). A ritual that binds a power and its pool into an item or a gem;
    moving a gem as its own extended action.
 10. **Starter spells (built)** ("Built (stage 10)", "Built (stage 10b)"). The reviewed set, seeded per school; its `{M}` and X fail costs payable ("Built (stage 10b)").
-11. **Suppression by tag.** Anti-magic, null fields, EMP; a source cut off; dispel. (Conditions that block a
-    requirement come with stage 3.)
+11. **Suppression by tag (built)** ("Built (stage 11)"). Anti-magic, null fields, EMP; a source cut off; dispel.
+    (Conditions that block a requirement come with stage 3.)
 12. **NPC agents.** `activate_power` (a proposal like `attack`; covers spells and items), `recover_pool`, and
     taking a step in an extended action.
 13. **Retire the old magic code** with its tables in a migration, which also takes the effect rules out of the

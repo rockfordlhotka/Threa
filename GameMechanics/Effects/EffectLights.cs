@@ -74,8 +74,8 @@ public static partial class EffectLights
         }
     }
 
-    /// <summary>The light an effect gives now, or null.</summary>
-    public static EffectLightDto? Of(EffectRecord effect) => effect.IsActive ? Of(effect.BehaviorState) : null;
+    /// <summary>The light an effect gives now, or null; a suppressed one gives none while suppressed (stage 11).</summary>
+    public static EffectLightDto? Of(EffectRecord effect) => effect.IsActive && !effect.IsSuppressed ? Of(effect.BehaviorState) : null;
 
     /// <summary>
     /// The lights a character's active effects give now (those not expired by its clock), as the map

@@ -329,26 +329,33 @@ public class EffectSetter : CommandBase<EffectSetter>
     /// template's map effect (stage 25) plays at the character's token once it's saved, given
     /// <paramref name="mapEffects"/>; it never fails the change.
     /// </summary>
+    /// <param name="powerTags">The power the template is put on by (a power's place's trigger: design/POWERS.md
+    /// "Built (stage 11)"), or null: a new effect made from the template records no tags in its state, and is
+    /// never suppressed or dispelled by tag.</param>
+    /// <param name="powerSources">The outside sources the power's cost drew on (source ids), or null: none.</param>
     internal static Task ApplyTemplateAsync(Guid tableId, int characterId, EffectTemplateDto template,
         IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
-        ITableDal tableDal, IUnitOfWork unitOfWork, Map.MapEffectPublisher? mapEffects = null) =>
+        ITableDal tableDal, IUnitOfWork unitOfWork, Map.MapEffectPublisher? mapEffects = null,
+        IReadOnlyList<string>? powerTags = null, IReadOnlyList<string>? powerSources = null) =>
         SetAsync(tableId, characterId, null, template.EffectType, template.Name, template.Description,
             // The template's state as stored (as EffectTemplate.ToNextEffect takes it)
             template.StateJson ?? new Effects.EffectState().Serialize(),
             EffectTemplate.DurationSecondsOf(template.DurationType, template.DefaultDurationValue), changeDuration: true,
             changeNextEffect: true, NextEffect.ToJson(template.NextEffect), characterPortal, effectPortal, tableDal, unitOfWork,
-            mapEffects, template.MapEffect, template.MapEffectColor);
+            mapEffects, template.MapEffect, template.MapEffectColor, powerTags, powerSources);
 
     private static Task SetAsync(Guid tableId, int characterId, Guid? effectId, EffectType effectType, string name,
         string? description, string behaviorState, long? durationSeconds, bool changeDuration,
         bool changeNextEffect, string? nextEffectJson,
         IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
         ITableDal tableDal, IUnitOfWork unitOfWork,
-        Map.MapEffectPublisher? mapEffects = null, string? mapEffect = null, string? mapEffectColor = null) =>
+        Map.MapEffectPublisher? mapEffects = null, string? mapEffect = null, string? mapEffectColor = null,
+        IReadOnlyList<string>? powerTags = null, IReadOnlyList<string>? powerSources = null) =>
         unitOfWork.RunAsync(async () =>
         {
             var added = await ChangeAsync(tableId, characterId, effectId, effectType, name, description, behaviorState,
-                durationSeconds, changeDuration, changeNextEffect, nextEffectJson, characterPortal, effectPortal, tableDal, unitOfWork);
+                durationSeconds, changeDuration, changeNextEffect, nextEffectJson, characterPortal, effectPortal, tableDal, unitOfWork,
+                powerTags, powerSources);
             // Stage 25: the new effect's map effect at the token, queued only once the character is saved (a
             // failed save throws past this, so a caller that catches it and commits plays nothing), and played
             // once the unit commits (never failing it)
@@ -361,7 +368,8 @@ public class EffectSetter : CommandBase<EffectSetter>
         string? description, string behaviorState, long? durationSeconds, bool changeDuration,
         bool changeNextEffect, string? nextEffectJson,
         IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
-        ITableDal tableDal, IUnitOfWork unitOfWork)
+        ITableDal tableDal, IUnitOfWork unitOfWork,
+        IReadOnlyList<string>? powerTags = null, IReadOnlyList<string>? powerSources = null)
     {
         var added = false;
         await GmCharacterChange.RunAsync(tableId, characterId, async character =>
@@ -385,7 +393,10 @@ public class EffectSetter : CommandBase<EffectSetter>
             }
             else
             {
-                var effect = await effectPortal.CreateChildAsync(effectType, name, (string?)null, durationSeconds, behaviorState, now);
+                // Stage 11: a new effect made from a power's place records what put it on (the power's tags and
+                // the outside sources its cost drew on) in its state; a GM's own effect has none
+                var state = Effects.EffectState.WithPower(behaviorState, powerTags, powerSources);
+                var effect = await effectPortal.CreateChildAsync(effectType, name, (string?)null, durationSeconds, state, now);
                 effect.Description = description;
                 effect.Source = "GM";
                 effect.NextEffect = NextEffect.FromJson(nextEffectJson);

@@ -120,6 +120,17 @@ public class EffectRecord : BusinessBase<EffectRecord>
     set => SetProperty(IsActiveProperty, value);
   }
 
+  /// <summary>
+  /// Whether this effect is suppressed on its character (design/POWERS.md "Built (stage 11)"): the power that put it on
+  /// carries a tag suppressed on the character, or drew on an outside source cut off for it
+  /// (<see cref="Powers.PowerSuppression.IsEffectSuppressed"/>). A suppressed effect stays on but does nothing while
+  /// suppressed: its modifiers, light, vision, blocked requirements and per-tick numbers are not read, and its clock runs
+  /// on (it still expires on time). Not stored - a read of the character's effects now; an effect stored without power
+  /// tags is never suppressed by tag (only a source cut-off can stop it).
+  /// </summary>
+  public bool IsSuppressed => Parent?.Parent is GameMechanics.CharacterEdit character
+    && GameMechanics.Powers.PowerSuppression.IsEffectSuppressed(character, this);
+
   public static readonly PropertyInfo<string?> BehaviorStateProperty = RegisterProperty<string?>(nameof(BehaviorState));
   /// <summary>
   /// Arbitrary state data used by the effect behavior implementation.
@@ -299,7 +310,8 @@ public class EffectRecord : BusinessBase<EffectRecord>
   /// </summary>
   public IEnumerable<EffectModifier> GetAttributeModifiers(string attributeName, int baseValue)
   {
-    if (!IsActive)
+    // A suppressed effect does nothing while suppressed (stage 11)
+    if (!IsActive || IsSuppressed)
       return [];
     return Behavior.GetAttributeModifiers(this, attributeName, baseValue);
   }
@@ -309,7 +321,8 @@ public class EffectRecord : BusinessBase<EffectRecord>
   /// </summary>
   public IEnumerable<EffectModifier> GetAbilityScoreModifiers(string skillName, string attributeName, int currentAS)
   {
-    if (!IsActive)
+    // A suppressed effect does nothing while suppressed (stage 11)
+    if (!IsActive || IsSuppressed)
       return [];
     return Behavior.GetAbilityScoreModifiers(this, skillName, attributeName, currentAS);
   }
@@ -319,7 +332,8 @@ public class EffectRecord : BusinessBase<EffectRecord>
   /// </summary>
   public IEnumerable<EffectModifier> GetSuccessValueModifiers(string actionType, int currentSV)
   {
-    if (!IsActive)
+    // A suppressed effect does nothing while suppressed (stage 11)
+    if (!IsActive || IsSuppressed)
       return [];
     return Behavior.GetSuccessValueModifiers(this, actionType, currentSV);
   }

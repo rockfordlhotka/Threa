@@ -513,6 +513,9 @@ public class ExtendedActionService
                 return ChangeOutcome.Refuse($"{power.Name} isn't a ritual: cast it as any power.");
             if (caster.CannotActReason is { } cannotAct)
                 return ChangeOutcome.Refuse($"{cannotAct}: {caster.Name} can't begin {power.Name}.");
+            // Suppressed on the character (stage 11): a ritual begun from it can't be worked while suppressed
+            if (PowerSuppression.Refusal(caster, power.Name, power.Power) is { } suppressed)
+                return ChangeOutcome.Refuse(suppressed);
             // The join's own check before the action is set up, so a refusal leaves no half-set-up action
             if (caster.GetConcentrationType() == ExtendedActions.ConcentrationType)
                 return ChangeOutcome.Refuse($"{caster.Name} is already taking part in another extended action.");
@@ -712,6 +715,9 @@ public class ExtendedActionService
 
             if (caster.CannotActReason is { } cannotAct)
                 return ChangeOutcome.Refuse($"{cannotAct}: {caster.Name} can't begin {power.Name}.");
+            // Suppressed on the character (stage 11): an enchanting begun from it can't be worked while suppressed
+            if (PowerSuppression.Refusal(caster, power.Name, power.Power) is { } suppressed)
+                return ChangeOutcome.Refuse(suppressed);
             if (caster.GetConcentrationType() == ExtendedActions.ConcentrationType)
                 return ChangeOutcome.Refuse($"{caster.Name} is already taking part in another extended action.");
             var running = await _actions.GetForTableAsync(table.Id);
@@ -1013,6 +1019,14 @@ public class ExtendedActionService
             // As a called roll's GM roller: the GM rolls for a player's character without a boost
             if (byGm && !character.IsNpc && request.Boost > 0)
                 return StepOutcome.Refuse("The GM rolls for a player's character without a boost.", lines);
+
+            // The step of a power begun from it (a ritual's, an enchanting's; stage 11): the power suppressed on
+            // the character can't be worked on - the step is refused before anything is paid. A participant who
+            // doesn't have the power (a helper stepping with a skill of their own) has none of its to be suppressed.
+            if (action.PowerSkillId is { Length: > 0 } powerSkillId
+                && PowerCasting.Find(character, powerSkillId) is { } stepPower
+                && PowerSuppression.Refusal(character, stepPower.Name, stepPower.Power) is { } suppressed)
+                return StepOutcome.Refuse(suppressed, lines);
 
             // At a table everything is timed from the table's clock (a character's can lag it)
             if (character.CurrentGameTimeSeconds < now)

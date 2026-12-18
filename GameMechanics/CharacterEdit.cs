@@ -1413,7 +1413,9 @@ namespace GameMechanics
         Fatigue.Value = (int)Math.Min(Fatigue.BaseValue, (long)Fatigue.Value + rounds);
       foreach (var effect in Effects)
       {
-        if (effect.IsActive)
+        // A suppressed effect does nothing while suppressed (stage 11): its counters do not move, but its clock
+        // runs on (the time above), so it still expires on time
+        if (effect.IsActive && !effect.IsSuppressed)
           effect.Behavior.SkipQuietRounds(effect, this, rounds);
       }
     }

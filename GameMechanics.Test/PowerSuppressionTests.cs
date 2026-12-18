@@ -1,0 +1,657 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Csla;
+using GameMechanics.Combat;
+using GameMechanics.Effects;
+using GameMechanics.Effects.Behaviors;
+using GameMechanics.Items;
+using GameMechanics.Messaging;
+using GameMechanics.Messaging.InMemory;
+using GameMechanics.Powers;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Threa.Dal;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Test;
+
+/// <summary>
+/// Suppression by tag and by an outside source cut off, and dispel (design/POWERS.md decision 12 and 23, "Built
+/// (stage 11)"): an effect a power puts on records the power's tags and the outside sources its cost drew on; a tag
+/// suppressed on a character (an anti-magic condition's <c>magical</c>) pauses every power carrying it and every
+/// effect those powers put on - the effect stays but does nothing, its clock running on; a source cut off pauses
+/// what draws on it; and a power whose outcome carries dispel tags removes the effects those tags name when it lands.
+/// </summary>
+[TestClass]
+public class PowerSuppressionTests : TestBase
+{
+    private const long Start = 100_000;
+    private const long GameTime = 1_000_000;
+    private static readonly string Fire = PowerPools.Mana("fire");
+    private static readonly string Battery = PowerPools.Item(ItemPoolKinds.Battery);
+    private readonly DeterministicDiceRoller _dice = new DeterministicDiceRoller().SetDefaults();
+
+    protected override void ConfigureAdditionalServices(IServiceCollection services)
+    {
+        services.AddSingleton<IDiceRoller>(_dice);
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddGameMechanics();
+        services.AddInMemoryMessaging();
+    }
+
+    private IDataPortal<CharacterEdit> Characters => Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+    private ITableDal Tables => Services!.GetRequiredService<ITableDal>();
+    private PowerCastingService Casting => Services!.GetRequiredService<PowerCastingService>();
+    private ItemActivationService Activation => Services!.GetRequiredService<ItemActivationService>();
+    private ExtendedActionService Extended => Services!.GetRequiredService<ExtendedActionService>();
+    private ExchangePayments Payments => Services!.GetRequiredService<ExchangePayments>();
+    private System.Security.Principal.IPrincipal Caller => Services!.GetRequiredService<ApplicationContext>().User;
+
+    // ----- the rules, in memory: an effect on a character and what suppresses it -----
+
+    private (CharacterEdit Character, IChildDataPortal<EffectRecord> Effects) NewCharacter()
+    {
+        var provider = InitServices();
+        var character = provider.GetRequiredService<IDataPortal<CharacterEdit>>().Create(42);
+        character.Name = "Alia";
+        character.CurrentGameTimeSeconds = 1000;
+        return (character, provider.GetRequiredService<IChildDataPortal<EffectRecord>>());
+    }
+
+    // An effect of the given state on the character, lasting durationSeconds from its clock (null: until removed).
+    // A condition: spell buffs don't stack by name, and these tests put several effects on one character
+    private static void PutOn(CharacterEdit c, IChildDataPortal<EffectRecord> portal, string name, EffectState state,
+        long? durationSeconds = null, Guid? sourceEffectId = null)
+    {
+        var effect = portal.CreateChild(EffectType.Condition, name, (string?)null, durationSeconds, state.Serialize(),
+            c.CurrentGameTimeSeconds);
+        if (sourceEffectId != null)
+            effect.SourceEffectId = sourceEffectId;
+        Assert.IsTrue(c.Effects.AddEffect(effect));
+    }
+
+    private static EffectState AntiMagic(params string[] suppresses) => new() { Suppresses = [.. suppresses] };
+
+    private static EffectState MagicalBuff(int strength) => new()
+    {
+        AttributeModifiers = new() { ["STR"] = strength },
+        PowerTags = [PowerTags.Magical]
+    };
+
+    [TestMethod]
+    public void SuppressedBuff_ModifiersGoneWhileSuppressedAndBackAfter()
+    {
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Haste", MagicalBuff(2));
+        Assert.AreEqual(2, c.Effects.GetAttributeModifier("STR", 10));
+
+        PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical));
+        Assert.AreEqual(0, c.Effects.GetAttributeModifier("STR", 10), "the buff is suppressed: its modifier is not read");
+
+        // Removing the suppression un-suppresses it on the next read: nothing is stored
+        c.Effects.RemoveEffect(c.Effects.Single(e => e.Name == "Anti-magic field").Id);
+        Assert.AreEqual(2, c.Effects.GetAttributeModifier("STR", 10));
+    }
+
+    [TestMethod]
+    public void SuppressedBuff_LightAndVisionNotRead()
+    {
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Daylight", new EffectState
+        {
+            Light = new EffectLightDto { BrightMeters = 10, DimMeters = 20 },
+            Vision = new EffectVisionDto { SeeInvisible = true },
+            PowerTags = [PowerTags.Magical]
+        });
+        Assert.AreEqual(1, EffectLights.On(c).Count);
+        Assert.AreEqual(1, EffectVision.On(c).Count);
+
+        PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical));
+        Assert.AreEqual(0, EffectLights.On(c).Count, "a suppressed effect gives no light");
+        Assert.AreEqual(0, EffectVision.On(c).Count, "a suppressed effect does nothing to sight");
+    }
+
+    [TestMethod]
+    public void SuppressedEffect_ItsPerTickNumbersDoNotRun()
+    {
+        var (c, portal) = NewCharacter();
+        var fatDamage = c.Vitality.PendingDamage;
+        PutOn(c, portal, "Bleeding", new EffectState
+        {
+            FatDamagePerTick = 2,
+            PowerTags = [PowerTags.Magical]
+        });
+        PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical));
+
+        c.Effects.EndOfRound(c.CurrentGameTimeSeconds + 3);
+
+        Assert.AreEqual(fatDamage, c.Vitality.PendingDamage, "a suppressed effect's tick does nothing");
+    }
+
+    [TestMethod]
+    public void SuppressedEffect_StillExpiresOnTime()
+    {
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Haste", MagicalBuff(2), durationSeconds: 30);
+        PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical));
+
+        c.Effects.EndOfRound(c.CurrentGameTimeSeconds + 30);
+
+        Assert.IsFalse(c.Effects.Any(e => e.Name == "Haste"),
+            "suppression is not a freeze: the effect's clock runs on and it expires on time");
+        Assert.IsTrue(c.Effects.Any(e => e.Name == "Anti-magic field"), "the suppression itself lasts until removed");
+    }
+
+    [TestMethod]
+    public void SuppressionItselfSuppressed_DoesNotSuppress()
+    {
+        var (c, portal) = NewCharacter();
+        // An EMP suppressing psionic, and an anti-magic field that is itself a psionic effect: the EMP suppresses
+        // the field, so the field's magic suppression doesn't count
+        PutOn(c, portal, "EMP", new EffectState { Suppresses = [PowerTags.Psionic] });
+        PutOn(c, portal, "Anti-magic field", new EffectState
+        {
+            Suppresses = [PowerTags.Magical],
+            PowerTags = [PowerTags.Psionic]
+        });
+        PutOn(c, portal, "Haste", MagicalBuff(2));
+
+        Assert.AreEqual(2, c.Effects.GetAttributeModifier("STR", 10),
+            "a suppression effect that is itself suppressed doesn't suppress");
+    }
+
+    [TestMethod]
+    public void AntiMagicEffect_ItsOwnTagDoesNotSuppressIt()
+    {
+        var (c, portal) = NewCharacter();
+        // An anti-magic shell that is itself a spell: magical, suppressing magic, with a modifier of its own
+        PutOn(c, portal, "Anti-magic shell", new EffectState
+        {
+            Suppresses = [PowerTags.Magical],
+            PowerTags = [PowerTags.Magical],
+            AttributeModifiers = new() { ["STR"] = 1 }
+        });
+        PutOn(c, portal, "Haste", MagicalBuff(2));
+
+        Assert.AreEqual(1, c.Effects.GetAttributeModifier("STR", 10),
+            "the shell still works - a suppression doesn't suppress what it carries - while Haste (magical) is suppressed");
+    }
+
+    [TestMethod]
+    public void EffectWithoutTags_NeverSuppressedByTag()
+    {
+        var (c, portal) = NewCharacter();
+        // A GM's template or an item effect without power settings: no tags in its state
+        PutOn(c, portal, "Old blessing", new EffectState { AttributeModifiers = new() { ["STR"] = 3 } });
+        PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical));
+
+        Assert.AreEqual(3, c.Effects.GetAttributeModifier("STR", 10),
+            "(default) an effect stored without tags is never suppressed or dispelled by tag");
+    }
+
+    [TestMethod]
+    public void EffectFromCutOffSource_PausedAndBackOnRestore()
+    {
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Plane-touched", new EffectState
+        {
+            AttributeModifiers = new() { ["STR"] = 2 },
+            PowerSources = ["solara"]
+        });
+        Assert.AreEqual(2, c.Effects.GetAttributeModifier("STR", 10));
+
+        c.CutOffFromSource("solara", null);
+        Assert.AreEqual(0, c.Effects.GetAttributeModifier("STR", 10),
+            "the source is cut off for the character: the effect it feeds is paused");
+
+        c.RestoreSource("solara");
+        Assert.AreEqual(2, c.Effects.GetAttributeModifier("STR", 10),
+            "restoring the source un-suppresses it on the next read: nothing is stored");
+    }
+
+    [TestMethod]
+    public void SuppressedTags_TheUnionOverActiveEffectsThatAreNotSuppressed()
+    {
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Anti-magic field", new EffectState
+        {
+            Suppresses = [PowerTags.Magical, PowerTags.Divine],
+            PowerTags = [PowerTags.Psionic]
+        });
+        PutOn(c, portal, "Null field", AntiMagic(PowerTags.Psionic));
+
+        // The anti-magic field is psionic: the null field suppresses psionic, so the field is suppressed and
+        // its magic and divine suppression doesn't count; the null field (no tags) still suppresses psionic
+        var tags = PowerSuppression.SuppressedTags(c);
+        CollectionAssert.AreEqual(new[] { PowerTags.Psionic }, tags.OrderBy(t => t).ToList(),
+            "only the null field's psionic: the anti-magic field is itself suppressed");
+    }
+
+    // ----- a table, a power and a cast -----
+
+    private int _templateId;
+    private Guid _tableId;
+
+    /// <summary>
+    /// A table at <see cref="Start"/>, the effect template "Warded" (10 rounds), the power skill "Ward" (2 fire
+    /// mana, TV 8, on someone else, magical) as <paramref name="power"/> changes it, and the caster Alia (player
+    /// 42) at the table with Fire Mana 5 and Ward 3.
+    /// </summary>
+    private async Task<CharacterEdit> CasterAsync(Action<PowerSettings>? power = null)
+    {
+        InitServices();
+        var template = await Services!.GetRequiredService<IEffectTemplateDal>().SaveTemplateAsync(new EffectTemplateDto
+        {
+            Name = "Warded", EffectType = EffectType.Buff, DurationType = DurationType.Rounds, DefaultDurationValue = 10,
+            StateJson = new EffectState().Serialize()
+        });
+        _templateId = template.Id;
+        var settings = new PowerSettings
+        {
+            PoolCosts = [new PowerPoolCost { Pool = Fire, Amount = 2 }],
+            Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 },
+            Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Other, Range = 3 },
+            Outcome = new PowerOutcome { EffectTemplateId = template.Id },
+            Lasting = new PowerLasting { Kind = PowerLastingKind.Duration },
+            Tags = [PowerTags.Magical]
+        };
+        power?.Invoke(settings);
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
+        {
+            Id = "ward", Name = "Ward", Category = SkillCategory.Spell, PrimaryAttribute = "WIL", IsMagic = true,
+            Untrained = 7, Trained = 4, Power = settings
+        });
+
+        var table = Tables.GetBlank();
+        table.Name = "Keep";
+        table.GameMasterId = 42;
+        table.Status = TableStatus.Active;
+        table.StartTimeSeconds = Start;
+        _tableId = (await Tables.SaveTableAsync(table)).Id;
+
+        return await CharacterAsync("Alia", 42, ("Fire Mana", 5), ("Ward", 3));
+    }
+
+    private async Task<CharacterEdit> CharacterAsync(string name, int playerId, params (string Skill, int Level)[] skills)
+    {
+        var character = Characters.Create(playerId);
+        character.Name = name;
+        foreach (var (skillName, level) in skills)
+        {
+            var skill = await character.Skills.AddSkillAsync(skillName,
+                Services!.GetRequiredService<IDataPortal<Reference.SkillList>>(),
+                Services!.GetRequiredService<IChildDataPortal<SkillEdit>>());
+            skill.Level = level;
+        }
+        character = await character.SaveAsync();
+        await Tables.AddCharacterToTableAsync(new TableCharacter
+            { TableId = _tableId, CharacterId = character.Id, PlayerId = playerId, CharacterName = name });
+        character = await Characters.FetchAsync(character.Id);
+        character.ActionPoints.Available = 6;
+        return await character.SaveAsync();
+    }
+
+    /// <summary>Queues the 4dF+ roll that gives SV <paramref name="sv"/> for the caster's Ward against TV 8.</summary>
+    private void RollFor(CharacterEdit caster, int sv) =>
+        _dice.Queue4dFPlusResults(8 + sv - (PowerCasting.Find(caster, "ward")!.Skill.AbilityScore));
+
+    private static CastRequest Ward(int? targetId = null) => new()
+    {
+        SkillId = "ward",
+        TargetId = targetId,
+        Cost = ActionCost.For(ActionCostType.TwoAP)
+    };
+
+    // An effect on a stored character (so a cast that reloads it sees it), lasting until removed
+    private async Task AddStoredEffectAsync(int characterId, string name, EffectState state,
+        EffectType effectType = EffectType.Condition, Guid? sourceEffectId = null)
+    {
+        var character = await Characters.FetchAsync(characterId);
+        var effect = await Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChildAsync(
+            effectType, name, (string?)null, (long?)null, state.Serialize(), character.CurrentGameTimeSeconds);
+        if (sourceEffectId != null)
+            effect.SourceEffectId = sourceEffectId;
+        character.Effects.AddEffect(effect);
+        character = await character.SaveAsync();
+    }
+
+    [TestMethod]
+    public async Task Cast_UnderAntiMagic_RefusedWithoutItAllowed()
+    {
+        var alia = await CasterAsync();
+        RollFor(alia, sv: 2);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+        Assert.IsTrue(outcome.Succeeded);
+        StringAssert.Contains(outcome.Message, "Warded on Alia", "no suppression: the cast goes on");
+
+        await AddStoredEffectAsync(alia.Id, "Anti-magic field", AntiMagic(PowerTags.Magical));
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
+        StringAssert.Contains(ex.Message, "Ward is magical, and magic is suppressed here (Anti-magic field).");
+
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(3, alia.Pool(Fire)!.Current, "nothing of the refused cast is paid (2 mana for the first cast)");
+    }
+
+    [TestMethod]
+    public async Task Cast_PowerWithNoTags_NotSuppressed()
+    {
+        var alia = await CasterAsync(p => p.Tags.Clear());
+        await AddStoredEffectAsync(alia.Id, "Anti-magic field", AntiMagic(PowerTags.Magical));
+        RollFor(alia, sv: 2);
+
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+
+        Assert.IsTrue(outcome.Succeeded, "(default) a power with no tags is never suppressed by tag");
+        StringAssert.Contains(outcome.Message, "Warded on Alia");
+    }
+
+    [TestMethod]
+    public async Task Cast_FromACutOffSource_Refused_TableAndCharacter()
+    {
+        var alia = await CasterAsync(p => p.PoolCosts = [new PowerPoolCost { Pool = PowerPools.Source("solara"), Amount = 1 }]);
+        await Services!.GetRequiredService<IPowerSourceDal>().SaveSourceAsync(new PowerSource { Id = "solara", Name = "Solara" });
+        await Tables.SetPowerSourceStateAsync(_tableId, "solara", new PowerSourceState { Outages = [new SourceOutage { From = Start - 10 }] });
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
+        StringAssert.Contains(ex.Message, "Ward draws on solara, which is cut off.", "the table's cut-off");
+
+        // The character's own cut-off, with the table's connected
+        await Tables.SetPowerSourceStateAsync(_tableId, "solara", new PowerSourceState { Max = 10, Current = 10, AsOfSeconds = Start });
+        var alia2 = await Characters.FetchAsync(alia.Id);
+        alia2.CutOffFromSource("solara", null);
+        alia2 = await alia2.SaveAsync();
+
+        ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(() => Casting.CastAsync(alia.Id, Ward()));
+        StringAssert.Contains(ex.Message, "Ward draws on solara, which is cut off.", "the character's own cut-off");
+    }
+
+    [TestMethod]
+    public async Task Reaction_UnderAntiMagic_Refused()
+    {
+        var alia = await CasterAsync(p =>
+        {
+            p.Speed = PowerSpeed.Instant;
+            p.PoolCosts = [new PowerPoolCost { Pool = Fire, Amount = 1 }];
+            p.Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 7 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Self, Range = 0 };
+        });
+        await AddStoredEffectAsync(alia.Id, "Anti-magic field", AntiMagic(PowerTags.Magical));
+        // ReactAsync works on the character in memory: fetch the one the suppression is on
+        alia = await Characters.FetchAsync(alia.Id);
+
+        var ex = await Assert.ThrowsExactlyAsync<PowerCastRefusedException>(
+            () => Casting.ReactAsync(alia, Ward()));
+        StringAssert.Contains(ex.Message, "Ward is magical, and magic is suppressed here (Anti-magic field).");
+        Assert.AreEqual(5, alia.Pool(Fire)!.Current, "nothing of the reaction is paid");
+    }
+
+    // ----- item powers -----
+
+    private static ItemEffectDefinition Toggle(string name, PowerSettings? power) => new()
+    {
+        Name = name, EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.WhileEquipped,
+        IsToggleable = true, ToggleApCost = 0, IsActive = true, Power = power
+    };
+
+    private async Task<(ItemActivationService Service, ICharacterItemDal Items, int CharacterId)> SetupCharacterAsync()
+    {
+        InitServices();
+        var character = Characters.Create(42);
+        character.Name = "Vex";
+        character.CurrentGameTimeSeconds = GameTime;
+        character = await character.SaveAsync();
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(character.Id);
+        dto.ActionPointMax = 10;
+        dto.ActionPointAvailable = 6;
+        dto.FatValue = 10;
+        await characterDal.SaveCharacterAsync(dto);
+        // A table to be at, as a cast's table is (the GM is player 42)
+        var table = Tables.GetBlank();
+        table.Name = "Keep";
+        table.GameMasterId = 42;
+        table.Status = TableStatus.Active;
+        table.StartTimeSeconds = GameTime;
+        _tableId = (await Tables.SaveTableAsync(table)).Id;
+        await Tables.AddCharacterToTableAsync(new TableCharacter
+            { TableId = _tableId, CharacterId = character.Id, PlayerId = 42, CharacterName = "Vex" });
+        return (Activation, Items: Services!.GetRequiredService<ICharacterItemDal>(), CharacterId: character.Id);
+    }
+
+    private async Task<CharacterItem> GiveAsync(ItemTemplate template,
+        (ItemActivationService Service, ICharacterItemDal Items, int CharacterId) k, EquipmentSlot? equippedIn = null)
+    {
+        template.IsActive = true;
+        template = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(template);
+        var item = await k.Items.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = k.CharacterId, StackSize = 1
+        });
+        if (equippedIn is { } slot)
+            await k.Items.EquipItemAsync(item.Id, [slot]);
+        return item;
+    }
+
+    private Task<CharacterItem> ImplantAsync((ItemActivationService Service, ICharacterItemDal Items, int CharacterId) k,
+        int battery, params ItemEffectDefinition[] effects) =>
+        GiveAsync(new ItemTemplate
+        {
+            Name = "Reflex booster", ItemType = ItemType.Jewelry, EquipmentSlot = EquipmentSlot.FingerLeft1,
+            Effects = [.. effects], Pools = [new ItemPoolDefinition { Kind = ItemPoolKinds.Battery, Max = battery }]
+        }, k, EquipmentSlot.FingerLeft1);
+
+    private Task<CharacterEdit> FetchAsync((ItemActivationService Service, ICharacterItemDal Items, int CharacterId) k) =>
+        Characters.FetchAsync(k.CharacterId);
+
+    [TestMethod]
+    public async Task ItemPower_SwitchOnUseAndTrigger_UnderAntiMagic_Refused()
+    {
+        var k = await SetupCharacterAsync();
+        var implant = await ImplantAsync(k, 5,
+            Toggle("Wired reflexes", new PowerSettings { PoolCosts = [new PowerPoolCost { Pool = Battery, Amount = 2 }], Tags = [PowerTags.Magical] }),
+            Toggle("Auto-injector", new PowerSettings
+            {
+                PoolCosts = [new PowerPoolCost { Pool = Battery, Amount = 1 }],
+                Tags = [PowerTags.Magical],
+                Triggers = PowerTriggers.Hurt,
+                Lasting = new PowerLasting { DrainPool = Battery, DrainAmount = 1, DrainSeconds = 60 }
+            }));
+        await AddStoredEffectAsync(k.CharacterId, "Anti-magic field", AntiMagic(PowerTags.Magical));
+
+        // Switched on: refused, nothing paid
+        var refusal = await Activation.RefusalAsync(await FetchAsync(k),
+            new ActivationRequest(ActivationKind.Activate, implant.Id, EffectName: "Wired reflexes"));
+        StringAssert.Contains(refusal, "Wired reflexes is magical, and magic is suppressed here (Anti-magic field).");
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Activation.ChangeAsync(k.CharacterId,
+                new ActivationRequest(ActivationKind.Activate, implant.Id, EffectName: "Wired reflexes")));
+        StringAssert.Contains(ex.Message, "magic is suppressed here");
+
+        // Used: an On Use power's effect can't be applied
+        var wand = await GiveAsync(new ItemTemplate
+        {
+            Name = "Wand", ItemType = ItemType.Tool,
+            Effects =
+            [
+                new ItemEffectDefinition
+                {
+                    Name = "Flash", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.OnUse, IsActive = true,
+                    Power = new PowerSettings { PoolCosts = [new PowerPoolCost { Pool = Battery, Amount = 1 }], Tags = [PowerTags.Magical] }
+                }
+            ],
+            Pools = [new ItemPoolDefinition { Kind = ItemPoolKinds.Battery, Max = 3 }]
+        }, k);
+        ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Activation.ChangeAsync(k.CharacterId, new ActivationRequest(ActivationKind.Use, wand.Id)));
+        StringAssert.Contains(ex.Message, "Flash is magical, and magic is suppressed here");
+
+        // Set off by a trigger: logged as a trigger that can't fire
+        var c = await FetchAsync(k);
+        var due = ItemPowers.Due(c, new ItemPowers.RoundHealth(10, 8, 10, 10, true)).Single(e => e.Effect.Name == "Auto-injector");
+        var line = await Activation.TriggerAsync(c, due);
+        StringAssert.Contains(line, "would switch itself on");
+        StringAssert.Contains(line, "magic is suppressed here");
+
+        // Nothing was paid: the battery is whole
+        var stored = await k.Items.GetItemAsync(implant.Id);
+        Assert.AreEqual(5, ItemPowers.ItemPoolNow(await FetchAsync(k), stored, stored.Template!, ItemPoolKinds.Battery));
+    }
+
+    // ----- rituals -----
+
+    /// <summary>
+    /// A table at <see cref="Start"/>, the ritual power skill "Ward" (magical, 2 fire mana a step, TV 8, Self) and
+    /// the leader Alia (player 42) at the table with Fire Mana 5 and Ward 3.
+    /// </summary>
+    private async Task<CharacterEdit> RitualCasterAsync()
+    {
+        InitServices();
+        var template = await Services!.GetRequiredService<IEffectTemplateDal>().SaveTemplateAsync(new EffectTemplateDto
+        {
+            Name = "Warded", EffectType = EffectType.Buff, DurationType = DurationType.Rounds,
+            DefaultDurationValue = 10, StateJson = new EffectState().Serialize()
+        });
+        var settings = new PowerSettings
+        {
+            Ritual = new PowerRitual(),
+            PoolCosts = [new PowerPoolCost { Pool = Fire, Amount = 2 }],
+            Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 },
+            Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Self, Range = 0 },
+            Outcome = new PowerOutcome { EffectTemplateId = template.Id },
+            Lasting = new PowerLasting { Kind = PowerLastingKind.Duration },
+            Tags = [PowerTags.Magical]
+        };
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
+        {
+            Id = "ward", Name = "Ward", Category = SkillCategory.Spell, PrimaryAttribute = "WIL", IsMagic = true,
+            Untrained = 7, Trained = 4, Power = settings
+        });
+        var table = Tables.GetBlank();
+        table.Name = "Keep";
+        table.GameMasterId = 42;
+        table.Status = TableStatus.Active;
+        table.StartTimeSeconds = Start;
+        _tableId = (await Tables.SaveTableAsync(table)).Id;
+        return await CharacterAsync("Alia", 42, ("Fire Mana", 5), ("Ward", 3));
+    }
+
+    [TestMethod]
+    public async Task Ritual_BegunThenSuppressed_ItsStepRefused()
+    {
+        var alia = await RitualCasterAsync();
+        var action = await Extended.BeginRitualAsync(alia.Id, "ward", null);
+
+        await AddStoredEffectAsync(alia.Id, "Anti-magic field", AntiMagic(PowerTags.Magical));
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Ward" }));
+        StringAssert.Contains(ex.Message, "Ward is magical, and magic is suppressed here (Anti-magic field).");
+
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.AreEqual(5, alia.Pool(Fire)!.Current, "nothing of the refused step is paid");
+    }
+
+    [TestMethod]
+    public async Task Ritual_BegunUnderAntiMagic_Refused()
+    {
+        var alia = await RitualCasterAsync();
+        await AddStoredEffectAsync(alia.Id, "Anti-magic field", AntiMagic(PowerTags.Magical));
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => Extended.BeginRitualAsync(alia.Id, "ward", null));
+        StringAssert.Contains(ex.Message, "Ward is magical, and magic is suppressed here (Anti-magic field).");
+    }
+
+    // ----- dispel -----
+
+    [TestMethod]
+    public async Task Dispel_RemovesTaggedEffects_EndsSustainingConcentration_SwitchesOffAnItemPower()
+    {
+        var alia = await CasterAsync(p =>
+        {
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Self, Range = 0 };
+            p.Outcome = new PowerOutcome { DispelTags = [PowerTags.Magical] };
+            p.Tags.Clear();
+        });
+        // An item power switched on (magical, draining) and effects on Alia: a magical buff, a magical effect
+        // sustained by a concentration, and an effect with no tags. Her clock to the table's first, so the item
+        // power's drain starts at the table's time (the dispel cast brings it up too, and the drain is computed
+        // from when it started)
+        alia = await Characters.FetchAsync(alia.Id);
+        alia.CurrentGameTimeSeconds = Start;
+        alia = await alia.SaveAsync();
+        var k = (Activation, Items: Services!.GetRequiredService<ICharacterItemDal>(), CharacterId: alia.Id);
+        var implant = await ImplantAsync(k, 5, Toggle("Wired reflexes",
+            new PowerSettings
+            {
+                PoolCosts = [new PowerPoolCost { Pool = Battery, Amount = 2 }],
+                Tags = [PowerTags.Magical],
+                Lasting = new PowerLasting { DrainPool = Battery, DrainAmount = 1, DrainSeconds = 60 }
+            }));
+        await Activation.ChangeAsync(alia.Id, new ActivationRequest(ActivationKind.Activate, implant.Id));
+
+        await AddStoredEffectAsync(alia.Id, "Haste", MagicalBuff(2));
+        await AddStoredEffectAsync(alia.Id, "Old blessing", new EffectState { AttributeModifiers = new() { ["STR"] = 3 } });
+        var concentration = await Characters.FetchAsync(alia.Id);
+        var sustainedState = ConcentrationBehavior.CreateSustainedConcentrationState("Ward", fatDrainPerRound: 1);
+        var concEffect = await Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChildAsync(
+            EffectType.Concentration, "Sustaining: Ward", (string?)null, (long?)null, sustainedState,
+            concentration.CurrentGameTimeSeconds);
+        concentration.Effects.AddEffect(concEffect);
+        concentration = await concentration.SaveAsync();
+        await AddStoredEffectAsync(alia.Id, "Sustained ward", MagicalBuff(1), EffectType.Condition, concEffect.Id);
+
+        RollFor(alia, sv: 2);
+        var outcome = await Casting.CastAsync(alia.Id, Ward());
+        StringAssert.Contains(outcome.Message, "removes");
+
+        alia = await Characters.FetchAsync(alia.Id);
+        Assert.IsFalse(alia.Effects.Any(e => e.Name == "Haste"), "the magical buff is removed");
+        Assert.IsTrue(alia.Effects.Any(e => e.Name == "Old blessing"), "(default) effects with no tags stay");
+        Assert.IsFalse(alia.Effects.Any(e => e.Name == "Sustained ward"), "the sustained magical effect is removed");
+        Assert.IsFalse(alia.Effects.Any(e => e.EffectType == EffectType.Concentration),
+            "(default) each removal ends what it is linked to as removing it by hand does: the concentration ends");
+        Assert.IsFalse(alia.Effects.Any(e => e.Name == "Wired reflexes"), "the item power's switched-on effect is removed");
+
+        // The log names each removal ("Dispel removes Haste from Alia.") - the power is named Ward here
+        StringAssert.Contains(outcome.Message, "Ward removes Haste from Alia");
+
+        // The item power's drain writes back what's left when its effect is off (the character's save)
+        var stored = await k.Items.GetItemAsync(implant.Id);
+        Assert.AreEqual(3, ItemPowers.ItemPoolNow(alia, stored, stored.Template!, ItemPoolKinds.Battery),
+            "(default) the switched-on effect switches off and writes back its drain: 2 of the 5 spent switching on");
+    }
+
+    [TestMethod]
+    public async Task Dispel_AttackHit_RemovesTaggedEffectsFromTheDefender()
+    {
+        // An attack power with dispel tags: its hit removes the defender's magical effects, as a cast's does
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.TargetDefense, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Attack, Range = 3 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 3, DispelTags = [PowerTags.Magical] };
+            p.Tags.Clear();
+        });
+        var bo = await CharacterAsync("Bo", 43, ("Fire Mana", 5));
+        await AddStoredEffectAsync(bo.Id, "Haste", MagicalBuff(2));
+        await AddStoredEffectAsync(bo.Id, "Old blessing", new EffectState { AttributeModifiers = new() { ["STR"] = 3 } });
+
+        RollFor(alia, sv: 4);
+        var id = (await Casting.CastAsync(alia.Id, Ward(bo.Id))).InteractionId!.Value;
+        await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 5 });
+        var hit = await Payments.ApplyHitAsync(Caller, id);
+
+        Assert.IsTrue(hit.Outcome!.Applied);
+        CollectionAssert.Contains(hit.Outcome.EffectsApplied.ToList(), "Ward removes Haste from Bo");
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.IsFalse(bo.Effects.Any(e => e.Name == "Haste"), "the hit's dispel removes the defender's magical effect");
+        Assert.IsTrue(bo.Effects.Any(e => e.Name == "Old blessing"), "effects with no tags stay");
+    }
+}

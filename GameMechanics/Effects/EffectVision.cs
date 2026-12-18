@@ -84,8 +84,8 @@ public static class EffectVision
         }
     }
 
-    /// <summary>What an effect does to sight now, or null.</summary>
-    public static EffectVisionDto? Of(EffectRecord effect) => effect.IsActive ? Of(effect.BehaviorState) : null;
+    /// <summary>What an effect does to sight now, or null; a suppressed one does nothing while suppressed (stage 11).</summary>
+    public static EffectVisionDto? Of(EffectRecord effect) => effect.IsActive && !effect.IsSuppressed ? Of(effect.BehaviorState) : null;
 
     /// <summary>
     /// What a character's active effects do to sight now (those not expired by its clock), as the map

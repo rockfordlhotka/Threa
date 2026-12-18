@@ -442,7 +442,12 @@ public class PowerOfferService
                 ScaleReported = PowerScales.Reported(offer.Power),
                 ScaleSV = offer.Roll.SuccessValue,
                 SustainId = offer.SustainId,
-                Healing = offer.Healing
+                Healing = offer.Healing,
+                // Stage 11: as the cast would have: what the power removes when its hit lands, and what the
+                // effect it puts on carries
+                DispelTags = offer.Power.Outcome.DispelTags,
+                PowerTags = offer.Power.Tags,
+                PowerSources = PowerSuppression.SourceIdsOf(offer.Power)
             }
         };
     }

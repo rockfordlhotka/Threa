@@ -618,6 +618,10 @@ public static class PowerCasting
             return notYet;
         if (caster.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {caster.Name} can't cast {power.Name}.";
+        // Suppressed on the character (stage 11): a power carrying a suppressed tag, or drawing on a source cut
+        // off for it, can't be activated - nothing of the cast is paid
+        if (PowerSuppression.Refusal(caster, power.Name, power.Power) is { } suppressed)
+            return suppressed;
         if (power.Power.Delivery.Kind == PowerDeliveryKind.Self && !targetIsCaster)
             return $"{power.Name} works only on its caster.";
         if (AttackRefusal(power, request, targetIsCaster) is { } attack)
@@ -646,6 +650,9 @@ public static class PowerCasting
                     : $"{power.Name} has no roll: a reaction is its roll.";
         if (caster.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {caster.Name} can't cast {power.Name}.";
+        // Suppressed on the character (stage 11), as a cast is: nothing of the reaction is paid
+        if (PowerSuppression.Refusal(caster, power.Name, power.Power) is { } suppressed)
+            return suppressed;
         if (request.X != 0 || request.Pump != 0 || request.DriveVitality != 0 || request.FasterSteps != 0)
             return $"{power.Name} cast as a reaction takes no X, pump, Drive or faster casting.";
         if (power.TakesRounds > 0)

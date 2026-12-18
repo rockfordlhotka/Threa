@@ -337,6 +337,18 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         TagsText = JoinTags(tags);
     }
 
+    public static readonly PropertyInfo<string> DispelTagsTextProperty = RegisterProperty<string>(nameof(DispelTagsText));
+    /// <summary>The tags the power's dispel removes effects with, comma-separated (one property, so a change is
+    /// tracked; design/POWERS.md "Built (stage 11)").</summary>
+    public string? DispelTagsText
+    {
+        get => GetProperty(DispelTagsTextProperty);
+        private set => SetProperty(DispelTagsTextProperty, value);
+    }
+
+    /// <summary>The tags the power removes effects with when it lands (<see cref="PowerTags"/>).</summary>
+    public IReadOnlyList<string> DispelTags => SplitTags(DispelTagsText);
+
     /// <summary>
     /// Back to fresh settings: for a skill that stops being a power, so settings it no longer shows (or saves) can't
     /// hold it back with their rules.
@@ -381,6 +393,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         Lasting = PowerLastingKind.Instant;
         SustainTier = PowerSustainTier.Minor;
         TagsText = string.Empty;
+        DispelTagsText = string.Empty;
     }
 
     /// <summary>Gives the power its category's tag (a spell is magical) if it has no tags yet.</summary>
@@ -439,6 +452,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(PumpFatigueProperty, PumpBuysProperty));
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(VariableCostProperty, PumpBuysProperty));
         BusinessRules.AddRule(new RitualRule());
+        BusinessRules.AddRule(new DispelTagsRule());
         // Ticking the ritual on or off re-reads the settings its lifting of the caps touches (decisions 52, 59)
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(IsRitualProperty, CheckTVProperty));
         BusinessRules.AddRule(new Csla.Rules.CommonRules.Dependency(IsRitualProperty, RangeProperty));
@@ -682,6 +696,24 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
     }
 
     /// <summary>A power that takes pumped FAT or an X says what a point of power buys.</summary>
+    // Stage 11: a power's dispel removes effects with its tags, so its dispel tags are the known ones
+    // (PowerTags): an unknown tag would never match an effect's and would only mislead the GM
+    private sealed class DispelTagsRule : Csla.Rules.BusinessRule
+    {
+        public DispelTagsRule() : base(DispelTagsTextProperty)
+        {
+            InputProperties.Add(DispelTagsTextProperty);
+        }
+
+        protected override void Execute(Csla.Rules.IRuleContext context)
+        {
+            foreach (var tag in SplitTags((string?)context.InputPropertyValues[DispelTagsTextProperty])
+                         .Where(t => !PowerTags.IsKnown(t)))
+                context.AddErrorResult(DispelTagsTextProperty,
+                    $"\"{tag}\" is not a tag: the known tags are {string.Join(", ", PowerTags.All)}.");
+        }
+    }
+
     private sealed class PumpRule : Csla.Rules.BusinessRule
     {
         public PumpRule() : base(PumpBuysProperty)
@@ -762,6 +794,7 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             Lasting = settings.Lasting?.Kind ?? PowerLastingKind.Instant;
             SustainTier = settings.Lasting?.SustainTier ?? PowerSustainTier.Minor;
             LoadProperty(TagsTextProperty, JoinTags(settings.Tags ?? []));
+            LoadProperty(DispelTagsTextProperty, JoinTags(settings.Outcome?.DispelTags ?? []));
         }
     }
 
@@ -799,7 +832,8 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
             BaseDamage = string.IsNullOrWhiteSpace(DamageType) ? 0 : BaseDamage,
             Visible = Visible,
             Scale = Scale,
-            Healing = Healing
+            Healing = Healing,
+            DispelTags = DispelTags.ToList()
         },
         Pump = new PowerPump
         {

@@ -1261,13 +1261,22 @@ public class CombatService
                 // Stage 5d: a power reading RVe or RVx lasts its template's duration that many times, by the hit's SV
                 // (a resisted offer's by its cast's, as accepting would have given)
                 var times = Powers.PowerScales.DurationTimes(cast.Scale, cast.ScaleSV ?? resolution.SuccessValue);
+                // Stage 11: the effect carries the power's tags and the outside sources its cost drew on
                 if (defender.Effects.AddEffect(Powers.PowerEffects.Create(_effectPortal, template, interaction.AttackerName,
-                        cast.SustainId, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _, times)))
+                        cast.SustainId, defender.CurrentGameTimeSeconds, cast.DurationPoints, out _, times,
+                        cast.PowerTags, cast.PowerSources)))
                 {
                     effects.Add(template.Name);
                     powerEffectLanded = true;
                 }
             }
+        }
+        // Dispel (stage 11): what the power's tags remove goes off the target when its hit lands, as a cast's does
+        // (suppressed or not; each removal ends what it is linked to as removing it by hand does)
+        if (interaction.AttackerData.PowerAttack is { DispelTags: { Count: > 0 } } dispelling)
+        {
+            foreach (var name in Powers.PowerDispel.RemoveTagged(defender, dispelling.DispelTags))
+                effects.Add($"{dispelling.PowerName} removes {name} from {defender.Name}");
         }
         // A sustained power with an effect that hit but didn't put it on (deleted, refused): the caster's aftermath can't
         // see that, so the GM is told
