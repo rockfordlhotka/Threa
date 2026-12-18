@@ -369,6 +369,11 @@ public class PowerOfferService
             line = from => $"{landedLine(from)}; {dropped}";
         }
         Log(taken, line);
+        // The GM's eyes only (the third review's finding 2): the landing's GM notes (a dispel's "still
+        // sustains"), logged GM-only, never in the acceptance line the players see
+        if (landed is { GmNotes.Count: > 0 })
+            foreach (var note in landed.GmNotes)
+                Publish(taken.TableId, note, taken.CasterName, gmOnly: true);
         if (landed != null)
             await PublishAsync(taken.TableId, taken.TargetId, $"{taken.PowerName} accepted");
         return new PowerOfferAnswer(true, Said(taken, line), landed != null);

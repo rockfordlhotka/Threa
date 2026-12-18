@@ -29,7 +29,19 @@ public sealed record CastLanding(List<string> Parts, bool EffectLanded, string? 
 {
     /// <summary>The parts with the reading: the caster's and the GM's line.</summary>
     public IEnumerable<string> All => Reading == null ? Parts : Parts.Append(Reading);
+
+    /// <summary>
+    /// Lines for the GM's eyes only (the third review's finding 2), kept out of <see cref="Parts"/> so the
+    /// line the cast publishes never shows them: a dispel's "still sustains" note ("&lt;caster&gt; still sustains
+    /// &lt;effect&gt;, which was dispelled: end it."), which the caller logs GM-only. Empty when there are none.
+    /// </summary>
+    public IReadOnlyList<string> GmNotes { get; init; } = [];
 }
+
+/// <summary>A full-round cast's completion (<see cref="PowerCastResolver.CompleteAsync"/>): the table's log line,
+/// and the notes for the GM's eyes only (the third review's finding 2: a dispel's "still sustains" note goes on
+/// the GM channel, never the line the players see).</summary>
+public sealed record CastCompletion(string Line, IReadOnlyList<string> GmNotes);
 
 /// <summary>
 /// Rolls a cast and makes what it does happen (design/POWERS.md "Stage 3a"), on characters in memory: the caller loads
@@ -45,9 +57,11 @@ public class PowerCastResolver
     private readonly MapQueries _mapQueries;
     private readonly PowerOfferTracker _offers;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IPowerSourceDal _sourceDal;
 
     public PowerCastResolver(IDiceRoller dice, IChildDataPortal<EffectRecord> effectPortal, IEffectTemplateDal templateDal,
-        CombatService combat, MapQueries mapQueries, PowerOfferTracker offers, IUnitOfWork unitOfWork)
+        CombatService combat, MapQueries mapQueries, PowerOfferTracker offers, IUnitOfWork unitOfWork,
+        IPowerSourceDal sourceDal)
     {
         _offers = offers;
         _unitOfWork = unitOfWork;
@@ -56,6 +70,7 @@ public class PowerCastResolver
         _templateDal = templateDal;
         _combat = combat;
         _mapQueries = mapQueries;
+        _sourceDal = sourceDal;
     }
 
     /// <summary>
@@ -173,6 +188,9 @@ public class PowerCastResolver
         var power = new { Name = powerName, Power = settings };
         var buys = points > 0 ? PowerCasting.BuysNow(power.Power) : PowerPumpBuys.None;
         var parts = new List<string>();
+        // The GM's eyes only (the third review's finding 2): a dispel's "still sustains" notes go on the GM
+        // channel, never into the cast line the landing publishes to the players
+        var gmNotes = new List<string>();
         var landed = false;
         if (!roll.Succeeded)
             return new CastLanding(parts, landed);
@@ -188,7 +206,7 @@ public class PowerCastResolver
             var dispel = PowerDispel.RemoveTagged(target, dispelTags, loadedCharacters);
             foreach (var name in dispel.Removed)
                 parts.Add($"{powerName} removes {name} from {target.Name}");
-            parts.AddRange(dispel.GmNotes);
+            gmNotes.AddRange(dispel.GmNotes);
         }
 
         if (power.Power.Outcome.EffectTemplateId is int templateId)
@@ -225,7 +243,7 @@ public class PowerCastResolver
         }
 
         // A reading the app doesn't apply itself (stage 5d): told, for the GM to apply
-        return new CastLanding(parts, landed, PowerScales.ReportedText(power.Power, roll.SuccessValue));
+        return new CastLanding(parts, landed, PowerScales.ReportedText(power.Power, roll.SuccessValue)) { GmNotes = gmNotes };
     }
 
     /// <summary>The source a subtle cast's effect shows (decision 39: not its caster).</summary>
@@ -263,34 +281,39 @@ public class PowerCastResolver
     /// and solo play): rolled now (the power's AS as it stands, the boost and penalty stored when it started) and
     /// landed on the target in memory, found in <paramref name="others"/> (the characters the time system has loaded,
     /// which it saves). Nothing more is paid but the pump on a success (with its Drives, from the AP the casting held).
-    /// Returns the log line.
+    /// Returns the log line and the notes for the GM's eyes only (the third review's finding 2).
     /// </summary>
-    public async Task<string> CompleteAsync(CharacterEdit caster, FullRoundActionPayload payload,
+    public async Task<CastCompletion> CompleteAsync(CharacterEdit caster, FullRoundActionPayload payload,
         IReadOnlyDictionary<int, CharacterEdit>? others)
     {
+        CastCompletion Line(string text) => new(text, []);
         var cast = payload.Cast;
         var name = cast?.SkillName is { Length: > 0 } n ? n : payload.Name;
         if (cast == null)
-            return $"{caster.Name}'s casting of {name} completes, but what it was can't be read: nothing happens.";
+            return Line($"{caster.Name}'s casting of {name} completes, but what it was can't be read: nothing happens.");
         if (caster.CannotActReason is { } cannotAct)
-            return $"{caster.Name}'s casting of {name} completes: not cast ({cannotAct}).";
+            return Line($"{caster.Name}'s casting of {name} completes: not cast ({cannotAct}).");
         var power = PowerCasting.Find(caster, cast.SkillId);
         if (power == null)
-            return $"{caster.Name}'s casting of {name} completes: not cast ({caster.Name} no longer has the power).";
+            return Line($"{caster.Name}'s casting of {name} completes: not cast ({caster.Name} no longer has the power).");
         // Suppressed on the character now (stage 11): the casting completes as a broken one would - nothing cast,
-        // nothing of its further cost paid (as the paths above, the held AP is the completion's to deal with)
-        if (PowerSuppression.Refusal(caster, power.Name, power.Power) is { } suppressed)
-            return $"{caster.Name}'s casting of {name} completes: not cast ({suppressed}).";
+        // nothing of its further cost paid (as the paths above, the held AP is the completion's to deal with).
+        // The source is said by its name: what the caster carries, and the library's for any it doesn't
+        // (the third review's finding 6)
+        if (PowerSuppression.Refusal(caster, power.Name, power.Power,
+                await PowerSuppression.MissingSourceNamesAsync(caster, power.Power, _sourceDal.GetSourceAsync))
+                is { } suppressed)
+            return Line($"{caster.Name}'s casting of {name} completes: not cast ({suppressed}).");
         var target = cast.TargetId == caster.Id ? caster : others?.GetValueOrDefault(cast.TargetId);
         if (target == null)
-            return $"{caster.Name}'s casting of {name} completes, but {cast.TargetName} isn't here: nothing happens.";
+            return Line($"{caster.Name}'s casting of {name} completes, but {cast.TargetName} isn't here: nothing happens.");
         if (!ReferenceEquals(target, caster))
         {
             if (target.IsDead)
-                return $"{caster.Name}'s casting of {name} completes, but {target.Name} is dead: nothing happens.";
+                return Line($"{caster.Name}'s casting of {name} completes, but {target.Name} is dead: nothing happens.");
             // Where the target is now, as a targeted exchange reads the map again when it resolves
             if (await MapRefusalNowAsync(caster, power, target, cast.X) is { } mapRefusal)
-                return $"{caster.Name}'s casting of {name} on {target.Name} completes, but {mapRefusal} Nothing happens.";
+                return Line($"{caster.Name}'s casting of {name} on {target.Name} completes, but {mapRefusal} Nothing happens.");
         }
 
         var now = caster.CurrentGameTimeSeconds;
@@ -325,7 +348,7 @@ public class PowerCastResolver
                 parts.Add(DropSustain(caster, sustainId) ?? "nothing to sustain");
             if (roll.Succeeded && PowerScales.ReportedText(power.Power, roll.SuccessValue) is { } told)
                 parts.Add(told);
-            return Describe(caster.Name, power.Name, target.Name, roll, parts, "completes");
+            return Line(Describe(caster.Name, power.Name, target.Name, roll, parts, "completes"));
         }
 
         // The caster and the characters the time system loaded with it: a dispel of a sustained effect on
@@ -339,7 +362,10 @@ public class PowerCastResolver
         parts.InsertRange(0, landing.All);
         if (sustainId != null)
             parts.Add(landing.EffectLanded ? SustainNote(power) : DropSustain(caster, sustainId) ?? "nothing to sustain");
-        return Describe(caster.Name, power.Name, ReferenceEquals(target, caster) ? null : target.Name, roll, parts, "completes");
+        // The GM's notes (a dispel's "still sustains") stay out of the line (the third review's finding 2)
+        return new CastCompletion(
+            Describe(caster.Name, power.Name, ReferenceEquals(target, caster) ? null : target.Name, roll, parts, "completes"),
+            landing.GmNotes);
     }
 
     // The map's refusal for the cast now (null without a map, or when it can't be read: the cast goes on as without one)
@@ -748,7 +774,10 @@ public class PowerCastingService
             PowerCastResolver.Describe(caster.Name, power.Name, null, roll, parts),
             Started: false, roll.Succeeded, roll.SuccessValue, broke, targetId, TargetChanged: false, spent, gmOnly, subtle)
         {
-            PlayersMessage = subtle ? PowerCastResolver.SeenOf(targetName, landing) : null
+            PlayersMessage = subtle ? PowerCastResolver.SeenOf(targetName, landing) : null,
+            // The GM's eyes only (the third review's finding 2): the landing's GM notes (a dispel's "still
+            // sustains"), which the page logs GM-only, never the cast line the players see
+            GmMessage = landing.GmNotes.Count == 0 ? null : string.Join(" ", landing.GmNotes)
         });
     }
 

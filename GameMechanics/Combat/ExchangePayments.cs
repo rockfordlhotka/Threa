@@ -1071,6 +1071,17 @@ public sealed class ExchangePayments : IDisposable
             _activityLog.Publish(interaction.TableId, $"{line}.", source, ActivityCategory.Combat);
         if (outcome.ScaleReading != null)
             _activityLog.Publish(interaction.TableId, $"{outcome.ScaleReading} (GM: apply it)", source, ActivityCategory.Combat);
+        // The GM's eyes only (the third review's finding 2): a dispel's "still sustains" notes, logged GM-only,
+        // never as the public "Warning: ..." line
+        foreach (var note in outcome.GmNotes)
+            _activityLog.Publish(new ActivityLogMessage
+            {
+                TableId = interaction.TableId,
+                Message = note,
+                Source = source,
+                Category = ActivityCategory.Combat,
+                GmOnly = true
+            });
         if (outcome.Warning != null)
             _activityLog.Publish(interaction.TableId, $"Warning: {outcome.Warning}", source, ActivityCategory.Combat);
     }

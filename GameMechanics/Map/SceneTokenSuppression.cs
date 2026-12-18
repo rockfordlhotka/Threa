@@ -23,26 +23,40 @@ public static class SceneTokenSuppression
 {
     /// <summary>
     /// Rebuilds every character token's lights and vision with suppression, from the character's stored
-    /// effects: one read per token that has any (a token whose effects give no light and do nothing to
-    /// sight is left as read - suppression takes away, never adds). A character gone since the tokens were
-    /// read gives its token none.
+    /// effects: one query for all of the scene's characters that have any (a token whose effects give no
+    /// light and do nothing to sight is left as read - suppression takes away, never adds), not one read
+    /// per token (the third review's finding 5). When no token's effects carry any power tags or sources
+    /// and no suppressor is on the scene - the SQL read says so (<see cref="SceneTokenCharacterDto.SuppressionRelevant"/>)
+    /// - the work is skipped entirely and the tokens keep what the SQL gave them. A character gone since
+    /// the tokens were read gives its token none.
     /// </summary>
     public static async Task ApplyAsync(IReadOnlyList<SceneTokenDto> tokens, GameTable? table, ICharacterDal characters)
     {
+        // The cheap pre-check over the SQL rows already read: no token's effects carry power tags, outside
+        // sources or a suppression, so no suppressor is on the scene and nothing can be paused
+        if (!tokens.Any(t => t.Kind == SceneTokenKind.Character && t.Character is { SuppressionRelevant: true }))
+            return;
+        // One query for every character the tokens' lights and vision came from
+        var wanted = tokens
+            .Where(t => t.Kind == SceneTokenKind.Character && t.CharacterId is not null
+                && t.Character is { } character && (character.Lights.Count > 0 || character.Vision.Count > 0))
+            .Select(t => t.CharacterId!.Value)
+            .Distinct()
+            .ToList();
+        if (wanted.Count == 0)
+            return;
+        var byId = new Dictionary<int, Character>();
+        foreach (var character in await characters.GetCharactersByIdsAsync(wanted))
+            byId[character.Id] = character;
         foreach (var token in tokens)
         {
             if (token.Kind != SceneTokenKind.Character || token.CharacterId is not { } characterId
                 || token.Character is not { } character
                 || (character.Lights.Count == 0 && character.Vision.Count == 0))
                 continue;
-            Character stored;
-            try
+            // The character is gone since the tokens were read: its token carries nothing of its effects
+            if (!byId.TryGetValue(characterId, out var stored))
             {
-                stored = await characters.GetCharacterAsync(characterId);
-            }
-            catch (NotFoundException)
-            {
-                // The character is gone since the tokens were read: its token carries nothing of its effects
                 character.Lights = [];
                 character.Vision = [];
                 continue;

@@ -75,14 +75,16 @@ public class ItemActivationService
     private readonly IUnitOfWork _unitOfWork;
     private readonly PowerPoolPayment _pools;
     private readonly ITableDal _tableDal;
+    private readonly IPowerSourceDal _sourceDal;
     private readonly IDiceRoller _dice;
 
     public ItemActivationService(ItemManagementService items, ItemEffectService itemEffects, ICharacterItemDal itemDal,
         CombatService combat, IDataPortal<CharacterEdit> characterPortal, IChildDataPortal<EffectRecord> effectPortal,
-        IUnitOfWork unitOfWork, PowerPoolPayment pools, ITableDal tableDal, IDiceRoller dice)
+        IUnitOfWork unitOfWork, PowerPoolPayment pools, ITableDal tableDal, IPowerSourceDal sourceDal, IDiceRoller dice)
     {
         _pools = pools;
         _tableDal = tableDal;
+        _sourceDal = sourceDal;
         _items = items;
         _itemEffects = itemEffects;
         _itemDal = itemDal;
@@ -233,8 +235,12 @@ public class ItemActivationService
         if (IsOn(character, item.Id, effect) == on)
             throw new InvalidOperationException($"{effect.Name} is already {(on ? "on" : "off")}.");
         // Suppressed on the character (stage 11): the power an item power's effect is can't be switched on while
-        // suppressed - nothing paid, nothing turned on (switching one off is always allowed)
-        if (on && effect.Power is { } power && PowerSuppression.Refusal(character, effect.Name, power) is { } suppressed)
+        // suppressed - nothing paid, nothing turned on (switching one off is always allowed). The source is said
+        // by its name: what the character carries, and the library's for any it doesn't (the third review's finding 6)
+        if (on && effect.Power is { } power
+            && PowerSuppression.Refusal(character, effect.Name, power,
+                await PowerSuppression.MissingSourceNamesAsync(character, power, _sourceDal.GetSourceAsync))
+                is { } suppressed)
             throw new InvalidOperationException(suppressed);
         // A light item's fuel (stage 14): lit, its light lasts as long as the fuel; empty, it won't light
         if (on)
@@ -318,11 +324,20 @@ public class ItemActivationService
     }
 
     // Why the item's On Use powers can't be applied now (stage 11), or null: an effect whose power carries a tag
-    // suppressed on the character, or draws on an outside source cut off for it
-    private static string? SuppressedUseRefusal(CharacterEdit character, ItemTemplate template) =>
+    // suppressed on the character, or draws on an outside source cut off for it. The source is said by its name:
+    // the lookup the caller loaded for the ones the character doesn't carry (the third review's finding 6)
+    private static string? SuppressedUseRefusal(CharacterEdit character, ItemTemplate template,
+        Func<string, string?>? sourceName) =>
         OnUseEffects(template)
-            .Select(e => e.Power is { } power ? PowerSuppression.Refusal(character, e.Name, power) : null)
+            .Select(e => e.Power is { } power ? PowerSuppression.Refusal(character, e.Name, power, sourceName) : null)
             .FirstOrDefault(r => r != null);
+
+    // The name lookup for the item's On Use powers' outside sources (the third review's finding 6)
+    private Task<Func<string, string?>?> UseSourceNamesAsync(CharacterEdit character, ItemTemplate template) =>
+        PowerSuppression.MissingSourceNamesAsync(character,
+            OnUseEffects(template).Select(e => e.Power).OfType<PowerSettings>()
+                .SelectMany(power => PowerSuppression.SourceIdsOf(power) ?? []),
+            _sourceDal.GetSourceAsync);
 
     // A light item's fuel (stage 14): empty, it won't light
     private static void CheckFuel(CharacterItem item, ItemTemplate template, ItemEffectDefinition effect, string name)
@@ -392,7 +407,7 @@ public class ItemActivationService
         if (OnUseEffects(template).Select(e => ItemPowers.SkillRefusal(character, e)).FirstOrDefault(r => r != null) is { } noSkill)
             throw new InvalidOperationException(noSkill);
         // Suppressed on the character (stage 11), before anything is paid: an On Use power's effect can't be applied
-        if (SuppressedUseRefusal(character, template) is { } useSuppressed)
+        if (SuppressedUseRefusal(character, template, await UseSourceNamesAsync(character, template)) is { } useSuppressed)
             throw new InvalidOperationException(useSuppressed);
         var payment = await PlanPaymentAsync(character, item, template, spends, name);
         string costNote = spends.Count > 0 ? $", {ItemPowers.DescribeSpends(spends)}" : "";
@@ -495,8 +510,12 @@ public class ItemActivationService
             if (IsOn(character, due.Item.Id, due.Effect))
                 throw new InvalidOperationException($"{due.Effect.Name} is already on");
             // Suppressed on the character (stage 11): the power can't switch itself on while suppressed, and the
-            // line below reads as a trigger that can't fire
-            if (due.Effect.Power is { } power && PowerSuppression.Refusal(character, due.Effect.Name, power) is { } suppressed)
+            // line below reads as a trigger that can't fire. The source is said by its name: what the character
+            // carries, and the library's for any it doesn't (the third review's finding 6)
+            if (due.Effect.Power is { } power
+                && PowerSuppression.Refusal(character, due.Effect.Name, power,
+                    await PowerSuppression.MissingSourceNamesAsync(character, power, _sourceDal.GetSourceAsync))
+                    is { } suppressed)
                 throw new InvalidOperationException(suppressed);
             CheckFuel(due.Item, due.Template, due.Effect, name);
             var spends = ItemPowers.Spends(due.Effect);
@@ -578,8 +597,12 @@ public class ItemActivationService
                 if (IsOn(character, item.Id, effect))
                     throw new InvalidOperationException($"{effect.Name} is already on");
                 // Suppressed on the character now (stage 11): as the cast that completed while suppressed, it
-                // isn't carried out
-                if (effect.Power is { } power && PowerSuppression.Refusal(character, effect.Name, power) is { } suppressed)
+                // isn't carried out. The source is said by its name: what the character carries, and the
+                // library's for any it doesn't (the third review's finding 6)
+                if (effect.Power is { } power
+                    && PowerSuppression.Refusal(character, effect.Name, power,
+                        await PowerSuppression.MissingSourceNamesAsync(character, power, _sourceDal.GetSourceAsync))
+                        is { } suppressed)
                     throw new InvalidOperationException(suppressed);
                 CheckFuel(item, template, effect, name);
                 // A rolled power (stage 5e): rolled when the full round completes (no multiple-action penalty)
@@ -595,7 +618,7 @@ public class ItemActivationService
                 throw new InvalidOperationException($"{name} is equipped");
             if (OnUseEffects(template).Select(e => ItemPowers.SkillRefusal(character, e)).FirstOrDefault(r => r != null) is { } noSkill)
                 throw new InvalidOperationException(noSkill.TrimEnd('.'));
-            if (SuppressedUseRefusal(character, template) is { } useSuppressed)
+            if (SuppressedUseRefusal(character, template, await UseSourceNamesAsync(character, template)) is { } useSuppressed)
                 throw new InvalidOperationException(useSuppressed.TrimEnd('.'));
             return $"{character.Name} uses {name}{await ApplyUseAsync(character, item, template, name, usedUp, 0)}.";
         }

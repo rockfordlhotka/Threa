@@ -179,8 +179,14 @@ public partial class Play
             try
             {
                 if (GameMechanics.Combat.FullRoundActionPayload.FromJson(done.Payload) is { } action
-                    && await FullRoundCompleter.CompleteAsync(character, action) is { } tookEffect)
-                    AddLogEntry(tookEffect, ActivityCategory.Action);
+                    && await FullRoundCompleter.CompleteAsync(character, action) is { } completion)
+                {
+                    AddLogEntry(completion.Line, ActivityCategory.Action);
+                    // The GM's eyes only at a table; solo play has no players apart from the GM, so the
+                    // completion's GM notes (a dispel's "still sustains") are the player's to read too
+                    foreach (var note in completion.GmNotes)
+                        AddLogEntry(note, ActivityCategory.Action);
+                }
             }
             catch (Exception ex)
             {

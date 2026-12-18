@@ -449,13 +449,15 @@ public class PowerSuppressionTests : TestBase
 
     // An effect on a stored character (so a cast that reloads it sees it), lasting until removed
     private async Task AddStoredEffectAsync(int characterId, string name, EffectState state,
-        EffectType effectType = EffectType.Condition, Guid? sourceEffectId = null)
+        EffectType effectType = EffectType.Condition, Guid? sourceEffectId = null, string? source = null)
     {
         var character = await Characters.FetchAsync(characterId);
         var effect = await Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChildAsync(
             effectType, name, (string?)null, (long?)null, state.Serialize(), character.CurrentGameTimeSeconds);
         if (sourceEffectId != null)
             effect.SourceEffectId = sourceEffectId;
+        if (source != null)
+            effect.Source = source;
         character.Effects.AddEffect(effect);
         character = await character.SaveAsync();
     }
@@ -1111,4 +1113,115 @@ public class PowerSuppressionTests : TestBase
         Assert.AreEqual(0, tokens.Single().Character!.Lights.Count, "the suppressed light is out of the map");
         Assert.AreEqual(0, tokens.Single().Character!.Vision.Count, "and so is the suppressed sight setting");
     }
+
+    // ----- the third review's findings -----
+
+    [TestMethod]
+    public void ExpiryChangeOnAnEffect_DropsTheSuppressionCache()
+    {
+        var (c, portal) = NewCharacter();
+        PutOn(c, portal, "Haste", MagicalBuff(2));
+        // The field runs 30 seconds of game time: while it runs it suppresses Haste
+        PutOn(c, portal, "Anti-magic field", AntiMagic(PowerTags.Magical), durationSeconds: 30);
+        Assert.AreEqual(0, c.Effects.GetAttributeModifier("STR", 10), "while the field runs, it suppresses Haste");
+
+        // The field's expiry is moved into the past - the effect's own ExpiresAtEpochSeconds changes, not the
+        // character's clock. PowerSuppression.Compute reads it to tell an expired effect from one that runs on,
+        // so the change drops the cached suppression set: the next read sees the field expired and Haste
+        // un-suppressed, not the stale set (the third review's finding 1)
+        c.Effects.Single(e => e.Name == "Anti-magic field").ExpiresAtEpochSeconds = c.CurrentGameTimeSeconds - 1;
+
+        Assert.AreEqual(2, c.Effects.GetAttributeModifier("STR", 10),
+            "the changed expiry dropped the cache: the field reads expired and suppresses nothing");
+    }
+
+    [TestMethod]
+    public async Task Dispel_AttackHit_SustainedEffectElsewhere_GoesToTheGmOnly()
+    {
+        // An attack power with dispel tags: its hit removes the defender's magical effects. One of them is
+        // sustained by a caster elsewhere (its concentration is not on the defender), so the dispel leaves the
+        // sustaining to be ended - a GM line ("... still sustains ..."), never one of the public hit lines
+        // (the third review's finding 2)
+        var alia = await CasterAsync(p =>
+        {
+            p.Check = new PowerCheck { Kind = PowerCheckKind.TargetDefense, TV = 8 };
+            p.Delivery = new PowerDelivery { Kind = PowerDeliveryKind.Attack, Range = 3 };
+            p.Outcome = new PowerOutcome { DamageType = "Energy", BaseDamage = 3, DispelTags = [PowerTags.Magical] };
+            p.Tags.Clear();
+        });
+        var bo = await CharacterAsync("Bo", 43, ("Fire Mana", 5));
+        await AddStoredEffectAsync(bo.Id, "Warded", MagicalBuff(1), EffectType.Condition, Guid.NewGuid(), "Alia");
+
+        RollFor(alia, sv: 4);
+        var id = (await Casting.CastAsync(alia.Id, Ward(bo.Id))).InteractionId!.Value;
+        await Payments.LockInDefenseAsync(Caller, id, new TargetingDefenderData { DefenseType = DefenseType.Passive, DodgeAS = 5 });
+        var hit = await Payments.ApplyHitAsync(Caller, id);
+
+        Assert.IsTrue(hit.Outcome!.Applied);
+        CollectionAssert.Contains(hit.Outcome.GmNotes.ToList(),
+            "Alia still sustains Warded, which was dispelled: end it.");
+        Assert.IsFalse(hit.Outcome.EffectsDispelled.Any(l => l.Contains("still sustains")),
+            "the sustaining note is its own GM-only line, not one of the public removals");
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.IsFalse(bo.Effects.Any(e => e.Name == "Warded"), "the hit's dispel removes the sustained effect");
+    }
+
+    [TestMethod]
+    public async Task RitualStep_SuppressionIsCheckedAfterTheClockComesUpToTheTables()
+    {
+        var alia = await RitualCasterAsync();
+        var action = await Extended.BeginRitualAsync(alia.Id, "ward", null);
+
+        // The table's clock runs ahead of Alia's (a character's can lag it). The anti-magic field runs until a
+        // time between her lagging clock and the table's: at her clock magic is still suppressed, at the table's
+        // the field has run on. The step brings her clock up to the table's before it checks suppression, so the
+        // field reads expired and the step is not refused for suppression (the third review's finding 3)
+        var table = await Tables.GetTableAsync(_tableId);
+        var tableNow = CharacterChronicle.TableTime(table);
+        alia = await Characters.FetchAsync(alia.Id);
+        alia.CurrentGameTimeSeconds = tableNow - 100;
+        var field = await Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChildAsync(
+            EffectType.Condition, "Anti-magic field", (string?)null, (long?)null,
+            AntiMagic(PowerTags.Magical).Serialize(), alia.CurrentGameTimeSeconds);
+        field.ExpiresAtEpochSeconds = tableNow - 50;
+        alia.Effects.AddEffect(field);
+        alia = await alia.SaveAsync();
+
+        Assert.IsTrue(PowerSuppression.SuppressedTags(alia).Contains(PowerTags.Magical),
+            "at Alia's lagging clock the field is still running and magic is suppressed");
+
+        string? refusal = null;
+        try
+        {
+            await Extended.TakeStepAsync(action.Id, alia.Id, new ExtendedActionStepRequest { Skill = "Ward" });
+        }
+        catch (InvalidOperationException ex)
+        {
+            refusal = ex.Message;
+        }
+        Assert.IsFalse(refusal?.Contains("suppressed") ?? false,
+            $"the step was refused for suppression although the field had run on by the table's clock: {refusal}");
+    }
+
+    [TestMethod]
+    public async Task SuppressionReason_SourceCutOff_SaysTheNameTheCharacterCarries()
+    {
+        var alia = await CasterAsync();
+        await Services!.GetRequiredService<IPowerSourceDal>().SaveSourceAsync(new PowerSource { Id = "solara", Name = "Solara" });
+        // Refetched after the source was saved: the character carries the library's source names with it, as it
+        // carries the table's states (the third review's finding 6)
+        alia = await Characters.FetchAsync(alia.Id);
+        var portal = Services!.GetRequiredService<IChildDataPortal<EffectRecord>>();
+        PutOn(alia, portal, "Plane-touched", new EffectState
+        {
+            AttributeModifiers = new() { ["STR"] = 2 },
+            PowerSources = ["solara"]
+        });
+        alia.CutOffFromSource("solara", null);
+
+        Assert.AreEqual("draws on Solara, which is cut off from this character",
+            PowerSuppression.SuppressionReason(alia, alia.Effects.Single(e => e.Name == "Plane-touched")),
+            "the character carries the source's name: the reason says the name, not the id (the third review's finding 6)");
+    }
+
 }

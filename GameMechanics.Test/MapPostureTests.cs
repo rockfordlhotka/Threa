@@ -387,6 +387,10 @@ public class MapPostureTests : TestBase
         var w = await SetupAsync(combat: true);
         await SceneDal.SetTokenPostureAsync(w.AliceToken, TokenPosture.Prone);
         var alia = await FetchAsync(w.AlicePc);
+        // Rest is refused at maximum fatigue and standing is refused at no FAT left, while the rolled fatigue
+        // base varies run to run: put Alia's FAT squarely between the two so the setup rest and the stand-up
+        // both get past their fatigue checks. This test is about the AP hold, not the fatigue value
+        alia.Fatigue.Value = 1;
         Services!.GetRequiredService<CombatService>().Rest(alia, 1);
         _ = await alia.SaveAsync();
         SignInAsPlayer(Alice);

@@ -1567,6 +1567,7 @@ namespace GameMechanics
         nameof(PoolsJson),
         nameof(SourceOutagesJson),
         nameof(TableSourcesJson),
+        nameof(SourceNamesJson),
         nameof(Threa.Dal.Dto.Character.SourceOutages),
         nameof(IsBeingSaved),
         nameof(LastConcentrationResult),
@@ -1616,6 +1617,7 @@ namespace GameMechanics
       [Inject] IDataPortal<Reference.SpeciesList> speciesPortal,
       [Inject] Threa.Dal.ISkillDal skillDal,
       [Inject] ITableDal tableDal,
+      [Inject] Threa.Dal.IPowerSourceDal sourceDal,
       [Inject] ICharacterItemDal itemDal,
       [Inject] IMagicSchoolDal schoolDal,
       [Inject(AllowNull = true)] ILogger<CharacterEdit>? logger)
@@ -1626,6 +1628,11 @@ namespace GameMechanics
       LoadProperty(TableIdsProperty, string.Join(',', tables.Select(t => t.Id)));
       // Outside sources as they stand at its table (design/POWERS.md stage 2d) and its own cut-offs
       LoadSources(existing, tables.FirstOrDefault());
+      // The library's source names with them (the third review's finding 6): what suppression says the source by
+      var names = new Dictionary<string, string>(StringComparer.Ordinal);
+      foreach (var source in await sourceDal.GetAllSourcesAsync())
+          names[source.Id] = source.Name;
+      LoadProperty(SourceNamesJsonProperty, JsonSerializer.Serialize(names));
       using (BypassPropertyChecks)
       {
         Csla.Data.DataMapper.Map(existing, this, mapIgnore);

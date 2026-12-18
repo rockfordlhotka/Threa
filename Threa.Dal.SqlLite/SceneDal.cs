@@ -23,11 +23,12 @@ public class SceneDal : ISceneDal
         (SELECT json_extract(sp.Json, '$.Size') FROM Species sp WHERE sp.Id = json_extract(c.Json, '$.Species')),
         (SELECT p.ImageId FROM CharacterPortraits p JOIN MapImages i ON i.Id = p.ImageId
             WHERE p.CharacterId = c.Id AND p.SourceUrl = json_extract(c.Json, '$.ImageUrl')),
-        t.NoticeTV, t.Posture
+        t.NoticeTV, t.Posture, " + CharacterSuppression + @"
         FROM SceneTokens t LEFT JOIN Characters c ON c.Id = t.CharacterId";
     // (Column 33, stage 23: the stored copy of the character's portrait from another site, for its
     // current URL, while that image is still stored; null: none. Column 34, stage 22: the token's
-    // notice TV. Column 35, stage 21: the token's posture)
+    // notice TV. Column 35, stage 21: the token's posture. Column 36, the third review's finding 5:
+    // whether any of the character's active effects carry power tags, outside sources or a suppression)
 
     // Stage 14: the lights of the character's active effects that haven't expired by its clock (the
     // Light key of each effect's behavior state, stored as the effect's CustomProperties text), as a
@@ -49,6 +50,26 @@ public class SceneDal : ISceneDal
           AND coalesce(json_extract(e.value, '$.IsActive'), 1) <> 0
           AND (json_extract(e.value, '$.ExpiresAtEpochSeconds') IS NULL
                OR json_extract(e.value, '$.ExpiresAtEpochSeconds') > coalesce(json_extract(c.Json, '$.CurrentGameTimeSeconds'), 0)))";
+
+    // The third review's finding 5: whether any of the character's active effects' states carry power tags
+    // (PowerTags), outside sources (PowerSources) or a suppression (Suppresses) - the pre-check GameMechanics'
+    // suppression reads the tokens with (SceneTokenSuppression): none of them on any token's effects, and no
+    // suppressor is on the scene, so nothing can be paused and the tokens keep what the SQL read gave them.
+    // It reports what the stored rows carry; the rule itself stays in GameMechanics. The state reads through
+    // the same guarded EffectState expression (a state that isn't JSON is skipped, as the lights and vision do)
+    private const string CharacterSuppression = @"(
+        CASE WHEN EXISTS(
+            SELECT 1 FROM json_each(c.Json, '$.Effects') e
+            WHERE coalesce(json_extract(e.value, '$.IsActive'), 1) <> 0
+              AND (json_extract(e.value, '$.ExpiresAtEpochSeconds') IS NULL
+                   OR json_extract(e.value, '$.ExpiresAtEpochSeconds') > coalesce(json_extract(c.Json, '$.CurrentGameTimeSeconds'), 0))
+              AND ((json_type(json_extract(" + EffectState + @", '$.PowerTags')) = 'array'
+                    AND json_array_length(json_extract(" + EffectState + @", '$.PowerTags')) > 0)
+                OR (json_type(json_extract(" + EffectState + @", '$.PowerSources')) = 'array'
+                    AND json_array_length(json_extract(" + EffectState + @", '$.PowerSources')) > 0)
+                OR (json_type(json_extract(" + EffectState + @", '$.Suppresses')) = 'array'
+                    AND json_array_length(json_extract(" + EffectState + @", '$.Suppresses')) > 0)))
+        THEN 1 ELSE 0 END)";
 
     private readonly SqliteDatabase _db;
 
@@ -816,6 +837,8 @@ public class SceneDal : ISceneDal
             Lights = ReadArray<EffectLightDto>(reader, 29),
             Vision = ReadArray<EffectVisionDto>(reader, 30),
             IsCold = !reader.IsDBNull(31) && reader.GetInt64(31) != 0,
+            // The third review's finding 5: the suppression pre-check over the stored rows
+            SuppressionRelevant = !reader.IsDBNull(36) && reader.GetInt64(36) != 0,
             // Stage 20: the species' size as stored (a name; GameMechanics reads it)
             SpeciesSize = reader.IsDBNull(32) ? null : reader.GetValue(32)?.ToString(),
             PortraitImageId = reader.IsDBNull(33) ? null : reader.GetInt32(33)

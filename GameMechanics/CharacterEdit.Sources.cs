@@ -24,6 +24,14 @@ namespace GameMechanics
     public static readonly PropertyInfo<string> TableSourcesJsonProperty = RegisterProperty<string>(nameof(TableSourcesJson));
     private string TableSourcesJson => ReadProperty(TableSourcesJsonProperty) is { Length: > 0 } json ? json : "{}";
 
+    // The library's source names by id (the third review's finding 6): loaded with the character, as the table's
+    // states are, so the screens that read suppression without a DAL say the source by its name, not its id.
+    // Carried as JSON so they survive the clone on save, like the states are; never saved with the character.
+    // A bare read (no defaulting here) so the property stays a simple managed-property read (CSLA0007); the
+    // empty default is SourceName's to apply.
+    public static readonly PropertyInfo<string> SourceNamesJsonProperty = RegisterProperty<string>(nameof(SourceNamesJson));
+    private string? SourceNamesJson => ReadProperty(SourceNamesJsonProperty);
+
     private Dictionary<string, List<SourceOutage>> StoredSourceOutages() =>
       JsonSerializer.Deserialize<Dictionary<string, List<SourceOutage>>>(SourceOutagesJson) ?? [];
 
@@ -44,6 +52,20 @@ namespace GameMechanics
     /// </summary>
     public PowerSourceState? TableSource(string sourceId) =>
       (JsonSerializer.Deserialize<Dictionary<string, PowerSourceState>>(TableSourcesJson) ?? []).GetValueOrDefault(sourceId);
+
+    /// <summary>
+    /// The outside source <paramref name="sourceId"/>'s display name as the library held it when the character was
+    /// loaded (null: the character carries no name for it - created in memory, or the source added since - and a
+    /// caller with a DAL at hand loads one and passes it, the third review's finding 6). What
+    /// <see cref="Powers.PowerSuppression"/> says the source by when it refuses or explains a suppression.
+    /// </summary>
+    public string? SourceName(string sourceId)
+    {
+      var json = SourceNamesJson;
+      if (string.IsNullOrEmpty(json))
+          json = "{}";
+      return (JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? []).GetValueOrDefault(sourceId);
+    }
 
     /// <summary>When the GM cut this character off from source <paramref name="sourceId"/> (on the character's clock).</summary>
     public IReadOnlyList<SourceOutage> SourceCutOffs(string sourceId) =>

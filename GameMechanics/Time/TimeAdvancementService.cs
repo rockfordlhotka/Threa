@@ -681,18 +681,22 @@ public class TimeAdvancementService
                         // A payload that can't be read is the error path below: the GM is told
                         var action = FullRoundActionPayload.FromJson(result.Payload)
                             ?? throw new InvalidOperationException("its stored action can't be read");
-                        if (await _fullRound.CompleteAsync(character, action, loadedCharacters) is not { } tookEffect)
+                        if (await _fullRound.CompleteAsync(character, action, loadedCharacters) is not { } completion)
                             return null;
                         // A cast's target counts too: the GM's only when either is an NPC the players can't see; a
                         // subtle cast's line names its caster, so it is the GM's only (powers decision 39)
                         var castTarget = action.Cast is { } cast ? loadedCharacters.GetValueOrDefault(cast.TargetId) : null;
-                        advancement.Completions.Add(new ConcentrationLogLine(tookEffect, ActivityCategory.Action,
+                        advancement.Completions.Add(new ConcentrationLogLine(completion.Line, ActivityCategory.Action,
                             GmOnly: action.Cast?.Subtle == true || ActivityLogVisibility.GmOnly(character, castTarget)));
+                        // The GM's eyes only (the third review's finding 2): the completion's GM notes (a dispel's
+                        // "still sustains"), never the line the players see
+                        foreach (var note in completion.GmNotes)
+                            advancement.Completions.Add(new ConcentrationLogLine(note, ActivityCategory.Action, GmOnly: true));
                         // What players see of a subtle cast: what landed, without its caster
                         if (action.Cast is { Subtle: true, SeenLine: { } seen })
                             advancement.Completions.Add(new ConcentrationLogLine(seen, ActivityCategory.Effect,
                                 GmOnly: ActivityLogVisibility.GmOnly(castTarget)));
-                        return tookEffect;
+                        return completion.Line;
                     }
                     break;
 

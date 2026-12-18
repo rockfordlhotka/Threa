@@ -136,9 +136,12 @@ public class EffectRecord : BusinessBase<EffectRecord>
   protected override void OnPropertyChanged(Csla.Core.IPropertyInfo propertyInfo)
   {
     base.OnPropertyChanged(propertyInfo);
-    // A change to what suppression reads - whether the effect is active and the state carrying its tags, its
-    // sources and what it suppresses - drops the character's cached suppression set (review finding 6)
-    if (propertyInfo == IsActiveProperty || propertyInfo == BehaviorStateProperty)
+    // A change to anything PowerSuppression.Compute reads off the effect - whether it is active, the game time
+    // it expires at, its id, and the state carrying its tags, its sources and what it suppresses - drops the
+    // character's cached suppression set (review finding 6; the third review's finding 1: an expiry change is
+    // what the rule reads to tell an expired effect from one that runs on)
+    if (propertyInfo == IsActiveProperty || propertyInfo == ExpiresAtEpochSecondsProperty
+        || propertyInfo == BehaviorStateProperty || propertyInfo == IdProperty)
       (Parent as EffectList)?.InvalidateSuppression();
   }
 

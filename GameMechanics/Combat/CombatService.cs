@@ -145,6 +145,14 @@ public sealed class HitOutcome
 
     /// <summary>A power's RV reading the app doesn't apply itself ("Sense: RVr Good", stage 5d), for the GM; null for none.</summary>
     public string? ScaleReading { get; init; }
+
+    /// <summary>
+    /// Lines for the GM's eyes only (the third review's finding 2), never the public "Warning: ..." line: a
+    /// dispel's "still sustains" notes ("&lt;caster&gt; still sustains &lt;effect&gt;, which was dispelled: end
+    /// it."), which <see cref="ExchangePayments.LogHit"/> logs GM-only. Empty when there are none.
+    /// </summary>
+    public IReadOnlyList<string> GmNotes { get; init; } = [];
+
     public string? Warning { get; init; }
 }
 
@@ -1236,6 +1244,9 @@ public class CombatService
                 resolution.FATDamage > 0 || resolution.VITDamage > 0)];
         List<string> effects = [];
         List<string> dispelled = [];
+        // The GM's eyes only (the third review's finding 2): a dispel's "still sustains" notes, logged GM-only,
+        // never the public "Warning: ..." line
+        List<string> gmNotes = [];
         string? warning = null;
         try
         {
@@ -1257,9 +1268,9 @@ public class CombatService
             foreach (var name in dispel.Removed)
                 dispelled.Add($"{dispelling.PowerName} removes {name} from {defender.Name}");
             // A sustained effect removed from a character it isn't on: the GM is told when its caster isn't
-            // loaded here, as a sustained power's "nothing to sustain" tells (review finding 4)
-            if (dispel.GmNotes.Count > 0)
-                warning = warning == null ? string.Join(" ", dispel.GmNotes) : $"{warning} {string.Join(" ", dispel.GmNotes)}";
+            // loaded here, as a sustained power's "nothing to sustain" tells (review finding 4) - on the GM's
+            // channel only (the third review's finding 2)
+            gmNotes.AddRange(dispel.GmNotes);
         }
 
         // A power attack's effect (stage 5a): from the power's template, as a cast on a willing target puts it on
@@ -1322,6 +1333,7 @@ public class CombatService
             EffectsApplied = effects,
             EffectsDispelled = dispelled,
             ScaleReading = scaleReading,
+            GmNotes = gmNotes,
             Warning = warning
         };
     }

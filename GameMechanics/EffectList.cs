@@ -424,20 +424,29 @@ public class EffectList : BusinessListBase<EffectList, EffectRecord>
       return;
     effect.Behavior.OnExpire(effect, Character);
     var next = effect.NextEffect;
+    // What put the ending effect on (the power's tags and the outside sources its cost drew on, stage 11)
+    // carries into the next effect's state, so the chain stays suppressible and dispellable with its power
+    // (the third review's finding 4)
+    var state = EffectState.Deserialize(effect.BehaviorState);
     Remove(effect);
     if (next != null)
-      StartNextEffect(next, endedAt, effect.Name);
+      StartNextEffect(next, endedAt, effect.Name, state.PowerTags, state.PowerSources);
   }
 
   /// <summary>
   /// Starts <paramref name="next"/> on the character at game time <paramref name="startAt"/>
   /// (through <see cref="AddEffect"/>, so its behavior's stacking rules and OnApply run).
   /// </summary>
+  /// <param name="powerTags">The ending effect's power tags (stage 11), carried into the next effect's state
+  /// so the chain stays what the power's suppression and dispel read (the third review's finding 4); null: none.</param>
+  /// <param name="powerSources">The ending effect's outside sources, carried the same way; null: none.</param>
   /// <returns>The effect, or null if its behavior refused it.</returns>
-  public EffectRecord? StartNextEffect(NextEffect next, long startAt, string? endedEffectName = null)
+  public EffectRecord? StartNextEffect(NextEffect next, long startAt, string? endedEffectName = null,
+      IReadOnlyList<string>? powerTags = null, IReadOnlyList<string>? powerSources = null)
   {
     var portal = ApplicationContext.GetRequiredService<IChildDataPortal<EffectRecord>>();
-    var effect = portal.CreateChild(next.EffectType, next.Name, (string?)null, next.DurationSeconds, next.BehaviorState, startAt);
+    var effect = portal.CreateChild(next.EffectType, next.Name, (string?)null, next.DurationSeconds,
+        EffectState.WithPower(next.BehaviorState, powerTags, powerSources), startAt);
     effect.Description = next.Description;
     effect.IconName = next.IconName;
     effect.Source = endedEffectName;

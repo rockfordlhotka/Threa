@@ -27,19 +27,32 @@ public class FullRoundActionCompleter
         _casting = casting;
     }
 
+    /// <summary>What a completed full-round action logged: the activity log's line, and the notes for the GM's
+    /// eyes only (the third review's finding 2: a full-round cast's dispel note goes on the GM channel, never the
+    /// line the players see).</summary>
+    public sealed record FullRoundCompletion(string Line, IReadOnlyList<string> GmNotes);
+
     /// <summary>
-    /// Carries out <paramref name="payload"/> for <paramref name="character"/>. Returns the activity log's line, or
+    /// Carries out <paramref name="payload"/> for <paramref name="character"/>. Returns what to log, or
     /// null when there's nothing to log (a sprint or a rest, logged when it was taken).
     /// </summary>
     /// <param name="others">The other characters loaded with it (the time system's, which it saves): a cast's target
     /// is found here. Solo play has none, so a cast there lands only on its caster.</param>
-    public async Task<string?> CompleteAsync(CharacterEdit character, FullRoundActionPayload payload,
+    public async Task<FullRoundCompletion?> CompleteAsync(CharacterEdit character, FullRoundActionPayload payload,
         IReadOnlyDictionary<int, CharacterEdit>? others = null) => payload.Kind switch
     {
-        FullRoundActionKind.Cast => await _casting.CompleteAsync(character, payload, others),
-        FullRoundActionKind.Action => $"{character.Name}'s {payload.Name} takes effect.",
-        FullRoundActionKind.Check => _combat.CompleteFullRoundCheck(character, payload).Message,
-        FullRoundActionKind.ItemUse or FullRoundActionKind.ItemToggle => await _activation.CompleteAsync(character, payload),
+        FullRoundActionKind.Cast => await CastCompletionAsync(character, payload, others),
+        FullRoundActionKind.Action => new FullRoundCompletion($"{character.Name}'s {payload.Name} takes effect.", []),
+        FullRoundActionKind.Check => new FullRoundCompletion(_combat.CompleteFullRoundCheck(character, payload).Message, []),
+        FullRoundActionKind.ItemUse or FullRoundActionKind.ItemToggle =>
+            new FullRoundCompletion(await _activation.CompleteAsync(character, payload), []),
         _ => null
     };
+
+    private async Task<FullRoundCompletion?> CastCompletionAsync(CharacterEdit character,
+        FullRoundActionPayload payload, IReadOnlyDictionary<int, CharacterEdit>? others)
+    {
+        var completion = await _casting.CompleteAsync(character, payload, others);
+        return new FullRoundCompletion(completion.Line, completion.GmNotes);
+    }
 }

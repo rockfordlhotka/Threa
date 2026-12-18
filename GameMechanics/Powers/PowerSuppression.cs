@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using GameMechanics.Effects;
 using Threa.Dal.Dto;
 
@@ -61,7 +62,9 @@ public static class PowerSuppression
     /// A power with no tags is never suppressed by tag.
     /// </summary>
     /// <param name="sourceName">The source's display name by its id, where one is known (the sources the
-    /// cast already loads; the static rule has no DAL), or null to say the source by its id only.</param>
+    /// cast already loads; the static rule has no DAL), or null: the character's own carried names are read
+    /// (<see cref="CharacterEdit.SourceName"/>) and the source is said by its id only when the character
+    /// carries no name for it (the third review's finding 6).</param>
     public static string? Refusal(CharacterEdit character, string powerName, PowerSettings power,
         Func<string, string?>? sourceName = null)
     {
@@ -126,6 +129,31 @@ public static class PowerSuppression
                 reasons.Add($"draws on {Named(character, sourceId, sourceName)}, which is cut off {CutOffWhere(character, sourceId)}");
         }
         return reasons.Count > 0 ? string.Join("; ", reasons) : null;
+    }
+
+    /// <summary>
+    /// The name lookup for <paramref name="power"/>'s outside sources (the third review's finding 6): null when
+    /// the power draws on none or the character carries every name (<see cref="Refusal"/> reads the lookup first,
+    /// then the character's own carried names); else a lookup for the ones the character doesn't carry - a source
+    /// added to the library since it was fetched - loaded through <paramref name="load"/> (the caller's DAL at
+    /// hand; null for one that's gone, and its id stands). The raw id stays the last resort.
+    /// </summary>
+    public static Task<Func<string, string?>?> MissingSourceNamesAsync(CharacterEdit character, PowerSettings power,
+        Func<string, Task<PowerSource?>> load) =>
+        MissingSourceNamesAsync(character, SourceIdsOf(power), load);
+
+    /// <summary><see cref="MissingSourceNamesAsync(CharacterEdit, PowerSettings, Func{string, Task{PowerSource?}})"/> over a set of source ids.</summary>
+    public static async Task<Func<string, string?>?> MissingSourceNamesAsync(CharacterEdit character,
+        IEnumerable<string>? sourceIds, Func<string, Task<PowerSource?>> load)
+    {
+        if (sourceIds == null)
+            return null;
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var id in sourceIds.Distinct(StringComparer.Ordinal)
+                     .Where(id => string.IsNullOrEmpty(character.SourceName(id))))
+            if (await load(id) is { } source && !string.IsNullOrEmpty(source.Name))
+                names[id] = source.Name;
+        return names.Count == 0 ? null : id => names.GetValueOrDefault(id);
     }
 
     /// <summary>
@@ -215,10 +243,13 @@ public static class PowerSuppression
         return new SuppressionState(suppressors, cutOff, suppressedIds);
     }
 
-    // The source's display name where one is known (what the caller carries: the sources the cast already
-    // loads), the id otherwise - the static rule has no DAL (review finding 4)
+    // The source's display name where one is known, the id only as a last resort (the third review's finding 6):
+    // first what the caller passes (the sources the cast already loads, review finding 4), then what the character
+    // carries (the library's names loaded with it, CharacterEdit.SourceName), then the id - the static rule has no DAL
     private static string Named(CharacterEdit character, string sourceId, Func<string, string?>? sourceName) =>
-        sourceName?.Invoke(sourceId) is { Length: > 0 } name ? name : sourceId;
+        sourceName?.Invoke(sourceId) is { Length: > 0 } name ? name
+        : character.SourceName(sourceId) is { Length: > 0 } carried ? carried
+        : sourceId;
 
     // Whether the cut-off is the table's ("here") or the character's own ("from this character"), as
     // PowerSources.SpendRefusal says it: the table's outage under way first, then the character's own
