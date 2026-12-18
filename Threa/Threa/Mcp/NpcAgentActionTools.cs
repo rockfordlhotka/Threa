@@ -4,6 +4,7 @@ using GameMechanics.Agents;
 using GameMechanics.Combat;
 using GameMechanics.Map;
 using GameMechanics.Messaging;
+using GameMechanics.Powers;
 using GameMechanics.Reference;
 using GameMechanics.Time;
 using ModelContextProtocol;
@@ -40,6 +41,11 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string Unequip = "unequip";
     public const string ToggleEffect = "toggle_effect";
     public const string UseItem = "use_item";
+    public const string ActivatePower = "activate_power";
+    public const string CounterPower = "counter_power";
+    public const string RecoverPool = "recover_pool";
+    public const string JoinExtendedAction = "join_extended_action";
+    public const string TakeStep = "take_step";
     public const string Move = "move";
     public const string Turn = "turn";
     public const string SetPosture = "set_posture";
@@ -137,16 +143,27 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "the NPC's species' size (" + SpeciesSizes.TvList + "; get_surroundings and get_npc give it). The map's " +
                  "facts are taken again when the exchange resolves: cover, moving, prone/crouching and light left at the map's " +
                  "suggestion follow where the tokens are (and how the NPC's token lies) then (a value you named stays yours), " +
-                 "and the result's MapChanges says what changed. Against a resisted power (get_pending_attacks' ResistWith) " +
+                 "and the result's MapChanges says what changed. The NPC may also cast an instant as the defense (defense \"Power\", with power): get_pending_attacks' " +
+                 "Reactions lists the instants it can cast as a reaction now (its skill id and name); the cast is paid " +
+                 "as its cast at lock-in, never refunded - its boosts are the cast's (apBoost/fatBoost, +1 AS each on " +
+                 "the cast's roll, paid as its cost pays them) and its any-one-school mana ({M}) is paid from anySchool " +
+                 "(as counter_power's). Against a resisted power (get_pending_attacks' ResistWith) " +
                  "the NPC rolls its resistance instead: free, not an action; the defense, boosts, cover and light named are ignored.")]
     public async Task<AgentActionResult> DefendAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attack's interaction id, from get_pending_attacks.")] Guid interactionId,
-        [Description("Optional: Passive, Dodge, Parry (melee only, needs a melee weapon in hand) or ShieldBlock (needs a shield).")]
+        [Description("Optional: Passive, Dodge, Parry (melee only, needs a melee weapon in hand), ShieldBlock (needs a " +
+                     "shield) or Power (casts an instant as the defense; name it with power).")]
         string? defense = null,
         [Description(PayWithDescription)] string? payWith = null,
-        [Description("Optional AP spent for +1 TV each (active defenses).")] int apBoost = 0,
-        [Description("Optional FAT spent for +1 TV each (active defenses).")] int fatBoost = 0,
+        [Description("Optional, for defense \"Power\": the instant to cast as the defense, its skill id or name from " +
+                     "get_pending_attacks' Reactions (the instants the NPC can cast as a reaction now).")] string? power = null,
+        [Description("Optional, for defense \"Power\": the one school the instant's any-one-school mana ({M}) is " +
+                     "paid from, its id or name (as counter_power's anySchool).")] string? anySchool = null,
+        [Description("Optional AP spent for +1 TV each (active defenses; for defense \"Power\": the cast's " +
+                     "+1 AS each, paid as its cost pays them).")] int apBoost = 0,
+        [Description("Optional FAT spent for +1 TV each (active defenses; for defense \"Power\": the cast's " +
+                     "+1 AS each, paid as its cost pays them).")] int fatBoost = 0,
         [Description("Optional, against ranged attacks: the NPC is moving. Default: whether its token has moved this round on the battle map.")] bool? moving = null,
         [Description("Optional, against ranged attacks: the NPC is prone (+2 TV). Default: whether its token is prone on the battle map (set_posture).")] bool? prone = null,
         [Description("Optional, against ranged attacks: the NPC is crouching (+2 TV). Default: whether its token is crouching on the battle map.")] bool? crouching = null,
@@ -209,7 +226,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 Size = targetSize,
                 LightTV = lightTV
             };
-            return await actions.DefendAsync(tableId, interactionId, choices, cancellationToken);
+            return await actions.DefendAsync(tableId, interactionId, choices, power, anySchool, cancellationToken);
         });
     }
 
@@ -389,7 +406,10 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     [Description("Lists everything one of your NPCs carries: each item's id, what's equipped and in which slots, the " +
                  "slots an item goes in (Fits; a one-handed item goes in either hand, a ring on any finger), the " +
                  "container (or Skillwire, for a slotted chip) it's in, whether a curse keeps it on, and what changing " +
-                 "it takes in combat (InCombat: Action, or NotInCombat).")]
+                 "it takes in combat (InCombat: Action, or NotInCombat). Pools: the pools the item holds (a battery, " +
+                 "charges, a light's fuel; design/POWERS.md \"Built (stage 2c)\"), what an item power's costs draw on " +
+                 "(item:battery, item:charges); PowerCost: what the item's power-setting effects cost, in words " +
+                 "(toggle_effect and use_item pay them).")]
     public async Task<Inventory> GetInventoryAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId)
@@ -489,6 +509,182 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         var tableId = TableIdOf(request);
         return await RunAsync(() => actions.UseItemAsync(tableId, npcId, Required(item, nameof(item)),
             ParseCost(payWith), cancellationToken));
+    }
+
+    [McpServerTool(Name = ActivatePower, Title = "Cast a power", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs casts a power (get_npc lists its Powers: Name, Schools, Cost, TV, " +
+                 "Check, Speed - instant, sorcery or ritual - and NotCastable: why it can't be cast now), through the " +
+                 "same services a player's Magic tab casts with (design/POWERS.md \"Built (stage 12)\")." + WaitsForGm +
+                 " The cast's refusals come back at once, before the GM sees anything (nothing is queued); a ritual's " +
+                 "begin pre-checks (suppression, who it's begun for) come back at once too. A ritual power is never " +
+                 "cast: this tool begins it as an extended action instead (the caster joins at once; work it with " +
+                 "take_step, others join it with join_extended_action). A power attack's exchange is waited for, as an " +
+                 "attack's is; a cast that offers itself to its target returns once the offer is made (the target " +
+                 "answers it later, stage 5c: a PowerOffer need, answer_power_offer); an area's or a chain's exchanges " +
+                 "are reported, not waited on. The NPC acts as the GM's hand (design/NPC_AGENT_MCP.md \"7. Powers\"): " +
+                 "what it may do is what the GM's own account may do at the table.")]
+    public async Task<AgentActionResult> ActivatePowerAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The power's skill id or name, from get_npc's Powers.")] string power,
+        [Description("Optional: the target's character id. Leave out (or name the NPC) for the NPC itself (a Self " +
+                     "power's only target). An area's, a place's or a chain's aim goes in areaX/areaY or " +
+                     "areaAtCharacterId; a chain's targets in order, or an area's targets without a map, in targets.")] int? targetId = null,
+        [Description("Optional, for an area or a place: the aim's spot on the map, in squares (with areaY).")] double? areaX = null,
+        [Description("Optional, for an area or a place: the aim's spot's y (with areaX).")] double? areaY = null,
+        [Description("Optional, for an area or a place: a character whose token the aim is at, instead of a spot.")] int? areaAtCharacterId = null,
+        [Description("Optional: a chain's targets in order, or an area's targets without a map: comma-separated " +
+                     "character ids.")] string? targets = null,
+        [Description(PayWithDescription)] string? payWith = null,
+        [Description("Optional: boost points, +1 AS each, paid as the cost pays them.")] int boost = 0,
+        [Description("Optional: how the power's generic points are paid: \"AP\" (2 AP each, the default), \"AP+FAT\" " +
+                     "(1 AP + 1 FAT each) or \"mana\" (genericPool).")] string? genericPay = null,
+        [Description("Optional, with mana payment: the mana pool the generic points come from, its kind " +
+                     "(\"mana:fire\") or a school's name or id (\"fire\", \"Fire\", case-insensitive).")] string? genericPool = null,
+        [Description("Optional: the one school the any-one-school mana ({M}) is paid from, its id or name.")] string? anySchool = null,
+        [Description("Optional: the power's X, paid before the roll.")] int x = 0,
+        [Description("Optional: X's pool, its kind (\"mana:fire\") or a school's name or id; leave out for FAT.")] string? xPool = null,
+        [Description("Optional: straight FAT pumped after a success.")] int pump = 0,
+        [Description("Optional: the pump's pool, its kind or a school's name or id; leave out for FAT.")] string? pumpPool = null,
+        [Description("Optional: VIT driven into FAT when a pool runs short.")] int driveVitality = 0,
+        [Description("Optional: the most Drives the cast may make (default 1).")] int maxDrives = 1,
+        [Description("Optional: skip the power's gestures.")] bool skipGestures = false,
+        [Description("Optional: skip the power's vocals.")] bool skipVocals = false,
+        [Description("Optional: skip the power's components.")] bool skipComponents = false,
+        [Description("Optional: steps down the casting-time ladder (n rounds to n-1 ... to one action), +1 TV each.")] int fasterSteps = 0,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.ActivatePowerAsync(tableId, npcId, new NpcAgentActions.AgentPowerCast
+        {
+            Skill = Required(power, nameof(power)),
+            TargetId = targetId,
+            AreaX = areaX,
+            AreaY = areaY,
+            AreaAtCharacterId = areaAtCharacterId,
+            TargetIds = ParseIdList(targets, nameof(targets)),
+            CostType = ParseCost(payWith),
+            Boost = NotNegative(boost, nameof(boost)),
+            GenericPayment = ParseGenericPayment(genericPay),
+            GenericPool = string.IsNullOrWhiteSpace(genericPool) ? null : genericPool.Trim(),
+            AnySchool = string.IsNullOrWhiteSpace(anySchool) ? null : anySchool.Trim(),
+            X = NotNegative(x, nameof(x)),
+            XPool = string.IsNullOrWhiteSpace(xPool) ? null : xPool.Trim(),
+            Pump = NotNegative(pump, nameof(pump)),
+            PumpPool = string.IsNullOrWhiteSpace(pumpPool) ? null : pumpPool.Trim(),
+            DriveVitality = NotNegative(driveVitality, nameof(driveVitality)),
+            MaxDrives = NotNegative(maxDrives, nameof(maxDrives)),
+            SkipGestures = skipGestures,
+            SkipVocals = skipVocals,
+            SkipComponents = skipComponents,
+            FasterSteps = NotNegative(fasterSteps, nameof(fasterSteps))
+        }, cancellationToken));
+    }
+
+    [McpServerTool(Name = CounterPower, Title = "Counter a power", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs counters someone else's waiting power with an instant (design/POWERS.md " +
+                 "\"Built (stage 5e)\", decision 33): an offer not yet answered or a power attack whose exchange hasn't " +
+                 "resolved. get_npc lists the powers the NPC can counter now (Counters: what it is, who cast it and on " +
+                 "whom); the instant it counters with is one of its instants (get_npc's Powers, the ones castable as a " +
+                 "reaction). On approval PowerCounterService casts the counter: paid and rolled whatever the roll, its " +
+                 "total at least the countered cast's stopping it. The refusals come back at once, before the GM sees " +
+                 "anything (a default). A reaction takes no X, pump, Drive or faster steps.")]
+    public async Task<AgentActionResult> CounterPowerAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("What is countered: \"Offer\" (a cast waiting for its target's answer) or \"Attack\" (a power " +
+                     "attack's exchange), from get_npc's Counters.")] string kind,
+        [Description("The countered power's id, from get_npc's Counters.")] Guid counteredId,
+        [Description("The instant to counter with, its skill id or name (get_npc lists the NPC's powers).")] string skill,
+        [Description(PayWithDescription)] string? payWith = null,
+        [Description("Optional: boost points, +1 AS each, paid as the cost pays them.")] int boost = 0,
+        [Description("Optional: how the instant's generic points are paid: \"AP\" (2 AP each, the default), \"AP+FAT\" " +
+                     "(1 AP + 1 FAT each) or \"mana\" (genericPool).")] string? genericPay = null,
+        [Description("Optional, with mana payment: the mana pool the generic points come from, its kind " +
+                     "(\"mana:fire\") or a school's name or id (\"fire\", \"Fire\", case-insensitive).")] string? genericPool = null,
+        [Description("Optional: the one school the any-one-school mana ({M}) is paid from, its id or name.")] string? anySchool = null,
+        [Description("Optional: skip the instant's gestures.")] bool skipGestures = false,
+        [Description("Optional: skip the instant's vocals.")] bool skipVocals = false,
+        [Description("Optional: skip the instant's components.")] bool skipComponents = false,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.CounterPowerAsync(tableId, npcId,
+            ParseEnum<CounterableKind>(kind, nameof(kind)) ?? throw new McpException("kind must be \"Offer\" or \"Attack\"."),
+            counteredId, Required(skill, nameof(skill)), ParseCost(payWith), NotNegative(boost, nameof(boost)),
+            ParseGenericPayment(genericPay), string.IsNullOrWhiteSpace(genericPool) ? null : genericPool.Trim(),
+            string.IsNullOrWhiteSpace(anySchool) ? null : anySchool.Trim(),
+            skipGestures, skipVocals, skipComponents, cancellationToken));
+    }
+
+    [McpServerTool(Name = RecoverPool, Title = "Gather mana", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs gathers mana for a school (design/POWERS.md \"Built (stage 2b)\"), as " +
+                 "the Magic tab's Gather: the school's mana skill is rolled once against its TV plus the place's lean, " +
+                 "and the mana comes in over minutes of concentration, 1 FAT each. Refused in combat, as a player's is " +
+                 "(the refusal comes back at once, a default). On approval ManaGatheringService starts it: the " +
+                 "concentration runs until the mana is in, the pool is full, the FAT would run out, or the table's clock " +
+                 "moves it (an action, an active defense or an attack breaks it; what came in stays).")]
+    public async Task<AgentActionResult> RecoverPoolAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The pool to gather for, its kind (\"mana:fire\", from get_npc's PowerPools) or a school's name or id " +
+                     "(\"fire\", \"Fire\", case-insensitive).")] string pool,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.RecoverPoolAsync(tableId, npcId, Required(pool, nameof(pool)), cancellationToken));
+    }
+
+    [McpServerTool(Name = JoinExtendedAction, Title = "Join an extended action", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs joins a running extended action at the table (get_table_state's " +
+                 "ExtendedActions: a ritual begun, or another undertaking; design/POWERS.md \"Built (stage 8a)\"). " +
+                 "Joining ends its other concentration and puts on it the action's sustained concentration. On approval " +
+                 "ExtendedActionService makes it (the service's checks are the NPC's, the agent acting for the GM). The " +
+                 "GM's approval comes first (a default); the GM calls whose step it is (AgentExtendedAction's " +
+                 "CalledCharacterId) and waits for it (wait_for_npc_turn reports it). Work the action with take_step.")]
+    public async Task<AgentActionResult> JoinExtendedActionAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The extended action's id, from get_table_state's ExtendedActions.")] int actionId,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.JoinExtendedActionAsync(tableId, npcId, actionId, cancellationToken));
+    }
+
+    [McpServerTool(Name = TakeStep, Title = "Take a step in an extended action", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs takes a step in a running extended action it participates in " +
+                 "(design/POWERS.md \"Built (stage 8a)\"): the skill's AS + boost + the multiple-action penalty + 4dF+ " +
+                 "against the step TV now (risen for every step taken; get_table_state's ExtendedActions gives it, and " +
+                 "the risk track with how much a failed step adds), its SV adding to the running AV. A step is an action " +
+                 "(1 AP + 1 FAT, or 2 AP, plus its boost) that doesn't end the NPC's concentration on the action. A " +
+                 "ritual's step can pour in power (mana, FAT or an outside source: power, powerPool, anySchool). On " +
+                 "approval ExtendedActionService rolls it. The GM's approval comes first (a default); the GM calls whose " +
+                 "step it is (wait_for_npc_turn reports it).")]
+    public async Task<AgentActionResult> TakeStepAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The extended action's id, from get_table_state's ExtendedActions.")] int actionId,
+        [Description("The step's skill, its id or name (the action's Skills when it lists them).")] string skill,
+        [Description(PayWithDescription)] string? payWith = null,
+        [Description("Optional: boost points, +1 AS each, paid as the cost pays them.")] int boost = 0,
+        [Description("Optional: skip the step's components (a ritual step pouring in power).")] bool skipComponents = false,
+        [Description("Optional: power poured into the step (a ritual step): points of mana, FAT or an outside source.")] int power = 0,
+        [Description("Optional: where the poured power comes from, its kind (\"mana:fire\", \"source:<id>\") or a " +
+                     "school's name or id; leave out for FAT.")] string? powerPool = null,
+        [Description("Optional: the one school the any-one-school mana ({M}) is paid from, its id or name.")] string? anySchool = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.TakeExtendedStepAsync(tableId, npcId, actionId,
+            Required(skill, nameof(skill)), ParseCost(payWith), NotNegative(boost, nameof(boost)), skipComponents,
+            NotNegative(power, nameof(power)), string.IsNullOrWhiteSpace(powerPool) ? null : powerPool.Trim(),
+            string.IsNullOrWhiteSpace(anySchool) ? null : anySchool.Trim(), cancellationToken));
     }
 
     [McpServerTool(Name = BuyBackTime, Title = "Buy back time", ReadOnly = false, Destructive = false, Idempotent = false,
@@ -758,6 +954,31 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     /// The defense's size (stage 20): null for none given (the NPC's species' size), else a size's name
     /// (<see cref="SpeciesSizes.TryParseName"/>); a number or anything else is refused.
     /// </summary>
+    // "AP" (2 AP a point, the default), "AP+FAT" (1 AP + 1 FAT) or "mana" (a school's mana pool)
+    private static GenericPayment ParseGenericPayment(string? genericPay) =>
+        genericPay?.Replace(" ", "").ToUpperInvariant() switch
+        {
+            null or "" or "AP" or "2AP" => GenericPayment.TwoAP,
+            "AP+FAT" or "1AP+1FAT" or "APFAT" => GenericPayment.APAndFAT,
+            "MANA" => GenericPayment.Mana,
+            _ => throw new McpException("genericPay must be \"AP\", \"AP+FAT\" or \"mana\".")
+        };
+
+    // Comma-separated character ids (a chain's targets in order, an area's targets without a map)
+    private static IReadOnlyList<int> ParseIdList(string? ids, string name)
+    {
+        if (string.IsNullOrWhiteSpace(ids))
+            return [];
+        var parsed = new List<int>();
+        foreach (var part in ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!int.TryParse(part, out var id))
+                throw new McpException($"{name} must be comma-separated character ids.");
+            parsed.Add(id);
+        }
+        return parsed;
+    }
+
     private static TargetSize? ParseSize(string? size)
     {
         if (string.IsNullOrWhiteSpace(size))

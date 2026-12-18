@@ -22,7 +22,15 @@ public enum ProposalKind
     Equip,
     Unequip,
     Toggle,
-    UseItem
+    UseItem,
+    /// <summary>Stage 12 (design/NPC_AGENT_MCP.md "7. Powers"): casting a power (or beginning a ritual).</summary>
+    Power,
+    /// <summary>Stage 12: countering someone else's waiting power with an instant.</summary>
+    Counter,
+    /// <summary>Stage 12: gathering mana for a school.</summary>
+    Gather,
+    /// <summary>Stage 12: joining an extended action or taking a step in one.</summary>
+    ExtendedStep
     // No Move: an agent moves its NPCs at once (Rocky 2026-12-07; NpcAgentActions.MoveAsync), as it turns them
 }
 
@@ -155,6 +163,10 @@ public class NpcProposalQueue
         ProposalKind.Unequip => "equipment change",
         ProposalKind.Toggle => "item effect toggle",
         ProposalKind.UseItem => "item use",
+        ProposalKind.Power => "power",
+        ProposalKind.Counter => "counter",
+        ProposalKind.Gather => "mana gathering",
+        ProposalKind.ExtendedStep => "extended action step",
         _ => "buy-forward declaration"
     };
 }

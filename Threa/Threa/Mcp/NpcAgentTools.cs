@@ -21,7 +21,10 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
                  "the game time, every NPC (with FAT/VIT pools, AP, wounds and effects), the player " +
                  "characters in brief (use observe_character for more), how many attacks on NPCs are waiting, " +
                  "and in combat the round timeline: the stage (Start, BuyBackCall, Timeline, BuyForwardCall), " +
-                 "the current and next phase around the primary phase P (\"P-2\", \"P\", \"P+1\") and who acts in which phase.")]
+                 "the current and next phase around the primary phase P (\"P-2\", \"P\", \"P+1\") and who acts in which phase. " +
+                 "ExtendedActions: the extended actions running at the table (design/POWERS.md \"Built (stage 8a)\": " +
+                 "id, name, kind, participants, the step TV now, the risk track with how much a failed step adds, " +
+                 "and whose step the GM has called for) - take_step works them, join_extended_action joins them.")]
     public Task<AgentTableState> GetTableStateAsync() => view.GetTableStateAsync(TableId);
 
     [McpServerTool(Name = "get_npc", Title = "Get NPC",
@@ -33,7 +36,15 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
                  "the last skill it used that needs concentration first (use_skill), made when that concentration " +
                  "completed, or why it wasn't rolled. Size: its species' size (Tiny, Small, Medium, Large, Huge): its token's " +
                  "footprint on the battle map unless the GM sized it, and the target size modifier against a ranged attack on it " +
-                 "(" + GameMechanics.Reference.SpeciesSizes.TvList + "), filled in on its defense. Only NPCs at your table.")]
+                 "(" + GameMechanics.Reference.SpeciesSizes.TvList + "), filled in on its defense. " +
+                 "Powers: the powers it knows (design/POWERS.md \"Built (stage 12)\": Id and Name, Level, Category, Tags, " +
+                 "Schools (the schools whose mana its costs draw on, their ids), Cost in words, TV (null: no roll; Check " +
+                 "says it in words), Speed - instant, sorcery or ritual -, TakesRounds (how long it takes), Delivery and " +
+                 "Reach, its Effect, Damage, Healing and DispelTags, whether it's a Ritual (begun as an extended action, " +
+                 "not cast), and NotCastable: why it can't be cast now), what activate_power casts; ItemPools: the pools its items hold (a battery, charges, a light's fuel; " +
+                 "what an item power's costs draw on); Counters: the powers it can counter now (design/POWERS.md " +
+                 "\"Built (stage 5e)\": what they are, who cast them and on whom; counter_power casts an instant " +
+                 "against them). Only NPCs at your table.")]
     public async Task<AgentNpcDetail> GetNpcAsync(
         [Description("The NPC's character id, from get_table_state.")] int characterId)
     {
@@ -76,7 +87,9 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
                  "moves first, what the map filled in (moving, range, cover, light) follows where they are then (a value you " +
                  "named yourself stays yours), and a target out of reach, beyond Extreme range or out of sight calls it off " +
                  "(refunded); the result's MapChanges says what changed. ResistWith set: a power the NPC resists with that " +
-                 "attribute or skill instead of defending (defend rolls it, free).")]
+                 "attribute or skill instead of defending (defend rolls it, free). Reactions: the instants the NPC can cast " +
+                 "as the defense now (design/POWERS.md \"Built (stage 5e)\": skill id and name; defend with defense " +
+                 "\"Power\" and power casts one as the defense).")]
     public async Task<PendingAttacks> GetPendingAttacksAsync() => new(await view.GetPendingAttacksAsync(TableId));
 
     /// <summary>Structured output must be an object, so the list is wrapped.</summary>

@@ -97,6 +97,19 @@ public class PowerCounterService
     {
         // Only for a character the caller may read
         _ = await _characterPortal.FetchAsync(counterId);
+        return await CounterablesForAsync(counterId);
+    }
+
+    /// <summary>
+    /// As <see cref="CounterableAsync(int)"/>, for a character the caller has loaded already (get_npc fetches
+    /// the NPC once and passes it in - task C finding 8): the load is only the read's access check, so the
+    /// loaded character stands in for it.
+    /// </summary>
+    public Task<IReadOnlyList<CounterableCast>> CounterableAsync(CharacterEdit counter) =>
+        CounterablesForAsync(counter.Id);
+
+    private async Task<IReadOnlyList<CounterableCast>> CounterablesForAsync(int counterId)
+    {
         var table = await _tableDal.GetTableForCharacterAsync(counterId);
         if (table == null)
             return [];
@@ -204,7 +217,9 @@ public class PowerCounterService
     // The table's powers that can be countered now, as the caller may know of them
     private async Task<IReadOnlyList<Countered>> CandidatesAsync(Guid tableId)
     {
-        var staff = ThreaPrincipal.IsStaff(_applicationContext.User);
+        // The table's GM and its NPC agent (stage 12: the agent acts for the GM) see every cast, hidden NPCs included
+        var staff = ThreaPrincipal.IsStaff(_applicationContext.User)
+            || ThreaPrincipal.AgentTableId(_applicationContext.User) == tableId;
         var found = new List<Countered>();
         foreach (var offer in _offers.ForTable(tableId))
         {

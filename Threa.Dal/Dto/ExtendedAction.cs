@@ -129,6 +129,12 @@ public class ExtendedAction
     /// <summary>Whose next step the GM has called for (decision 29); cleared when that character steps.</summary>
     public int? CalledCharacterId { get; set; }
 
+    /// <summary>How many times the GM has called for a step (decision 29): each new call raises it, so a key
+    /// built from it changes only when the GM makes a new call - not when a step is taken or another
+    /// participant steps (the NPC agent's turn watcher keys the CalledStep need on it, NpcTurnWatcher). A row
+    /// stored before it reads 0 (System.Text.Json leaves a missing property at its default); no migration: the row is JSON.</summary>
+    public int CallCount { get; set; }
+
     /// <summary>The table's game time when the action was set up.</summary>
     public long StartedAtSeconds { get; set; }
 

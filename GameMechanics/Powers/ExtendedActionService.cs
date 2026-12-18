@@ -335,7 +335,9 @@ public class ExtendedActionService
     /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
     public async Task<List<ExtendedAction>> GetForTableAsync(Guid tableId, bool includeEnded = false)
     {
-        if (!await IsGmAsync(tableId))
+        // The table's GM, and its NPC agent (stage 12, design/NPC_AGENT_MCP.md "7. Powers": the agent acts for the
+        // GM, so it sees the GM's view of the table's extended actions, the risk included)
+        if (!await IsGmAsync(tableId) && ThreaPrincipal.AgentTableId(_applicationContext.User) != tableId)
             throw new UnauthorizedAccessException("Only the table's GM can see an extended action's details.");
         return await _actions.GetForTableAsync(tableId, includeEnded);
     }
@@ -566,7 +568,9 @@ public class ExtendedActionService
                     {
                         return ChangeOutcome.Refuse(notHere);
                     }
-                    if (row.IsNpc && !row.VisibleToPlayers && !ThreaPrincipal.IsStaff(_applicationContext.User))
+                    // The table's GM and its NPC agent (stage 12: the agent acts for the GM) may begin it for a hidden NPC
+                    if (row.IsNpc && !row.VisibleToPlayers && !ThreaPrincipal.IsStaff(_applicationContext.User)
+                        && ThreaPrincipal.AgentTableId(_applicationContext.User) != table.Id)
                         return ChangeOutcome.Refuse(notHere);
                     if (row.DiedAtGameTime != null)
                         return ChangeOutcome.Refuse($"{row.Name} is dead: {power.Name} can't be begun for them.");
@@ -1200,7 +1204,9 @@ public class ExtendedActionService
 
     /// <summary>
     /// GM: calls on a participant to take their next step (decision 29): the action records whose step it is,
-    /// cleared when that character steps. A null <paramref name="characterId"/> clears the call.
+    /// cleared when that character steps, and counts the call (<see cref="ExtendedAction.CallCount"/>: each new
+    /// call raises it, so a key built on it changes only when the GM makes a new call). A null
+    /// <paramref name="characterId"/> clears the call.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">The caller doesn't run the table.</exception>
     /// <exception cref="InvalidOperationException">The action isn't running, or the character isn't in it.</exception>
@@ -1225,6 +1231,9 @@ public class ExtendedActionService
                 if (participant == null)
                     return ChangeOutcome.Refuse($"Character {id} isn't working on {action.Name}.", lines);
                 action.CalledCharacterId = id;
+                // Task C finding 6: every new call raises the count, so a key built on it (the turn watcher's
+                // CalledStep key) changes only when the GM makes a new call - not when a step is taken
+                action.CallCount++;
                 lines.Add(new LogLine($"The GM calls for {participant.Name}'s step in {action.Name}.", GmSource,
                     await HiddenAsync(id)));
             }
@@ -1828,16 +1837,9 @@ public class ExtendedActionService
         throw new UnauthorizedAccessException($"Only the table's GM or the character's player can {what}.");
     }
 
-    // Whether the exception is (or wraps) a <see cref="NotFoundException"/>: the data portal wraps a fetch's
-    // failures (DataPortalException, then CallMethodException, then the fetch's own), so a gone character
-    // reaches the service as the NotFoundException under them
-    private static bool IsGone(Exception ex)
-    {
-        for (var e = ex; e != null; e = e.InnerException)
-            if (e is NotFoundException)
-                return true;
-        return false;
-    }
+    // Whether the exception is (or wraps) a <see cref="NotFoundException"/>: the shared helper (review finding 5:
+    // shared rather than copied, so the watcher and the agent's views catch a gone character the same way)
+    private static bool IsGone(Exception ex) => Gone.IsGone(ex);
 
     // Whether a line about the character is the GM's only (a hidden NPC's is; <see cref="ActivityLogVisibility"/>)
     private async Task<bool> HiddenAsync(int characterId)
