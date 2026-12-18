@@ -502,6 +502,7 @@ public class EffectRecord : BusinessBase<EffectRecord>
       Name = !string.IsNullOrEmpty(dto.Name) ? dto.Name : "Unknown Effect";
       Description = dto.Description;
       Location = dto.WoundLocation;
+      IconName = dto.IconName;
 
       // Load epoch-based expiration
       CreatedAtEpochSeconds = dto.CreatedAtEpochSeconds;
@@ -553,6 +554,7 @@ public class EffectRecord : BusinessBase<EffectRecord>
       dto.EffectType = EffectType;
       dto.Name = Name;
       dto.Description = Description;
+      dto.IconName = IconName;
       dto.Source = Source;
       dto.WoundLocation = Location;
       dto.CurrentStacks = CurrentStacks;

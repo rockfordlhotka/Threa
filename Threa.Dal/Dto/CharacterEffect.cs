@@ -39,6 +39,11 @@ public class CharacterEffect
     public string? Description { get; set; }
 
     /// <summary>
+    /// Icon name for UI display.
+    /// </summary>
+    public string? IconName { get; set; }
+
+    /// <summary>
     /// Description of what caused this effect (spell name, item, attacker, etc.).
     /// </summary>
     public string? Source { get; set; }

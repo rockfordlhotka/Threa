@@ -5,6 +5,7 @@ using GameMechanics.Effects.Behaviors;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Linq;
+using System.Threading.Tasks;
 using Threa.Dal;
 using Threa.Dal.Dto;
 
@@ -1895,7 +1896,32 @@ public class EffectsTests : TestBase
   }
 
   #endregion
+
+  #region Effect persistence
+
+  [TestMethod]
+  public async Task Effect_IconName_SurvivesCharacterSaveAndFetch()
+  {
+    // The effect's icon lives on the EffectRecord but is stored in the character's JSON (the
+    // CharacterEffect DTO is part of it), so the DTO carries it and the record reads and writes it:
+    // an effect with an icon survives a save and fetch of its character.
+    var provider = InitServices();
+    var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
+    var effectPortal = provider.GetRequiredService<IChildDataPortal<EffectRecord>>();
+    var character = dp.Create(42);
+    character.Name = "Test Character";
+
+    var effect = effectPortal.CreateChild(EffectType.Buff, "Heroism", null, null, null);
+    effect.IconName = "heroism";
+    character.Effects.Add(effect);
+
+    character = await character.SaveAsync();
+    var reloaded = await dp.FetchAsync(character.Id);
+
+    var restored = reloaded.Effects.Single(e => e.Id == effect.Id);
+    Assert.AreEqual("Heroism", restored.Name);
+    Assert.AreEqual("heroism", restored.IconName, "the icon survives the save and fetch");
+  }
+
+  #endregion
 }
-
-
-
