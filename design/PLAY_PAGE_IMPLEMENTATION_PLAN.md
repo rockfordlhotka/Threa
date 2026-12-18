@@ -595,4 +595,4 @@ Update documentation.
 - [COMBAT_SYSTEM.md](COMBAT_SYSTEM.md) - Combat mechanics reference
 - [ACTIONS.md](ACTIONS.md) - Action resolution reference
 - [EFFECTS_SYSTEM.md](EFFECTS_SYSTEM.md) - Effects reference
-- [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md) - Magic system reference
+- [POWERS.md](POWERS.md) - Magic/powers system reference

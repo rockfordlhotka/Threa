@@ -1,5 +1,7 @@
 # Combat System Implementation Plan
 
+> **Note (stage 13):** the old magic pipeline - including the `EffectManager` integration described below - is retired; `SpecialActionResolver` is now a pure resolver. See [POWERS.md](POWERS.md) for the current design.
+
 ## Overview
 
 This document outlines the phased approach to implementing the combat system defined in [COMBAT_SYSTEM.md](COMBAT_SYSTEM.md). The implementation leverages existing systems already in place.

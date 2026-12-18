@@ -182,12 +182,6 @@ public class Skill
     public bool CanBeDeleted => Category != SkillCategory.Standard;
 
     /// <summary>
-    /// The old magic code's mana model, read only by the unwired <c>ActionResolver</c>; retired with it
-    /// (design/POWERS.md stage 13). A power's costs are <see cref="Power"/>'s <c>PoolCosts</c>.
-    /// </summary>
-    public List<SkillManaRequirement>? ManaRequirements { get; set; }
-
-    /// <summary>
     /// What the skill does as a power (design/POWERS.md): a spell's costs, speed, requirements, check,
     /// delivery, outcome, pump and lasting. Null for a skill that isn't a power.
     /// </summary>

@@ -73,6 +73,30 @@ of power buys and how long it lasts — plus the effect templates the spells nee
   stored, case-insensitive (the GM's own skill of that name wins, whether or not its id is one of the seed's).
   Re-running changes nothing.
 
+#### Migration 33: Retire the old magic tables
+
+**Applied to:** the `SpellDefinitions`, `CharacterMana`, `SpellLocations`, `LocationEffects`, `EffectDefinitions`,
+`CharacterEffects` and `ItemEffects` tables (powers stage 13, design/POWERS.md "Built (stage 13)", decision 20)
+
+**Purpose:** The old, unwired magic pipeline the powers stages replaced (its `SpellCastingService`, `ManaManager`,
+spell effects and resolvers and `EffectManager`, and the DALs that read and wrote these tables) is retired. The live
+database has **0 rows** in every one of these tables (checked on the 2026-12-17 deploy backup), so no data is lost.
+
+**Changes:**
+```sql
+DROP TABLE IF EXISTS LocationEffects;
+DROP TABLE IF EXISTS SpellLocations;
+DROP TABLE IF EXISTS SpellDefinitions;
+DROP TABLE IF EXISTS CharacterMana;
+DROP TABLE IF EXISTS EffectDefinitions;
+DROP TABLE IF EXISTS CharacterEffects;
+DROP TABLE IF EXISTS ItemEffects;
+```
+
+**Note:** This is the first migration that drops tables. The base schema (migration 2) still creates these tables and
+is left as it was - a released migration is never changed - so a fresh database gets them created there and dropped
+here. **(default)** They are dropped even if a row exists; the migration logs nothing.
+
 ## Adding New Migrations
 
 To add a new migration to a DAL class:

@@ -292,7 +292,7 @@ public class StarterSpellsTests : TestBase
             command.CommandText = """
                 UPDATE Skills SET Name = 'GM own Flare', Json = '{"Id":"spell-flare","Name":"GM own Flare","Category":11,"IsMagic":true}' WHERE Id = 'spell-flare';
                 UPDATE EffectTemplates SET Description = 'GM own dazzle' WHERE Name = 'Flare';
-                DELETE FROM SchemaVersion WHERE Version = 32;
+                DELETE FROM SchemaVersion WHERE Version >= 32;
                 """;
             await command.ExecuteNonQueryAsync();
         }
@@ -330,7 +330,7 @@ public class StarterSpellsTests : TestBase
             command.CommandText = """
                 DELETE FROM Skills WHERE Id = 'spell-fireball';
                 INSERT INTO Skills (Id, Name, Json) VALUES ('gm-fireball', 'Fireball', '{"Id":"gm-fireball","Name":"Fireball","Category":11,"IsMagic":true}');
-                DELETE FROM SchemaVersion WHERE Version = 32;
+                DELETE FROM SchemaVersion WHERE Version >= 32;
                 """;
             await command.ExecuteNonQueryAsync();
         }
@@ -362,7 +362,7 @@ public class StarterSpellsTests : TestBase
             using var command = connection.CreateCommand();
             command.CommandText = """
                 UPDATE EffectTemplates SET IsActive = 0 WHERE Name = 'Terror';
-                DELETE FROM SchemaVersion WHERE Version = 32;
+                DELETE FROM SchemaVersion WHERE Version >= 32;
                 """;
             await command.ExecuteNonQueryAsync();
         }
@@ -395,7 +395,7 @@ public class StarterSpellsTests : TestBase
         {
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
-            command.CommandText = "DELETE FROM SchemaVersion WHERE Version = 32";
+            command.CommandText = "DELETE FROM SchemaVersion WHERE Version >= 32";
             await command.ExecuteNonQueryAsync();
         }
         new SqliteDatabase(DbPath!).EnsureSchema();
@@ -428,7 +428,7 @@ public class StarterSpellsTests : TestBase
             command.CommandText = """
                 DELETE FROM EffectTemplates WHERE Name = 'Terror';
                 INSERT INTO EffectTemplates (Name, EffectType, CreatedAt) VALUES ('Terror', 0, '2026-12-01T00:00:00Z');
-                DELETE FROM SchemaVersion WHERE Version = 32;
+                DELETE FROM SchemaVersion WHERE Version >= 32;
                 """;
             await command.ExecuteNonQueryAsync();
         }

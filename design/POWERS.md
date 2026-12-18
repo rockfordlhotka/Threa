@@ -9,9 +9,9 @@ stage 3a, casting a power on yourself or a willing character ([Built (stage 3a)]
 stage 3b, powering a cast and Drive ([Built (stage 3b)](#built-stage-3b-powering-and-drive)), stage 3c, a cast's
 action options ([Built (stage 3c)](#built-stage-3c-action-options)), stage 3d, items' powers
 ([Built (stage 3d)](#built-stage-3d-items-powers)), stage 4, sockets ([Built (stage 4)](#built-stage-4-sockets)), stages 5a-5e, power attacks to reactions (their Built sections), stage 6, areas and chains ([Built (stage 6)](#built-stage-6-areas-and-chains)), stage 7, powers on a place ([Built (stage 7)](#built-stage-7-powers-on-a-place)), stage 8, extended actions and rituals ([Built (stage 8a)](#built-stage-8a-extended-actions), [Built (stage 8b)](#built-stage-8b-rituals-as-powers)), stage 9, enchanting ([Built (stage 9)](#built-stage-9-enchanting)), and stage 10, starter spells ([Built (stage 10)](#built-stage-10-starter-spells)). The [stages](#stages-one-pr-each) build it; a few [details](#details-to-settle-in-their-stage) are settled in the
-stage that needs them. This replaces the plan in [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md),
-whose three "completed" phases were built before the targeted exchange, effect templates, chained effects,
-full-round actions and the battle map existed, and never reached the app.
+stage that needs them. This replaces the old magic-system implementation plan (since deleted); its three "completed" phases were
+built before the targeted exchange, effect templates, chained effects, full-round actions and the battle map
+existed, and never reached the app.
 
 ## The goal
 
@@ -378,18 +378,6 @@ Water, Light, Life) are seeded.
 | Skill chips in a Skillwire | A host item with a number of slots (`MaxChipSlots`) that takes one item type (skill chips; `ItemManagementService.MoveToContainerAsync` enforces it); what's slotted works while the host is equipped (`CharacterEdit` sets chip-granted skills from equipped Skillwires). Today it passes through only a granted skill |
 | Magic schools | `MagicSchools` table and admin pages (the list's Delete link goes to a page that doesn't exist) |
 
-**Mock or unwired, and why it can't be switched on:**
-- The Play page's Magic tab (`TabPlayMagic`) is a mock: mana 0 of `Level * 2`, Gather and Cast do nothing. Spell
-  skills can only be "used" as plain skill checks from the Actions tab, with no mana and no effect.
-- `SpellCastingService`, `ManaManager`, four spell-type resolvers, a second "spell effect" pipeline (`ISpellEffect`
-  with its own damage and healing tables and "pump"), `EffectManager` and its tables (`CharacterEffects`,
-  `EffectDefinitions`), `SpellDefinitions`, `CharacterMana`, `SpellLocations`/`LocationEffects`: tests only. They
-  apply effects to a table the app doesn't read (and the one call would throw: wrong overload), pay no AP or FAT,
-  skip the real AS, never apply damage, use narrative locations instead of the map, and hold four different mana
-  models and a fixed school enum that GM-made schools can't use.
-- The implants design (IMPLANTS_SYSTEM.md) describes power (batteries, recharge on rest), EMP and conditional
-  activation; none of that exists in code.
-
 ## The shared model
 
 ### A power's settings
@@ -575,8 +563,8 @@ A coven raises a ward around a keep before the siege.
   told when the speed changes: **an instant takes one action** is a rule on the skill's `Takes`. A skill made a
   power gets its category's tag (`PowerTags.DefaultFor`: a spell is magical); only a power's category saves the
   settings (`PowerSkills.IsPowerCategory`). The old pump flags on `Skill` (`CanPumpWithFatigue`,
-  `CanPumpWithMana`, `PumpDescription`) are gone; `ManaRequirements` stays until stage 13 (only the unwired
-  `ActionResolver` reads it).
+  `CanPumpWithMana`, `PumpDescription`) are gone; `ManaRequirements` went in stage 13, with the old magic code and
+  the unwired `ActionResolver` that was its only reader.
 - **The skill editor's Power section** is the `PowerSettingsEditor` component (`Threa.Client/Components/Shared`),
   rows of its owner's form table, so the item effect dialog can use the same one later.
 - **Schools and mana skills** (migration 26): the fifth core school, **Dark** (migration 27 turns a Shadow school
@@ -1699,6 +1687,49 @@ GM-approved proposals like `attack`. There is no second casting path: `activate_
   hidden TVs and the GM's extended-action lines included (`PowerCounters.CandidatesAsync`,
   `PowerCastingService`'s hidden-target check, `ExtendedActionService`'s ritual and table reads). **(default)**
 
+## Built (stage 13): the old magic code retired
+
+Decision 20 ("Retire it once covered") is done. The old, unwired magic pipeline the powers stages replaced is gone,
+and its tables go in migration 33. The live database had **0 rows** in every one of them (checked on the
+2026-12-17 deploy backup), so no data is lost.
+
+- **The code that went** (`GameMechanics`): `SpellCastingService`, `ManaManager`, the spell-effect pipeline
+  (`ISpellEffect`, its spell effects, `SpellEffectFactory`), the spell resolvers (`Magic/Resolvers/*`),
+  `EffectManager` and the effect rules only it used (`EffectCalculator`, `EffectModifierExtensions`), and the
+  unwired `ActionResolver` (with the `SprintResolver` that was its only caller). The magic schools, mana skills and
+  pools the powers stages built are untouched. Their tests went too (`MagicSystemTests`, `SpellEffectTests`,
+  `SpellResolverTests`, `EffectsSystemTests`, `ActionResolverTests`); tests that covered live code were kept and
+  rewritten against the live path. `SpecialActionResolver` still resolves special actions — its optional
+  `EffectManager` (the old effect pipeline) is the only thing that went with it.
+- **The DAL that went:** the interfaces, implementations, DTOs and DI registrations of the old magic data —
+  `ISpellDefinitionDal`/`SpellDefinitionDal`/`SpellDefinition`, `IManaDal`/`ManaDal`/`CharacterMana`,
+  `ILocationEffectDal`/`LocationEffectDal`/`SpellLocation` (and `LocationEffect`),
+  `IEffectDefinitionDal`/`EffectDefinitionDal`/`EffectDefinition`, `ICharacterEffectDal`/`CharacterEffectDal`,
+  `IItemEffectDal`/`ItemEffectDal`/`ItemEffect`, and the `EffectImpact`/`EffectImpactType`/`EffectTargetType`/
+  `StackBehavior`/`MagicSchool`/`SpellType`/`SkillManaRequirement` DTOs only they used. The **`CharacterEffect` DTO
+  stays** — the map reads it (`EffectLights.On`/`EffectVision.On`, `SceneDal`) — only its `Definition` navigation
+  property (whose type went) is gone. The old effect rules (stacking, DoT ticks) lived only in
+  `CharacterEffectDal`/`ItemEffectDal` and nothing live used them, so they went with those DALs; none had to move
+  to `GameMechanics`.
+- **Leftovers on live types:** `Skill.ManaRequirements` (and `SkillManaRequirement`) went — old stored skill JSON
+  with the key is ignored on load (the serializer skips unknown members). `PowerOutcome.ResultTable` (not used; a
+  stored value is ignored) went. **(default)** `ResultTableType`'s `SpellEffect` and `ManaRecovery` stay: the enum
+  is stored (numeric values in a skill's `ResultTable`), and removing members could orphan them.
+- **Migration 33** ("Retire the old magic tables"): `DROP TABLE IF EXISTS` for `SpellDefinitions`,
+  `CharacterMana`, `SpellLocations`, `LocationEffects`, `EffectDefinitions`, `CharacterEffects` and `ItemEffects` —
+  every table whose DAL is gone; nothing live reads `CharacterEffects`/`ItemEffects` (the SQL strings were checked).
+  **(default)** They are dropped even if a row exists; the migration logs nothing. The base schema (migration 2)
+  still creates them and is left as it was — a released migration is never changed — so a fresh database gets them
+  created there and dropped in 33.
+- **`ItemEffectDefinition.EffectDefinitionId`:** **(default)** it was to go if nothing live read it, but the GM's
+  item-effect editor still reads and writes it (it keeps the effect template an item effect was made from), so it
+  stays.
+
+- **The docs:** `design/MAGIC_SYSTEM_IMPLEMENTATION.md` - **(default)** deleted; this page supersedes it, and the
+  links to it (here, in PLAY_PAGE_IMPLEMENTATION_PLAN.md and PLAY_PAGE_DESIGN.md) now point to this page.
+  `COMBAT_IMPLEMENTATION_PLAN.md` and `DATABASE_DESIGN.md` - which described the old pipeline and its tables as
+  current - got a one-line note pointing here.
+
 ## Stages (one PR each)
 
 Each stage leaves the app working, and each shared piece is built once and used by everything after it.
@@ -1740,8 +1771,8 @@ Each stage leaves the app working, and each shared piece is built once and used 
 12. **NPC agents (built)** ("Built (stage 12)"). `activate_power` (a proposal like `attack`; covers spells and items —
     an item's powers through the agent's `toggle_effect` and `use_item`, with their pools and costs visible),
     `recover_pool`, and taking a step in an extended action.
-13. **Retire the old magic code** with its tables in a migration, which also takes the effect rules out of the
-    DAL.
+13. **Retire the old magic code (built)** ("Built (stage 13)") with its tables in a migration, which also takes the
+    effect rules out of the DAL.
 
 Hacking, crafting projects and implant installation use the extended action when they're built; psionics or
 prayers later are a pool kind, a skill category's Power section, their powers as data and only what is genuinely

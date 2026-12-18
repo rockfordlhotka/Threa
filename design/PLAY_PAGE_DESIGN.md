@@ -7,7 +7,7 @@ The Play Page is the primary interface for players during active gameplay. It pr
 **Related Documents**:
 - [Actions](ACTIONS.md) - Universal action resolution framework
 - [Combat System](COMBAT_SYSTEM.md) - Combat mechanics and workflows
-- [Magic System Implementation](MAGIC_SYSTEM_IMPLEMENTATION.md) - Spell casting and mana
+- [Powers](POWERS.md) - Spell casting and mana
 - [Effects System](EFFECTS_SYSTEM.md) - Wounds, conditions, buffs, debuffs
 
 ---
@@ -701,4 +701,4 @@ All combat and skill actions should publish to the Activity Log for table visibi
 - [ACTIONS.md](ACTIONS.md) - Action resolution framework
 - [COMBAT_SYSTEM.md](COMBAT_SYSTEM.md) - Combat mechanics
 - [EFFECTS_SYSTEM.md](EFFECTS_SYSTEM.md) - Effect types and behaviors
-- [MAGIC_SYSTEM_IMPLEMENTATION.md](MAGIC_SYSTEM_IMPLEMENTATION.md) - Magic system details
+- [POWERS.md](POWERS.md) - Magic/powers system details

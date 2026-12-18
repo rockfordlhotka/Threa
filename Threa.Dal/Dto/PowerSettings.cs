@@ -262,12 +262,6 @@ public class PowerOutcome
     public int BaseDamage { get; set; }
 
     /// <summary>
-    /// Not used: the skill check tables were never read for a power. Its outcome reads an RV scale instead
-    /// (<see cref="Scale"/>, stage 5d); a stored value is ignored.
-    /// </summary>
-    public ResultTableType? ResultTable { get; set; }
-
-    /// <summary>
     /// The RV scale its outcome reads from the SV (design/POWERS.md stage 5d, decisions 42 and 45): RVs damage, an RVe or
     /// RVx duration or RVe healing, or a value reported for the GM to apply.
     /// </summary>

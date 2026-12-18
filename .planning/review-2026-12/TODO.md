@@ -22,9 +22,10 @@ battle map (stages 1–25) and called rolls were built on top.
 2. **Threa.Client → Razor class library**: done (2026-12-12, #345). `Microsoft.NET.Sdk.Razor` with the
    ASP.NET Core framework reference; the WebAssembly packages, `Program.cs`, render mode and debugging are gone; the
    server sets `RequiresAspNetWebAssets=true` so blazor.web.js survives a restore from project files alone.
-3. **Effect stacking and DoT ticks in the DAL** (`CharacterEffectDal`/`ItemEffectDal`): only the in-progress
-   Magic/`EffectManager` code uses them; move to GameMechanics with the Magic work, not before. The magic plan is
-   design/POWERS.md (2026-12-12); Rocky decided 2026-12-12 (decision 20): retire the old magic code with its tables in its last stage (13), which settles this.
+3. **Effect stacking and DoT ticks in the DAL** (`CharacterEffectDal`/`ItemEffectDal`): **done (stage 13).** Only the
+   in-progress Magic/`EffectManager` code used them. Rocky decided 2026-12-12 (decision 20): retire the old magic code
+   with its tables in its last stage (13) - design/POWERS.md "Built (stage 13)". Stage 13 removed those DALs and the
+   stacking/DoT rules inside them; nothing live used the rules, so there was nothing to move to GameMechanics.
 4. Page checks into the BOs: done (2026-12-12): attribute base at least 1 (`AttributeEdit` rule), skill level at
    least 0 (`SkillEdit` rule), standard skills never removed (`SkillAdvancement.IsStandard`, `RemoveFromTemplate`);
    the GM sheet reads the rules. **Left:** local (solo) attacks never apply attacker effects (can't tell a hit).

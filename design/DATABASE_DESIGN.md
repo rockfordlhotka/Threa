@@ -1,5 +1,7 @@
 # Threa TTRPG Assistant - Database Design
 
+> **Note (stage 13):** the old magic tables (SpellDefinitions, CharacterMana, SpellLocations, LocationEffects, EffectDefinitions, CharacterEffects, ItemEffects) are dropped by migration 33. See [POWERS.md](POWERS.md) for the current powers design.
+
 ## Overview
 
 This document outlines the database schema design for the Threa TTRPG Character Sheet Assistant, focusing on the skill-based character progression system.

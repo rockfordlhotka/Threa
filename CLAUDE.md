@@ -108,8 +108,7 @@ The Play page's own action modes in `Threa.Client/Components/Pages/GamePlay` (`A
 ### What is wired up and what isn't
 
 Not called by the app (only by tests), so check before building on them:
-- **Magic** (`GameMechanics/Magic`: `SpellCastingService`, `ManaManager`, spell resolvers and effects) and the **`EffectManager`** effect model: in progress. `EffectManager` writes the `CharacterEffects` table, which the app doesn't read; live effects are `EffectRecord`s on the character (`CharacterEdit.Effects`). New spell or ammo effects should apply through `EffectRecord`.
-- Older resolvers: `AttackResolver`, `DefenseResolver`, `RangedAttackResolver`, `SpecialActionResolver`, `ActionResolver`/`SprintResolver`, `CooldownTracker`. (`DefenseResolver`'s concentration rules are on the live path now, in `CombatService`.)
+- Older resolvers: `AttackResolver`, `DefenseResolver`, `RangedAttackResolver`, `SpecialActionResolver`, `CooldownTracker`. (`DefenseResolver`'s concentration rules are on the live path now, in `CombatService`.)
 
 ## Design Documentation
 

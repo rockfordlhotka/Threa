@@ -55,6 +55,7 @@ internal static class SchemaInitializer
         new(30, "Powers: a Skillwire's chip slots become its chip sockets", MoveChipSlotsToSockets),
         new(31, "Powers: extended actions (rituals, hacks, crafting) at a table", CreateExtendedActions),
         new(32, "Powers: the starter spells (the reviewed set, seeded per school)", AddStarterSpells),
+        new(33, "Retire the old magic tables (powers stage 13)", RetireOldMagicTables),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -319,6 +320,24 @@ internal static class SchemaInitializer
             DELETE FROM JoinRequests
                 WHERE CharacterId NOT IN (SELECT Id FROM Characters)
                    OR TableId NOT IN (SELECT Id FROM GameTables);");
+    }
+
+    // Migration 33, powers stage 13 (design/POWERS.md decision 20): the old magic pipeline the powers stages
+    // replaced is retired, and with it the tables only its DALs read and wrote. The live database has no rows in
+    // any of them (checked on the 2026-12-17 deploy backup), so nothing is lost; they are dropped even if a row
+    // exists, and the migration logs nothing. The base schema (migration 2) still creates them and is left as it
+    // was - a released migration is never changed - so a fresh database gets them dropped here, and a database
+    // that already ran migration 32 gets them dropped now.
+    private static void RetireOldMagicTables(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, @"
+            DROP TABLE IF EXISTS LocationEffects;
+            DROP TABLE IF EXISTS SpellLocations;
+            DROP TABLE IF EXISTS SpellDefinitions;
+            DROP TABLE IF EXISTS CharacterMana;
+            DROP TABLE IF EXISTS EffectDefinitions;
+            DROP TABLE IF EXISTS CharacterEffects;
+            DROP TABLE IF EXISTS ItemEffects;");
     }
 
     // An effect can set off another when it ends (design/EFFECTS_SYSTEM.md "When an Effect Ends"); a

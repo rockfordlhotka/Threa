@@ -1,11 +1,9 @@
 using System;
-using System.Threading.Tasks;
-using GameMechanics.Effects;
 
 namespace GameMechanics.Combat.SpecialActions
 {
   /// <summary>
-  /// Resolves special combat actions and applies effects.
+  /// Resolves special combat actions (knockback, disarm, called shot, stunning blow).
   /// </summary>
   public class SpecialActionResolver
   {
@@ -14,23 +12,13 @@ namespace GameMechanics.Combat.SpecialActions
     private const int StunCriticalThreshold = 10;
 
     private readonly IDiceRoller _diceRoller;
-    private readonly EffectManager? _effectManager;
 
     /// <summary>
-    /// Creates a resolver without effect management (for testing).
+    /// Creates a resolver.
     /// </summary>
     public SpecialActionResolver(IDiceRoller diceRoller)
     {
       _diceRoller = diceRoller;
-    }
-
-    /// <summary>
-    /// Creates a resolver with effect management.
-    /// </summary>
-    public SpecialActionResolver(IDiceRoller diceRoller, EffectManager effectManager)
-    {
-      _diceRoller = diceRoller;
-      _effectManager = effectManager;
     }
 
     /// <summary>
@@ -80,41 +68,6 @@ namespace GameMechanics.Combat.SpecialActions
         SpecialActionType.StunningBlow => ResolveStunningBlow(request, effectiveAS, attackRoll, av, tv, sv),
         _ => throw new InvalidOperationException($"Unknown action type: {request.ActionType}")
       };
-    }
-
-    /// <summary>
-    /// Resolves a special action and applies effects to the target character.
-    /// </summary>
-    public async Task<SpecialActionResult> ResolveAndApplyAsync(
-      SpecialActionRequest request,
-      int targetCharacterId)
-    {
-      var result = Resolve(request);
-
-      if (result.Success && _effectManager != null)
-      {
-        await ApplyEffectsAsync(result, targetCharacterId);
-      }
-
-      return result;
-    }
-
-    /// <summary>
-    /// Resolves a special action with explicit TV and applies effects.
-    /// </summary>
-    public async Task<SpecialActionResult> ResolveWithTVAndApplyAsync(
-      SpecialActionRequest request,
-      int tv,
-      int targetCharacterId)
-    {
-      var result = ResolveWithTV(request, tv);
-
-      if (result.Success && _effectManager != null)
-      {
-        await ApplyEffectsAsync(result, targetCharacterId);
-      }
-
-      return result;
     }
 
     private SpecialActionResult ResolveKnockback(
@@ -184,51 +137,6 @@ namespace GameMechanics.Combat.SpecialActions
 
       return SpecialActionResult.StunningBlowSuccess(
         effectiveAS, attackRoll, av, tv, sv, stunDuration, causedUnconscious);
-    }
-
-    private async Task ApplyEffectsAsync(SpecialActionResult result, int targetCharacterId)
-    {
-      if (_effectManager == null) return;
-
-      switch (result.ActionType)
-      {
-        case SpecialActionType.Knockback:
-          // Knockback is immediate - target cannot act for duration
-          // This is tracked in combat state, not as an Effect
-          // If critical, apply Prone effect
-          if (result.KnockedProne)
-          {
-            await _effectManager.ApplyEffectAsync(targetCharacterId, "Prone");
-          }
-          break;
-
-        case SpecialActionType.StunningBlow:
-          if (result.CausedUnconscious)
-          {
-            await _effectManager.ApplyEffectAsync(targetCharacterId, "Unconscious");
-          }
-          else if (result.StunDurationSeconds.HasValue)
-          {
-            // Apply Stunned effect - duration is in seconds
-            // Convert to rounds (3 seconds per round, round up)
-            int durationRounds = (int)Math.Ceiling(result.StunDurationSeconds.Value / 3.0);
-            await _effectManager.ApplyEffectAsync(
-              targetCharacterId,
-              "Stunned",
-              durationOverride: durationRounds);
-          }
-          break;
-
-        case SpecialActionType.Disarm:
-          // Disarm result is handled by combat state/game master
-          // Mark weapon as dropped in character's equipment
-          break;
-
-        case SpecialActionType.CalledShot:
-          // Damage/wounds applied through normal damage resolution
-          // This result provides the location and damage for that process
-          break;
-      }
     }
   }
 }
