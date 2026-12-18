@@ -630,7 +630,7 @@ public class NpcAgentActions
     /// </summary>
     /// <exception cref="AgentActionException">The defense can't be proposed.</exception>
     public async Task<AgentActionResult> DefendAsync(Guid tableId, Guid interactionId, DefenseChoices choices,
-        string? reactionSkill = null, CancellationToken cancellationToken = default)
+        string? reactionSkill = null, string? anySchool = null, CancellationToken cancellationToken = default)
     {
         // Powers stage 5e (design/POWERS.md "Built (stage 12)"): a power defense casts an instant; the agent names
         // it (get_pending_attacks' Reactions lists the instants the NPC can cast as a reaction now)
@@ -646,8 +646,13 @@ public class NpcAgentActions
             {
                 DefenseType = choices.DefenseType,
                 CostType = choices.CostType,
-                APBoost = choices.APBoost,
-                FATBoost = choices.FATBoost,
+                // Review finding 1: as the Play page's defense panel builds it, the boosts are the cast's, not the
+                // defense's - an instant cast as the defense is boosted as a cast (DefenseOptions.Validate refuses
+                // a Power defense with boosts of its own, so keeping them here would refuse every boosted one).
+                // They go on the cast's cost below (+1 AS each, paid as the cost type pays them;
+                // PowerCastingService.ReactAsync rolls with the cast's Boost)
+                APBoost = 0,
+                FATBoost = 0,
                 IsMoving = choices.IsMoving,
                 IsProne = choices.IsProne,
                 IsCrouching = choices.IsCrouching,
@@ -655,13 +660,14 @@ public class NpcAgentActions
                 Size = choices.Size,
                 LightTV = choices.LightTV,
                 MapPostureBuiltFrom = choices.MapPostureBuiltFrom,
-                // As the Play page's defense panel builds it: the boosts are the cast's (+1 AS each), paid as
-                // the cost type pays them (PowerCastingService.ReactAsync rolls with the cast's Boost)
                 Reaction = new CastRequest
                 {
                     SkillId = instant.Skill.Id,
                     Cost = ActionCost.For(choices.CostType, choices.APBoost, choices.FATBoost),
-                    Boost = choices.APBoost + choices.FATBoost
+                    Boost = choices.APBoost + choices.FATBoost,
+                    // Review finding 4: the one school the instant's any-one-school mana ({M}) is paid from,
+                    // resolved as counter_power resolves it
+                    AnySchool = ResolveSchool(defender, anySchool)
                 }
             };
         }
@@ -1748,9 +1754,11 @@ public class NpcAgentActions
     /// player's Magic tab casts it, through <see cref="PowerCastingService.CastAsync"/>: the refusals are checked
     /// before the GM sees anything (the agent gets the refusal at once, nothing queued - a default), the cast is
     /// proposed with its summary, and on approval it is checked again with fresh state and cast (as the NPC's
-    /// GM: the agent acts for the GM). A ritual power is begun as an extended action instead. A power attack's
-    /// exchange is waited for, as an <c>attack</c>'s is; an offer to a target waits for the target's answer
-    /// (stage 5c) and an area's or a chain's exchanges are reported, not waited on.
+    /// GM: the agent acts for the GM). A ritual power is begun as an extended action instead (its begin
+    /// pre-checks come back at once too). A power attack's exchange is waited for, as an <c>attack</c>'s is;
+    /// an offer to a target returns once the offer is made (the target answers it later, stage 5c: a
+    /// <c>PowerOffer</c> need, <c>answer_power_offer</c>) and an area's or a chain's exchanges are reported,
+    /// not waited on.
     /// </summary>
     /// <exception cref="AgentActionException">The cast can't be proposed (the refusal says why).</exception>
     public async Task<AgentActionResult> ActivatePowerAsync(Guid tableId, int npcId, AgentPowerCast request,
@@ -1837,19 +1845,41 @@ public class NpcAgentActions
             "when the round ends, and its hit lands then if nobody answers.", proposal.Id);
     }
 
-    // A ritual power's begin (stage 8b): proposed like any cast, begun through ExtendedActionService on approval
+    // A ritual power's begin (stage 8b): proposed like any cast, begun through ExtendedActionService on approval.
+    // Review finding 6: the begin's pre-checks run before Submit, as the cast path's refusals-before-the-queue
+    // default is (design/NPC_AGENT_MCP.md "7. Powers") - a ritual that can't be begun now comes back at once,
+    // nothing queued for the GM. They are what BeginRitualAsync itself refuses, checked up front where it can
+    // be: the NPC's ability to act, suppression on the NPC (a ritual's NotCastable is its suppression - a
+    // cast's NotYet says "begin it as an extended action", which is this path), another extended action's
+    // concentration of its own, and whom it's begun for. A ritual's begin is never refused for its pools:
+    // each step's costs are the stepper's own.
     private async Task<AgentActionResult> BeginRitualProposalAsync(Guid tableId, CharacterEdit npc, CastablePower power,
         int? targetId, CancellationToken cancellationToken)
     {
+        if (npc.CannotActReason is { } cannotAct)
+            throw new AgentActionException($"{cannotAct}: {npc.Name} can't begin {power.Name}.");
+        if (PowerSuppression.Refusal(npc, power.Name, power.Power, sourceId => npc.SourceName(sourceId))
+                is { } suppressed)
+            throw new AgentActionException(suppressed);
+        if (npc.GetConcentrationType() == ExtendedActions.ConcentrationType)
+            throw new AgentActionException($"{npc.Name} is already taking part in another extended action.");
+
+        // Whom it's begun for, as BeginRitualAsync resolves it (rule 3): an Other ritual reaches someone
+        // else - the target must be picked (its own caster is itself), be at the table and be alive; a Self
+        // ritual's is the caster; an attack, area, chain or place ritual needs no character target, its
+        // outcome reported for the GM to apply
         string? targetName = null;
+        if (power.Power.Delivery.Kind == Threa.Dal.Dto.PowerDeliveryKind.Other && targetId is null)
+            throw new AgentActionException($"{power.Name} reaches someone else: pick who it is begun for.");
         if (targetId is { } t && t != npc.Id)
         {
             var characters = await _characterListPortal.FetchAsync(tableId);
-            targetName = characters.FirstOrDefault(c => c.CharacterId == t)?.CharacterName
+            var target = characters.FirstOrDefault(c => c.CharacterId == t)
                 ?? throw new AgentActionException($"Character {t} isn't at this table.");
+            if (target.IsDead && power.Power.Delivery.Kind == Threa.Dal.Dto.PowerDeliveryKind.Other)
+                throw new AgentActionException($"{target.CharacterName} is dead: {power.Name} can't be begun for them.");
+            targetName = target.CharacterName;
         }
-        if (npc.CannotActReason is { } cannotAct)
-            throw new AgentActionException($"{cannotAct}: {npc.Name} can't begin {power.Name}.");
 
         var proposal = Submit(new NpcProposal
         {
@@ -1876,8 +1906,10 @@ public class NpcAgentActions
                 $"{npc.Name} begins the ritual {power.Name} as an extended action (\"{begun.Name}\", id {begun.Id}); " +
                 "its steps pour the power in, and take_step or join_extended_action work it.", proposal.Id);
         }
+        // Review finding 7: the gone forms as above (the shared Gone helper covers the NotFoundException and
+        // its DataPortalException-wrapped form)
         catch (Exception ex) when (ex is AgentActionException or AgentAccessException or UnauthorizedAccessException
-                                       or InvalidOperationException or Threa.Dal.NotFoundException)
+                                       or InvalidOperationException || Gone.IsGone(ex))
         {
             return AgentActionResult.From(AgentActionOutcome.Failed,
                 $"Approved, but the ritual can't be begun now: {ex.Message}", proposal.Id);
@@ -1907,13 +1939,16 @@ public class NpcAgentActions
             Cost = ActionCost.For(request.CostType, Math.Max(0, request.Boost)),
             Boost = Math.Max(0, request.Boost),
             GenericPayment = request.GenericPayment,
-            // The pools as the agent named them: a school's name ("fire") becomes its pool kind ("mana:fire")
-            GenericPool = request.GenericPayment == GenericPayment.Mana ? NormalizeManaPool(request.GenericPool) : null,
+            // The pools as the agent named them (review finding 2): a school's name ("fire") becomes its pool
+            // kind ("mana:fire"); a pool kind is left as it is, "fat" or null is FAT, null or empty is null
+            GenericPool = request.GenericPayment == GenericPayment.Mana
+                ? NormalizeManaPool(npc, request.GenericPool)
+                : null,
             AnySchool = ResolveSchool(npc, request.AnySchool),
             X = Math.Max(0, request.X),
-            XPool = NormalizeManaPool(request.XPool),
+            XPool = NormalizeManaPool(npc, request.XPool),
             Pump = Math.Max(0, request.Pump),
-            PumpPool = NormalizeManaPool(request.PumpPool),
+            PumpPool = NormalizeManaPool(npc, request.PumpPool),
             DriveVitality = request.DriveVitality,
             MaxDrives = request.MaxDrives,
             SkipGestures = request.SkipGestures,
@@ -2006,7 +2041,7 @@ public class NpcAgentActions
             Cost = ActionCost.For(costType, Math.Max(0, boost)),
             Boost = Math.Max(0, boost),
             GenericPayment = genericPayment,
-            GenericPool = genericPayment == GenericPayment.Mana ? NormalizeManaPool(genericPool) : null,
+            GenericPool = genericPayment == GenericPayment.Mana ? NormalizeManaPool(npc, genericPool) : null,
             AnySchool = ResolveSchool(npc, anySchool),
             SkipGestures = skipGestures,
             SkipVocals = skipVocals,
@@ -2069,14 +2104,17 @@ public class NpcAgentActions
     /// the mana comes in over minutes of concentration, 1 FAT each. Refused in combat, as a player's is (the
     /// refusal comes back at once, a default). On approval <see cref="ManaGatheringService.StartAsync"/> starts it.
     /// </summary>
-    /// <param name="pool">A pool kind ("mana:fire", from get_npc's PowerPools) or a school's name ("fire").</param>
+    /// <param name="pool">A pool kind ("mana:fire", from get_npc's PowerPools) or a school's name or id ("fire", "Fire Mana", case-insensitive).</param>
     /// <exception cref="AgentActionException">It can't be proposed (the refusal says why).</exception>
     public async Task<AgentActionResult> RecoverPoolAsync(Guid tableId, int npcId, string pool,
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
         var (npc, _) = await FetchNpcAsync(tableId, npcId);
-        var kind = NormalizePoolKind(pool);
+        var kind = NormalizePoolKind(npc, pool);
+        // Gathering is for one school's mana pool (review finding 2): FAT and anything that isn't a school can't be gathered for
+        if (kind is null || PowerPools.SchoolOf(kind) is not { } || PowerPools.IsAnyMana(kind))
+            throw new AgentActionException($"Mana is gathered for one school's pool; \"{pool}\" isn't one (get_npc's PowerPools lists the NPC's).");
         var inCombat = (await _tablePortal.FetchAsync(tableId)).IsInCombat;
         if (ManaGathering.Refusal(npc, kind, inCombat) is { } refusal)
             throw new AgentActionException(refusal);
@@ -2111,37 +2149,49 @@ public class NpcAgentActions
             start.ConcentrationNote != null ? $"{start.Message} {start.ConcentrationNote}" : start.Message, proposal.Id);
     }
 
-    // "mana:fire" as it is; "fire" (a school's name) becomes its pool kind
-    private static string NormalizePoolKind(string pool)
+    // A pool as the agent named it (review findings 2 and 10). A pool kind is left as it is: a school's mana
+    // ("mana:fire", "mana:any"), a source's ("source:<id>") or an item's own ("item:<id>") pool - mangling them
+    // into a mana kind would make a step pour from a pool that doesn't exist. FAT is whatever kind the cast
+    // request uses for it (null, or "fat" as the Play page's pool selects name it) - the cast's own null pool.
+    // Only a bare school name or id becomes a mana pool kind ("mana:<schoolId>"), resolved against the NPC's
+    // pools (its school ids or pool names, case-insensitive, as ResolveSchool does) so "Fire" and "Fire Mana"
+    // both become their school's kind ("mana:fire"); a name that's not one of the NPC's pools is left as the
+    // agent said it: the cast's check says why. Null or empty: null (the cast pays from FAT, or the check says
+    // which pool it needs).
+    private static string? NormalizePoolKind(CharacterEdit npc, string? pool)
     {
+        if (string.IsNullOrWhiteSpace(pool))
+            return null;
         var trimmed = pool.Trim();
-        return trimmed.StartsWith(PowerPools.ManaPrefix, StringComparison.Ordinal)
-            ? trimmed
-            : PowerPools.Mana(trimmed);
+        if (trimmed.StartsWith(PowerPools.ManaPrefix, StringComparison.Ordinal)
+            || trimmed.StartsWith(PowerPools.SourcePrefix, StringComparison.Ordinal)
+            || trimmed.StartsWith(PowerPools.ItemPrefix, StringComparison.Ordinal))
+            return trimmed;
+        if (trimmed.Equals("fat", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return ResolveSchoolId(npc, trimmed) is { } school ? PowerPools.Mana(school) : trimmed;
     }
 
-    /// <summary>
-    /// A pool as the agent named it: a pool kind ("mana:fire") as it is, a school's name ("fire") becomes its
-    /// pool kind, null or empty: null (the cast pays from FAT, or the check says which pool it needs).
-    /// </summary>
-    public static string? NormalizePool(string? pool) =>
-        string.IsNullOrWhiteSpace(pool) ? null : NormalizePoolKind(pool);
-
     // A cast's or a step's mana pool: null or FAT as it is, a school's name ("fire") its pool kind ("mana:fire")
-    private static string? NormalizeManaPool(string? pool) =>
-        string.IsNullOrWhiteSpace(pool) ? null : NormalizePoolKind(pool);
+    private static string? NormalizeManaPool(CharacterEdit npc, string? pool) => NormalizePoolKind(npc, pool);
 
     // The one school the any-one-school mana is paid from, by school id or the mana skill's name ("fire", "Fire Mana")
     private static string? ResolveSchool(CharacterEdit npc, string? school)
     {
         if (string.IsNullOrWhiteSpace(school))
             return null;
-        var trimmed = school.Trim();
+        return ResolveSchoolId(npc, school) ?? school.Trim(); // not one of its schools: the cast's check says why
+    }
+
+    // The school the name names among the NPC's pools: its school id or its pool's name (its mana skill's),
+    // case-insensitive, or null when it names none of them (review finding 10: "Fire" is the pool's name, not
+    // its school's id, and both resolve)
+    private static string? ResolveSchoolId(CharacterEdit npc, string name)
+    {
+        var trimmed = name.Trim();
         var pools = npc.Pools.Where(p => p.SchoolId != null).ToList();
-        return pools.FirstOrDefault(p => p.SchoolId == trimmed)?.SchoolId
-            ?? pools.FirstOrDefault(p => p.SchoolId!.Equals(trimmed, StringComparison.OrdinalIgnoreCase))?.SchoolId
-            ?? pools.FirstOrDefault(p => p.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase))?.SchoolId
-            ?? trimmed; // not one of its schools: the cast's check says why
+        return pools.FirstOrDefault(p => p.SchoolId!.Equals(trimmed, StringComparison.OrdinalIgnoreCase))?.SchoolId
+            ?? pools.FirstOrDefault(p => p.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase))?.SchoolId;
     }
 
     /// <summary>
@@ -2180,8 +2230,10 @@ public class NpcAgentActions
             await RequireActiveTableAsync(tableId);
             await _extendedActions.JoinAsync(actionId, npc.Id);
         }
+        // Review finding 7: a gone action or character (the data portal wraps the fetch's failures, so the
+        // NotFoundException comes under them - the shared Gone helper) comes back Failed, not out of the tool
         catch (Exception ex) when (ex is AgentActionException or AgentAccessException or UnauthorizedAccessException
-                                       or InvalidOperationException)
+                                       or InvalidOperationException || Gone.IsGone(ex))
         {
             return AgentActionResult.From(AgentActionOutcome.Failed,
                 $"Approved, but it can't be joined now: {ex.Message}", proposal.Id);
@@ -2221,8 +2273,9 @@ public class NpcAgentActions
                 $"({string.Join(", ", action.Skills)}).");
         if (SkillCheckContext.Find(npc, skill.Trim()) == null)
             throw new AgentActionException($"{npc.Name} can't check {skill.Trim()}.");
-        // The pool as the agent named it: a school's name ("fire") becomes its pool kind ("mana:fire")
-        var pouredPool = string.IsNullOrWhiteSpace(powerPool) ? null : NormalizePoolKind(powerPool);
+        // The pool as the agent named it (review finding 2): a school's name or id becomes its pool kind
+        // ("mana:fire"); "source:<id>" and "fat" (or null, FAT) are left as they are
+        var pouredPool = NormalizePoolKind(npc, powerPool);
         if (power > 0)
         {
             if (action.Kind != Threa.Dal.Dto.ExtendedActionKind.Ritual)
@@ -2267,8 +2320,9 @@ public class NpcAgentActions
             await FetchNpcAsync(tableId, npcId);
             step = await _extendedActions.TakeStepAsync(actionId, npc.Id, request);
         }
+        // Review finding 7: a gone action or character as above (the shared Gone helper)
         catch (Exception ex) when (ex is AgentActionException or AgentAccessException or UnauthorizedAccessException
-                                       or InvalidOperationException)
+                                       or InvalidOperationException || Gone.IsGone(ex))
         {
             return AgentActionResult.From(AgentActionOutcome.Failed,
                 $"Approved, but the step can't be taken now: {ex.Message}", proposal.Id);

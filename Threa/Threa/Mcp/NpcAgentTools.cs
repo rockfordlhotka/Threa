@@ -37,9 +37,11 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
                  "completed, or why it wasn't rolled. Size: its species' size (Tiny, Small, Medium, Large, Huge): its token's " +
                  "footprint on the battle map unless the GM sized it, and the target size modifier against a ranged attack on it " +
                  "(" + GameMechanics.Reference.SpeciesSizes.TvList + "), filled in on its defense. " +
-                 "Powers: the powers it knows (design/POWERS.md \"Built (stage 12)\": name, school(s), cost in words, " +
-                 "TV, speed - instant, sorcery or ritual - and NotCastableNow when it can't be cast now), what " +
-                 "activate_power casts; ItemPools: the pools its items hold (a battery, charges, a light's fuel; " +
+                 "Powers: the powers it knows (design/POWERS.md \"Built (stage 12)\": Id and Name, Level, Category, Tags, " +
+                 "Schools (the schools whose mana its costs draw on, their ids), Cost in words, TV (null: no roll; Check " +
+                 "says it in words), Speed - instant, sorcery or ritual -, TakesRounds (how long it takes), Delivery and " +
+                 "Reach, its Effect, Damage, Healing and DispelTags, whether it's a Ritual (begun as an extended action, " +
+                 "not cast), and NotCastable: why it can't be cast now), what activate_power casts; ItemPools: the pools its items hold (a battery, charges, a light's fuel; " +
                  "what an item power's costs draw on); Counters: the powers it can counter now (design/POWERS.md " +
                  "\"Built (stage 5e)\": what they are, who cast them and on whom; counter_power casts an instant " +
                  "against them). Only NPCs at your table.")]

@@ -133,14 +133,16 @@ public sealed record AgentPowerPool(string Kind, string Name, int Current, int M
 /// <summary>
 /// A power the NPC can activate (design/POWERS.md "Built (stage 12)"; <c>activate_power</c>,
 /// design/NPC_AGENT_MCP.md "7. Powers"): <c>Powers.PowerCasting.Powers</c>' list, as the Magic tab lists it -
-/// its cost in words (<see cref="PowerCasting.DescribeCost"/>), its roll (<see cref="PowerCasting.DescribeCheck"/>),
-/// its speed (Instant, a reaction too, or Sorcery), how long it takes
-/// (<see cref="Combat.ActionDuration.Rounds"/>: 0 one action, 1 a full round, N rounds), its delivery and reach
-/// (<see cref="PowerCasting.DescribeReach"/>) and what it does (its effect by name, its damage, its healing,
-/// what it dispels). <c>Ritual</c>: it is begun as an extended action, not cast (<c>activate_power</c> begins it).
-/// <c>NotCastable</c>: why it can't be cast now - the refusal the Magic tab shows (a power not built for this
-/// path yet, suppression on the character, pools or sources it can't pay, blocked requirements, ...); null when
-/// it can.
+/// <c>Schools</c> the schools whose mana its costs draw on (their ids, the part after "mana:" in its
+/// PowerPools' Kind; an any-one-school {M} cost draws on any school, so it names none), its cost in words
+/// (<see cref="PowerCasting.DescribeCost"/>), <c>TV</c> the number its check is against (null: no roll;
+/// <see cref="PowerCasting.DescribeCheck"/> says it in words), its speed (Instant, a reaction too, or
+/// Sorcery), how long it takes (<see cref="Combat.ActionDuration.Rounds"/>: 0 one action, 1 a full round,
+/// N rounds), its delivery and reach (<see cref="PowerCasting.DescribeReach"/>) and what it does (its effect
+/// by name, its damage, its healing, what it dispels). <c>Ritual</c>: it is begun as an extended action,
+/// not cast (<c>activate_power</c> begins it). <c>NotCastable</c>: why it can't be cast now - the refusal
+/// the Magic tab shows (a power not built for this path yet, suppression on the character, pools or sources
+/// it can't pay, blocked requirements, ...); null when it can.
 /// </summary>
 public sealed record AgentPower(
     string Id,
@@ -148,7 +150,9 @@ public sealed record AgentPower(
     int Level,
     string Category,
     IReadOnlyList<string> Tags,
+    IReadOnlyList<string> Schools,
     string Cost,
+    int? TV,
     string Check,
     string Speed,
     int TakesRounds,
@@ -433,7 +437,16 @@ public class NpcAgentView
                 power.Skill.Level,
                 power.Skill.Category.ToString(),
                 settings.Tags,
+                // Review finding 9: the schools the agent picks powers by - its mana costs' schools, as ids
+                // (the part after "mana:" in its PowerPools' Kind); {M} draws on any school, so it names none
+                settings.PoolCosts.Where(c => c.Amount > 0)
+                    .Select(c => PowerPools.SchoolOf(c.Pool))
+                    .Where(id => id != null && id != PowerPools.AnySchoolId)
+                    .Distinct()
+                    .Select(id => id!)
+                    .ToList(),
                 PowerCasting.DescribeCost(npc, settings),
+                settings.Check.Kind == PowerCheckKind.None ? null : settings.Check.TV,
                 PowerCasting.DescribeCheck(settings),
                 settings.Speed == PowerSpeed.Instant ? "Instant (a reaction: a defense, a counter)" : "Sorcery",
                 power.TakesRounds,
@@ -509,7 +522,18 @@ public class NpcAgentView
         {
             // Powers stage 5e (design/POWERS.md "Built (stage 12)"): the instants the NPC could cast as the
             // defense (defend with the instant), when that defense is available against this attack
-            var reactions = await DefendReactionsAsync(tableId, i);
+            IReadOnlyList<AgentReaction>? reactions;
+            try
+            {
+                reactions = await DefendReactionsAsync(tableId, i);
+            }
+            catch (Exception ex) when (Gone.IsGone(ex))
+            {
+                // Review finding 5: the NPC is gone (deleted since the table was read; the data portal wraps
+                // the fetch's failures, so the NotFoundException comes under them - the shared helper): there
+                // is nothing for its agent to defend, so its attack is left out rather than breaking the list
+                continue;
+            }
             result.Add(new AgentPendingAttack(
                 i.InteractionId,
                 i.AttackerId,

@@ -80,6 +80,7 @@ public class NpcTurnWatcher
     private readonly RollCallTracker _rollCalls;
     private readonly PowerOfferTracker _offers;
     private readonly Threa.Dal.IExtendedActionDal _extendedActions;
+    private readonly Threa.Dal.ICharacterDal _characters;
 
     public NpcTurnWatcher(
         IDataPortal<TableEdit> tablePortal,
@@ -89,10 +90,12 @@ public class NpcTurnWatcher
         RoundPhaseTracker roundPhases,
         RollCallTracker rollCalls,
         PowerOfferTracker offers,
-        Threa.Dal.IExtendedActionDal extendedActions)
+        Threa.Dal.IExtendedActionDal extendedActions,
+        Threa.Dal.ICharacterDal characters)
     {
         _offers = offers;
         _extendedActions = extendedActions;
+        _characters = characters;
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
         _characterPortal = characterPortal;
@@ -220,7 +223,7 @@ public class NpcTurnWatcher
             items.AddRange(AttackItems(allNpcIds));
             items.AddRange(RollCallItems(tableId, characters));
             items.AddRange(OfferItems(tableId, characters));
-            items.AddRange(await ConcentrationItemsAsync(allNpcIds, Name));
+            items.AddRange(await ConcentrationItemsAsync(npcIds, Name));
             items.AddRange(await StepCallItemsAsync(tableId, allNpcIds, Name));
             return new Situation(false, table.CurrentRound, null, npcIds, items);
         }
@@ -267,7 +270,7 @@ public class NpcTurnWatcher
         items.AddRange(AttackItems(allNpcIds));
         items.AddRange(RollCallItems(tableId, characters));
         items.AddRange(OfferItems(tableId, characters));
-        items.AddRange(await ConcentrationItemsAsync(allNpcIds, Name));
+        items.AddRange(await ConcentrationItemsAsync(npcIds, Name));
         items.AddRange(await StepCallItemsAsync(tableId, allNpcIds, Name));
         return new Situation(true, round, timeline, npcIds, items);
     }
@@ -281,16 +284,32 @@ public class NpcTurnWatcher
     private async Task<List<Item>> ConcentrationItemsAsync(IReadOnlyList<int> npcIds, Func<int, string> name)
     {
         var items = new List<Item>();
+        if (npcIds.Count == 0)
+            return items;
+        // Review finding 8: the watcher reads the whole table often (every refresh, every wake), so a full
+        // character is fetched only when a cheaper read says there may be something to report: one batch read
+        // of the stored rows first - gathering and an extended action's concentration are both concentration
+        // effects, so an NPC whose stored effects carry none has nothing to report and is not fetched at all -
+        // and only the NPCs that might are fetched in full (and only the alive ones are passed in)
+        var stored = new Dictionary<int, Threa.Dal.Dto.Character>();
+        foreach (var character in await _characters.GetCharactersByIdsAsync(npcIds))
+            stored[character.Id] = character;
         foreach (var id in npcIds)
         {
+            if (!stored.TryGetValue(id, out var row))
+                continue; // gone since the table was read
+            if (!row.Effects.Any(e => e.EffectType == Threa.Dal.Dto.EffectType.Concentration))
+                continue; // no concentration of any kind: nothing to report, and no full fetch needed
             CharacterEdit character;
             try
             {
                 character = await _characterPortal.FetchAsync(id);
             }
-            catch (Threa.Dal.NotFoundException)
+            catch (Exception ex) when (Gone.IsGone(ex))
             {
-                continue; // the character is gone
+                // Review finding 5: gone since the list was read (the data portal wraps the fetch's failures,
+                // so the NotFoundException comes under them - the shared helper): skip that NPC
+                continue;
             }
             if (ManaGathering.IsGathering(character))
             {
@@ -346,7 +365,10 @@ public class NpcTurnWatcher
         var here = npcIds.ToHashSet();
         foreach (var action in await _extendedActions.GetForTableAsync(tableId))
             if (action.CalledCharacterId is { } called && here.Contains(called))
-                items.Add(new Item($"stepcall:{action.Id}:{called}", "CalledStep",
+                // Review finding 3: the key counts the steps taken, so each new call is new - taking the step
+                // clears the call (ExtendedActionService.TakeStepAsync), and the GM calling again wakes the
+                // agent again instead of the same key being already in the cursor
+                items.Add(new Item($"stepcall:{action.Id}:{called}:{action.Steps.Count}", "CalledStep",
                     $"The GM calls for {name(called)}'s step in {action.Name} (extended action id {action.Id}). " +
                     "Answer with take_step; a mark, not a called roll.",
                     [called]));

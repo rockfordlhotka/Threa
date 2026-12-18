@@ -129,6 +129,20 @@ public class NpcAgentPowerTests : TestBase
                 Lasting = new PowerLasting { Kind = PowerLastingKind.Duration }
             }
         });
+        await skills.SaveSkillAsync(new Skill
+        {
+            Id = "flexbolt", Name = "FlexBolt", Category = SkillCategory.Spell, PrimaryAttribute = "WIL", IsMagic = true,
+            Untrained = 7, Trained = 4,
+            Power = new PowerSettings
+            {
+                Speed = PowerSpeed.Instant,
+                // {M}: the any-one-school mana (decision 51), paid from the school the caster names
+                PoolCosts = [new PowerPoolCost { Pool = PowerPools.AnyMana, Amount = 1 }],
+                Check = new PowerCheck { Kind = PowerCheckKind.FixedTV, TV = 8 },
+                Outcome = new PowerOutcome { EffectTemplateId = template.Id },
+                Lasting = new PowerLasting { Kind = PowerLastingKind.Duration }
+            }
+        });
 
         var table = await Services!.GetRequiredService<ITableDal>().SaveTableAsync(new GameTable
         {
@@ -138,7 +152,7 @@ public class NpcAgentPowerTests : TestBase
         });
 
         var brigand = await CharacterAsync("Brigand", table.Id, isNpc: true,
-            [("Fire Mana", 5), ("Ward", 3), ("Shadowbolt", 3), ("Great Rite", 3), ("Bolt", 3)]);
+            [("Fire Mana", 5), ("Ward", 3), ("Shadowbolt", 3), ("Great Rite", 3), ("Bolt", 3), ("FlexBolt", 3)]);
         var guard = await CharacterAsync("Guard", table.Id, isNpc: false, [("Fire Mana", 5), ("Ward", 3), ("Beacon", 3)]);
         var acolyte = await CharacterAsync("Acolyte", table.Id, isNpc: true, [("Ward", 3)]);
 
@@ -537,5 +551,217 @@ public class NpcAgentPowerTests : TestBase
         Assert.AreEqual(5, pool.Max);
         StringAssert.Contains(item.PowerCost!, "Keen edge");
         StringAssert.Contains(item.PowerCost!, "Fire Mana");
+    }
+
+    // ----- task B: the review findings on the agent's powers (1-5 and 10) -----
+
+    [TestMethod]
+    public async Task Defend_WithAnInstant_Boosted_TheBoostsGoOnTheCast()
+    {
+        var s = await SetupAsync(inCombat: true);
+
+        // Guard attacks Brigand (as the attacker's player); the agent answers with a boosted instant as the defense
+        SignIn(42);
+        var guard = await FetchAsync(s.Guard);
+        var attackOptions = await AttackOptions.ForCharacterAsync(guard, Services!.GetRequiredService<ICharacterItemDal>(),
+            Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>());
+        var attackData = attackOptions.BuildMelee(null, new AttackChoices { UsePhysicality = false });
+        var (interaction, _) = await s.Targeting.StartInteractionAsync(s.TableId, s.Guard, "Guard", s.Brigand, "Brigand",
+            attackData);
+        // The attacker locks the attack in: an instant cast as the defense is cast once the attack is locked in
+        await s.Targeting.UpdateAttackerDataAsync(interaction.InteractionId, attackData, isConfirmed: true);
+        SignInAsAgent(s.TableId);
+
+        // Review finding 1: a boosted power defense was always refused - the rebuilt DefenseChoices kept the
+        // boosts (DefenseOptions.Validate refuses a Power defense with boosts of its own); as TargetingDefenderPanel
+        // builds it, the boosts are the cast's, not the defense's
+        var before = await BrigandPoolAsync(s);
+        var defend = s.Actions.DefendAsync(s.TableId, interaction.InteractionId,
+            new DefenseChoices
+            {
+                DefenseType = DefenseType.Power, CostType = ActionCostType.OneAPOneFat, APBoost = 1, FATBoost = 1
+            },
+            "shadowbolt");
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Defend, proposal.Kind);
+        // The boosts show on the cast's cost: 1 AP + 1 FAT for the action, +1 AP and +1 FAT for the boosts
+        StringAssert.Contains(proposal.Summary, "by casting Shadowbolt (2 AP + 2 FAT, as its cast)");
+        s.Queue.Approve(proposal.Id);
+        var result = await defend;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var after = await FetchAsync(s.Brigand);
+        Assert.AreEqual(before - 1, await BrigandPoolAsync(s), "The instant was paid as its cast at lock-in");
+        Assert.AreEqual(4, after.ActionPoints.Available, "The cast paid 1 AP + 1 AP of boost");
+        Assert.IsLessThanOrEqualTo(8, after.Fatigue.Value, "The cast paid 1 FAT + 1 FAT of boost");
+    }
+
+    [TestMethod]
+    public async Task Defend_WithAnInstant_AnySchoolMana_PaysFromTheNamedSchool()
+    {
+        var s = await SetupAsync(inCombat: true);
+
+        // Guard attacks Brigand (as the attacker's player); the agent answers with an instant whose {M} it names a school for
+        SignIn(42);
+        var guard = await FetchAsync(s.Guard);
+        var attackOptions = await AttackOptions.ForCharacterAsync(guard, Services!.GetRequiredService<ICharacterItemDal>(),
+            Services!.GetRequiredService<IItemTemplateDal>(), Services!.GetRequiredService<ISkillDal>());
+        var attackData = attackOptions.BuildMelee(null, new AttackChoices { UsePhysicality = false });
+        var (interaction, _) = await s.Targeting.StartInteractionAsync(s.TableId, s.Guard, "Guard", s.Brigand, "Brigand",
+            attackData);
+        await s.Targeting.UpdateAttackerDataAsync(interaction.InteractionId, attackData, isConfirmed: true);
+        SignInAsAgent(s.TableId);
+
+        // Review finding 4: defend's anySchool, resolved with ResolveSchool into the cast's AnySchool, as
+        // counter_power does - FlexBolt's {M} is paid from the school it names
+        var before = await BrigandPoolAsync(s);
+        var defend = s.Actions.DefendAsync(s.TableId, interaction.InteractionId,
+            new DefenseChoices { DefenseType = DefenseType.Power }, "flexbolt", "fire");
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Defend, proposal.Kind);
+        s.Queue.Approve(proposal.Id);
+        var result = await defend;
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.AreEqual(before - 1, await BrigandPoolAsync(s), "The instant's {M} was paid from the school it named");
+    }
+
+    [TestMethod]
+    public async Task TakeStep_PouredPowerFromASource_PaysFromTheSource_NotMangled()
+    {
+        var s = await SetupAsync();
+        // Review finding 2: a pool kind was mangled into a mana kind ("source:solara" became
+        // "mana:source:solara"), so the step poured from a pool that doesn't exist and the power never came in
+        await Services!.GetRequiredService<IPowerSourceDal>().SaveSourceAsync(new PowerSource
+        {
+            Id = "solara", Name = "Solara", Tag = PowerTags.Magical
+        });
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().BeginRitualAsync(s.Brigand, "great-rite", null);
+        SignInAsAgent(s.TableId);
+
+        var before = await BrigandPoolAsync(s);
+        var step = s.Actions.TakeExtendedStepAsync(s.TableId, s.Brigand, begun.Id, "Great Rite",
+            ActionCostType.OneAPOneFat, 0, false, 1, "source:solara", null);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.ExtendedStep, proposal.Kind);
+        s.Queue.Approve(proposal.Id);
+        var result = await step;
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+
+        var action = await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id);
+        Assert.AreEqual(1, action.PowerHeld, "The power poured in came from the source");
+        Assert.AreEqual(before, await BrigandPoolAsync(s), "The source paid it, not fire mana");
+    }
+
+    [TestMethod]
+    public async Task TakeStep_PouredPowerInFat_PaysFromFat_NotMangled()
+    {
+        var s = await SetupAsync();
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().BeginRitualAsync(s.Brigand, "great-rite", null);
+        SignInAsAgent(s.TableId);
+
+        // Review finding 2: "fat" is the kind the Play page's pool selects use for FAT; the cast request's FAT
+        // pool is null. Both stay FAT, not a mana pool kind
+        var step = s.Actions.TakeExtendedStepAsync(s.TableId, s.Brigand, begun.Id, "Great Rite",
+            ActionCostType.OneAPOneFat, 0, false, 1, "fat", null);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.ExtendedStep, proposal.Kind);
+        s.Queue.Approve(proposal.Id);
+        var result = await step;
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+
+        var action = await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id);
+        Assert.AreEqual(1, action.PowerHeld, "The FAT choice paid it from FAT");
+    }
+
+    [TestMethod]
+    public async Task TakeStep_PouredPowerWithoutAPool_PaysFromFat()
+    {
+        var s = await SetupAsync();
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().BeginRitualAsync(s.Brigand, "great-rite", null);
+        SignInAsAgent(s.TableId);
+
+        // Review finding 2: an empty pool is the agent leaving it out - null, FAT
+        var step = s.Actions.TakeExtendedStepAsync(s.TableId, s.Brigand, begun.Id, "Great Rite",
+            ActionCostType.OneAPOneFat, 0, false, 1, "", null);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.ExtendedStep, proposal.Kind);
+        s.Queue.Approve(proposal.Id);
+        var result = await step;
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+
+        var action = await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id);
+        Assert.AreEqual(1, action.PowerHeld, "The step poured its power in, paid in FAT");
+    }
+
+    [TestMethod]
+    public async Task Wait_CalledStep_TakenAndCalledAgain_WakesAgain()
+    {
+        var s = await SetupAsync();
+        // Review finding 3: the CalledStep key counted nothing per call, so a second call for the same NPC's
+        // step was the same key already in the cursor - the agent was never woken again
+        SignIn(42);
+        var extended = Services!.GetRequiredService<ExtendedActionService>();
+        var begun = await extended.BeginRitualAsync(s.Brigand, "great-rite", null);
+        await extended.CallStepAsync(begun.Id, s.Brigand);
+
+        var watcher = Services!.GetRequiredService<NpcTurnWatcher>();
+        var first = await watcher.PeekAsync(s.TableId);
+        var call = first.Needs.Single(n => n.Kind == "CalledStep");
+        Assert.IsTrue(call.IsNew);
+
+        // The step is taken (the GM's call clears when he steps); the GM calls again: a new key, new
+        await extended.TakeStepAsync(begun.Id, s.Brigand,
+            new ExtendedActionStepRequest { Skill = "Great Rite", CostType = ActionCostType.OneAPOneFat });
+        await extended.CallStepAsync(begun.Id, s.Brigand);
+
+        var second = await watcher.PeekAsync(s.TableId, first.Cursor);
+        var again = second.Needs.Single(n => n.Kind == "CalledStep");
+        Assert.IsTrue(again.IsNew, "Each new call is new (the key counts the steps taken)");
+    }
+
+    [TestMethod]
+    public async Task RecoverPool_SchoolNamedDifferently_ResolvesAgainstThePools()
+    {
+        var s = await SetupAsync();
+        // Review finding 10: a school whose id differs from its name ("pyro", "Flames", its mana skill
+        // "Flames Mana") - a bare name or id is resolved against the NPC's pools (SchoolId or Name,
+        // case-insensitive) before building the mana kind, as ResolveSchool does
+        await Services!.GetRequiredService<IMagicSchoolDal>().SaveSchoolAsync(new MagicSchoolDefinition
+        {
+            Id = "pyro", Name = "Flames", ManaSkillId = "pyro-mana", IsActive = true, DisplayOrder = 9
+        });
+        await Services!.GetRequiredService<ISkillDal>().SaveSkillAsync(new Skill
+        {
+            Id = "pyro-mana", Name = "Flames Mana", Category = SkillCategory.Mana, IsMagic = true,
+            Untrained = 7, Trained = 4, PrimaryAttribute = "WIL"
+        });
+
+        async Task GatherAsync(string name, string pool)
+        {
+            // The character is made as the administrator (the setup ran as one); the action runs as the agent
+            SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster,
+                GameMechanics.Player.Roles.Player);
+            var pyro = await CharacterAsync(name, s.TableId, isNpc: true, ("Flames Mana", 2));
+            pyro.SetPool("mana:pyro", 1); // a full pool is refused: gathering brings mana back
+            pyro = await pyro.SaveAsync();
+            SignInAsAgent(s.TableId);
+            _dice.Queue4dFPlusResults(GameRules.ManaGatheringTV
+                - ManaGathering.AbilityScore(pyro, pyro.Pool("mana:pyro")!)!.Value);
+            var gather = s.Actions.RecoverPoolAsync(s.TableId, pyro.Id, pool);
+            var proposal = await WaitForProposalAsync(s);
+            Assert.AreEqual(ProposalKind.Gather, proposal.Kind);
+            StringAssert.Contains(proposal.Summary, "gathers Flames Mana");
+            s.Queue.Approve(proposal.Id);
+            var result = await gather;
+            Assert.AreEqual("Done", result.Outcome, result.Message);
+            Assert.IsTrue(ManaGathering.IsGathering(await FetchAsync(pyro.Id)), "\"{pool}\": the concentration is on");
+        }
+
+        await GatherAsync("Pyro", "Flames Mana"); // the pool's name (its mana skill's)
+        await GatherAsync("Pyra", "pyro"); // the school's id
+        await GatherAsync("Pyri", "PYRO"); // the school's id, case-insensitive
     }
 }

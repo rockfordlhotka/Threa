@@ -1832,16 +1832,9 @@ public class ExtendedActionService
         throw new UnauthorizedAccessException($"Only the table's GM or the character's player can {what}.");
     }
 
-    // Whether the exception is (or wraps) a <see cref="NotFoundException"/>: the data portal wraps a fetch's
-    // failures (DataPortalException, then CallMethodException, then the fetch's own), so a gone character
-    // reaches the service as the NotFoundException under them
-    private static bool IsGone(Exception ex)
-    {
-        for (var e = ex; e != null; e = e.InnerException)
-            if (e is NotFoundException)
-                return true;
-        return false;
-    }
+    // Whether the exception is (or wraps) a <see cref="NotFoundException"/>: the shared helper (review finding 5:
+    // shared rather than copied, so the watcher and the agent's views catch a gone character the same way)
+    private static bool IsGone(Exception ex) => Gone.IsGone(ex);
 
     // Whether a line about the character is the GM's only (a hidden NPC's is; <see cref="ActivityLogVisibility"/>)
     private async Task<bool> HiddenAsync(int characterId)

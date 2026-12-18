@@ -145,7 +145,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "suggestion follow where the tokens are (and how the NPC's token lies) then (a value you named stays yours), " +
                  "and the result's MapChanges says what changed. The NPC may also cast an instant as the defense (defense \"Power\", with power): get_pending_attacks' " +
                  "Reactions lists the instants it can cast as a reaction now (its skill id and name); the cast is paid " +
-                 "as its cast at lock-in, never refunded. Against a resisted power (get_pending_attacks' ResistWith) " +
+                 "as its cast at lock-in, never refunded - its boosts are the cast's (apBoost/fatBoost, +1 AS each on " +
+                 "the cast's roll, paid as its cost pays them) and its any-one-school mana ({M}) is paid from anySchool " +
+                 "(as counter_power's). Against a resisted power (get_pending_attacks' ResistWith) " +
                  "the NPC rolls its resistance instead: free, not an action; the defense, boosts, cover and light named are ignored.")]
     public async Task<AgentActionResult> DefendAsync(
         RequestContext<CallToolRequestParams> request,
@@ -156,8 +158,12 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description(PayWithDescription)] string? payWith = null,
         [Description("Optional, for defense \"Power\": the instant to cast as the defense, its skill id or name from " +
                      "get_pending_attacks' Reactions (the instants the NPC can cast as a reaction now).")] string? power = null,
-        [Description("Optional AP spent for +1 TV each (active defenses).")] int apBoost = 0,
-        [Description("Optional FAT spent for +1 TV each (active defenses).")] int fatBoost = 0,
+        [Description("Optional, for defense \"Power\": the one school the instant's any-one-school mana ({M}) is " +
+                     "paid from, its id or name (as counter_power's anySchool).")] string? anySchool = null,
+        [Description("Optional AP spent for +1 TV each (active defenses; for defense \"Power\": the cast's " +
+                     "+1 AS each, paid as its cost pays them).")] int apBoost = 0,
+        [Description("Optional FAT spent for +1 TV each (active defenses; for defense \"Power\": the cast's " +
+                     "+1 AS each, paid as its cost pays them).")] int fatBoost = 0,
         [Description("Optional, against ranged attacks: the NPC is moving. Default: whether its token has moved this round on the battle map.")] bool? moving = null,
         [Description("Optional, against ranged attacks: the NPC is prone (+2 TV). Default: whether its token is prone on the battle map (set_posture).")] bool? prone = null,
         [Description("Optional, against ranged attacks: the NPC is crouching (+2 TV). Default: whether its token is crouching on the battle map.")] bool? crouching = null,
@@ -220,7 +226,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 Size = targetSize,
                 LightTV = lightTV
             };
-            return await actions.DefendAsync(tableId, interactionId, choices, power, cancellationToken);
+            return await actions.DefendAsync(tableId, interactionId, choices, power, anySchool, cancellationToken);
         });
     }
 
@@ -507,15 +513,17 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
 
     [McpServerTool(Name = ActivatePower, Title = "Cast a power", ReadOnly = false, Destructive = false, Idempotent = false,
         OpenWorld = false, UseStructuredContent = true)]
-    [Description("Proposes that one of your NPCs casts a power (get_npc lists its Powers: name, school(s), cost, TV, " +
-                 "speed - instant, sorcery or ritual), through the same services a player's Magic tab casts with " +
-                 "(design/POWERS.md \"Built (stage 12)\")." + WaitsForGm + " The cast's refusals come back at once, " +
-                 "before the GM sees anything (nothing is queued). A ritual power is never cast: it is begun as an " +
-                 "extended action instead (BeginRitual; join it with join_extended_action, work it with take_step). " +
-                 "A power attack's exchange is waited for, as an attack's is; a cast that offers itself to its target " +
-                 "waits for the target's answer (stage 5c); an area's or a chain's exchanges are reported, not waited on. " +
-                 "The NPC acts as the GM's hand (design/NPC_AGENT_MCP.md \"7. Powers\"): what it may do is what the GM's " +
-                 "own account may do at the table.")]
+    [Description("Proposes that one of your NPCs casts a power (get_npc lists its Powers: Name, Schools, Cost, TV, " +
+                 "Check, Speed - instant, sorcery or ritual - and NotCastable: why it can't be cast now), through the " +
+                 "same services a player's Magic tab casts with (design/POWERS.md \"Built (stage 12)\")." + WaitsForGm +
+                 " The cast's refusals come back at once, before the GM sees anything (nothing is queued); a ritual's " +
+                 "begin pre-checks (suppression, who it's begun for) come back at once too. A ritual power is never " +
+                 "cast: this tool begins it as an extended action instead (the caster joins at once; work it with " +
+                 "take_step, others join it with join_extended_action). A power attack's exchange is waited for, as an " +
+                 "attack's is; a cast that offers itself to its target returns once the offer is made (the target " +
+                 "answers it later, stage 5c: a PowerOffer need, answer_power_offer); an area's or a chain's exchanges " +
+                 "are reported, not waited on. The NPC acts as the GM's hand (design/NPC_AGENT_MCP.md \"7. Powers\"): " +
+                 "what it may do is what the GM's own account may do at the table.")]
     public async Task<AgentActionResult> ActivatePowerAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,
@@ -533,12 +541,12 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional: how the power's generic points are paid: \"AP\" (2 AP each, the default), \"AP+FAT\" " +
                      "(1 AP + 1 FAT each) or \"mana\" (genericPool).")] string? genericPay = null,
         [Description("Optional, with mana payment: the mana pool the generic points come from, its kind " +
-                     "(\"mana:fire\") or a school's name (\"fire\").")] string? genericPool = null,
+                     "(\"mana:fire\") or a school's name or id (\"fire\", \"Fire\", case-insensitive).")] string? genericPool = null,
         [Description("Optional: the one school the any-one-school mana ({M}) is paid from, its id or name.")] string? anySchool = null,
         [Description("Optional: the power's X, paid before the roll.")] int x = 0,
-        [Description("Optional: X's pool, its kind (\"mana:fire\") or a school's name; leave out for FAT.")] string? xPool = null,
+        [Description("Optional: X's pool, its kind (\"mana:fire\") or a school's name or id; leave out for FAT.")] string? xPool = null,
         [Description("Optional: straight FAT pumped after a success.")] int pump = 0,
-        [Description("Optional: the pump's pool, its kind or a school's name; leave out for FAT.")] string? pumpPool = null,
+        [Description("Optional: the pump's pool, its kind or a school's name or id; leave out for FAT.")] string? pumpPool = null,
         [Description("Optional: VIT driven into FAT when a pool runs short.")] int driveVitality = 0,
         [Description("Optional: the most Drives the cast may make (default 1).")] int maxDrives = 1,
         [Description("Optional: skip the power's gestures.")] bool skipGestures = false,
@@ -559,12 +567,12 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             CostType = ParseCost(payWith),
             Boost = NotNegative(boost, nameof(boost)),
             GenericPayment = ParseGenericPayment(genericPay),
-            GenericPool = NpcAgentActions.NormalizePool(genericPool),
+            GenericPool = string.IsNullOrWhiteSpace(genericPool) ? null : genericPool.Trim(),
             AnySchool = string.IsNullOrWhiteSpace(anySchool) ? null : anySchool.Trim(),
             X = NotNegative(x, nameof(x)),
-            XPool = NpcAgentActions.NormalizePool(xPool),
+            XPool = string.IsNullOrWhiteSpace(xPool) ? null : xPool.Trim(),
             Pump = NotNegative(pump, nameof(pump)),
-            PumpPool = NpcAgentActions.NormalizePool(pumpPool),
+            PumpPool = string.IsNullOrWhiteSpace(pumpPool) ? null : pumpPool.Trim(),
             DriveVitality = NotNegative(driveVitality, nameof(driveVitality)),
             MaxDrives = NotNegative(maxDrives, nameof(maxDrives)),
             SkipGestures = skipGestures,
@@ -595,7 +603,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional: how the instant's generic points are paid: \"AP\" (2 AP each, the default), \"AP+FAT\" " +
                      "(1 AP + 1 FAT each) or \"mana\" (genericPool).")] string? genericPay = null,
         [Description("Optional, with mana payment: the mana pool the generic points come from, its kind " +
-                     "(\"mana:fire\") or a school's name (\"fire\").")] string? genericPool = null,
+                     "(\"mana:fire\") or a school's name or id (\"fire\", \"Fire\", case-insensitive).")] string? genericPool = null,
         [Description("Optional: the one school the any-one-school mana ({M}) is paid from, its id or name.")] string? anySchool = null,
         [Description("Optional: skip the instant's gestures.")] bool skipGestures = false,
         [Description("Optional: skip the instant's vocals.")] bool skipVocals = false,
@@ -606,7 +614,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         return await RunAsync(() => actions.CounterPowerAsync(tableId, npcId,
             ParseEnum<CounterableKind>(kind, nameof(kind)) ?? throw new McpException("kind must be \"Offer\" or \"Attack\"."),
             counteredId, Required(skill, nameof(skill)), ParseCost(payWith), NotNegative(boost, nameof(boost)),
-            ParseGenericPayment(genericPay), NpcAgentActions.NormalizePool(genericPool),
+            ParseGenericPayment(genericPay), string.IsNullOrWhiteSpace(genericPool) ? null : genericPool.Trim(),
             string.IsNullOrWhiteSpace(anySchool) ? null : anySchool.Trim(),
             skipGestures, skipVocals, skipComponents, cancellationToken));
     }
@@ -622,8 +630,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public async Task<AgentActionResult> RecoverPoolAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,
-        [Description("The pool to gather for, its kind (\"mana:fire\", from get_npc's PowerPools) or a school's name " +
-                     "(\"fire\").")] string pool,
+        [Description("The pool to gather for, its kind (\"mana:fire\", from get_npc's PowerPools) or a school's name or id " +
+                     "(\"fire\", \"Fire\", case-insensitive).")] string pool,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
@@ -668,14 +676,14 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional: skip the step's components (a ritual step pouring in power).")] bool skipComponents = false,
         [Description("Optional: power poured into the step (a ritual step): points of mana, FAT or an outside source.")] int power = 0,
         [Description("Optional: where the poured power comes from, its kind (\"mana:fire\", \"source:<id>\") or a " +
-                     "school's name; leave out for FAT.")] string? powerPool = null,
+                     "school's name or id; leave out for FAT.")] string? powerPool = null,
         [Description("Optional: the one school the any-one-school mana ({M}) is paid from, its id or name.")] string? anySchool = null,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
         return await RunAsync(() => actions.TakeExtendedStepAsync(tableId, npcId, actionId,
             Required(skill, nameof(skill)), ParseCost(payWith), NotNegative(boost, nameof(boost)), skipComponents,
-            NotNegative(power, nameof(power)), NpcAgentActions.NormalizePool(powerPool),
+            NotNegative(power, nameof(power)), string.IsNullOrWhiteSpace(powerPool) ? null : powerPool.Trim(),
             string.IsNullOrWhiteSpace(anySchool) ? null : anySchool.Trim(), cancellationToken));
     }
 
