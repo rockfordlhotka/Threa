@@ -134,9 +134,14 @@ public class ItemActivationService
         _unitOfWork.RunAsync(async () =>
         {
             var character = await _characterPortal.FetchAsync(characterId);
+            long? caughtUp = null;
             if (tableTimeSeconds is > 0 and var now && character.CurrentGameTimeSeconds < now)
+            {
                 character.CurrentGameTimeSeconds = now;
-            var apply = await PlanAsync(character, request, ActionCost.For(costType));
+                caughtUp = now;
+            }
+            // Caught up just now: what its items gained from a limited source on the way is free (as the time system's sync)
+            var apply = await PlanAsync(character, request, ActionCost.For(costType), caughtUp);
             var outcome = await apply();
             character = await character.SaveAsync();
             return outcome;
@@ -157,8 +162,10 @@ public class ItemActivationService
         }
     }
 
-    // Checks (throws InvalidOperationException when refused) and returns what makes the change
-    private async Task<Func<Task<ActivationOutcome>>> PlanAsync(CharacterEdit character, ActivationRequest request, ActionCost cost)
+    // Checks (throws InvalidOperationException when refused) and returns what makes the change. What the item's pools
+    // gained from a limited outside source is settled first (in memory, for the checks; stored when the change is made)
+    private async Task<Func<Task<ActivationOutcome>>> PlanAsync(CharacterEdit character, ActivationRequest request, ActionCost cost,
+        long? owedFrom = null)
     {
         CharacterItem item;
         try
@@ -174,20 +181,57 @@ public class ItemActivationService
         var template = item.Template ?? throw new InvalidOperationException("That item's template no longer exists.");
         string name = item.CustomName ?? template.Name;
 
-        return request.Kind == ActivationKind.Use
-            ? await PlanUseAsync(character, item, template, name, cost)
-            : await PlanToggleAsync(character, item, template, name, request.EffectName, request.Kind == ActivationKind.Activate);
+        var settled = await SettleRechargeAsync(character, item, owedFrom);
+        var apply = request.Kind == ActivationKind.Use
+            ? await PlanUseAsync(character, item, template, name, cost, settled?.Table)
+            : await PlanToggleAsync(character, item, template, name, request.EffectName, request.Kind == ActivationKind.Activate,
+                settled?.Table);
+        return async () =>
+        {
+            await StoreRechargeAsync(settled);
+            return await apply();
+        };
+    }
+
+    /// <summary>A settled recharge (<see cref="SettleRechargeAsync"/>): the table it read (its sources as settled) and what to store.</summary>
+    private sealed record SettledRecharge(GameTable Table, ItemSourceRecharge.Settlement Settlement);
+
+    // Items recharging from a limited outside source (design/POWERS.md "Built (stage 2d)"): what the item's pools gained
+    // since they were last settled is drawn from the source before anything reads them (to pay, to start a drain), in
+    // memory - the item, and the table a payment from the source reads - so a check changes nothing stored. Null when
+    // none of its pools recharges from a source or it isn't at a table. What came back before owedFrom is free.
+    private async Task<SettledRecharge?> SettleRechargeAsync(CharacterEdit character, CharacterItem item, long? owedFrom)
+    {
+        if (item.Template?.Pools.Any(p => !string.IsNullOrEmpty(p.RechargeSource)) != true)
+            return null;
+        var table = await _tableDal.GetTableForCharacterAsync(character.Id);
+        if (table == null)
+            return null;
+        var settlement = ItemSourceRecharge.Settle([(character, [item], owedFrom)], table.Sources, CharacterChronicle.TableTime(table));
+        ItemSourceRecharge.Apply(settlement, [item], table.Sources);
+        return new SettledRecharge(table, settlement);
+    }
+
+    private async Task StoreRechargeAsync(SettledRecharge? settled)
+    {
+        if (settled == null || settled.Settlement.IsEmpty)
+            return;
+        foreach (var draw in settled.Settlement.Draws)
+            await _itemDal.SetPoolLevelAsync(draw.ItemId, draw.Kind, draw.Level);
+        foreach (var (sourceId, state) in settled.Settlement.Sources)
+            await _tableDal.SetPowerSourceStateAsync(settled.Table.Id, sourceId, state);
     }
 
     // The payment of an item power's pools (stage 3d: the item's battery or charges, mana, an outside source), checked: null
-    // when it takes nothing; throws InvalidOperationException when it can't be paid
+    // when it takes nothing; throws InvalidOperationException when it can't be paid. settledTable: the table as the item's
+    // recharge was settled against it (its sources drawn down in memory), read in place of a fresh one
     private async Task<PoolPayment?> PlanPaymentAsync(CharacterEdit character, CharacterItem item, ItemTemplate template,
-        IReadOnlyDictionary<string, int> spends, string what)
+        IReadOnlyDictionary<string, int> spends, string what, GameTable? settledTable = null)
     {
         if (spends.Count == 0)
             return null;
         GameTable? table = spends.Keys.Any(p => PowerPools.SourceOf(p) != null)
-            ? await _tableDal.GetTableForCharacterAsync(character.Id) : null;
+            ? settledTable ?? await _tableDal.GetTableForCharacterAsync(character.Id) : null;
         var tableNow = table != null ? CharacterChronicle.TableTime(table) : character.CurrentGameTimeSeconds;
         var payment = await _pools.PlanAsync(character, table, tableNow, spends, what, item, template);
         if (payment.Refusal() is { } refusal)
@@ -216,7 +260,7 @@ public class ItemActivationService
     }
 
     private async Task<Func<Task<ActivationOutcome>>> PlanToggleAsync(CharacterEdit character, CharacterItem item, ItemTemplate template,
-        string name, string? effectName, bool on)
+        string name, string? effectName, bool on, GameTable? settledTable = null)
     {
         if (!await InUseAsync(character, item))
             throw new InvalidOperationException(
@@ -247,7 +291,7 @@ public class ItemActivationService
             CheckFuel(item, template, effect, name);
         // An item power (stage 3d) takes its pool costs when it's switched on, paid when the switching starts
         var spends = on ? ItemPowers.Spends(effect) : new Dictionary<string, int>();
-        var payment = on ? await PlanPaymentAsync(character, item, template, spends, $"{name}'s {effect.Name}") : null;
+        var payment = on ? await PlanPaymentAsync(character, item, template, spends, $"{name}'s {effect.Name}", settledTable) : null;
         if (on)
             CheckDrain(character, item, template, effect, name, spends);
         // A rolled power's skill (stage 5e), before anything is paid
@@ -392,7 +436,7 @@ public class ItemActivationService
     }
 
     private async Task<Func<Task<ActivationOutcome>>> PlanUseAsync(CharacterEdit character, CharacterItem item, ItemTemplate template,
-        string name, ActionCost cost)
+        string name, ActionCost cost, GameTable? settledTable = null)
     {
         if (!IsUsable(template))
             throw new InvalidOperationException($"{name} can't be used.");
@@ -409,7 +453,7 @@ public class ItemActivationService
         // Suppressed on the character (stage 11), before anything is paid: an On Use power's effect can't be applied
         if (SuppressedUseRefusal(character, template, await UseSourceNamesAsync(character, template)) is { } useSuppressed)
             throw new InvalidOperationException(useSuppressed);
-        var payment = await PlanPaymentAsync(character, item, template, spends, name);
+        var payment = await PlanPaymentAsync(character, item, template, spends, name, settledTable);
         string costNote = spends.Count > 0 ? $", {ItemPowers.DescribeSpends(spends)}" : "";
 
         // Using it takes a full round or longer: a full-round action, the use happens when it completes
@@ -518,6 +562,9 @@ public class ItemActivationService
                     is { } suppressed)
                 throw new InvalidOperationException(suppressed);
             CheckFuel(due.Item, due.Template, due.Effect, name);
+            // What its pools gained from a limited source is drawn first (stored now: the caller's unit of work), so a
+            // trigger in the middle of a time skip pays from what the source gave, not from free recharge
+            await StoreRechargeAsync(await SettleRechargeAsync(character, due.Item, null));
             var spends = ItemPowers.Spends(due.Effect);
             var payment = await PlanPaymentAsync(character, due.Item, due.Template, spends, $"{name}'s {due.Effect.Name}");
             CheckDrain(character, due.Item, due.Template, due.Effect, name, spends);
@@ -609,6 +656,8 @@ public class ItemActivationService
                 var roll = ItemPowers.IsRolled(effect) ? ItemPowers.Roll(character, effect, _dice) : null;
                 if (roll is { Succeeded: false })
                     return $"{character.Name}'s turning {effect.Name} on is done, but it fails ({roll.Text}).";
+                // A drain starts from what its pool holds: what it gained from a limited source is drawn first
+                await StoreRechargeAsync(await SettleRechargeAsync(character, item, null));
                 string burning = await TurnOnAsync(character, item, template, effect, name, paid: true);
                 return $"{character.Name} turns {effect.Name} on ({name}{burning}).";
             }

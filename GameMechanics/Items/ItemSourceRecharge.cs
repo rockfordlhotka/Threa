@@ -8,22 +8,25 @@ namespace GameMechanics.Items;
 
 /// <summary>
 /// Items recharging from a limited outside source draw it down (design/POWERS.md "Built (stage 2d)", "Recharging from a
-/// limited source"). An over-time item pool that names a source (<see cref="ItemPoolDefinition.RechargeSource"/>) fills as
-/// <see cref="ItemPools.Current"/> works out; when the source is limited at the item's table (its
+/// limited source draws it down"). An over-time item pool that names a source (<see cref="ItemPoolDefinition.RechargeSource"/>)
+/// fills as <see cref="ItemPools.Current"/> works out; when the source is limited at the item's table (its
 /// <see cref="PowerSourceState.Max"/>), what the pool gained is taken from the source's amount, and a source that runs low
-/// gives only what it has left. The time system settles it each time the table's clock moves (<see cref="Settle"/>), so
-/// between moves the stored levels and the source's amount are what reads show. An unlimited source (no state, or no
-/// limit) is drawn on for nothing, as before.
+/// gives only what it has left. It is settled each time the table's clock moves (the time system) and before an item power
+/// reads or pays an item's pools (<see cref="ItemActivationService"/>), so between those the stored levels and the source's
+/// amount are what reads show. An unlimited source (no state, or no limit) is drawn on for nothing, as before, and so is
+/// anything a pool gained before its source was limited at the table or before its character's clock caught up with the
+/// table's (a character just seated).
 /// </summary>
 public static class ItemSourceRecharge
 {
     /// <summary>
     /// What an item pool recharging from a source is owed at game time <paramref name="now"/> (its character's clock):
-    /// <paramref name="Stored"/> as stored, <paramref name="Owed"/> what came back since (<see cref="ItemPools.Current"/>,
-    /// the time out of <paramref name="Outages"/> only), and <paramref name="Full"/> the level to store when all of it is
-    /// given (the part of a recharge period still under way kept, so a pool settled every round still fills).
+    /// <paramref name="Before"/> what it held before the owed part (as stored, or with what came back for nothing),
+    /// <paramref name="Owed"/> what came back since (<see cref="ItemPools.Current"/>, the time out of the outages only),
+    /// and <paramref name="Full"/> the level to store when all of it is given (the part of a recharge period still under
+    /// way kept, so a pool settled every round still fills).
     /// </summary>
-    public sealed record Owing(int Stored, int Owed, ItemPoolLevel Full);
+    public sealed record Owing(int Before, int Owed, ItemPoolLevel Full);
 
     /// <summary>One item pool's recharge settled: what it was owed, what the source gave and the level to store.</summary>
     public sealed record Draw(int CharacterId, Guid ItemId, string ItemName, string Kind, string SourceId, int Owed, int Drawn,
@@ -37,21 +40,28 @@ public static class ItemSourceRecharge
     {
         /// <summary>The draws a source ran too low for (given less than owed).</summary>
         public IEnumerable<Draw> Short => Draws.Where(d => d.Drawn < d.Owed);
+
+        /// <summary>Nothing to store.</summary>
+        public bool IsEmpty => Draws.Count == 0 && Sources.Count == 0;
     }
 
     /// <summary>
     /// What <paramref name="item"/>'s pool <paramref name="definition"/> is owed at <paramref name="now"/>, or null when
-    /// nothing came back (no level stored: full; not an over-time pool; nothing yet).
+    /// nothing came back (no level stored: full; not an over-time pool; nothing yet). What came back before
+    /// <paramref name="owedFrom"/> (the character's clock) is free: it isn't owed.
     /// </summary>
-    public static Owing? Owed(CharacterItem item, ItemPoolDefinition definition, long now, IEnumerable<SourceOutage>? outages)
+    public static Owing? Owed(CharacterItem item, ItemPoolDefinition definition, long now, IEnumerable<SourceOutage>? outages,
+        long? owedFrom = null)
     {
         if (definition.Recharge != ItemPoolRecharge.OverTime || definition.RechargeAmount <= 0 || definition.RechargeSeconds <= 0
             || item.Pools == null || !item.Pools.TryGetValue(definition.Kind, out var level))
             return null;
         var outageList = outages?.ToList();
-        var stored = (int)Math.Clamp(level.Current, 0, Math.Max(0, definition.Max));
+        var before = owedFrom is { } from && from > level.AsOfSeconds
+            ? (int)ItemPools.Current(item, definition, Math.Min(from, now), outageList)
+            : (int)Math.Clamp(level.Current, 0, Math.Max(0, definition.Max));
         var current = ItemPools.Current(item, definition, now, outageList);
-        if (current <= stored)
+        if (current <= before)
             return null;
         ItemPoolLevel full;
         if (current >= definition.Max)
@@ -68,19 +78,21 @@ public static class ItemSourceRecharge
                 AsOfSeconds = PowerSources.ConnectedFrom(outageList, now, underWay, level.AsOfSeconds)
             };
         }
-        return new Owing(stored, (int)(current - stored), full);
+        return new Owing(before, (int)(current - before), full);
     }
 
     /// <summary>
     /// Settles the recharge every item of <paramref name="holders"/> is owed from the table's limited sources
     /// (<paramref name="tableSources"/>, on the table's clock, which reads <paramref name="tableNow"/>): characters in id
     /// order, then their items in id order, each given what it's owed while the source has it (default: first come, first
-    /// served). A pool the source can't fill is given what is left and stored as of now: the time it waited on an empty
-    /// source doesn't come back later (default). Skipped: fuel, a pool an item power is draining (it doesn't recharge while
-    /// it drains), a pool recharging from an unlimited source. The source isn't refused for a cut-off now: the time it was
-    /// cut off, at the table or for the character, is already left out of what the pool is owed.
+    /// served). A pool the source can't fill is given what is left: the periods it waited on an empty source don't come
+    /// back later (default), the one under way carries on. Free, not owed: what came back before the source was limited
+    /// (<see cref="PowerSourceState.LimitedSinceSeconds"/>) and before a holder's <c>OwedFrom</c> (its character's clock
+    /// when it caught up with the table's). Skipped: fuel, a pool an item power is draining (it doesn't recharge while it
+    /// drains), a pool recharging from an unlimited source. The source isn't refused for a cut-off now: the time it was cut
+    /// off, at the table or for the character, is already left out of what the pool is owed.
     /// </summary>
-    public static Settlement Settle(IEnumerable<(CharacterEdit Character, IEnumerable<CharacterItem> Items)> holders,
+    public static Settlement Settle(IEnumerable<(CharacterEdit Character, IEnumerable<CharacterItem> Items, long? OwedFrom)> holders,
         IReadOnlyDictionary<string, PowerSourceState>? tableSources, long tableNow)
     {
         var draws = new List<Draw>();
@@ -88,7 +100,7 @@ public static class ItemSourceRecharge
         if (tableSources == null || !tableSources.Values.Any(s => s.Max != null))
             return new Settlement(draws, new Dictionary<string, PowerSourceState>());
 
-        foreach (var (character, items) in holders.OrderBy(h => h.Character.Id))
+        foreach (var (character, items, owedFrom) in holders.OrderBy(h => h.Character.Id))
         {
             var now = character.CurrentGameTimeSeconds;
             foreach (var item in items.OrderBy(i => i.Id))
@@ -104,14 +116,23 @@ public static class ItemSourceRecharge
                         || ItemPowers.Draining(character.Effects, item.Id, definition.Kind) != null)
                         continue;
                     var sourceId = definition.RechargeSource;
-                    // The table's outages on the character's clock, and the character's own cut-offs
-                    var outages = PowerSources.Shifted(state, now - tableNow).Outages.Concat(character.SourceCutOffs(sourceId));
-                    if (Owed(item, definition, now, outages) is not { } owing)
+                    // The table's state on the character's clock (its outages, when it was limited), and the character's own cut-offs
+                    var shifted = PowerSources.Shifted(state, now - tableNow);
+                    var outages = shifted.Outages.Concat(character.SourceCutOffs(sourceId));
+                    long? from = (owedFrom, shifted.LimitedSinceSeconds) switch
+                    {
+                        ({ } a, { } b) => Math.Max(a, b),
+                        ({ } a, null) => a,
+                        (null, var b) => b
+                    };
+                    if (Owed(item, definition, now, outages, from) is not { } owing)
                         continue;
                     var has = left.TryGetValue(sourceId, out var l) ? l : available;
                     var drawn = Math.Min(owing.Owed, has);
                     left[sourceId] = has - drawn;
-                    var level = drawn == owing.Owed ? owing.Full : ItemPools.Level(owing.Stored + drawn, now);
+                    var level = drawn == owing.Owed
+                        ? owing.Full
+                        : new ItemPoolLevel { Current = owing.Before + drawn, AsOfSeconds = owing.Full.AsOfSeconds };
                     draws.Add(new Draw(character.Id, item.Id, item.CustomName ?? item.Template.Name, definition.Kind, sourceId,
                         owing.Owed, drawn, level));
                 }
@@ -123,5 +144,24 @@ public static class ItemSourceRecharge
             .Where(e => e.Value != PowerSources.Current(tableSources[e.Key], tableNow))
             .ToDictionary(e => e.Key, e => PowerSources.WithAmount(tableSources[e.Key], e.Value, tableNow), StringComparer.Ordinal);
         return new Settlement(draws, sources);
+    }
+
+    /// <summary>
+    /// <paramref name="settlement"/> applied in memory: the items' levels (<paramref name="items"/>) and the table's states
+    /// (<paramref name="tableSources"/>), so what reads them next in the same unit of work sees them. The caller stores them.
+    /// </summary>
+    public static void Apply(Settlement settlement, IEnumerable<CharacterItem> items, IDictionary<string, PowerSourceState>? tableSources)
+    {
+        var byId = items.ToDictionary(i => i.Id);
+        foreach (var draw in settlement.Draws)
+        {
+            if (!byId.TryGetValue(draw.ItemId, out var item))
+                continue;
+            item.Pools ??= [];
+            item.Pools[draw.Kind] = draw.Level;
+        }
+        if (tableSources != null)
+            foreach (var (sourceId, state) in settlement.Sources)
+                tableSources[sourceId] = state;
     }
 }

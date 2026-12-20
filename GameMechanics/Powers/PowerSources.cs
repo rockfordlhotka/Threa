@@ -201,6 +201,9 @@ public static class PowerSources
             AsOfSeconds = now,
             RechargeAmount = max == null ? 0 : rechargeAmount,
             RechargeSeconds = max == null ? 0 : rechargeSeconds,
+            // Limited from now when it wasn't (items recharging from it owe it nothing from before); a new limit on a limited
+            // one keeps when it began
+            LimitedSinceSeconds = max == null ? null : state?.Max != null ? state.LimitedSinceSeconds : now,
             Outages = [.. outages]
         };
     }
@@ -284,6 +287,8 @@ public static class PowerSources
         if (seconds == 0)
             return shifted;
         shifted.AsOfSeconds += seconds;
+        if (shifted.LimitedSinceSeconds is { } since)
+            shifted.LimitedSinceSeconds = since + seconds;
         foreach (var outage in shifted.Outages)
         {
             outage.From += seconds;
@@ -303,6 +308,7 @@ public static class PowerSources
         AsOfSeconds = state.AsOfSeconds,
         RechargeAmount = state.RechargeAmount,
         RechargeSeconds = state.RechargeSeconds,
+        LimitedSinceSeconds = state.LimitedSinceSeconds,
         Outages = state.Outages.Select(o => new SourceOutage { From = o.From, Until = o.Until }).ToList()
     };
 }

@@ -183,6 +183,7 @@ public class TimeAdvancementService
                     }
                 }
 
+                var owedFrom = OwedFrom(loadedCharacters, currentTableTimeSeconds);
                 await ProcessThenSaveAsync(loadedCharacters, result, async character =>
                 {
                     SyncGameTime(character, currentTableTimeSeconds);
@@ -208,7 +209,7 @@ public class TimeAdvancementService
                         }
                     }
                 }, cleanUpLinkedEffects: result.FailedCharacterIds.Count == 0); // everyone at the table loaded
-                await DrawSourceRechargeAsync(tableId, loadedCharacters, result);
+                await DrawSourceRechargeAsync(tableId, loadedCharacters, owedFrom, result);
             });
 
             result.Messages.Add($"Processed {roundCount} round(s) for {result.UpdatedCharacterIds.Count} character(s)");
@@ -272,6 +273,7 @@ public class TimeAdvancementService
                     }
                 }
 
+                var owedFrom = OwedFrom(loadedCharacters, currentTableTimeSeconds);
                 await ProcessThenSaveAsync(loadedCharacters, result, async character =>
                 {
                     SyncGameTime(character, currentTableTimeSeconds);
@@ -299,7 +301,7 @@ public class TimeAdvancementService
                             break;
                     }
                 }, cleanUpLinkedEffects: result.FailedCharacterIds.Count == 0); // everyone at the table loaded
-                await DrawSourceRechargeAsync(tableId, loadedCharacters, result);
+                await DrawSourceRechargeAsync(tableId, loadedCharacters, owedFrom, result);
             });
 
             var timeDescription = GetTimeDescription(skipUnit, count);
@@ -504,19 +506,33 @@ public class TimeAdvancementService
     /// After the characters are processed and saved, in the batch's unit of work: the items at the table recharging from
     /// one of its limited outside sources draw what they gained from it (<see cref="ItemSourceRecharge.Settle"/>), their
     /// levels and the sources' amounts stored in place. A source that ran too low is logged for the GM, one line per source.
-    /// Nothing is loaded when the table has no limited source.
+    /// Nothing is loaded when the table has no limited source. What a pool gained before <paramref name="owedFrom"/> (each
+    /// character's clock as the batch began, brought up to the table's: a character just seated catches up for nothing)
+    /// isn't owed. Working it out can't fail the advance: a failure there is reported for the GM and nothing is drawn (it
+    /// is owed again at the next advance); a failure storing it rolls the batch back, as a character's save does.
     /// </summary>
     private async Task DrawSourceRechargeAsync(Guid tableId, Dictionary<int, CharacterEdit> loadedCharacters,
-        TimeAdvancementResult result)
+        IReadOnlyDictionary<int, long> owedFrom, TimeAdvancementResult result)
     {
-        var table = await _tableDal.GetTableAsync(tableId);
-        if (table.Sources is not { Count: > 0 } sources || !sources.Values.Any(s => s.Max != null) || loadedCharacters.Count == 0)
+        ItemSourceRecharge.Settlement settlement;
+        try
+        {
+            var table = await _tableDal.GetTableAsync(tableId);
+            if (table.Sources is not { Count: > 0 } sources || !sources.Values.Any(s => s.Max != null) || loadedCharacters.Count == 0)
+                return;
+            var holders = new List<(CharacterEdit, IEnumerable<CharacterItem>, long?)>();
+            foreach (var (id, character) in loadedCharacters)
+                holders.Add((character, await _itemDal.GetCharacterItemsAsync(id), owedFrom.TryGetValue(id, out var from) ? from : null));
+            settlement = ItemSourceRecharge.Settle(holders, sources, CharacterChronicle.TableTime(table));
+        }
+        catch (Exception ex)
+        {
+            var error = $"Items recharging from the table's limited sources weren't settled: {ex.Message}";
+            result.Messages.Add(error);
+            result.Completions.Add(new ConcentrationLogLine(error, ActivityCategory.Effect, GmOnly: true));
             return;
-        var holders = new List<(CharacterEdit, IEnumerable<CharacterItem>)>();
-        foreach (var character in loadedCharacters.Values)
-            holders.Add((character, await _itemDal.GetCharacterItemsAsync(character.Id)));
+        }
 
-        var settlement = ItemSourceRecharge.Settle(holders, sources, CharacterChronicle.TableTime(table));
         foreach (var draw in settlement.Draws)
             await _itemDal.SetPoolLevelAsync(draw.ItemId, draw.Kind, draw.Level);
         foreach (var (sourceId, state) in settlement.Sources)
@@ -533,6 +549,13 @@ public class TimeAdvancementService
             result.Messages.Add(line);
         }
     }
+
+    // Each character's clock as the batch begins, brought up to the table's (as SyncGameTime brings it): what its items
+    // gained from a limited source before then isn't drawn from the source (DrawSourceRechargeAsync)
+    private static Dictionary<int, long> OwedFrom(Dictionary<int, CharacterEdit> loadedCharacters, long currentTableTimeSeconds) =>
+        loadedCharacters.ToDictionary(e => e.Key, e => currentTableTimeSeconds > 0
+            ? Math.Max(e.Value.CurrentGameTimeSeconds, currentTableTimeSeconds)
+            : e.Value.CurrentGameTimeSeconds);
 
     // The character's lit fuel-burning lights (stage 14), each with when it runs out and what the log
     // says then ("torch burned out")

@@ -715,22 +715,29 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   (`SetPoolLevelAsync`) and each source drawn from is stored with its new amount (`PowerSources.WithAmount`, which
   keeps the source's own recharge period under way). `TableTimeService` hands back the table as it stands after the
   draw (`TimeAdvancementResult.SourcesChanged`). A source that runs too low logs one GM-only line ("City grid ran too
-  low to recharge everything drawing on it: Kai's Cyber arm (battery 4 of 6)."). Nothing is loaded at a table with no
-  limited source; an unlimited source still gives for nothing. Defaults (mine, for Rocky to confirm):
+  low to recharge everything drawing on it: Kai's Cyber arm (battery 4 of 6)."); a failure working the draw out is
+  logged GM-only and doesn't stop the advance (owed again next time). Nothing is loaded at a table with no limited
+  source; an unlimited source still gives for nothing. `ItemActivationService` settles an item's pools the same way
+  before an item power reads or pays them (a use, a switch-on, a trigger, a full-round switch-on completing): in memory
+  for a check (`RefusalAsync` stores nothing), stored with the change, so an item power never spends recharge the
+  source didn't give. **Free, never drawn:** what a pool gained before the GM limited the source
+  (`PowerSourceState.LimitedSinceSeconds`, set by `PowerSources.WithLimit` when an unlimited source gets a limit, kept
+  when a limited one's limit changes), and what it gained while its character's clock caught up with the table's (a
+  character just seated: the time system's sync, `ItemActivationService.ChangeAsync`'s catch-up). Defaults (mine, for
+  Rocky to confirm):
   - **(default)** When a source can't give everything owed, first come first served: characters in id order, then
     their items in id order (no sharing out in proportion).
-  - **(default)** A pool given less than it was owed is stored as of now: the time it waited on an empty source doesn't
-    come back later when the source refills (a battery on a dead grid simply didn't charge).
+  - **(default)** A pool given less than it was owed loses the recharge periods it waited on an empty source: they
+    don't come back later when the source refills (a battery on a dead grid simply didn't charge); the period under
+    way carries on.
   - **(default)** The source isn't refused because it is cut off now: the time it was cut off, at the table or for the
     character, is already left out of what the pool is owed, so what it gained before the cut-off is still drawn.
   - **(default)** The draw comes out of the source's amount as it stands when the clock stops (not replayed over the
     span): over a long skip, a source that refills on its own can give more than it held at the start.
   - **(default)** Fuel never draws (a light's burn time isn't given a source in the item editor), and a pool an item
     power is draining doesn't recharge, so it draws nothing.
-  - **Known gap:** recharge owed from before a character's clock caught up with the table's (a character just seated)
-    is drawn at the next advance; and an item power paid between advances (or fired by a trigger during a long skip)
-    counts what its pool gained since the last settle without drawing it. Both are small; settling in the payment path
-    would close them.
+  - **(default)** A source limited before `LimitedSinceSeconds` was kept has no such
+    time: what items recharging from it gained since their stored level is drawn.
   (A cut-off pausing effects already running from it: built in stage 11.)
 
 ## Built (stage 3a): casting a power

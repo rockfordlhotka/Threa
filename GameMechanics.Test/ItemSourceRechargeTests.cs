@@ -64,6 +64,9 @@ public class ItemSourceRechargeTests : TestBase
         return character;
     }
 
+    private static (CharacterEdit, IEnumerable<CharacterItem>, long?) H(CharacterEdit character, params CharacterItem[] items) =>
+        (character, items, null);
+
     // ----- the rules -----
 
     [TestMethod]
@@ -106,7 +109,7 @@ public class ItemSourceRechargeTests : TestBase
         var pool = Battery();
         var item = Item(pool, 2);
         var owing = ItemSourceRecharge.Owed(item, pool, Start + 1500, null)!; // 2 periods, 300 s into the third
-        Assert.AreEqual(2, owing.Stored);
+        Assert.AreEqual(2, owing.Before);
         Assert.AreEqual(2, owing.Owed);
         Assert.AreEqual(4, owing.Full.Current);
         Assert.AreEqual(Start + 1200, owing.Full.AsOfSeconds);
@@ -132,7 +135,7 @@ public class ItemSourceRechargeTests : TestBase
         InitServices(seedData: false);
         var pool = Battery();
         var item = Item(pool, 0);
-        var settlement = ItemSourceRecharge.Settle([(Character(1, Start + Hour), [item])],
+        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + Hour), item)],
             new Dictionary<string, PowerSourceState> { ["grid"] = Limited(20) }, Start + Hour);
 
         var draw = settlement.Draws.Single();
@@ -152,14 +155,14 @@ public class ItemSourceRechargeTests : TestBase
         var first = Item(pool, 0, name: "First");
         var second = Item(pool, 0, name: "Second");
         var settlement = ItemSourceRecharge.Settle(
-            [(Character(2, Start + Hour), [second]), (Character(1, Start + Hour), [first])],
+            [H(Character(2, Start + Hour), second), H(Character(1, Start + Hour), first)],
             new Dictionary<string, PowerSourceState> { ["grid"] = Limited(8) }, Start + Hour);
 
         var byName = settlement.Draws.ToDictionary(d => d.ItemName);
         Assert.AreEqual(6, byName["First"].Drawn, "character 1 first");
         Assert.AreEqual(2, byName["Second"].Drawn);
         Assert.AreEqual(2, byName["Second"].Level.Current);
-        Assert.AreEqual(Start + Hour, byName["Second"].Level.AsOfSeconds, "stored as of now: the wait doesn't come back");
+        Assert.AreEqual(Start + Hour, byName["Second"].Level.AsOfSeconds, "the periods it waited don't come back (none under way: 3600 is 6 whole)");
         Assert.AreEqual(0, settlement.Sources["grid"].Current);
         Assert.AreEqual("Second", settlement.Short.Single().ItemName);
     }
@@ -170,7 +173,7 @@ public class ItemSourceRechargeTests : TestBase
         InitServices(seedData: false);
         var pool = Battery();
         var item = Item(pool, 1);
-        var settlement = ItemSourceRecharge.Settle([(Character(1, Start + Hour), [item])],
+        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + Hour), item)],
             new Dictionary<string, PowerSourceState> { ["grid"] = Limited(0) }, Start + Hour);
 
         var draw = settlement.Draws.Single();
@@ -185,7 +188,7 @@ public class ItemSourceRechargeTests : TestBase
     {
         InitServices(seedData: false);
         var items = new[] { Item(Battery(source: "grid"), 0), Item(Battery(source: "solara"), 0), Item(Battery(source: null), 0) };
-        var settlement = ItemSourceRecharge.Settle([(Character(1, Start + Hour), items)],
+        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + Hour), items)],
             new Dictionary<string, PowerSourceState> { ["grid"] = new() { Outages = [] }, ["mana-well"] = Limited(5) }, Start + Hour);
 
         Assert.AreEqual(0, settlement.Draws.Count);
@@ -198,11 +201,77 @@ public class ItemSourceRechargeTests : TestBase
         InitServices(seedData: false);
         var state = Limited(20);
         state.Outages = [new SourceOutage { From = Start, Until = Start + 1800 }];
-        var settlement = ItemSourceRecharge.Settle([(Character(1, Start + Hour), [Item(Battery(), 0)])],
+        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + Hour), Item(Battery(), 0))],
             new Dictionary<string, PowerSourceState> { ["grid"] = state }, Start + Hour);
 
         Assert.AreEqual(3, settlement.Draws.Single().Drawn, "only the half hour after the blackout");
         Assert.AreEqual(17, settlement.Sources["grid"].Current);
+    }
+
+    [TestMethod]
+    public void Settle_Short_ThePeriodUnderWayCarriesOn()
+    {
+        InitServices(seedData: false);
+        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + 1500), Item(Battery(), 0))],
+            new Dictionary<string, PowerSourceState> { ["grid"] = Limited(1) }, Start + 1500);
+
+        var draw = settlement.Draws.Single();
+        Assert.AreEqual(1, draw.Drawn);
+        Assert.AreEqual(1, draw.Level.Current);
+        Assert.AreEqual(Start + 1200, draw.Level.AsOfSeconds, "300 s into the next period, as when given all");
+    }
+
+    [TestMethod]
+    public void Settle_BeforeTheSourceWasLimited_Free()
+    {
+        InitServices(seedData: false);
+        var state = Limited(20);
+        state.LimitedSinceSeconds = Start + 3000; // unlimited until then: the battery reached 5 for nothing
+        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + Hour), Item(Battery(), 0))],
+            new Dictionary<string, PowerSourceState> { ["grid"] = state }, Start + Hour);
+
+        var draw = settlement.Draws.Single();
+        Assert.AreEqual(1, draw.Owed, "only the period that ended at +3600");
+        Assert.AreEqual(6, draw.Level.Current);
+        Assert.AreEqual(19, settlement.Sources["grid"].Current);
+    }
+
+    [TestMethod]
+    public void Settle_SourceLimitedWhileTheBatteryWasFull_NoDrop()
+    {
+        InitServices(seedData: false);
+        // Stored empty on day 1 and full by day 5; the grid is limited (holding 5) on day 5
+        var state = Limited(5, asOf: Start + 4 * 86_400);
+        state.LimitedSinceSeconds = Start + 4 * 86_400;
+        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + 4 * 86_400 + 3), Item(Battery(), 0))],
+            new Dictionary<string, PowerSourceState> { ["grid"] = state }, Start + 4 * 86_400 + 3);
+
+        Assert.AreEqual(0, settlement.Draws.Count, "nothing owed: it was full before the limit");
+        Assert.AreEqual(0, settlement.Sources.Count);
+    }
+
+    [TestMethod]
+    public void Settle_OwedFrom_CatchUpIsFree()
+    {
+        InitServices(seedData: false);
+        var settlement = ItemSourceRecharge.Settle([(Character(1, Start + Hour), [Item(Battery(), 0)], Start + 3000)],
+            new Dictionary<string, PowerSourceState> { ["grid"] = Limited(20) }, Start + Hour);
+
+        Assert.AreEqual(1, settlement.Draws.Single().Owed);
+        Assert.AreEqual(19, settlement.Sources["grid"].Current);
+    }
+
+    [TestMethod]
+    public void WithLimit_LimitedSince_SetFromUnlimitedKeptOnChange()
+    {
+        var limited = PowerSources.WithLimit(null, 10, 5, 0, 0, Start)!;
+        Assert.AreEqual(Start, limited.LimitedSinceSeconds);
+        var changed = PowerSources.WithLimit(limited, 20, 20, 0, 0, Start + Hour)!;
+        Assert.AreEqual(Start, changed.LimitedSinceSeconds, "a new limit on a limited source keeps when it began");
+        Assert.AreEqual(Start, PowerSources.WithAmount(changed, 3, Start + 2 * Hour).LimitedSinceSeconds);
+        Assert.AreEqual(Start + 60, PowerSources.Shifted(changed, 60).LimitedSinceSeconds);
+        var unlimited = PowerSources.WithLimit(changed, null, 0, 0, 0, Start + 2 * Hour);
+        Assert.IsNull(unlimited?.LimitedSinceSeconds);
     }
 
     // ----- as the table's clock moves -----
@@ -272,6 +341,61 @@ public class ItemSourceRechargeTests : TestBase
 
         Assert.AreEqual(1, ItemPools.Current(await Items.GetItemAsync(itemId), Battery(), Start + 600));
         Assert.AreEqual(19, (await Tables.GetTableAsync(tableId)).Sources["grid"].Current);
+    }
+
+    [TestMethod]
+    public async Task ItemPowerPaidBetweenAdvances_DrawsWhatItGainedFirst()
+    {
+        InitServices(seedData: false);
+        var source = await Portal<PowerSourceEdit>().CreateAsync();
+        source.Id = "grid";
+        source.Name = "City grid";
+        source.Tag = PowerTags.Powered;
+        source = await source.SaveAsync();
+        // Character and table an hour on; the grid limited since the start, 3 left
+        var character = Portal<CharacterEdit>().Create(42);
+        character.Name = "Kai";
+        character.CurrentGameTimeSeconds = Start + Hour;
+        var characterId = (await character.SaveAsync()).Id;
+        var table = Tables.GetBlank();
+        table.Name = "Neon";
+        table.GameMasterId = 42;
+        table.Status = TableStatus.Active;
+        table.StartTimeSeconds = Start + Hour;
+        table = await Tables.SaveTableAsync(table);
+        await Tables.AddCharacterToTableAsync(new TableCharacter { TableId = table.Id, CharacterId = characterId, PlayerId = 42 });
+        await Tables.SetPowerSourceStateAsync(table.Id, "grid",
+            new PowerSourceState { Max = 20, Current = 3, AsOfSeconds = Start + Hour, LimitedSinceSeconds = Start });
+
+        var template = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Reflex booster", ItemType = ItemType.Jewelry, EquipmentSlot = EquipmentSlot.FingerLeft1, IsActive = true,
+            Pools = [Battery()],
+            Effects = [new ItemEffectDefinition
+            {
+                Name = "Wired reflexes", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.WhileEquipped,
+                IsToggleable = true, IsActive = true,
+                Power = new PowerSettings { PoolCosts = [new PowerPoolCost { Pool = PowerPools.Item(ItemPoolKinds.Battery), Amount = 2 }] }
+            }]
+        });
+        var item = await Items.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = characterId, StackSize = 1,
+            Pools = new() { [ItemPoolKinds.Battery] = ItemPools.Level(0, Start) }
+        });
+        await Items.EquipItemAsync(item.Id, [EquipmentSlot.FingerLeft1]);
+        var activation = Services!.GetRequiredService<ItemActivationService>();
+
+        // A check changes nothing stored
+        Assert.IsNull(await activation.RefusalAsync(await Portal<CharacterEdit>().FetchAsync(characterId),
+            new ActivationRequest(ActivationKind.Activate, item.Id)));
+        Assert.AreEqual(3, (await Tables.GetTableAsync(table.Id)).Sources["grid"].Current);
+
+        await activation.ChangeAsync(characterId, new ActivationRequest(ActivationKind.Activate, item.Id));
+
+        // Owed 6, the grid gave its 3, and 2 were paid
+        Assert.AreEqual(1, (await Items.GetItemAsync(item.Id)).Pools![ItemPoolKinds.Battery].Current);
+        Assert.AreEqual(0, (await Tables.GetTableAsync(table.Id)).Sources["grid"].Current);
     }
 
     [TestMethod]
