@@ -175,7 +175,8 @@ public class ItemActivationService
         var template = item.Template ?? throw new InvalidOperationException("That item's template no longer exists.");
         string name = item.CustomName ?? template.Name;
 
-        var settled = await SettleRechargeAsync(character, item);
+        // Switching off reads no pool: nothing to settle
+        var settled = request.Kind == ActivationKind.Deactivate ? null : await SettleRechargeAsync(character, item);
         var apply = request.Kind == ActivationKind.Use
             ? await PlanUseAsync(character, item, template, name, cost, settled?.Table)
             : await PlanToggleAsync(character, item, template, name, request.EffectName, request.Kind == ActivationKind.Activate,

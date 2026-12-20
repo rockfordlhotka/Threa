@@ -383,6 +383,9 @@ public class TimeAdvancementService
                         || (combatStarting && ItemPowers.Due(character, null, combatStarting: true).Count > 0))
                         loadedCharacters[tc.CharacterId] = character;
                 }
+                // An item power combat starting switches on may draw a limited source (its recharge settled, its cost):
+                // the caller re-reads the table
+                result.SourcesChanged = combatStarting && loadedCharacters.Values.Any(c => ItemPowers.Due(c, null, combatStarting: true).Count > 0);
                 await ProcessThenSaveAsync(loadedCharacters, result, character =>
                 {
                     character.ActionPoints.ClearRoundState();

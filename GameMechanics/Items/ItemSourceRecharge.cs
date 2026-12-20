@@ -118,7 +118,8 @@ public static class ItemSourceRecharge
                     // The table's state on the character's clock (its outages, when it was limited), and the character's own cut-offs
                     var shifted = PowerSources.Shifted(state, now - tableNow);
                     var outages = shifted.Outages.Concat(character.SourceCutOffs(sourceId));
-                    if (Owed(item, definition, now, outages, shifted.LimitedSinceSeconds) is not { } owing)
+                    // A source limited before LimitedSinceSeconds was kept owes nothing from before now (it's stored below)
+                    if (Owed(item, definition, now, outages, shifted.LimitedSinceSeconds ?? now) is not { } owing)
                         continue;
                     var has = left.TryGetValue(sourceId, out var l) ? l : available;
                     var drawn = Math.Min(owing.Owed, has);
@@ -136,6 +137,9 @@ public static class ItemSourceRecharge
         var sources = left
             .Where(e => e.Value != PowerSources.Current(tableSources[e.Key], tableNow))
             .ToDictionary(e => e.Key, e => PowerSources.WithAmount(tableSources[e.Key], e.Value, tableNow), StringComparer.Ordinal);
+        // A limited source stored before LimitedSinceSeconds was kept is limited from now on (nothing drawn from it this time)
+        foreach (var (sourceId, state) in tableSources.Where(e => e.Value.Max != null && e.Value.LimitedSinceSeconds == null))
+            sources[sourceId] = PowerSources.WithLimitedSince(sources.GetValueOrDefault(sourceId) ?? state, tableNow);
         return new Settlement(draws, sources);
     }
 

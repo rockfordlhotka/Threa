@@ -134,6 +134,18 @@ public static class PowerSources
     }
 
     /// <summary>
+    /// <paramref name="state"/> with <see cref="PowerSourceState.LimitedSinceSeconds"/> set to <paramref name="now"/>: a
+    /// limited source stored before that was kept, first read by <see cref="Items.ItemSourceRecharge.Settle"/>, owes
+    /// nothing from before it (no backlog drawn at once after the deploy).
+    /// </summary>
+    public static PowerSourceState WithLimitedSince(PowerSourceState state, long now)
+    {
+        var changed = Copy(state);
+        changed.LimitedSinceSeconds = now;
+        return changed;
+    }
+
+    /// <summary>
     /// Why <paramref name="amount"/> can't be drawn from source <paramref name="sourceName"/> by a character, or null if
     /// it can: cut off at the table or for the character, or a limited source holding too little.
     /// </summary>
@@ -201,9 +213,9 @@ public static class PowerSources
             AsOfSeconds = now,
             RechargeAmount = max == null ? 0 : rechargeAmount,
             RechargeSeconds = max == null ? 0 : rechargeSeconds,
-            // Limited from now when it wasn't (items recharging from it owe it nothing from before); a new limit on a limited
-            // one keeps when it began
-            LimitedSinceSeconds = max == null ? null : state?.Max != null ? state.LimitedSinceSeconds ?? state.AsOfSeconds : now,
+            // Items recharging from it owe it only what they gain from now (default): the GM's amount stands, whatever they
+            // gained before the GM set it is theirs (for nothing, from an unlimited source or the amount it replaces)
+            LimitedSinceSeconds = max == null ? null : now,
             Outages = [.. outages]
         };
     }
@@ -308,8 +320,7 @@ public static class PowerSources
         AsOfSeconds = state.AsOfSeconds,
         RechargeAmount = state.RechargeAmount,
         RechargeSeconds = state.RechargeSeconds,
-        // A source limited before this was kept: limited since its amount was stored (no backlog drawn from it at once)
-        LimitedSinceSeconds = state.LimitedSinceSeconds ?? (state.Max != null ? state.AsOfSeconds : null),
+        LimitedSinceSeconds = state.LimitedSinceSeconds,
         Outages = state.Outages.Select(o => new SourceOutage { From = o.From, Until = o.Until }).ToList()
     };
 }

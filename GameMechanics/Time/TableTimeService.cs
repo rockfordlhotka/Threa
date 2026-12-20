@@ -155,6 +155,8 @@ public class TableTimeService
             Log(tableId, $"Round AP not reset: {string.Join("; ", cleared.Errors)}", source, ActivityCategory.Combat);
         foreach (var stopped in cleared.Completions)
             Log(tableId, stopped.Message, source, stopped.Category, stopped.GmOnly);
+        if (cleared.SourcesChanged)
+            table = await _tablePortal.FetchAsync(tableId); // an item power that switched itself on may have drawn a source
         // ...nor moves on the map: the first round's movement starts from nothing
         await ClearRoundMovementAsync(tableId, source, combatChanged: true);
 

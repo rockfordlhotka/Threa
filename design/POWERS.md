@@ -721,9 +721,10 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   an unlimited source still gives for nothing. `ItemActivationService` settles an item's pools the same way
   before an item power reads or pays them (a use, a switch-on, a trigger, a full-round switch-on completing): in memory
   for a check (`RefusalAsync` stores nothing), stored with the change, so an item power never spends recharge the
-  source didn't give. **Free, never drawn:** what a pool gained before the GM limited the source
-  (`PowerSourceState.LimitedSinceSeconds`, set by `PowerSources.WithLimit` when an unlimited source gets a limit, kept
-  when a limited one's limit changes). Defaults (mine, for Rocky to confirm):
+  source didn't give. **Free, never drawn:** what a pool gained before the GM last set the source's limit and amount
+  (`PowerSourceState.LimitedSinceSeconds`, set by `PowerSources.WithLimit`). Defaults (mine, for Rocky to confirm):
+  - **(default)** The GM's amount stands: setting a limited source's limit or amount makes whatever items gained before
+    it free (not drawn from the old amount or the new one), so the source holds exactly what the GM set.
   - **(default)** When a source can't give everything owed, first come first served: characters in id order, then
     their items in id order (no sharing out in proportion).
   - **(default)** A pool given less than it was owed loses the recharge periods it waited on an empty source: they
@@ -738,9 +739,11 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   - **(default)** A pool owes what it gained since the source was limited, whatever its character's clock was doing: a
     character seated with a clock behind the table's draws what its items gained catching up from the table's source
     (one rule, no per-character "seated since" to keep).
-  - **(default)** A source limited before `LimitedSinceSeconds` was kept is read as limited since its amount was stored
-    (`PowerSourceState.AsOfSeconds`; `PowerSources` fills it in the first time it touches the state), so no backlog is
-    drawn from it at once on the first advance after deploying.
+  - **(default)** A source limited before `LimitedSinceSeconds` was kept is limited from the first time items' recharge is
+    settled against it (`ItemSourceRecharge.Settle` stores it, `PowerSources.WithLimitedSince`), so no backlog is drawn
+    from it on the first advance after deploying.
+  - The table is re-read for the GM's view after an advance at a table with a limited source and after combat starts
+    when an item power may have switched itself on; switching an item power off settles nothing.
   (A cut-off pausing effects already running from it: built in stage 11.)
 
 ## Built (stage 3a): casting a power

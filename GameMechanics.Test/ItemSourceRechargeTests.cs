@@ -46,7 +46,7 @@ public class ItemSourceRechargeTests : TestBase
     };
 
     private static PowerSourceState Limited(int current, int max = 100, long asOf = Start) =>
-        new() { Max = max, Current = current, AsOfSeconds = asOf };
+        new() { Max = max, Current = current, AsOfSeconds = asOf, LimitedSinceSeconds = asOf };
 
     private static CharacterItem Item(ItemPoolDefinition pool, int level, long asOf = Start, string name = "Lamp") => new()
     {
@@ -251,27 +251,28 @@ public class ItemSourceRechargeTests : TestBase
     }
 
     [TestMethod]
-    public void Settle_LimitedBeforeLimitedSinceWasKept_SinceItsAmountWasStored()
+    public void Settle_LimitedBeforeLimitedSinceWasKept_LimitedFromNow()
     {
         InitServices(seedData: false);
-        // Stored before LimitedSinceSeconds existed: read as limited since its amount was stored (+3000), no backlog at once
-        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + Hour), Item(Battery(), 0))],
-            new Dictionary<string, PowerSourceState> { ["grid"] = Limited(20, asOf: Start + 3000) }, Start + Hour);
+        // Stored before LimitedSinceSeconds existed (days ago): nothing from before now is drawn, and it's limited from now on
+        var legacy = new PowerSourceState { Max = 100, Current = 20, AsOfSeconds = Start };
+        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + 9 * 86_400), Item(Battery(), 0))],
+            new Dictionary<string, PowerSourceState> { ["grid"] = legacy }, Start + 9 * 86_400);
 
-        Assert.AreEqual(1, settlement.Draws.Single().Owed);
-        Assert.AreEqual(19, settlement.Sources["grid"].Current);
-        Assert.AreEqual(Start + 3000, settlement.Sources["grid"].LimitedSinceSeconds, "and stored so from now on");
+        Assert.AreEqual(0, settlement.Draws.Count);
+        Assert.AreEqual(20, settlement.Sources["grid"].Current);
+        Assert.AreEqual(Start + 9 * 86_400, settlement.Sources["grid"].LimitedSinceSeconds, "stored so from now on");
     }
 
     [TestMethod]
-    public void WithLimit_LimitedSince_SetFromUnlimitedKeptOnChange()
+    public void WithLimit_LimitedSince_EachTimeTheGmSetsIt()
     {
         var limited = PowerSources.WithLimit(null, 10, 5, 0, 0, Start)!;
         Assert.AreEqual(Start, limited.LimitedSinceSeconds);
         var changed = PowerSources.WithLimit(limited, 20, 20, 0, 0, Start + Hour)!;
-        Assert.AreEqual(Start, changed.LimitedSinceSeconds, "a new limit on a limited source keeps when it began");
-        Assert.AreEqual(Start, PowerSources.WithAmount(changed, 3, Start + 2 * Hour).LimitedSinceSeconds);
-        Assert.AreEqual(Start + 60, PowerSources.Shifted(changed, 60).LimitedSinceSeconds);
+        Assert.AreEqual(Start + Hour, changed.LimitedSinceSeconds, "the GM's amount stands: what came before is free");
+        Assert.AreEqual(Start + Hour, PowerSources.WithAmount(changed, 3, Start + 2 * Hour).LimitedSinceSeconds);
+        Assert.AreEqual(Start + Hour + 60, PowerSources.Shifted(changed, 60).LimitedSinceSeconds);
         var unlimited = PowerSources.WithLimit(changed, null, 0, 0, 0, Start + 2 * Hour);
         Assert.IsNull(unlimited?.LimitedSinceSeconds);
     }
