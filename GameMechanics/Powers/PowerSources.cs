@@ -84,6 +84,56 @@ public static class PowerSources
     }
 
     /// <summary>
+    /// The latest game time, no earlier than <paramref name="floor"/>, from which <paramref name="seconds"/> of connected
+    /// time (no outage in <paramref name="outages"/> covering it) run up to <paramref name="to"/>: where an item pool's
+    /// recharge period under way began (<see cref="ConnectedSeconds"/> the other way round).
+    /// </summary>
+    public static long ConnectedFrom(IEnumerable<SourceOutage>? outages, long to, long seconds, long floor)
+    {
+        if (seconds <= 0)
+            return Math.Max(floor, to);
+        // The outages clipped to the span, merged where they overlap, walked back from the end
+        var spans = new List<(long start, long end)>();
+        foreach (var (start, end) in (outages ?? [])
+                     .Select(o => (start: Math.Max(o.From, floor), end: Math.Min(o.Until ?? long.MaxValue, to)))
+                     .Where(s => s.end > s.start)
+                     .OrderBy(s => s.start))
+        {
+            if (spans.Count > 0 && start <= spans[^1].end)
+                spans[^1] = (spans[^1].start, Math.Max(spans[^1].end, end));
+            else
+                spans.Add((start, end));
+        }
+        long cursor = to, remaining = seconds;
+        for (var i = spans.Count - 1; i >= 0; i--)
+        {
+            var gap = cursor - spans[i].end;
+            if (gap >= remaining)
+                return cursor - remaining;
+            remaining -= gap;
+            cursor = spans[i].start;
+        }
+        return Math.Max(floor, cursor - remaining);
+    }
+
+    /// <summary>
+    /// A limited source's state holding <paramref name="amount"/> as of <paramref name="now"/> (things recharging from it
+    /// drew it down, <see cref="Items.ItemSourceRecharge"/>), its outages kept. A recharge period of its own under way
+    /// carries on, so a source drawn on every round still refills.
+    /// </summary>
+    public static PowerSourceState WithAmount(PowerSourceState state, int amount, long now)
+    {
+        var changed = Copy(state);
+        var max = Math.Max(0, state.Max ?? 0);
+        changed.Current = Math.Clamp(amount, 0, max);
+        changed.AsOfSeconds = state.RechargeAmount > 0 && state.RechargeSeconds > 0 && now > state.AsOfSeconds
+                              && Current(state, now) < max
+            ? now - (now - state.AsOfSeconds) % state.RechargeSeconds
+            : now;
+        return changed;
+    }
+
+    /// <summary>
     /// Why <paramref name="amount"/> can't be drawn from source <paramref name="sourceName"/> by a character, or null if
     /// it can: cut off at the table or for the character, or a limited source holding too little.
     /// </summary>

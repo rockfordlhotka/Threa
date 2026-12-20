@@ -68,6 +68,12 @@ public class TimeAdvancementResult
     public List<ConcentrationLogLine> Completions { get; init; } = new();
 
     /// <summary>
+    /// Whether items recharging from a limited outside source drew it down (design/POWERS.md "Built (stage 2d)"): the
+    /// table's source state changed, so a table loaded before the advance is stale.
+    /// </summary>
+    public bool SourcesChanged { get; set; }
+
+    /// <summary>
     /// Whether all characters were successfully updated.
     /// </summary>
     public bool Success => FailedCharacterIds.Count == 0;
@@ -202,6 +208,7 @@ public class TimeAdvancementService
                         }
                     }
                 }, cleanUpLinkedEffects: result.FailedCharacterIds.Count == 0); // everyone at the table loaded
+                await DrawSourceRechargeAsync(tableId, loadedCharacters, result);
             });
 
             result.Messages.Add($"Processed {roundCount} round(s) for {result.UpdatedCharacterIds.Count} character(s)");
@@ -292,6 +299,7 @@ public class TimeAdvancementService
                             break;
                     }
                 }, cleanUpLinkedEffects: result.FailedCharacterIds.Count == 0); // everyone at the table loaded
+                await DrawSourceRechargeAsync(tableId, loadedCharacters, result);
             });
 
             var timeDescription = GetTimeDescription(skipUnit, count);
@@ -490,6 +498,40 @@ public class TimeAdvancementService
             }
         }
         result.ItemChanges.AddRange(itemChanges);
+    }
+
+    /// <summary>
+    /// After the characters are processed and saved, in the batch's unit of work: the items at the table recharging from
+    /// one of its limited outside sources draw what they gained from it (<see cref="ItemSourceRecharge.Settle"/>), their
+    /// levels and the sources' amounts stored in place. A source that ran too low is logged for the GM, one line per source.
+    /// Nothing is loaded when the table has no limited source.
+    /// </summary>
+    private async Task DrawSourceRechargeAsync(Guid tableId, Dictionary<int, CharacterEdit> loadedCharacters,
+        TimeAdvancementResult result)
+    {
+        var table = await _tableDal.GetTableAsync(tableId);
+        if (table.Sources is not { Count: > 0 } sources || !sources.Values.Any(s => s.Max != null) || loadedCharacters.Count == 0)
+            return;
+        var holders = new List<(CharacterEdit, IEnumerable<CharacterItem>)>();
+        foreach (var character in loadedCharacters.Values)
+            holders.Add((character, await _itemDal.GetCharacterItemsAsync(character.Id)));
+
+        var settlement = ItemSourceRecharge.Settle(holders, sources, CharacterChronicle.TableTime(table));
+        foreach (var draw in settlement.Draws)
+            await _itemDal.SetPoolLevelAsync(draw.ItemId, draw.Kind, draw.Level);
+        foreach (var (sourceId, state) in settlement.Sources)
+            await _tableDal.SetPowerSourceStateAsync(tableId, sourceId, state);
+        result.SourcesChanged = settlement.Sources.Count > 0;
+
+        foreach (var group in settlement.Short.GroupBy(d => d.SourceId))
+        {
+            var name = loadedCharacters.Values.Select(c => c.SourceName(group.Key)).FirstOrDefault(n => n != null) ?? group.Key;
+            var items = group.Select(d =>
+                $"{loadedCharacters[d.CharacterId].Name}'s {d.ItemName} ({ItemPoolKinds.Describe(d.Kind).ToLowerInvariant()} {d.Drawn} of {d.Owed})");
+            var line = $"{name} ran too low to recharge everything drawing on it: {string.Join(", ", items)}.";
+            result.Completions.Add(new ConcentrationLogLine(line, ActivityCategory.Effect, GmOnly: true));
+            result.Messages.Add(line);
+        }
     }
 
     // The character's lit fuel-burning lights (stage 14), each with when it runs out and what the log
