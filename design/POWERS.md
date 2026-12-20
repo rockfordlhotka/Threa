@@ -729,7 +729,8 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   source didn't give. **Free, never drawn:** what a pool gained before the GM last set the source's limit and amount
   (`PowerSourceState.LimitedSinceSeconds`, set by `PowerSources.WithLimit`). Defaults (mine, for Rocky to confirm):
   - **(default)** The GM's amount stands: setting a limited source's limit or amount makes whatever items gained before
-    it free (not drawn from the old amount or the new one), so the source holds exactly what the GM set.
+    it free (not drawn from the old amount or the new one), so the source holds exactly what the GM set. Changing only
+    its rate keeps what items owe it.
   - **(default)** When a source can't give everything owed, first come first served: characters in id order, then
     their items in id order (no sharing out in proportion).
   - **(default)** A pool given less than it was owed loses the recharge periods it waited on an empty source: they

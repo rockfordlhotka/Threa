@@ -291,6 +291,8 @@ public class ItemSourceRechargeTests : TestBase
         Assert.AreEqual(Start, limited.LimitedSinceSeconds);
         var changed = PowerSources.WithLimit(limited, 20, 20, 0, 0, Start + Hour)!;
         Assert.AreEqual(Start + Hour, changed.LimitedSinceSeconds, "the GM's amount stands: what came before is free");
+        Assert.AreEqual(Start + Hour, PowerSources.WithLimit(changed, 20, 20, 1, 600, Start + 2 * Hour)!.LimitedSinceSeconds,
+            "only the rate changed: what items owe it is kept");
         Assert.AreEqual(Start + Hour, PowerSources.WithAmount(changed, 3, Start + 2 * Hour).LimitedSinceSeconds);
         Assert.AreEqual(Start + Hour + 60, PowerSources.Shifted(changed, 60).LimitedSinceSeconds);
         var unlimited = PowerSources.WithLimit(changed, null, 0, 0, 0, Start + 2 * Hour);

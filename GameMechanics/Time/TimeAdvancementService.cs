@@ -761,8 +761,8 @@ public class TimeAdvancementService
                         // A payload that can't be read is the error path below: the GM is told
                         var action = FullRoundActionPayload.FromJson(result.Payload)
                             ?? throw new InvalidOperationException("its stored action can't be read");
-                        if (action.Kind is FullRoundActionKind.ItemToggle or FullRoundActionKind.ItemUse)
-                            advancement.SourcesChanged = true; // an item power completing settles its item's recharge
+                        if (action.Kind == FullRoundActionKind.ItemToggle)
+                            advancement.SourcesChanged = true; // a switch-on completing settles its item's recharge
                         if (await _fullRound.CompleteAsync(character, action, loadedCharacters) is not { } completion)
                             return null;
                         // A cast's target counts too: the GM's only when either is an NPC the players can't see; a

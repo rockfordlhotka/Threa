@@ -215,8 +215,11 @@ public static class PowerSources
             RechargeAmount = max == null ? 0 : rechargeAmount,
             RechargeSeconds = max == null ? 0 : rechargeSeconds,
             // Items recharging from it owe it only what they gain from now (default): the GM's amount stands, whatever they
-            // gained before the GM set it is theirs (for nothing, from an unlimited source or the amount it replaces)
-            LimitedSinceSeconds = max == null ? null : now,
+            // gained before the GM set it is theirs (for nothing, from an unlimited source or the amount it replaces). The
+            // same limit and amount (the GM changing only its rate) keep what they owe
+            LimitedSinceSeconds = max == null ? null
+                : state?.Max == max && Current(state, now) == current ? state!.LimitedSinceSeconds ?? now
+                : now,
             Outages = [.. outages]
         };
     }
