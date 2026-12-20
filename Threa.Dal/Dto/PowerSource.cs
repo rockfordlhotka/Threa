@@ -43,8 +43,9 @@ public class PowerSourceState
     public int RechargeSeconds { get; set; }
 
     /// <summary>
-    /// The table's game time when the GM limited it (from unlimited), or null (unlimited, or limited before this was
-    /// kept): what items recharging from it gained before then was free, so it isn't drawn from it.
+    /// The table's game time when the GM limited it (from unlimited), or null (unlimited; a limited one stored before this
+    /// was kept is read as limited since <see cref="AsOfSeconds"/>): what items recharging from it gained before then was
+    /// free, so it isn't drawn from it.
     /// </summary>
     public long? LimitedSinceSeconds { get; set; }
 

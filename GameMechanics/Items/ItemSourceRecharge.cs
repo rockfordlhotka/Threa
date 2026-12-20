@@ -14,8 +14,8 @@ namespace GameMechanics.Items;
 /// gives only what it has left. It is settled each time the table's clock moves (the time system) and before an item power
 /// reads or pays an item's pools (<see cref="ItemActivationService"/>), so between those the stored levels and the source's
 /// amount are what reads show. An unlimited source (no state, or no limit) is drawn on for nothing, as before, and so is
-/// anything a pool gained before its source was limited at the table or before its character's clock caught up with the
-/// table's (a character just seated).
+/// anything a pool gained before its source was limited at the table. A pool owes what it gained since then, whatever its
+/// character's clock was doing (default: a character seated with a lagging clock draws its catch-up from the source).
 /// </summary>
 public static class ItemSourceRecharge
 {
@@ -48,7 +48,7 @@ public static class ItemSourceRecharge
     /// <summary>
     /// What <paramref name="item"/>'s pool <paramref name="definition"/> is owed at <paramref name="now"/>, or null when
     /// nothing came back (no level stored: full; not an over-time pool; nothing yet). What came back before
-    /// <paramref name="owedFrom"/> (the character's clock) is free: it isn't owed.
+    /// <paramref name="owedFrom"/> (the character's clock: when the source was limited) is free: it isn't owed.
     /// </summary>
     public static Owing? Owed(CharacterItem item, ItemPoolDefinition definition, long now, IEnumerable<SourceOutage>? outages,
         long? owedFrom = null)
@@ -87,12 +87,11 @@ public static class ItemSourceRecharge
     /// order, then their items in id order, each given what it's owed while the source has it (default: first come, first
     /// served). A pool the source can't fill is given what is left: the periods it waited on an empty source don't come
     /// back later (default), the one under way carries on. Free, not owed: what came back before the source was limited
-    /// (<see cref="PowerSourceState.LimitedSinceSeconds"/>) and before a holder's <c>OwedFrom</c> (its character's clock
-    /// when it caught up with the table's). Skipped: fuel, a pool an item power is draining (it doesn't recharge while it
-    /// drains), a pool recharging from an unlimited source. The source isn't refused for a cut-off now: the time it was cut
-    /// off, at the table or for the character, is already left out of what the pool is owed.
+    /// (<see cref="PowerSourceState.LimitedSinceSeconds"/>). Skipped: fuel, a pool an item power is draining (it doesn't
+    /// recharge while it drains), a pool recharging from an unlimited source. The source isn't refused for a cut-off now:
+    /// the time it was cut off, at the table or for the character, is already left out of what the pool is owed.
     /// </summary>
-    public static Settlement Settle(IEnumerable<(CharacterEdit Character, IEnumerable<CharacterItem> Items, long? OwedFrom)> holders,
+    public static Settlement Settle(IEnumerable<(CharacterEdit Character, IEnumerable<CharacterItem> Items)> holders,
         IReadOnlyDictionary<string, PowerSourceState>? tableSources, long tableNow)
     {
         var draws = new List<Draw>();
@@ -100,7 +99,7 @@ public static class ItemSourceRecharge
         if (tableSources == null || !tableSources.Values.Any(s => s.Max != null))
             return new Settlement(draws, new Dictionary<string, PowerSourceState>());
 
-        foreach (var (character, items, owedFrom) in holders.OrderBy(h => h.Character.Id))
+        foreach (var (character, items) in holders.OrderBy(h => h.Character.Id))
         {
             var now = character.CurrentGameTimeSeconds;
             foreach (var item in items.OrderBy(i => i.Id))
@@ -119,13 +118,7 @@ public static class ItemSourceRecharge
                     // The table's state on the character's clock (its outages, when it was limited), and the character's own cut-offs
                     var shifted = PowerSources.Shifted(state, now - tableNow);
                     var outages = shifted.Outages.Concat(character.SourceCutOffs(sourceId));
-                    long? from = (owedFrom, shifted.LimitedSinceSeconds) switch
-                    {
-                        ({ } a, { } b) => Math.Max(a, b),
-                        ({ } a, null) => a,
-                        (null, var b) => b
-                    };
-                    if (Owed(item, definition, now, outages, from) is not { } owing)
+                    if (Owed(item, definition, now, outages, shifted.LimitedSinceSeconds) is not { } owing)
                         continue;
                     var has = left.TryGetValue(sourceId, out var l) ? l : available;
                     var drawn = Math.Min(owing.Owed, has);

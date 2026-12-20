@@ -717,14 +717,13 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   draw (`TimeAdvancementResult.SourcesChanged`). A source that runs too low logs one GM-only line ("City grid ran too
   low to recharge everything drawing on it: Kai's Cyber arm (battery 4 of 6)."); a failure working the draw out is
   logged GM-only and doesn't stop the advance (owed again next time). Nothing is loaded at a table with no limited
-  source; an unlimited source still gives for nothing. `ItemActivationService` settles an item's pools the same way
+  source (at one with a limited source the table is re-read after every advance, since a trigger may have drawn on it);
+  an unlimited source still gives for nothing. `ItemActivationService` settles an item's pools the same way
   before an item power reads or pays them (a use, a switch-on, a trigger, a full-round switch-on completing): in memory
   for a check (`RefusalAsync` stores nothing), stored with the change, so an item power never spends recharge the
   source didn't give. **Free, never drawn:** what a pool gained before the GM limited the source
   (`PowerSourceState.LimitedSinceSeconds`, set by `PowerSources.WithLimit` when an unlimited source gets a limit, kept
-  when a limited one's limit changes), and what it gained while its character's clock caught up with the table's (a
-  character just seated: the time system's sync, `ItemActivationService.ChangeAsync`'s catch-up). Defaults (mine, for
-  Rocky to confirm):
+  when a limited one's limit changes). Defaults (mine, for Rocky to confirm):
   - **(default)** When a source can't give everything owed, first come first served: characters in id order, then
     their items in id order (no sharing out in proportion).
   - **(default)** A pool given less than it was owed loses the recharge periods it waited on an empty source: they
@@ -736,8 +735,12 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
     span): over a long skip, a source that refills on its own can give more than it held at the start.
   - **(default)** Fuel never draws (a light's burn time isn't given a source in the item editor), and a pool an item
     power is draining doesn't recharge, so it draws nothing.
-  - **(default)** A source limited before `LimitedSinceSeconds` was kept has no such
-    time: what items recharging from it gained since their stored level is drawn.
+  - **(default)** A pool owes what it gained since the source was limited, whatever its character's clock was doing: a
+    character seated with a clock behind the table's draws what its items gained catching up from the table's source
+    (one rule, no per-character "seated since" to keep).
+  - **(default)** A source limited before `LimitedSinceSeconds` was kept is read as limited since its amount was stored
+    (`PowerSourceState.AsOfSeconds`; `PowerSources` fills it in the first time it touches the state), so no backlog is
+    drawn from it at once on the first advance after deploying.
   (A cut-off pausing effects already running from it: built in stage 11.)
 
 ## Built (stage 3a): casting a power

@@ -64,8 +64,8 @@ public class ItemSourceRechargeTests : TestBase
         return character;
     }
 
-    private static (CharacterEdit, IEnumerable<CharacterItem>, long?) H(CharacterEdit character, params CharacterItem[] items) =>
-        (character, items, null);
+    private static (CharacterEdit, IEnumerable<CharacterItem>) H(CharacterEdit character, params CharacterItem[] items) =>
+        (character, items);
 
     // ----- the rules -----
 
@@ -251,14 +251,16 @@ public class ItemSourceRechargeTests : TestBase
     }
 
     [TestMethod]
-    public void Settle_OwedFrom_CatchUpIsFree()
+    public void Settle_LimitedBeforeLimitedSinceWasKept_SinceItsAmountWasStored()
     {
         InitServices(seedData: false);
-        var settlement = ItemSourceRecharge.Settle([(Character(1, Start + Hour), [Item(Battery(), 0)], Start + 3000)],
-            new Dictionary<string, PowerSourceState> { ["grid"] = Limited(20) }, Start + Hour);
+        // Stored before LimitedSinceSeconds existed: read as limited since its amount was stored (+3000), no backlog at once
+        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + Hour), Item(Battery(), 0))],
+            new Dictionary<string, PowerSourceState> { ["grid"] = Limited(20, asOf: Start + 3000) }, Start + Hour);
 
         Assert.AreEqual(1, settlement.Draws.Single().Owed);
         Assert.AreEqual(19, settlement.Sources["grid"].Current);
+        Assert.AreEqual(Start + 3000, settlement.Sources["grid"].LimitedSinceSeconds, "and stored so from now on");
     }
 
     [TestMethod]
