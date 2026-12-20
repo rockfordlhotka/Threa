@@ -202,7 +202,12 @@ public class ItemActivationService
         var table = await _tableDal.GetTableForCharacterAsync(character.Id);
         if (table == null)
             return null;
-        var settlement = ItemSourceRecharge.Settle([(character, [item])], table.Sources, CharacterChronicle.TableTime(table));
+        // The source as it stood at the character's moment: partway through a time skip (a trigger) the table's clock has
+        // already moved to the skip's end, and the source hasn't regained what it will by then
+        var tableNow = CharacterChronicle.TableTime(table);
+        if (character.CurrentGameTimeSeconds > 0)
+            tableNow = Math.Min(tableNow, character.CurrentGameTimeSeconds);
+        var settlement = ItemSourceRecharge.Settle([(character, [item])], table.Sources, tableNow);
         ItemSourceRecharge.Apply(settlement, [item], table.Sources);
         return new SettledRecharge(table, settlement);
     }
@@ -559,7 +564,16 @@ public class ItemActivationService
             CheckFuel(due.Item, due.Template, due.Effect, name);
             // What its pools gained from a limited source is drawn first (stored now: the caller's unit of work), so a
             // trigger in the middle of a time skip pays from what the source gave, not from free recharge
-            await StoreRechargeAsync(await SettleRechargeAsync(character, due.Item));
+            SettledRecharge? settled = null;
+            try
+            {
+                settled = await SettleRechargeAsync(character, due.Item);
+            }
+            catch (Exception ex) when (ex is not InvalidOperationException)
+            {
+                // Reading the source failed: the trigger goes on with its pools as they read, and its advance doesn't fail
+            }
+            await StoreRechargeAsync(settled);
             var spends = ItemPowers.Spends(due.Effect);
             var payment = await PlanPaymentAsync(character, due.Item, due.Template, spends, $"{name}'s {due.Effect.Name}");
             CheckDrain(character, due.Item, due.Template, due.Effect, name, spends);

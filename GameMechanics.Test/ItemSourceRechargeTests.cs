@@ -222,6 +222,26 @@ public class ItemSourceRechargeTests : TestBase
     }
 
     [TestMethod]
+    public void Settle_ShortOfFull_ThePeriodUnderWayCarriesOn()
+    {
+        InitServices(seedData: false);
+        // 8/10 would reach full at +1500 (2 owed), the grid has 1: 9, and the 300 s into the third period are kept
+        var settlement = ItemSourceRecharge.Settle([H(Character(1, Start + 1500), Item(Battery(), 8))],
+            new Dictionary<string, PowerSourceState> { ["grid"] = Limited(1) }, Start + 1500);
+
+        var draw = settlement.Draws.Single();
+        Assert.AreEqual(9, draw.Level.Current);
+        Assert.AreEqual(Start + 1200, draw.Level.AsOfSeconds);
+    }
+
+    [TestMethod]
+    public void WithAmount_BeforeItsStoredTime_NotMovedBack()
+    {
+        var state = new PowerSourceState { Max = 10, Current = 5, AsOfSeconds = Start + Hour, RechargeAmount = 1, RechargeSeconds = 600 };
+        Assert.AreEqual(Start + Hour, PowerSources.WithAmount(state, 4, Start).AsOfSeconds);
+    }
+
+    [TestMethod]
     public void Settle_BeforeTheSourceWasLimited_Free()
     {
         InitServices(seedData: false);

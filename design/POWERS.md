@@ -716,7 +716,9 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   keeps the source's own recharge period under way). `TableTimeService` hands back the table as it stands after the
   draw (`TimeAdvancementResult.SourcesChanged`). A source that runs too low logs one GM-only line ("City grid ran too
   low to recharge everything drawing on it: Kai's Cyber arm (battery 4 of 6)."); a failure working the draw out is
-  logged GM-only and doesn't stop the advance (owed again next time). Nothing is loaded at a table with no limited
+  logged GM-only and doesn't stop the advance (owed again next time); a failure storing it rolls the advance back
+  with its own error, as a character's failed save does. An item power settled partway through a time skip (a
+  trigger) reads the source as it stood at its character's moment, not at the skip's end. Nothing is loaded at a table with no limited
   source (at one with a limited source the table is re-read after every advance, since a trigger may have drawn on it);
   an unlimited source still gives for nothing. `ItemActivationService` settles an item's pools the same way
   before an item power reads or pays them (a use, a switch-on, a trigger, a full-round switch-on completing): in memory

@@ -24,9 +24,10 @@ public static class ItemSourceRecharge
     /// <paramref name="Before"/> what it held before the owed part (as stored, or with what came back for nothing),
     /// <paramref name="Owed"/> what came back since (<see cref="ItemPools.Current"/>, the time out of the outages only),
     /// and <paramref name="Full"/> the level to store when all of it is given (the part of a recharge period still under
-    /// way kept, so a pool settled every round still fills).
+    /// way kept, so a pool settled every round still fills; as of now when it fills the pool). <paramref name="PeriodFrom"/>:
+    /// when the period under way began, what a pool given less is stored as of.
     /// </summary>
-    public sealed record Owing(int Before, int Owed, ItemPoolLevel Full);
+    public sealed record Owing(int Before, int Owed, ItemPoolLevel Full, long PeriodFrom);
 
     /// <summary>One item pool's recharge settled: what it was owed, what the source gave and the level to store.</summary>
     public sealed record Draw(int CharacterId, Guid ItemId, string ItemName, string Kind, string SourceId, int Owed, int Drawn,
@@ -63,22 +64,14 @@ public static class ItemSourceRecharge
         var current = ItemPools.Current(item, definition, now, outageList);
         if (current <= before)
             return null;
-        ItemPoolLevel full;
-        if (current >= definition.Max)
-            full = ItemPools.Level(definition.Max, now);
-        else
-        {
-            // The connected time since the stored level that isn't a whole period yet carries on: the level is stored as of
-            // the time that much connected time before now
-            var connected = PowerSources.ConnectedSeconds(outageList, level.AsOfSeconds, now);
-            var underWay = connected % definition.RechargeSeconds;
-            full = new ItemPoolLevel
-            {
-                Current = (int)current,
-                AsOfSeconds = PowerSources.ConnectedFrom(outageList, now, underWay, level.AsOfSeconds)
-            };
-        }
-        return new Owing(before, (int)(current - before), full);
+        // The connected time since the stored level that isn't a whole period yet carries on: the level is stored as of
+        // the time that much connected time before now (a full pool: as of now, nothing under way)
+        var connected = PowerSources.ConnectedSeconds(outageList, level.AsOfSeconds, now);
+        var periodFrom = PowerSources.ConnectedFrom(outageList, now, connected % definition.RechargeSeconds, level.AsOfSeconds);
+        var full = current >= definition.Max
+            ? ItemPools.Level(definition.Max, now)
+            : new ItemPoolLevel { Current = (int)current, AsOfSeconds = periodFrom };
+        return new Owing(before, (int)(current - before), full, periodFrom);
     }
 
     /// <summary>
@@ -126,7 +119,7 @@ public static class ItemSourceRecharge
                     left[sourceId] = has - drawn;
                     var level = drawn == owing.Owed
                         ? owing.Full
-                        : new ItemPoolLevel { Current = owing.Before + drawn, AsOfSeconds = owing.Full.AsOfSeconds };
+                        : new ItemPoolLevel { Current = owing.Before + drawn, AsOfSeconds = owing.PeriodFrom };
                     draws.Add(new Draw(character.Id, item.Id, item.CustomName ?? item.Template.Name, definition.Kind, sourceId,
                         owing.Owed, drawn, level));
                 }

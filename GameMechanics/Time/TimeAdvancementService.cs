@@ -536,10 +536,22 @@ public class TimeAdvancementService
             return;
         }
 
-        foreach (var draw in settlement.Draws)
-            await _itemDal.SetPoolLevelAsync(draw.ItemId, draw.Kind, draw.Level);
-        foreach (var (sourceId, state) in settlement.Sources)
-            await _tableDal.SetPowerSourceStateAsync(tableId, sourceId, state);
+        try
+        {
+            foreach (var draw in settlement.Draws)
+                await _itemDal.SetPoolLevelAsync(draw.ItemId, draw.Kind, draw.Level);
+            foreach (var (sourceId, state) in settlement.Sources)
+                await _tableDal.SetPowerSourceStateAsync(tableId, sourceId, state);
+        }
+        catch (Exception ex)
+        {
+            // Half stored would give items recharge the source never lost (or the reverse): the batch rolls back
+            result.UpdatedCharacterIds.Clear();
+            result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(k => !result.FailedCharacterIds.Contains(k)));
+            result.Errors.Add($"Storing items' recharge from the table's limited sources failed: {ex.Message}");
+            result.Errors.Add("Nothing was saved: advance again.");
+            throw new BatchRolledBackException();
+        }
 
         foreach (var group in settlement.Short.GroupBy(d => d.SourceId))
         {

@@ -123,6 +123,8 @@ public static class PowerSources
     /// </summary>
     public static PowerSourceState WithAmount(PowerSourceState state, int amount, long now)
     {
+        // Never stored as of before it was (an item power partway through a time skip drawing from it after one later on)
+        now = Math.Max(now, state.AsOfSeconds);
         var changed = Copy(state);
         var max = Math.Max(0, state.Max ?? 0);
         changed.Current = Math.Clamp(amount, 0, max);
