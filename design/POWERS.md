@@ -719,8 +719,7 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   logged GM-only and doesn't stop the advance (owed again next time); a failure storing it rolls the advance back
   with its own error, as a character's failed save does. An item power settled partway through a time skip (a
   trigger) reads the source as it stood at its character's moment, not at the skip's end. Nothing is loaded at a table with no limited
-  source (at one with a limited source the table is re-read after every advance, since a trigger may have drawn on it);
-  an unlimited source still gives for nothing. `ItemActivationService` settles an item's pools the same way
+  source; an unlimited source still gives for nothing. `ItemActivationService` settles an item's pools the same way
   before an item power reads or pays them (a use, a switch-on, a trigger, a full-round switch-on completing): in memory
   for a check (`RefusalAsync` stores nothing), stored with the change, so an item power never spends recharge the
   source didn't give. **Free, never drawn:** what a pool gained before the GM last set the source's limit and amount
@@ -744,8 +743,10 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   - **(default)** A source limited before `LimitedSinceSeconds` was kept is limited from the first time items' recharge is
     settled against it (`ItemSourceRecharge.Settle` stores it, `PowerSources.WithLimitedSince`), so no backlog is drawn
     from it on the first advance after deploying.
-  - The table is re-read for the GM's view after an advance at a table with a limited source and after combat starts
-    when an item power may have switched itself on; switching an item power off settles nothing.
+  - **(default)** An item power used or switched on between advances settles only its own item, so it is served first:
+    other items owed from the same source get what it left at the next advance.
+  - The table is re-read for the GM's view after an advance or a combat start that drew on a source (an end-of-advance
+    draw, an item power that switched itself on or completed); switching an item power off settles nothing.
   (A cut-off pausing effects already running from it: built in stage 11.)
 
 ## Built (stage 3a): casting a power

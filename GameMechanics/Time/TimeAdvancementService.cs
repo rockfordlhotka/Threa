@@ -383,9 +383,6 @@ public class TimeAdvancementService
                         || (combatStarting && ItemPowers.Due(character, null, combatStarting: true).Count > 0))
                         loadedCharacters[tc.CharacterId] = character;
                 }
-                // An item power combat starting switches on may draw a limited source (its recharge settled, its cost):
-                // the caller re-reads the table
-                result.SourcesChanged = combatStarting && loadedCharacters.Values.Any(c => ItemPowers.Due(c, null, combatStarting: true).Count > 0);
                 await ProcessThenSaveAsync(loadedCharacters, result, character =>
                 {
                     character.ActionPoints.ClearRoundState();
@@ -412,6 +409,8 @@ public class TimeAdvancementService
     private async Task FireItemTriggersAsync(CharacterEdit character, TimeAdvancementResult result, bool combatStarting = false)
     {
         var due = ItemPowers.Due(character, character.LastRoundHealth, combatStarting);
+        if (due.Count > 0)
+            result.SourcesChanged = true; // a switch-on settles its item's recharge and may pay from a source
         character.ClearLastRoundHealth();
         foreach (var trigger in due)
         {
@@ -522,7 +521,6 @@ public class TimeAdvancementService
             var table = await _tableDal.GetTableAsync(tableId);
             if (table.Sources is not { Count: > 0 } sources || !sources.Values.Any(s => s.Max != null) || loadedCharacters.Count == 0)
                 return;
-            result.SourcesChanged = true;
             var holders = new List<(CharacterEdit, IEnumerable<CharacterItem>)>();
             foreach (var (id, character) in loadedCharacters)
                 holders.Add((character, await _itemDal.GetCharacterItemsAsync(id)));
@@ -552,6 +550,8 @@ public class TimeAdvancementService
             result.Errors.Add("Nothing was saved: advance again.");
             throw new BatchRolledBackException();
         }
+        if (!settlement.IsEmpty)
+            result.SourcesChanged = true;
 
         foreach (var group in settlement.Short.GroupBy(d => d.SourceId))
         {
@@ -753,6 +753,8 @@ public class TimeAdvancementService
                         // A payload that can't be read is the error path below: the GM is told
                         var action = FullRoundActionPayload.FromJson(result.Payload)
                             ?? throw new InvalidOperationException("its stored action can't be read");
+                        if (action.Kind is FullRoundActionKind.ItemToggle or FullRoundActionKind.ItemUse)
+                            advancement.SourcesChanged = true; // an item power completing settles its item's recharge
                         if (await _fullRound.CompleteAsync(character, action, loadedCharacters) is not { } completion)
                             return null;
                         // A cast's target counts too: the GM's only when either is an NPC the players can't see; a

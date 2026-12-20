@@ -94,7 +94,7 @@ public class ItemSourceRechargeTests : TestBase
     }
 
     [TestMethod]
-    public void WithAmount_KeepsItsOwnRechargeUnderWay()
+    public void WithAmount_MidPeriod_KeepsItsOwnRechargeUnderWay()
     {
         var state = new PowerSourceState { Max = 10, Current = 2, AsOfSeconds = Start, RechargeAmount = 1, RechargeSeconds = 600 };
         var drawn = PowerSources.WithAmount(state, 1, Start + 900); // 3 then (one period), 300 s into the next
@@ -104,7 +104,7 @@ public class ItemSourceRechargeTests : TestBase
     }
 
     [TestMethod]
-    public void Owed_KeepsThePeriodUnderWay()
+    public void Owed_MidPeriod_KeepsThePeriodUnderWay()
     {
         var pool = Battery();
         var item = Item(pool, 2);
@@ -333,7 +333,7 @@ public class ItemSourceRechargeTests : TestBase
     }
 
     [TestMethod]
-    public async Task AdvanceTime_DrawsTheLimitedSourceDown()
+    public async Task AdvanceTimeAsync_LimitedSourceShort_ItemGetsWhatIsLeft()
     {
         var (tableId, _, itemId) = await SetupAsync(level: 0);
         await Portal<PowerSourceStateSetter>().ExecuteAsync(tableId, "grid", 20, 4, 0, 0);
@@ -352,7 +352,7 @@ public class ItemSourceRechargeTests : TestBase
     }
 
     [TestMethod]
-    public async Task AdvanceRounds_PeriodUnderWayCarriesOn()
+    public async Task AdvanceRoundsAsync_RoundByRound_PeriodUnderWayCarriesOn()
     {
         var (tableId, _, itemId) = await SetupAsync(level: 0);
         await Portal<PowerSourceStateSetter>().ExecuteAsync(tableId, "grid", 20, 20, 0, 0);
@@ -367,7 +367,7 @@ public class ItemSourceRechargeTests : TestBase
     }
 
     [TestMethod]
-    public async Task ItemPowerPaidBetweenAdvances_DrawsWhatItGainedFirst()
+    public async Task ChangeAsync_PaidBetweenAdvances_DrawsWhatItGainedFirst()
     {
         InitServices(seedData: false);
         var source = await Portal<PowerSourceEdit>().CreateAsync();
@@ -422,7 +422,7 @@ public class ItemSourceRechargeTests : TestBase
     }
 
     [TestMethod]
-    public async Task AdvanceTime_UnlimitedSource_RechargesForNothing()
+    public async Task AdvanceTimeAsync_UnlimitedSource_RechargesForNothing()
     {
         var (tableId, _, itemId) = await SetupAsync(level: 0);
 
