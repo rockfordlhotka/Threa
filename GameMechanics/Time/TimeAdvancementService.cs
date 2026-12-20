@@ -416,7 +416,8 @@ public class TimeAdvancementService
         character.ClearLastRoundHealth();
         foreach (var trigger in due)
         {
-            var line = await _activation.TriggerAsync(character, trigger);
+            // In a round or a skip the clock was brought up to the table's first (SyncGameTime); combat starting doesn't
+            var line = await _activation.TriggerAsync(character, trigger, clockOnTable: !combatStarting);
             // A trigger that can't fire round after round (an empty battery under a poison) is logged once per batch
             if (result.Messages.Contains(line))
                 continue;
@@ -509,8 +510,8 @@ public class TimeAdvancementService
     /// After the characters are processed and saved, in the batch's unit of work: the items at the table recharging from
     /// one of its limited outside sources draw what they gained from it (<see cref="ItemSourceRecharge.Settle"/>), their
     /// levels and the sources' amounts stored in place. A source that ran too low is logged for the GM, one line per source.
-    /// Nothing is loaded when the table has no limited source. At a table with one, <see cref="TimeAdvancementResult.SourcesChanged"/>
-    /// is set whether or not this draw changed it (an item power a trigger switched on in the batch may have). Working it
+    /// Nothing is loaded when the table has no limited source. <see cref="TimeAdvancementResult.SourcesChanged"/> is set when
+    /// this draw stored anything (a trigger or an item power completing in the batch sets it too). Working it
     /// out can't fail the advance: a failure there is reported for the GM and nothing is drawn (it is owed again at the next
     /// advance); a failure storing it rolls the batch back, as a character's save does.
     /// </summary>

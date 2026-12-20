@@ -135,7 +135,11 @@ public class ItemActivationService
         {
             var character = await _characterPortal.FetchAsync(characterId);
             if (tableTimeSeconds is > 0 and var now && character.CurrentGameTimeSeconds < now)
+            {
+                // The table's sources it carries move with its clock (the recharge settle and the pool reads agree)
+                character.ShiftTableSources(now - character.CurrentGameTimeSeconds);
                 character.CurrentGameTimeSeconds = now;
+            }
             var apply = await PlanAsync(character, request, ActionCost.For(costType));
             var outcome = await apply();
             character = await character.SaveAsync();
@@ -197,11 +201,11 @@ public class ItemActivationService
     // Items recharging from a limited outside source (design/POWERS.md "Built (stage 2d)"): what the item's pools gained
     // since they were last settled is drawn from the source before anything reads them (to pay, to start a drain), in
     // memory - the item, and the table a payment from the source reads - so a check changes nothing stored. Null when
-    // none of its pools recharges from a source or it isn't at a table. inTimeSystem: run from the time system (a trigger,
-    // a full-round switch-on completing), whose character clock was brought up to the table's as the batch began and may be
-    // partway through a skip whose end the table's clock already reads: the source is read as it stood at the character's
-    // moment, not at the skip's end. Elsewhere at the table's time (a lagging clock is put on it by the usual shift).
-    private async Task<SettledRecharge?> SettleRechargeAsync(CharacterEdit character, CharacterItem item, bool inTimeSystem = false)
+    // none of its pools recharges from a source or it isn't at a table. clockOnTable: the character's clock is on the
+    // table's (the time system brought it up to the table's as its round or skip began) and may be partway through a skip
+    // whose end the table's clock already reads: the source is read as it stood at the character's moment, not at the
+    // skip's end. Otherwise at the table's time (a lagging clock is put on it by Settle's shift).
+    private async Task<SettledRecharge?> SettleRechargeAsync(CharacterEdit character, CharacterItem item, bool clockOnTable = false)
     {
         if (item.Template?.Pools.Any(p => !string.IsNullOrEmpty(p.RechargeSource)) != true)
             return null;
@@ -209,7 +213,7 @@ public class ItemActivationService
         if (table == null)
             return null;
         var tableNow = CharacterChronicle.TableTime(table);
-        if (inTimeSystem && character.CurrentGameTimeSeconds > 0)
+        if (clockOnTable && character.CurrentGameTimeSeconds > 0)
             tableNow = Math.Min(tableNow, character.CurrentGameTimeSeconds);
         var settlement = ItemSourceRecharge.Settle([(character, [item])], table.Sources, tableNow);
         ItemSourceRecharge.Apply(settlement, [item], table.Sources);
@@ -219,12 +223,13 @@ public class ItemActivationService
     // The time system's settle (a trigger, a full-round switch-on completing), stored at once in its unit of work. Reading
     // the source failing doesn't fail the advance: the item power goes on with its pools as they read, and the returned
     // note (for its log line) says so
-    private async Task<(SettledRecharge? Settled, string? Note)> SettleInTimeSystemAsync(CharacterEdit character, CharacterItem item)
+    private async Task<(SettledRecharge? Settled, string? Note)> SettleInTimeSystemAsync(CharacterEdit character, CharacterItem item,
+        bool clockOnTable)
     {
         SettledRecharge? settled;
         try
         {
-            settled = await SettleRechargeAsync(character, item, inTimeSystem: true);
+            settled = await SettleRechargeAsync(character, item, clockOnTable);
         }
         catch (Exception ex) when (ex is not InvalidOperationException)
         {
@@ -568,9 +573,11 @@ public class ItemActivationService
     /// Switches an item power on by itself (decision 18, design/POWERS.md "Built (stage 3d)"): its wearer hurt, at low health, or
     /// combat starting (<see cref="ItemPowers.Due"/>). Free (no AP, not an action, whatever the wearer can do), but its pool costs
     /// are paid; one that can't pay them, or can't stay on, doesn't come on. On the character in memory (the caller saves it,
-    /// inside its unit of work). Returns the log line, either way.
+    /// inside its unit of work). Returns the log line, either way. <paramref name="clockOnTable"/>: the time system's round or
+    /// skip, whose character clock is on the table's (possibly partway through a skip): an item recharging from a limited
+    /// source is settled at the character's moment.
     /// </summary>
-    public async Task<string> TriggerAsync(CharacterEdit character, ItemPowers.DueTrigger due)
+    public async Task<string> TriggerAsync(CharacterEdit character, ItemPowers.DueTrigger due, bool clockOnTable = false)
     {
         var name = due.Item.CustomName ?? due.Template.Name;
         var why = ItemPowers.Describe(due.Why);
@@ -589,7 +596,7 @@ public class ItemActivationService
             CheckFuel(due.Item, due.Template, due.Effect, name);
             // What its pools gained from a limited source is drawn first (stored now: the caller's unit of work), so a
             // trigger in the middle of a time skip pays from what the source gave, not from free recharge
-            var (settled, unsettled) = await SettleInTimeSystemAsync(character, due.Item);
+            var (settled, unsettled) = await SettleInTimeSystemAsync(character, due.Item, clockOnTable);
             var spends = ItemPowers.Spends(due.Effect);
             // A source it pays from is read at the same moment the recharge was settled at
             var payment = await PlanPaymentAsync(character, due.Item, due.Template, spends, $"{name}'s {due.Effect.Name}", settled);
@@ -683,7 +690,7 @@ public class ItemActivationService
                 if (roll is { Succeeded: false })
                     return $"{character.Name}'s turning {effect.Name} on is done, but it fails ({roll.Text}).";
                 // A drain starts from what its pool holds: what it gained from a limited source is drawn first
-                var (_, unsettled) = await SettleInTimeSystemAsync(character, item);
+                var (_, unsettled) = await SettleInTimeSystemAsync(character, item, clockOnTable: true);
                 string burning = await TurnOnAsync(character, item, template, effect, name, paid: true);
                 return $"{character.Name} turns {effect.Name} on ({name}{burning}).{unsettled}";
             }

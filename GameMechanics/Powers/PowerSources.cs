@@ -167,7 +167,8 @@ public static class PowerSources
 
     /// <summary>
     /// The state after drawing <paramref name="amount"/> at <paramref name="now"/>: a limited source's amount goes down
-    /// (stored as of now); an unlimited one doesn't change (null stays null).
+    /// (<see cref="WithAmount"/>: its own recharge period under way carries on); an unlimited one doesn't change (null
+    /// stays null).
     /// </summary>
     /// <exception cref="InvalidOperationException">It can't (<see cref="SpendRefusal"/>).</exception>
     public static PowerSourceState? Spend(string sourceName, PowerSourceState? state, IEnumerable<SourceOutage>? characterOutages,
@@ -177,11 +178,8 @@ public static class PowerSources
             throw new InvalidOperationException(refusal);
         if (Current(state, now) is not { } current)
             return state;
-        var spent = Copy(state!);
-        spent.Current = current - amount;
-        // Never stored as of before it was (an item power partway through a time skip paying after one later on)
-        spent.AsOfSeconds = Math.Max(now, state!.AsOfSeconds);
-        return spent;
+        // As things recharging from it draw it down: its own recharge period under way carries on
+        return WithAmount(state!, current - amount, now);
     }
 
     /// <summary>

@@ -54,6 +54,22 @@ namespace GameMechanics
       (JsonSerializer.Deserialize<Dictionary<string, PowerSourceState>>(TableSourcesJson) ?? []).GetValueOrDefault(sourceId);
 
     /// <summary>
+    /// The character's clock was moved by <paramref name="seconds"/> after it was loaded (brought up to its table's by an
+    /// activation): the table's states it carries move with it, so they stay on its clock and read the same moment at the
+    /// table (an item's recharge read after it is settled against the table, design/POWERS.md "Built (stage 2d)").
+    /// </summary>
+    public void ShiftTableSources(long seconds)
+    {
+      if (seconds == 0)
+        return;
+      var states = (JsonSerializer.Deserialize<Dictionary<string, PowerSourceState>>(TableSourcesJson) ?? [])
+        .ToDictionary(e => e.Key, e => PowerSources.Shifted(e.Value, seconds));
+      LoadProperty(TableSourcesJsonProperty, JsonSerializer.Serialize(states));
+      // Correctness over speed: what reads the cut-offs reads them again
+      Effects?.InvalidateSuppression();
+    }
+
+    /// <summary>
     /// The outside source <paramref name="sourceId"/>'s display name as the library held it when the character was
     /// loaded (null: the character carries no name for it - created in memory, or the source added since - and a
     /// caller with a DAL at hand loads one and passes it, the third review's finding 6). What
