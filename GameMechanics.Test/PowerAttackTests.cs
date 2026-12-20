@@ -511,6 +511,9 @@ public class PowerAttackTests : TestBase
         CastTotal(alia, 30); // nothing resists it: the exchange resolves as a hit
         var id = (await Casting.CastAsync(alia.Id, Bolt(bo.Id))).InteractionId!.Value;
         var apBefore = (await Characters.FetchAsync(bo.Id)).ActionPoints.Available;
+        // Bo's WIL as it stands at the lock-in, which the resistance is read from. Read now: the exchange resolves as a hit
+        // at the lock-in and its wounds (which lower ability scores) land in the background, so reading it afterwards races
+        var resistAS = await ResistASAsync(bo.Id);
 
         // Whatever is chosen (an active dodge with a boost), it's a resistance roll: free, not an action
         var locked = await Payments.LockInDefenseAsync(Caller, id,
@@ -520,9 +523,13 @@ public class PowerAttackTests : TestBase
         var defense = Targeting.GetInteraction(id)!.DefenderData!;
         Assert.AreEqual(DefenseType.Passive, defense.DefenseType);
         Assert.AreEqual(0, defense.APBoost);
-        Assert.AreEqual(await ResistASAsync(bo.Id), defense.ResistAS);
+        Assert.AreEqual(resistAS, defense.ResistAS);
         Assert.AreEqual("WIL", defense.ResistName);
+        // Waits for the background hit (applied once: whichever gets the exchange first applies it), so what's read below is
+        // Bo after the hit, every run
+        await Payments.ApplyHitAsync(Caller, id);
         bo = await Characters.FetchAsync(bo.Id);
+        Assert.IsTrue(bo.Effects.Any(e => e.Name == "Scorched"), "the hit landed");
         Assert.AreEqual(apBefore, bo.ActionPoints.Available, "resisting costs nothing");
         Assert.AreEqual(0, bo.ActionPoints.ActionsTakenThisRound);
     }
@@ -558,12 +565,14 @@ public class PowerAttackTests : TestBase
         var bo = await CharacterAsync("Bo", 43);
         CastTotal(alia, 12);
         var id = (await Casting.CastAsync(alia.Id, Bolt(bo.Id))).InteractionId!.Value;
+        // Read before the round ends: a hit's wounds, landing in the background, would lower it
+        var resistAS = await ResistASAsync(bo.Id);
 
         await Payments.EndOfRoundAsync(Caller, _tableId);
 
         var interaction = Targeting.GetInteraction(id)!;
         Assert.AreEqual(TargetingState.Resolved, interaction.State);
-        Assert.AreEqual(await ResistASAsync(bo.Id), interaction.DefenderData!.ResistAS);
+        Assert.AreEqual(resistAS, interaction.DefenderData!.ResistAS);
         StringAssert.Contains(interaction.Resolution!.DefenseBreakdown, "Resists with WIL");
     }
 
