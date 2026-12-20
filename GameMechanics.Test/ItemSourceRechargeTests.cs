@@ -422,6 +422,31 @@ public class ItemSourceRechargeTests : TestBase
     }
 
     [TestMethod]
+    public async Task AlignTableSources_ClockCaughtUp_TableStatesMoveWithIt()
+    {
+        var (tableId, characterId, _) = await SetupAsync(level: 0);
+        // The table an hour on, the grid cut off for its last 10 minutes; the character's clock still at the start
+        var table = await Tables.GetTableAsync(tableId);
+        table.StartTimeSeconds = Start + Hour;
+        await Tables.SaveTableAsync(table);
+        await Tables.SetPowerSourceStateAsync(tableId, "grid", new PowerSourceState
+        {
+            Outages = [new SourceOutage { From = Start + Hour - 600, Until = Start + Hour + 600 }]
+        });
+
+        var character = await Portal<CharacterEdit>().FetchAsync(characterId);
+        Assert.AreEqual(-Hour, character.TableClockOffset);
+        Assert.AreEqual(Start - 600, character.TableSource("grid")!.Outages.Single().From, "on the lagging clock");
+
+        character.CurrentGameTimeSeconds = Start + Hour;
+        character.AlignTableSources(0);
+
+        Assert.AreEqual(0, character.TableClockOffset);
+        Assert.AreEqual(Start + Hour - 600, character.TableSource("grid")!.Outages.Single().From, "the table's moment again");
+        Assert.IsTrue(character.IsCutOffFrom("grid"));
+    }
+
+    [TestMethod]
     public async Task AdvanceTimeAsync_UnlimitedSource_RechargesForNothing()
     {
         var (tableId, _, itemId) = await SetupAsync(level: 0);

@@ -717,8 +717,12 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   draw (`TimeAdvancementResult.SourcesChanged`). A source that runs too low logs one GM-only line ("City grid ran too
   low to recharge everything drawing on it: Kai's Cyber arm (battery 4 of 6)."); a failure working the draw out is
   logged GM-only and doesn't stop the advance (owed again next time); a failure storing it rolls the advance back
-  with its own error, as a character's failed save does. An item power settled partway through a time skip (a
-  trigger) reads the source as it stood at its character's moment, not at the skip's end. Nothing is loaded at a table with no limited
+  with its own error, as a character's failed save does. **One clock frame:** a character carries how far its clock is
+  from its table's (`CharacterEdit.TableClockOffset`, set when loaded, with the table's states shifted by it); when its
+  clock is brought up to the table's (the time system's `SyncGameTime`, an activation's catch-up) the states move with
+  it (`AlignTableSources`), so the settle and every pool read (`ItemPowers.ItemPoolNow`) see the same outages and limit
+  time, and an item power settled partway through a time skip (a trigger) reads the source at its character's moment
+  (clock less the offset), not at the skip's end. Nothing is loaded at a table with no limited
   source; an unlimited source still gives for nothing. `ItemActivationService` settles an item's pools the same way
   before an item power reads or pays them (a use, a switch-on, a trigger, a full-round switch-on completing): in memory
   for a check (`RefusalAsync` stores nothing), stored with the change, so an item power never spends recharge the
@@ -743,6 +747,8 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   - **(default)** A source limited before `LimitedSinceSeconds` was kept is limited from the first time items' recharge is
     settled against it (`ItemSourceRecharge.Settle` stores it, `PowerSources.WithLimitedSince`), so no backlog is drawn
     from it on the first advance after deploying.
+  - **(default)** The GM setting the table's clock back before a source was limited: nothing is owed to it until the
+    clock passes that time again (its items recharge for nothing meanwhile).
   - **(default)** A recharge period that straddles `LimitedSinceSeconds` (began before the limit, ends after it) is owed
     in full: whole periods only, no proration.
   - **(default)** An item power used or switched on between advances settles only its own item, so it is served first:

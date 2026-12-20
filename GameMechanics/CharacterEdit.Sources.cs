@@ -44,7 +44,17 @@ namespace GameMechanics
       var shift = table == null ? 0 : dto.CurrentGameTimeSeconds - CharacterChronicle.TableTime(table);
       var states = (table?.Sources ?? []).ToDictionary(e => e.Key, e => PowerSources.Shifted(e.Value, shift));
       LoadProperty(TableSourcesJsonProperty, JsonSerializer.Serialize(states));
+      LoadProperty(TableClockOffsetProperty, shift);
     }
+
+    public static readonly PropertyInfo<long> TableClockOffsetProperty = RegisterProperty<long>(nameof(TableClockOffset));
+    /// <summary>
+    /// How far the character's clock is ahead of its table's (negative: behind), as the table's states it carries are
+    /// shifted (<see cref="TableSource"/>): the table's time at the character's moment is
+    /// <c>CurrentGameTimeSeconds - TableClockOffset</c>. Set when loaded; <see cref="AlignTableSources"/> moves it when the
+    /// clock is brought up to the table's. Not saved.
+    /// </summary>
+    public long TableClockOffset => ReadProperty(TableClockOffsetProperty);
 
     /// <summary>
     /// How outside source <paramref name="sourceId"/> stands at the character's table as it was when the character was
@@ -54,17 +64,20 @@ namespace GameMechanics
       (JsonSerializer.Deserialize<Dictionary<string, PowerSourceState>>(TableSourcesJson) ?? []).GetValueOrDefault(sourceId);
 
     /// <summary>
-    /// The character's clock was moved by <paramref name="seconds"/> after it was loaded (brought up to its table's by an
-    /// activation): the table's states it carries move with it, so they stay on its clock and read the same moment at the
-    /// table (an item's recharge read after it is settled against the table, design/POWERS.md "Built (stage 2d)").
+    /// The character's clock was brought up to its table's after it was loaded (the time system's sync, an activation's
+    /// catch-up): its clock is now <paramref name="offset"/> ahead of the table's (0: the same), and the table's states it
+    /// carries are moved to match, so the same moment at the table is read for the character (its cut-offs, an item's
+    /// recharge read after it is settled against the table, design/POWERS.md "Built (stage 2d)").
     /// </summary>
-    public void ShiftTableSources(long seconds)
+    public void AlignTableSources(long offset)
     {
+      var seconds = offset - TableClockOffset;
       if (seconds == 0)
         return;
       var states = (JsonSerializer.Deserialize<Dictionary<string, PowerSourceState>>(TableSourcesJson) ?? [])
         .ToDictionary(e => e.Key, e => PowerSources.Shifted(e.Value, seconds));
       LoadProperty(TableSourcesJsonProperty, JsonSerializer.Serialize(states));
+      LoadProperty(TableClockOffsetProperty, offset);
       // Correctness over speed: what reads the cut-offs reads them again
       Effects?.InvalidateSuppression();
     }

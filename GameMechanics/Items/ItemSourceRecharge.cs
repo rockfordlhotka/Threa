@@ -109,7 +109,7 @@ public static class ItemSourceRecharge
                         continue;
                     var sourceId = definition.RechargeSource;
                     // The table's state on the character's clock (its outages, when it was limited), and the character's own cut-offs
-                    var shifted = PowerSources.Shifted(state, now - tableNow);
+                    var shifted = PowerSources.Shifted(state, character.TableClockOffset);
                     var outages = shifted.Outages.Concat(character.SourceCutOffs(sourceId));
                     // A source limited before LimitedSinceSeconds was kept owes nothing from before now (it's stored below)
                     if (Owed(item, definition, now, outages, shifted.LimitedSinceSeconds ?? now) is not { } owing)

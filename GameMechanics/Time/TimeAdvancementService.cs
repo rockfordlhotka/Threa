@@ -416,8 +416,7 @@ public class TimeAdvancementService
         character.ClearLastRoundHealth();
         foreach (var trigger in due)
         {
-            // In a round or a skip the clock was brought up to the table's first (SyncGameTime); combat starting doesn't
-            var line = await _activation.TriggerAsync(character, trigger, clockOnTable: !combatStarting);
+            var line = await _activation.TriggerAsync(character, trigger);
             // A trigger that can't fire round after round (an empty battery under a poison) is logged once per batch
             if (result.Messages.Contains(line))
                 continue;
@@ -633,6 +632,11 @@ public class TimeAdvancementService
         {
             character.CurrentGameTimeSeconds = currentTableTimeSeconds;
         }
+        // The table's outside sources it carries are put on its clock as the batch's time runs (the table's clock already
+        // reads the batch's end, and was read that way when the character was loaded): its clock and the table's run
+        // together from here, this far apart (design/POWERS.md "Built (stage 2d)")
+        if (currentTableTimeSeconds > 0)
+            character.AlignTableSources(character.CurrentGameTimeSeconds - currentTableTimeSeconds);
     }
 
     /// <summary>
