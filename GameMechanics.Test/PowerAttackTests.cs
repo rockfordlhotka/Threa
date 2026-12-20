@@ -527,9 +527,11 @@ public class PowerAttackTests : TestBase
         Assert.AreEqual("WIL", defense.ResistName);
         // Waits for the background hit (applied once: whichever gets the exchange first applies it), so what's read below is
         // Bo after the hit, every run
-        await Payments.ApplyHitAsync(Caller, id);
+        var hit = await Payments.ApplyHitAsync(Caller, id);
+        Assert.AreNotEqual(ResultStatus.Unavailable, hit.Status, "the hit was applied, here or in the background");
         bo = await Characters.FetchAsync(bo.Id);
         Assert.IsTrue(bo.Effects.Any(e => e.Name == "Scorched"), "the hit landed");
+        // Read after the hit: its damage, wounds and Scorched don't touch AP, so any change here is the resistance charged
         Assert.AreEqual(apBefore, bo.ActionPoints.Available, "resisting costs nothing");
         Assert.AreEqual(0, bo.ActionPoints.ActionsTakenThisRound);
     }
@@ -565,7 +567,8 @@ public class PowerAttackTests : TestBase
         var bo = await CharacterAsync("Bo", 43);
         CastTotal(alia, 12);
         var id = (await Casting.CastAsync(alia.Id, Bolt(bo.Id))).InteractionId!.Value;
-        // Read before the round ends: a hit's wounds, landing in the background, would lower it
+        // Read before the round ends, which is when the resistance is read: the round end also applies a hit before it
+        // returns, and a hit's wounds would lower it
         var resistAS = await ResistASAsync(bo.Id);
 
         await Payments.EndOfRoundAsync(Caller, _tableId);
