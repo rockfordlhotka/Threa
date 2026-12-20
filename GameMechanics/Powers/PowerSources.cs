@@ -179,7 +179,8 @@ public static class PowerSources
             return state;
         var spent = Copy(state!);
         spent.Current = current - amount;
-        spent.AsOfSeconds = now;
+        // Never stored as of before it was (an item power partway through a time skip paying after one later on)
+        spent.AsOfSeconds = Math.Max(now, state!.AsOfSeconds);
         return spent;
     }
 

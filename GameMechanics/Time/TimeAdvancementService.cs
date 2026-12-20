@@ -409,8 +409,10 @@ public class TimeAdvancementService
     private async Task FireItemTriggersAsync(CharacterEdit character, TimeAdvancementResult result, bool combatStarting = false)
     {
         var due = ItemPowers.Due(character, character.LastRoundHealth, combatStarting);
-        if (due.Count > 0)
-            result.SourcesChanged = true; // a switch-on settles its item's recharge and may pay from a source
+        // A switch-on settles its item's recharge from a source and may pay from one: the table is re-read after
+        if (due.Any(d => d.Template.Pools.Any(p => !string.IsNullOrEmpty(p.RechargeSource))
+                         || ItemPowers.Spends(d.Effect).Keys.Any(p => Powers.PowerPools.SourceOf(p) != null)))
+            result.SourcesChanged = true;
         character.ClearLastRoundHealth();
         foreach (var trigger in due)
         {
@@ -617,6 +619,7 @@ public class TimeAdvancementService
         result.ItemChanges.Clear();
         result.HealthChanges.Clear();
         result.Messages.Clear();
+        result.SourcesChanged = false; // what drew on a source rolled back too
     }
 
     private sealed class BatchRolledBackException : Exception;

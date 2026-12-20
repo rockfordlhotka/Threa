@@ -743,6 +743,8 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   - **(default)** A source limited before `LimitedSinceSeconds` was kept is limited from the first time items' recharge is
     settled against it (`ItemSourceRecharge.Settle` stores it, `PowerSources.WithLimitedSince`), so no backlog is drawn
     from it on the first advance after deploying.
+  - **(default)** A recharge period that straddles `LimitedSinceSeconds` (began before the limit, ends after it) is owed
+    in full: whole periods only, no proration.
   - **(default)** An item power used or switched on between advances settles only its own item, so it is served first:
     other items owed from the same source get what it left at the next advance.
   - The table is re-read for the GM's view after an advance or a combat start that drew on a source (an end-of-advance
