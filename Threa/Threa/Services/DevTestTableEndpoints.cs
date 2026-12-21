@@ -95,7 +95,8 @@ public static class DevTestTableEndpoints
         {
             tableId = result.TableId,
             tableName = result.TableName,
-            gameMaster = new { id = result.GameMasterPlayerId, name = result.GameMasterPlayerName, password = result.GameMasterPassword },
+            // the login form takes the email: the sign-in address is the dev GM's (devgm-xxxx@dev.local)
+            gameMaster = new { id = result.GameMasterPlayerId, name = result.GameMasterPlayerName, email = result.GameMasterEmail, password = result.GameMasterPassword },
             playerCharacters = result.PlayerCharacters,
             agentKey = result.AgentKey,
             sceneId = result.SceneId,

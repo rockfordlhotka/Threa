@@ -321,20 +321,20 @@ A worked example - "5 human bandits and one leader" (fantasy):
 ```json
 get_npc_catalog({ "section": "overview" })
 get_npc_catalog({ "section": "items", "search": "sword" })
-get_npc_catalog({ "section": "skills", "search": "swords" })
+get_npc_catalog({ "section": "skills", "search": "blades" })
 create_npcs({ "archetypes": [
   { "name": "Human Bandit", "species": "Human", "tier": "Regular", "count": 5,
     "attributes": { "STR": 12, "DEX": 11, "END": 11, "INT": 9, "ITT": 10, "WIL": 9, "PHY": 10, "SOC": 8 },
-    "skills": [ { "skill": "Swords", "level": 4 }, { "skill": "Bows", "level": 3 }, { "skill": "Dodge", "level": 3 }, { "skill": "Awareness", "level": 3 }, { "skill": "Stealth", "level": 3 } ],
-    "items": [ { "item": "Short sword", "equip": true, "slot": "MainHand" }, { "item": "Short bow" }, { "item": "Arrow", "quantity": 20 }, { "item": "Leather armor", "equip": true } ],
+    "skills": [ { "skill": "Light blades", "level": 4 }, { "skill": "Archery", "level": 3 }, { "skill": "Dodge", "level": 3 }, { "skill": "Awareness", "level": 3 }, { "skill": "Hiding", "level": 3 } ],
+    "items": [ { "item": "Short sword", "equip": true, "slot": "MainHand" }, { "item": "Short bow" }, { "item": "Arrow", "quantity": 20 }, { "item": "Boiled leather armor", "equip": true } ],
     "money": { "sp": 12 },
     "description": "Weather-beaten outlaws in boiled leather and mail shirts.",
     "templateNotes": "Ambush from the trees, loot and run; never surrender unless outnumbered.",
     "disposition": "Hostile" },
   { "name": "Bandit Leader", "species": "Human", "tier": "Veteran", "count": 1,
     "attributes": { "STR": 13, "DEX": 12, "END": 12, "INT": 11, "ITT": 11, "WIL": 11, "PHY": 10, "SOC": 10 },
-    "skills": [ { "skill": "Swords", "level": 5 }, { "skill": "Hand-to-Hand", "level": 5 }, { "skill": "Dodge", "level": 4 }, { "skill": "Awareness", "level": 4 }, { "skill": "Influence", "level": 4 } ],
-    "items": [ { "item": "Longsword", "equip": true, "slot": "MainHand" }, { "item": "Leather armor", "equip": true } ],
+    "skills": [ { "skill": "Medium blades", "level": 5 }, { "skill": "Hand to hand", "level": 5 }, { "skill": "Dodge", "level": 4 }, { "skill": "Awareness", "level": 4 }, { "skill": "Influence", "level": 4 } ],
+    "items": [ { "item": "Long sword", "equip": true, "slot": "MainHand" }, { "item": "Boiled leather armor", "equip": true } ],
     "money": { "gp": 25 },
     "description": "A scarred veteran of a hundred skirmishes, in well-kept leather.",
     "templateNotes": "Calls the retreat when the band fails; fights on to the death only for his pay.",

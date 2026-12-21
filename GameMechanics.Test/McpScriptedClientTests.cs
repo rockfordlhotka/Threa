@@ -22,6 +22,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using NJsonSchema;
 using Threa.Dal;
 using Threa.Dal.Dto;
 using Threa.Dal.Sqlite;
@@ -48,6 +49,10 @@ public class McpScriptedClientTests
     private ThreaFactory _factory = null!;
     private DeterministicDiceRoller _dice = null!;
     private CancellationTokenSource _testTimeout = null!;
+
+    /// <summary>The tools' output schemas from tools/list, by name: every call's structured content
+    /// is validated against its tool's schema (what MCP clients do), in <see cref="CallRawAsync"/>.</summary>
+    private readonly Dictionary<string, JsonSchema> _toolSchemas = new(StringComparer.Ordinal);
 
     [TestInitialize]
     public async Task InitializeAsync()
@@ -124,6 +129,7 @@ public class McpScriptedClientTests
             {
                 Assert.IsTrue(names.Contains(expected), $"tools/list is missing {expected}: {string.Join(", ", names)}");
             }
+            await LoadToolSchemasAsync(tools);
         }
 
         // --- 2. the agent reads the table and the catalog
@@ -153,6 +159,13 @@ public class McpScriptedClientTests
             var items = await CallAsync<AgentCatalog>(mcp, "get_npc_catalog", new Dictionary<string, object?> { ["section"] = "items", ["search"] = "sword" });
             Assert.IsNotNull(items.Items);
             Assert.IsTrue(items.Items.Any(i => i.Name == "Longsword"), "Longsword should be in the item catalog");
+
+            // unfiltered: the seeded items without a weapon skill (armor, raw materials) come back
+            // too - their weaponSkill is null, which the content must carry (the schema requires it)
+            var allItems = await CallAsync<AgentCatalog>(mcp, "get_npc_catalog", new Dictionary<string, object?> { ["section"] = "items" });
+            Assert.IsNotNull(allItems.Items);
+            Assert.IsTrue(allItems.Items.Any(i => i.WeaponSkill is null),
+                "the seeded items should include one without a weapon skill");
         }
 
         // --- 3. create_npcs: an approved batch (bandits + a leader) and a rejected one
@@ -227,6 +240,14 @@ public class McpScriptedClientTests
             Assert.HasCount(7, roster);
             Assert.IsTrue(new[] { bandit1Id, bandit2Id, bandit3Id, bossId }.All(id => roster.Any(r => r.CharacterId == id)));
 
+            // the schema's own case: the spawned NPCs carry no wounds, effects or concentrating, and
+            // the table is out of combat (timeline null) - the content must still match the schema
+            var afterSpawn = await CallAsync<AgentTableState>(mcp, "get_table_state");
+            Assert.HasCount(4, afterSpawn.Npcs);
+            Assert.IsTrue(afterSpawn.Npcs.All(n => n.Wounds is null && n.Effects is null && n.Concentrating is null),
+                "the fresh NPCs should carry no wounds, effects or concentrating");
+            Assert.IsNull(afterSpawn.Timeline, "out of combat there is no round timeline");
+
             // a rejected batch: the GM rejects, the tool says so, nothing is created
             var rejectTask = CallAsync<NpcBatchGenerationResult>(mcp, "create_npcs",
                 new Dictionary<string, object?>
@@ -300,6 +321,14 @@ public class McpScriptedClientTests
                 Assert.AreEqual(1.5, token.X, 0.01);
                 Assert.AreEqual(3.5, token.Y, 0.01);
             }
+
+            // the fresh NPC carries no wounds, effects or concentrating: null in the content, matching
+            // the schema's required properties (their types allow null)
+            var freshSheet = await CallAsync<AgentNpcDetail>(mcp, "get_npc",
+                new Dictionary<string, object?> { ["characterId"] = bossId });
+            Assert.IsNull(freshSheet.Summary.Wounds);
+            Assert.IsNull(freshSheet.Summary.Effects);
+            Assert.IsNull(freshSheet.Summary.Concentrating);
 
             // set_stance: a proposal; the GM approves; the NPC's sheet carries the stance
             var stanceTask = CallAsync<AgentActionResult>(mcp, "set_stance",
@@ -443,6 +472,93 @@ public class McpScriptedClientTests
     }
 
     /// <summary>
+    /// A waiting call with a progressToken stays alive (<see cref="NpcAgentProgress"/>): while
+    /// wait_for_npc_turn waits for the table - nothing is new, so it holds the call open - the call
+    /// sends an MCP progress notification about every ProgressInterval (shortened here so the test
+    /// need not wait the real one) until a GM announcement wakes it. The wake's result is checked
+    /// too: in combat it carries the round's stage (matching the tool's outputSchema).
+    /// </summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task WaitingCallWithProgressTokenGetsProgressNotifications()
+    {
+        DevTestTableResult table;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var devTables = scope.ServiceProvider.GetRequiredService<DevTestTableService>();
+            table = await devTables.CreateAsync(new DevTestTableOptions { PcCount = 1, WithScene = false }, _testTimeout.Token);
+        }
+
+        // Start combat first: out of combat the first wait would have nothing new to report - a
+        // cursorless wait's seeded view already holds combat:off, and a dev table's PCs are not news
+        // - so it would hold the call open for the whole wait. In combat the combat itself is news
+        // and the first wait answers at once.
+        using (var gm = NewGmScope(table.GameMasterPlayerId))
+        {
+            var time = gm.ServiceProvider.GetRequiredService<TableTimeService>();
+            await time.StartCombatAsync(table.TableId);
+        }
+
+        await using var mcp = await ConnectAsync(table.AgentKey);
+        await LoadToolSchemasAsync(await mcp.ListToolsAsync(cancellationToken: _testTimeout.Token));
+
+        // the first wait (no cursor) answers at once: in combat the table's state is news
+        var first = await CallAsync<AgentTurnResult>(mcp, "wait_for_npc_turn",
+            new Dictionary<string, object?> { ["waitMinutes"] = 1 });
+        Assert.AreEqual("Decide", first.Status);
+        Assert.IsTrue(first.InCombat);
+        Assert.IsFalse(string.IsNullOrEmpty(first.Cursor));
+
+        // the second wait, with the cursor, has nothing new to report: it holds the call open. While
+        // it waits the call reports progress about every ProgressInterval; a GM announcement a moment
+        // later wakes it - the announcement is news because the cursor holds the log's sequence.
+        var notifications = new List<ModelContextProtocol.ProgressNotificationValue>();
+        var gate = new object();
+        IProgress<ModelContextProtocol.ProgressNotificationValue> progress =
+            new Progress<ModelContextProtocol.ProgressNotificationValue>(value =>
+            {
+                lock (gate) notifications.Add(value);
+            });
+        var originalInterval = NpcAgentProgress.ProgressInterval;
+        NpcAgentProgress.ProgressInterval = TimeSpan.FromMilliseconds(300);
+        try
+        {
+            var waitTask = CallAsync<AgentTurnResult>(mcp, "wait_for_npc_turn",
+                new Dictionary<string, object?> { ["cursor"] = first.Cursor, ["waitMinutes"] = 1 }, progress);
+
+            // let the wait settle into its loop (a few progress beats by then), then announce
+            await Task.Delay(TimeSpan.FromMilliseconds(900), _testTimeout.Token);
+            _factory.Services.GetRequiredService<GameMechanics.Messaging.IActivityLogService>().Publish(
+                new ActivityLogMessage
+                {
+                    TableId = table.TableId,
+                    Message = "The wind picks up outside the tavern.",
+                    Source = "GM",
+                    Category = ActivityCategory.Announcement,
+                    IsGmNarration = true,
+                });
+
+            var turn = await waitTask;
+            Assert.AreEqual("Decide", turn.Status);
+            Assert.IsTrue(turn.Needs.Any(n => n.Kind == "Announcement" && n.IsNew),
+                "the GM's announcement should wake the wait");
+            Assert.IsNotNull(turn.Stage, "in combat the wait carries the round's stage");
+
+            lock (gate)
+            {
+                Assert.IsTrue(notifications.Count > 0,
+                    "the waiting call should have sent at least one progress notification");
+                Assert.IsTrue(notifications.Any(n => n.Message == NpcAgentProgress.WaitingForTableMessage),
+                    "the notifications should say the call is waiting for the table");
+            }
+        }
+        finally
+        {
+            NpcAgentProgress.ProgressInterval = originalInterval;
+        }
+    }
+
+    /// <summary>
     /// The development-only endpoints over the factory's HttpClient: POST builds a table (the
     /// response carries the agent key and the MCP URL), DELETE removes it (204, then 404), and a
     /// table the builder did not make is refused.
@@ -462,8 +578,13 @@ public class McpScriptedClientTests
         var tableId = Guid.Parse(json["tableId"]!.GetValue<string>());
         var agentKey = json["agentKey"]!.GetValue<string>();
         Assert.StartsWith(DevTestTableService.DevTableNamePrefix, json["tableName"]!.GetValue<string>());
-        Assert.StartsWith(DevTestTableService.DevGameMasterNamePrefix, json["gameMaster"]!["name"]!.GetValue<string>());
+        var gameMasterName = json["gameMaster"]!["name"]!.GetValue<string>();
+        Assert.StartsWith(DevTestTableService.DevGameMasterNamePrefix, gameMasterName);
+        // the login form takes the email: the answer carries each dev player's sign-in address
+        Assert.AreEqual($"{gameMasterName}@dev.local", json["gameMaster"]!["email"]!.GetValue<string>());
         Assert.HasCount(2, json["playerCharacters"]!.AsArray());
+        foreach (var pc in json["playerCharacters"]!.AsArray())
+            Assert.AreEqual($"{pc!["name"]!.GetValue<string>()}@dev.local", pc!["email"]!.GetValue<string>());
         Assert.IsNull(json["sceneId"], "withScene false should leave the scene out");
         Assert.StartsWith(TableAgentKeyService.KeyPrefix, agentKey);
         Assert.AreEqual("/mcp", new Uri(json["mcpUrl"]!.GetValue<string>()).AbsolutePath);
@@ -566,9 +687,15 @@ public class McpScriptedClientTests
         {
             var devTables = scope.ServiceProvider.GetRequiredService<DevTestTableService>();
             table = await devTables.CreateAsync(
-                new DevTestTableOptions { PcCount = 2, Theme = GameSettings.SciFi, WithScene = false },
+                new DevTestTableOptions { PcCount = 2, Theme = "SciFi", WithScene = false },
                 _testTimeout.Token);
         }
+
+        // the result carries each dev player's sign-in email (the login form takes the email), and
+        // the mixed-case theme is stored in its canonical form
+        Assert.AreEqual($"{table.GameMasterPlayerName}@dev.local", table.GameMasterEmail);
+        foreach (var pc in table.PlayerCharacters)
+            Assert.AreEqual($"{pc.PlayerName}@dev.local", pc.Email);
 
         using (var scope = _factory.Services.CreateScope())
         {
@@ -629,6 +756,40 @@ public class McpScriptedClientTests
         var tableId = Guid.Parse(json["tableId"]!.GetValue<string>());
         var deleted = await client.DeleteAsync($"/dev/test-tables/{tableId}", _testTimeout.Token);
         Assert.AreEqual(HttpStatusCode.NoContent, deleted.StatusCode);
+    }
+
+    /// <summary>
+    /// The theme in the POST body is matched case-insensitively ("Fantasy" works) and stored in its
+    /// canonical form; a theme no setting carries is still refused (400), whatever its case.
+    /// </summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task DevEndpoints_ThemeIsMatchedCaseInsensitively()
+    {
+        var client = _factory.CreateClient();
+
+        var response = await client.PostAsync("/dev/test-tables",
+            new StringContent("""{"pcCount": 1, "theme": "FaNtAsY", "withScene": false}""", Encoding.UTF8, "application/json"),
+            _testTimeout.Token);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var json = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        var tableId = Guid.Parse(json["tableId"]!.GetValue<string>());
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var tableDal = scope.ServiceProvider.GetRequiredService<ITableDal>();
+            var stored = await tableDal.GetTableAsync(tableId);
+            Assert.AreEqual(GameSettings.Fantasy, stored.Theme, "the theme should be stored in its canonical form");
+        }
+
+        var deleted = await client.DeleteAsync($"/dev/test-tables/{tableId}", _testTimeout.Token);
+        Assert.AreEqual(HttpStatusCode.NoContent, deleted.StatusCode);
+
+        // a theme no setting carries is refused, whatever its case
+        var bad = await client.PostAsync("/dev/test-tables",
+            new StringContent("""{"pcCount": 1, "theme": "STEAMPUNK"}""", Encoding.UTF8, "application/json"),
+            _testTimeout.Token);
+        Assert.AreEqual(HttpStatusCode.BadRequest, bad.StatusCode);
     }
 
     /// <summary>
@@ -985,9 +1146,10 @@ public class McpScriptedClientTests
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
 
     /// <summary>Calls a tool and reads its structured content as <typeparamref name="T"/>; every call is bounded at 30 s.</summary>
-    private async Task<T> CallAsync<T>(McpClient mcp, string tool, IReadOnlyDictionary<string, object?>? arguments = null)
+    private async Task<T> CallAsync<T>(McpClient mcp, string tool, IReadOnlyDictionary<string, object?>? arguments = null,
+        IProgress<ModelContextProtocol.ProgressNotificationValue>? progress = null)
     {
-        var result = await CallRawAsync(mcp, tool, arguments);
+        var result = await CallRawAsync(mcp, tool, arguments, progress);
         var structured = result.StructuredContent
             ?? throw new AssertFailedException($"{tool} returned no structured content: {Describe(result)}");
         return structured.Deserialize<T>(WebJson)!;
@@ -1000,14 +1162,40 @@ public class McpScriptedClientTests
         return result.StructuredContent is { } structured ? JsonNode.Parse(structured.GetRawText()) : null;
     }
 
-    private async Task<CallToolResult> CallRawAsync(McpClient mcp, string tool, IReadOnlyDictionary<string, object?>? arguments)
+    /// <summary>
+    /// Calls a tool, and validates its structured content against the tool's outputSchema from
+    /// tools/list (LoadToolSchemasAsync) - the check MCP clients run (Claude Code refuses a result
+    /// that doesn't match it) - so a content that omits a property the schema requires, or sends one
+    /// of a type the schema doesn't allow, fails the test. Every step goes through here.
+    /// </summary>
+    private async Task<CallToolResult> CallRawAsync(McpClient mcp, string tool, IReadOnlyDictionary<string, object?>? arguments,
+        IProgress<ModelContextProtocol.ProgressNotificationValue>? progress = null)
     {
         using var callTimeout = CancellationTokenSource.CreateLinkedTokenSource(_testTimeout.Token);
         callTimeout.CancelAfter(TimeSpan.FromSeconds(30));
-        var result = await mcp.CallToolAsync(tool, arguments, null, null, callTimeout.Token);
+        var result = await mcp.CallToolAsync(tool, arguments, progress, null, callTimeout.Token);
         if (result.IsError == true)
             throw new AssertFailedException($"{tool} failed: {Describe(result)}");
+        if (result.StructuredContent is { } structured)
+        {
+            if (!_toolSchemas.TryGetValue(tool, out var schema))
+                throw new AssertFailedException($"tools/list carried no outputSchema for {tool}.");
+            var errors = schema.Validate(structured.GetRawText());
+            if (errors.Count > 0)
+                throw new AssertFailedException($"{tool}'s structuredContent does not match its outputSchema: " +
+                    string.Join("; ", errors.Select(e => $"{e.Kind} at {e.Path}")));
+        }
         return result;
+    }
+
+    /// <summary>Loads the tools' output schemas from tools/list, by name (see <see cref="CallRawAsync"/>).</summary>
+    private async Task LoadToolSchemasAsync(IEnumerable<McpClientTool> tools)
+    {
+        foreach (var tool in tools)
+        {
+            if (tool.ReturnJsonSchema is { } schema)
+                _toolSchemas[tool.Name] = await JsonSchema.FromJsonAsync(schema.GetRawText());
+        }
     }
 
     private static string Describe(CallToolResult result) =>
