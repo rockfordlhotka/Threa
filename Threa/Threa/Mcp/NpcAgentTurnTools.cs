@@ -41,7 +41,11 @@ public sealed class NpcAgentTurnTools(NpcTurnWatcher watcher)
                  "Pass the returned cursor to the next call so you aren't woken again for the same thing; leave it " +
                  "out the first time (then whatever is open now is returned at once). Status is \"Decide\", or " +
                  "\"TimedOut\" when nothing came up in time: just call again with the cursor. Call it as a task if " +
-                 "you can; as a plain call it holds the request open while it waits.")]
+                 "you can; as a plain call it holds the request open while it waits. While it waits, a call that " +
+                 "carries a progressToken gets an MCP progress notification every half minute or so (\"waiting for the " +
+                 "table\"), so a client with an idle timeout keeps seeing life; a client without progress support " +
+                 "should pass a waitMinutes shorter than its own call timeout, so the call answers before it " +
+                 "gives up on it.")]
     public async Task<AgentTurnResult> WaitForNpcTurnAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The cursor from the previous wait_for_npc_turn result; leave out on the first call.")]

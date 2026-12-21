@@ -33,8 +33,8 @@ public sealed record DevTestTableOptions
     public bool WithScene { get; init; } = true;
 }
 
-/// <summary>One player character of a dev test table: its character, the dev player that owns it, and that player's password.</summary>
-public sealed record DevTestPlayerCharacter(int CharacterId, string Name, int PlayerId, string PlayerName, string Password);
+/// <summary>One player character of a dev test table: its character, the dev player that owns it, that player's sign-in email and password.</summary>
+public sealed record DevTestPlayerCharacter(int CharacterId, string Name, int PlayerId, string PlayerName, string Email, string Password);
 
 /// <summary>
 /// What <see cref="DevTestTableService.CreateAsync"/> made: everything needed to point an agent at
@@ -45,6 +45,7 @@ public sealed record DevTestTableResult(
     string TableName,
     int GameMasterPlayerId,
     string GameMasterPlayerName,
+    string GameMasterEmail,
     string GameMasterPassword,
     IReadOnlyList<DevTestPlayerCharacter> PlayerCharacters,
     string AgentKey,
@@ -130,8 +131,12 @@ public sealed class DevTestTableService
         options ??= new DevTestTableOptions();
         if (options.PcCount is < 1 or > PcCountMax)
             throw new ArgumentOutOfRangeException(nameof(options), options.PcCount, $"PcCount must be from 1 to {PcCountMax}.");
-        if (!GameSettings.IsValid(options.Theme))
+        // The theme is matched case-insensitively ("Fantasy" works) and stored in its canonical form
+        var theme = GameSettings.All.FirstOrDefault(
+            t => string.Equals(t, options.Theme, StringComparison.OrdinalIgnoreCase));
+        if (theme is null)
             throw new ArgumentOutOfRangeException(nameof(options), options.Theme, $"Theme must be one of: {string.Join(", ", GameSettings.All)}.");
+        options = options with { Theme = theme };
         cancellationToken.ThrowIfCancellationRequested();
 
         // One 8-hex token ties the table, its GM and its PC players together, so RemoveAsync can
@@ -181,7 +186,7 @@ public sealed class DevTestTableService
                 pc.ActionPoints.Available = 3;
                 var saved = await pc.SaveAsync();
                 createdCharacterIds.Add(saved.Id);
-                pcs.Add(new DevTestPlayerCharacter(saved.Id, saved.Name, player.Id, player.Name, password));
+                pcs.Add(new DevTestPlayerCharacter(saved.Id, saved.Name, player.Id, player.Name, player.Email, password));
             }
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -218,7 +223,7 @@ public sealed class DevTestTableService
             var sceneId = options.WithScene ? (int?)await CreateSceneAsync(table.Id, pcs) : null;
 
             return new DevTestTableResult(
-                table.Id, table.Name, gameMaster.Id, gameMaster.Name, gmPassword,
+                table.Id, table.Name, gameMaster.Id, gameMaster.Name, gameMaster.Email, gmPassword,
                 pcs, agentKey, sceneId);
         }
         catch (Exception)

@@ -48,10 +48,13 @@ GameMechanics' `DevTestTableService` (never an MCP tool); the endpoints live in
 1. Run the web app in Development against a **copy** of a database (never the live one):
    `ConnectionStrings__Sqlite=<path to the copy>` and `ASPNETCORE_ENVIRONMENT=Development`.
 2. Make a table: `curl -X POST http://localhost:<port>/dev/test-tables -H 'Content-Type: application/json'`
-   - optionally with a JSON body (`pcCount`, `theme`, `withScene`; the header matters: a body sent
-   with any other content type - `curl -d` without it, for instance - is refused with 415). The
-   answer carries the table id, the dev GM's player name and password (to sign in as the GM in the
-   browser), the PCs, the **agent key** and the **MCP URL** to use.
+   - optionally with a JSON body (`pcCount`, `theme` - matched case-insensitively and stored in its
+   canonical form, `withScene`; the header matters: a body sent with any other content type -
+   `curl -d` without it, for instance - is refused with 415). The answer carries the table id, the
+   dev GM's player name, sign-in email and password, the PCs (each with its own sign-in email and
+   password), the **agent key** and the **MCP URL** to use. The login form takes the email: sign in
+   as the GM in the browser with the answer's `gameMaster.email` (`devgm-xxxx@dev.local`) and its
+   password.
 3. Plug the key into the agent's MCP config as the bearer token for `/mcp` (stateless streamable
    HTTP, as above) and let it run the table: the GM approves the agent's proposals on the GM page,
    or with the same `NpcProposalQueue` the tests use.

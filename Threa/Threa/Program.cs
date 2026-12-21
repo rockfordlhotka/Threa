@@ -106,13 +106,22 @@ builder.Services
     // process with an in-memory store: a restart loses in-flight tasks (and the GM's queue).
     .WithTasks(new InMemoryMcpTaskStore { DefaultTimeToLive = TimeSpan.FromHours(2) },
         t => t.ExecutionModeSelector = NpcAgentCallMode.Select)
-    .WithRequestFilters(f => f.AddCallToolFilter(NpcAgentCallMode.DetachTasks))
-    .WithTools<NpcAgentTools>()
-    .WithTools<NpcAgentActionTools>()
-    .WithTools<NpcAgentTurnTools>()
-    .WithTools<NpcAgentRollCallTools>()
-    .WithTools<NpcAgentPowerOfferTools>()
-    .WithTools<NpcAgentCreationTools>();
+    .WithRequestFilters(f =>
+    {
+        // The waiting tools (wait_for_npc_turn and the GM-decision tools) keep their call alive with
+        // progress notifications while they wait (NpcAgentProgress); a task's tool runs detached from
+        // the request's execution context (NpcAgentCallMode), so that filter goes innermost
+        f.AddCallToolFilter(NpcAgentProgress.KeepWaitingCallsAlive);
+        f.AddCallToolFilter(NpcAgentCallMode.DetachTasks);
+    })
+    // The tools' results are serialized with nulls written (NpcAgentToolJson): the generated output
+    // schemas require every constructor parameter, so omitting null properties failed validation
+    .WithTools<NpcAgentTools>(NpcAgentToolJson.SerializerOptions)
+    .WithTools<NpcAgentActionTools>(NpcAgentToolJson.SerializerOptions)
+    .WithTools<NpcAgentTurnTools>(NpcAgentToolJson.SerializerOptions)
+    .WithTools<NpcAgentRollCallTools>(NpcAgentToolJson.SerializerOptions)
+    .WithTools<NpcAgentPowerOfferTools>(NpcAgentToolJson.SerializerOptions)
+    .WithTools<NpcAgentCreationTools>(NpcAgentToolJson.SerializerOptions);
 
 // Health checks for Kubernetes probes
 builder.Services.AddHealthChecks();
