@@ -924,7 +924,7 @@ public class NpcAgentActionTests : TestBase
         {
             Id = Guid.NewGuid(), ItemTemplateId = gun.Id, OwnerCharacterId = s.Brigand, StackSize = 1,
             CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(null,
-                new WeaponAmmoState { LoadedAmmo = loaded, LoadedAmmoType = "9mm" })
+                new WeaponAmmoState { LoadedAmmo = loaded, LoadedAmmoType = loaded > 0 ? "9mm" : null })
         });
         await itemDal.EquipItemAsync(weapon.Id, [EquipmentSlot.OffHand]);
         var magazine = await itemDal.AddItemAsync(new CharacterItem
@@ -982,6 +982,60 @@ public class NpcAgentActionTests : TestBase
         var brigand = await FetchAsync(s.Brigand);
         Assert.AreEqual(5, brigand.ActionPoints.Available, "A reload is an action: 1 AP + 1 FAT");
         Assert.AreEqual(9, brigand.Fatigue.Value);
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "From a quiver, which stays with the character")]
+    [DataRow(false, DisplayName = "A loose arrow")]
+    public async Task Reload_Bow_NocksOneArrow(bool quiver)
+    {
+        var s = await SetupAsync();
+        var templates = Services!.GetRequiredService<IItemTemplateDal>();
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        var bow = await templates.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Long bow", ItemType = ItemType.Weapon, WeaponType = WeaponType.Bow, EquipmentSlot = EquipmentSlot.OffHand,
+            DamageClass = 1, DamageType = "Projectile", IsActive = true,
+            CustomProperties = new RangedWeaponProperties
+            {
+                IsRangedWeapon = true, RangedSkill = "Bows", AmmoType = "Arrow", Capacity = 1, ReloadType = "SingleRound", AcceptsLooseAmmo = true
+            }.ToJson()
+        });
+        var ammo = await templates.SaveTemplateAsync(quiver
+            ? new ItemTemplate
+            {
+                Name = "Arrow quiver", ItemType = ItemType.AmmoContainer, IsActive = true,
+                CustomProperties = new AmmoContainerProperties { AmmoType = "Arrow", Capacity = 12, ContainerType = "Quiver" }.ToJson()
+            }
+            : new ItemTemplate
+            {
+                Name = "Arrow", ItemType = ItemType.Ammunition, IsStackable = true, MaxStackSize = 20, IsActive = true,
+                CustomProperties = new AmmunitionProperties { IsAmmunition = true, AmmoType = "Arrow" }.ToJson()
+            });
+        var bowItem = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = bow.Id, OwnerCharacterId = s.Brigand, StackSize = 1
+        });
+        await itemDal.EquipItemAsync(bowItem.Id, [EquipmentSlot.OffHand]);
+        var ammoItem = await itemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = ammo.Id, OwnerCharacterId = s.Brigand, StackSize = quiver ? 1 : 12,
+            CustomProperties = quiver
+                ? AmmoContainerState.MergeIntoCustomProperties(null, new AmmoContainerState { LoadedAmmo = 12, AmmoType = "Arrow" })
+                : null
+        });
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        var result = await reload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var state = WeaponAmmoState.FromJson((await itemDal.GetItemAsync(bowItem.Id)).CustomProperties);
+        Assert.AreEqual(1, state.LoadedAmmo);
+        Assert.AreEqual("Arrow", state.LoadedAmmoType, "A shot reads the round's modifiers by the type loaded");
+        Assert.IsNull(state.LoadedMagazineId, "Nothing is in the bow but the arrow");
+        var left = await itemDal.GetItemAsync(ammoItem.Id);
+        Assert.AreEqual(11, quiver ? AmmoContainerState.FromJson(left.CustomProperties).LoadedAmmo : left.StackSize);
     }
 
     [TestMethod]

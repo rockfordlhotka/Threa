@@ -36,3 +36,11 @@ ammo.csv/tsv (Ammunition)
   Optional: Description, ShortDescription, Weight, Volume, Value, Rarity, MaxStackSize, DamageModifier, SpecialEffect,
 DamageType, IsContainer, ContainerCapacity
   Note: If IsContainer=true, ContainerCapacity must be > 0 (for magazines)
+
+Matching weapons, skills and ammo
+  ranged-weapons: Skill is the skill for shooting or throwing it (a bow's is archery); MeleeSkill only for hitting
+someone with it (a bow's is hand-to-hand). Both are skill ids from skills.csv.
+  A weapon takes the ammo whose AmmoType is the same text (Arrow, Light bolt, Heavy bolt, Stone, 12 gauge).
+  A SingleRound weapon with no magazine needs AcceptsLooseAmmo=TRUE, or nothing can be loaded into it.
+  A bow's, crossbow's or slingshot's damage is its own SVModifier, so its standard ammo has DamageModifier 0; a gun's
+is its round's.

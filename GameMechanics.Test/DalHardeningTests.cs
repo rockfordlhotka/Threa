@@ -2,6 +2,8 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using GameMechanics.Combat;
+using GameMechanics.Items;
 using System;
 using System.Linq;
 using System.Threading.Tasks;
@@ -279,6 +281,80 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual(2, pike!.Reach, "the DAL reads it");
         var sword = await Services!.GetRequiredService<IItemTemplateDal>().GetTemplateAsync(708);
         Assert.AreEqual(1, sword!.Reach, "no reach stored: Range 1");
+    }
+
+    // Migration 35: weapons loaded a round at a time take loose rounds, with ammunition for the ones that had none
+    [TestMethod]
+    public async Task EnsureSchema_BeforeTheLooseAmmoMigration_BowsCanBeLoaded()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        Assert.AreEqual(0L, await CountAsync("SELECT COUNT(*) FROM ItemTemplates"), "a new database gets no items");
+        static string Weapon(int id, string name, string ammoType, string settings = "", string skill = "hand-to-hand") =>
+            $@"({id}, json_object('Name', '{name}', 'ItemType', 1, 'RelatedSkill', '{skill}', 'CustomProperties',
+                '{{""isRangedWeapon"":true,""rangedSkill"":""archery"",""ammoType"":""{ammoType}"",""capacity"":1,""reloadType"":""SingleRound""{settings}}}'))";
+        await ExecuteAsync($@"
+            DELETE FROM SchemaVersion WHERE Version >= 35;
+            INSERT OR IGNORE INTO Skills (Id, Name, Json) VALUES ('polearms', 'Polearms', '{{""Id"":""polearms"",""Name"":""Polearms""}}'),
+                ('rifle', 'Rifle', '{{""Id"":""rifle"",""Name"":""Rifle"",""Category"":1,""Trained"":5,""Untrained"":6,""PrimaryAttribute"":""DEX"",""IsSpecialized"":true}}');
+            INSERT INTO ItemTemplates (Id, Json) VALUES
+                {Weapon(701, "Long bow", "Arrow", @",""acceptsLooseAmmo"":false")},
+                {Weapon(702, "Heavy crossbow", "Heavy bolt")},
+                (711, json_object('Name', 'Shotgun', 'ItemType', 1, 'CustomProperties',
+                    '{{""isRangedWeapon"":true,""rangedSkill"":""shotgun"",""ammoType"":""12 gauge"",""reloadType"":""SingleRound""}}')),
+                {Weapon(703, "Pistol 9mm", "9mm")},
+                {Weapon(704, "Slingshot", "Stone")},
+                {Weapon(705, "Spear", "", @",""isThrown"":true", "staff")},
+                (706, json_object('Name', '9mm magazine', 'ItemType', 16, 'CustomProperties', '{{""isAmmoContainer"":true,""ammoType"":""9mm""}}')),
+                (707, json_object('Name', 'River pebble', 'ItemType', 15, 'CustomProperties', '{{""ammoType"":""stone""}}')),
+                (709, json_object('Name', 'Quiver', 'ItemType', 16, 'CustomProperties', '{{""isAmmoContainer"":true,""ammoType"":""Arrow"",""containerType"":""Quiver""}}')),
+                (710, json_object('Name', 'Old arrow', 'ItemType', 15, 'IsActive', json('false'), 'CustomProperties', '{{""ammoType"":""Arrow""}}')),
+                (708, json_object('Name', 'Rope', 'ItemType', 0, 'CustomProperties', ''));");
+
+        await RestartAsync();
+        var dal = Services!.GetRequiredService<IItemTemplateDal>();
+        var first = await dal.GetAllTemplatesAsync();
+        bool TakesLoose(int id) => RangedWeaponProperties.FromJson(first.Single(t => t.Id == id).CustomProperties)!.AcceptsLooseAmmo;
+        Assert.IsTrue(TakesLoose(701), "a quiver isn't a magazine");
+        Assert.IsTrue(TakesLoose(702));
+        Assert.IsFalse(TakesLoose(703), "loaded from its magazine");
+        Assert.IsTrue(TakesLoose(704));
+        Assert.IsFalse(TakesLoose(705), "thrown");
+        var bow = RangedWeaponProperties.FromJson(first.Single(t => t.Id == 701).CustomProperties)!;
+        Assert.AreEqual("archery", bow.RangedSkill, "the other settings are kept");
+        Assert.AreEqual("polearms", first.Single(t => t.Id == 705).RelatedSkill);
+        Assert.AreEqual("hand-to-hand", first.Single(t => t.Id == 701).RelatedSkill);
+
+        var added = first.Where(t => t.Id > 711).ToList();
+        CollectionAssert.AreEquivalent(new[] { "Arrow", "Heavy crossbow bolt" }, added.Select(t => t.Name).ToArray(),
+            "only for the stored weapons, and not where the GM has a round of the type");
+        var arrow = added.Single(t => t.Name == "Arrow");
+        Assert.AreEqual(ItemType.Ammunition, arrow.ItemType);
+        Assert.IsTrue(arrow.IsStackable && arrow.IsActive);
+        var round = AmmunitionProperties.FromJson(arrow.CustomProperties)!;
+        Assert.IsTrue(new AmmoCompatibilityValidator().CanLoadLooseAmmoIntoWeapon(round, bow).IsValid);
+        Assert.AreEqual(0, round.DamageModifier);
+
+        var shotgun = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("shotgun");
+        Assert.AreEqual("Shotgun", shotgun!.Name);
+        Assert.AreEqual((SkillCategory.Combat, 5, 6, "DEX", true),
+            (shotgun.Category, shotgun.Trained, shotgun.Untrained, shotgun.PrimaryAttribute, shotgun.IsSpecialized), "as Rifle");
+
+        // Run again: nothing more
+        await ExecuteAsync("DELETE FROM SchemaVersion WHERE Version >= 35;");
+        await RestartAsync();
+        Assert.AreEqual(first.Count, (await dal.GetAllTemplatesAsync()).Count);
+        Assert.AreEqual(1L, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Name = 'Shotgun'"));
+
+        // A database instance checks its schema once: open the file again, as an app restart would
+        async Task RestartAsync()
+        {
+            SqliteConnection.ClearAllPools();
+            var services = new ServiceCollection();
+            services.AddTestSqlite(DbPath!);
+            await using var restarted = services.BuildServiceProvider();
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+        }
     }
 
     // Migration 6 (Rocky 2026-12-03): the medical skills move into the Medical category with

@@ -88,6 +88,37 @@ public class TimeAdvancementServiceTests : TestBase
             "The treatment is over");
     }
 
+    [TestMethod]
+    public async Task AdvanceRounds_LooseRoundsLoaded_WeaponKnowsTheirType()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var hunter = await AddCharacterAsync(tableId, "Hunter");
+        var templates = Services!.GetRequiredService<IItemTemplateDal>();
+        var items = Services!.GetRequiredService<ICharacterItemDal>();
+        async Task<Guid> GiveAsync(ItemTemplate template, int count) => (await items.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = (await templates.SaveTemplateAsync(template)).Id, OwnerCharacterId = hunter.Id, StackSize = count
+        })).Id;
+        var shotgun = await GiveAsync(new ItemTemplate { Name = "Shotgun", ItemType = ItemType.Weapon, IsActive = true }, 1);
+        var shells = await GiveAsync(new ItemTemplate { Name = "Buck shot", ItemType = ItemType.Ammunition, IsStackable = true, MaxStackSize = 12, IsActive = true }, 12);
+
+        var portal = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var effects = Services!.GetRequiredService<IChildDataPortal<EffectRecord>>();
+        hunter = await portal.FetchAsync(hunter.Id);
+        hunter.Effects.AddEffect(effects.CreateChild(EffectType.Concentration, "Reloading Shotgun", null, null,
+            ConcentrationBehavior.CreateWeaponReloadState(shotgun, shells, 3, isLooseAmmo: true, ammoType: "12 gauge", weaponName: "Shotgun")));
+        _ = await hunter.SaveAsync();
+
+        var result = await Services!.GetRequiredService<TimeAdvancementService>().AdvanceRoundsAsync(tableId, 1);
+
+        Assert.AreEqual(0, result.Errors.Count, string.Join("; ", result.Errors));
+        var state = GameMechanics.Combat.WeaponAmmoState.FromJson((await items.GetItemAsync(shotgun)).CustomProperties);
+        Assert.AreEqual(3, state.LoadedAmmo);
+        Assert.AreEqual("12 gauge", state.LoadedAmmoType, "A shot reads the round's modifiers by the type loaded");
+        Assert.AreEqual(9, (await items.GetItemAsync(shells)).StackSize);
+    }
+
     #region Sustained concentration's linked effects (#208)
 
     /// <summary>

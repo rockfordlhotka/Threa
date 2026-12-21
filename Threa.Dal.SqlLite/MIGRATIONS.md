@@ -125,6 +125,24 @@ UPDATE MagicSchools SET Json = json_set(Json, '$.DamageType', @DamageType)
 without one gets the default again on a re-run - migration 34 runs once per database, so this does not happen in
 practice. A school the GM added has no default here and is untouched.
 
+#### Migration 35: Loose ammunition for bows, crossbows and slings
+
+**Applied to:** the `ItemTemplates` and `Skills` tables' stored JSON
+
+**Purpose:** The bows, crossbows, slingshot and shotgun were imported as weapons loaded a round at a time that take no
+loose rounds, and there was no ammunition for the bows, crossbows and slingshot, so none of them could be loaded.
+
+**Changes:**
+- A ranged weapon with reload type `SingleRound` gets `acceptsLooseAmmo` true, unless a magazine of its ammo type is
+  stored (the 9mm pistol is loaded from its magazine; a quiver, clip or speedloader doesn't count).
+- Arrow, Light crossbow bolt, Heavy crossbow bolt and Sling stone are added, each only if a stored weapon takes that
+  ammo type and no loose ammunition of it is stored. They add no damage: a bow's damage is its own SV modifier.
+- A weapon whose melee skill is `staff` (the spear and javelin; there is no such skill) gets `polearms`.
+- If a stored weapon is shot with the skill `shotgun` and there is no such skill, a Shotgun skill is added as a copy of
+  the stored Rifle's definition (Rocky 2026-12-21).
+
+**Note:** Deleted (inactive) templates are ignored. A new database has no item templates, so nothing is added to it. Re-running changes nothing.
+
 ## Adding New Migrations
 
 To add a new migration to a DAL class:

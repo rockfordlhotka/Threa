@@ -97,6 +97,7 @@ public class WeaponReloadService
                         AmmoType = containerState.AmmoType ?? containerProps.AmmoType,
                         CurrentAmmo = containerState.LoadedAmmo,
                         Capacity = containerProps.Capacity,
+                        ContainerType = containerProps.ContainerType,
                         IsLooseAmmo = false
                     });
                 }
@@ -193,7 +194,8 @@ public class WeaponReloadService
     /// <summary>
     /// The sources that fit <paramref name="weapon"/>: its ammo type, with rounds left, and the
     /// right kind (loose rounds only for a weapon that takes them; magazines for a magazine-fed
-    /// weapon, or one that doesn't take loose rounds).
+    /// weapon, or one that doesn't take loose rounds; a quiver, clip or speedloader also for a weapon
+    /// loaded by hand).
     /// </summary>
     public static IEnumerable<AmmoSourceInfo> CompatibleSources(RangedWeaponInfo weapon, IEnumerable<AmmoSourceInfo> sources)
     {
@@ -204,7 +206,8 @@ public class WeaponReloadService
             s.CurrentAmmo > 0 &&
             (s.IsLooseAmmo
                 ? weapon.AcceptsLooseAmmo
-                : !weapon.AcceptsLooseAmmo || weapon.ReloadType.Equals("Magazine", StringComparison.OrdinalIgnoreCase)));
+                : !weapon.AcceptsLooseAmmo || weapon.ReloadType.Equals("Magazine", StringComparison.OrdinalIgnoreCase)
+                    || AmmoContainerType.FeedsLooseWeapon(s.ContainerType, weapon.ReloadType)));
     }
 
     #endregion
@@ -405,7 +408,11 @@ public class WeaponReloadService
             if (rounds <= 0)
                 throw new InvalidOperationException($"{move.Weapon.Name} or {source.Name} changed: nothing to load.");
             state.LoadedAmmo += rounds;
-            state.LoadedMagazineId = source.IsLooseAmmo ? null : source.ItemId;
+            // A quiver isn't in the bow: only a magazine goes into its weapon
+            bool goesIn = !source.IsLooseAmmo && !source.IsFeeder;
+            state.LoadedMagazineId = goesIn ? source.ItemId : null;
+            // As a reload that takes concentration records it: a shot reads the round's modifiers by this type
+            state.LoadedAmmoType = source.AmmoType;
             await SaveWeaponStateAsync(character.Id, weaponItem, state);
             int left = StoredRounds(source, sourceItem) - rounds;
             if (source.IsLooseAmmo)
@@ -421,7 +428,7 @@ public class WeaponReloadService
             }
             Require(await _items.UpdateItemAsync(character.Id, sourceItem));
             // A magazine swapped in from a bag is in the weapon now, not in the bag
-            if (!source.IsLooseAmmo && sourceItem.ContainerItemId != null)
+            if (goesIn && sourceItem.ContainerItemId != null)
                 Require(await _items.MoveToContainerAsync(character, sourceItem.Id, null));
             source.CurrentAmmo = left;
         }
@@ -454,6 +461,7 @@ public class WeaponReloadService
 
         move.Weapon.LoadedAmmo = state.LoadedAmmo;
         move.Weapon.LoadedMagazineId = state.LoadedMagazineId;
+        move.Weapon.LoadedAmmoType = state.LoadedAmmoType;
     }
 
     // Reads the weapon's stored loaded rounds (and magazine) into the info
@@ -462,6 +470,7 @@ public class WeaponReloadService
         var state = WeaponAmmoState.FromJson((await GetItemAsync(weapon.ItemId, weapon.Name)).CustomProperties);
         weapon.LoadedAmmo = state.LoadedAmmo;
         weapon.LoadedMagazineId = state.LoadedMagazineId;
+        weapon.LoadedAmmoType = state.LoadedAmmoType;
     }
 
     // Reads the source's stored rounds into the info

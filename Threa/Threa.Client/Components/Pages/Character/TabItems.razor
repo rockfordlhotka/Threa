@@ -155,9 +155,16 @@ else
                             {
                                 <span>| Range: @item.Template.Range ft</span>
                             }
-                            @if (!string.IsNullOrEmpty(item.Template.RelatedSkill))
+                            @{
+                                var attackSkill = RangedWeaponProperties.AttackSkill(item.Template);
+                            }
+                            @if (!string.IsNullOrEmpty(attackSkill))
                             {
-                                <span>| Skill: @item.Template.RelatedSkill</span>
+                                <span>| Skill: @attackSkill</span>
+                            }
+                            @if (!string.IsNullOrEmpty(item.Template.RelatedSkill) && item.Template.RelatedSkill != attackSkill)
+                            {
+                                <span>| In melee: @item.Template.RelatedSkill</span>
                             }
                         </div>
                     }

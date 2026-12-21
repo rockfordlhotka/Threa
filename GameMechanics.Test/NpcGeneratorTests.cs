@@ -121,6 +121,15 @@ public class NpcGeneratorTests : TestBase
         CollectionAssert.Contains(items.Items.Select(i => i.Name).ToList(), "Longsword");
         Assert.IsTrue(items.ItemMatches >= items.Items.Count);
 
+        // A bow is offered with the skill it's shot with, not the one for hitting someone with it
+        await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Yew bow", ItemType = ItemType.Weapon, WeaponType = WeaponType.Bow, RelatedSkill = "hand-to-hand", IsActive = true,
+            CustomProperties = new GameMechanics.Combat.RangedWeaponProperties { IsRangedWeapon = true, RangedSkill = "archery" }.ToJson()
+        });
+        var bows = await s.Generator.GetCatalogAsync(s.TableId, "items", "Yew bow", null, null);
+        Assert.AreEqual("archery", bows.Items!.Single().WeaponSkill);
+
         var weapons = await s.Generator.GetCatalogAsync(s.TableId, "items", null, "Weapon", "melee");
         Assert.IsTrue(weapons.Items!.Count > 0);
         Assert.IsTrue(weapons.Items.All(i => i.ItemType == "Weapon" && i.Tags.Contains("melee")));

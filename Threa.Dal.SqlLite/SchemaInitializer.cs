@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Threa.Dal.Dto;
@@ -58,6 +59,7 @@ internal static class SchemaInitializer
         new(32, "Powers: the starter spells (the reviewed set, seeded per school)", AddStarterSpells),
         new(33, "Retire the old magic tables (powers stage 13)", RetireOldMagicTables, RetireOldMagicTables),
         new(34, "The color's damage type (powers stage 10c, decision 51): the five core schools' defaults", AddSchoolDamageTypes),
+        new(35, "Bows, crossbows, slings and other weapons loaded by hand take loose rounds; arrows, bolts and stones for them; the Shotgun skill", WireLooseAmmo),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -1070,6 +1072,140 @@ internal static class SchemaInitializer
                 Json TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS IX_ExtendedActions_TableId ON ExtendedActions(TableId);");
+    }
+
+    // The bows, crossbows and slingshot were imported (data/ranged-weapons.csv) as taking no loose rounds, and no ammunition
+    // was ever imported for them, so they couldn't be loaded. This only mends weapons already stored: a new database has
+    // none and gets nothing.
+    // - A weapon loaded a round at a time takes loose rounds, unless a magazine of its ammo type exists (the 9mm pistol,
+    //   which is loaded from its magazine). A quiver, clip or speedloader isn't one: rounds are taken out of it.
+    // - The ammunition a stored weapon takes is added when no template of that type is stored (the GM's own is kept).
+    // - The shotgun is shot with "shotgun", which wasn't a skill: it becomes one, as Rifle is (Rocky 2026-12-21).
+    // - Deleted (inactive) templates don't count: the game doesn't show them.
+    //   It adds no damage of its own: a bow's damage is the bow's, a gun's is its round's.
+    // - The spear's and javelin's melee skill was "staff", which isn't a skill: it is polearms, as the Staff's.
+    private static void WireLooseAmmo(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var templates = new List<(long Id, JsonObject Json, JsonObject? Settings)>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT Id, Json FROM ItemTemplates ORDER BY Id";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+                if (ParseObject(reader.GetString(1)) is { } json
+                    && !(json["IsActive"] is JsonValue active && active.TryGetValue<bool>(out var isActive) && !isActive))
+                    templates.Add((reader.GetInt64(0), json, ParseObject(Text(json, "CustomProperties"))));
+        }
+
+        // The ammo types there are magazines for, and loose rounds for
+        var magazineTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var roundTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (_, json, settings) in templates)
+        {
+            if (settings == null || Text(settings, "ammoType") is not { Length: > 0 } type)
+                continue;
+            if (IsType(json, ItemType.AmmoContainer) || (IsType(json, ItemType.Ammunition) && Flag(settings, "isContainer")))
+            {
+                if (Text(settings, "containerType")?.ToLowerInvariant() is not ("quiver" or "clip" or "speedloader"))
+                    magazineTypes.Add(type);
+            }
+            else if (IsType(json, ItemType.Ammunition))
+                roundTypes.Add(type);
+        }
+
+        var takenTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usesShotgun = false;
+        foreach (var (id, json, settings) in templates)
+        {
+            if (settings == null || !Flag(settings, "isRangedWeapon") || Flag(settings, "isThrown")
+                || Text(settings, "ammoType") is not { Length: > 0 } type)
+                continue;
+            takenTypes.Add(type);
+            usesShotgun |= string.Equals(Text(settings, "rangedSkill"), "shotgun", StringComparison.OrdinalIgnoreCase);
+            if (Flag(settings, "acceptsLooseAmmo") || magazineTypes.Contains(type)
+                || !string.Equals(Text(settings, "reloadType"), "SingleRound", StringComparison.OrdinalIgnoreCase))
+                continue;
+            settings["acceptsLooseAmmo"] = true;
+            json["CustomProperties"] = settings.ToJsonString();
+            SaveTemplate(connection, transaction, id, json);
+        }
+
+        // As data/ammo.csv has them
+        AddRound("Arrow", "Standard arrow", "Arrow", "Piercing", 0.1m, 0.05m, 2);
+        AddRound("Light crossbow bolt", "Bolt for a light crossbow", "Light bolt", "Piercing", 0.08m, 0.03m, 3);
+        AddRound("Heavy crossbow bolt", "Bolt for a heavy crossbow", "Heavy bolt", "Piercing", 0.08m, 0.03m, 3);
+        AddRound("Sling stone", "Smooth stone for a slingshot", "Stone", "Bashing", 0.1m, 0.01m, 0);
+
+        if (usesShotgun)
+            Execute(connection, transaction, @"
+                INSERT INTO Skills (Id, Name, Json)
+                SELECT 'shotgun', 'Shotgun', json_set(Json, '$.Id', 'shotgun', '$.Name', 'Shotgun') FROM Skills
+                 WHERE Id = 'rifle' AND NOT EXISTS (SELECT 1 FROM Skills WHERE Id = 'shotgun' OR Name = 'shotgun' COLLATE NOCASE)");
+
+        if (Count("SELECT COUNT(*) FROM Skills WHERE Id = 'staff' OR Name = 'staff' COLLATE NOCASE") == 0
+            && Count("SELECT COUNT(*) FROM Skills WHERE Id = 'polearms'") > 0)
+            Execute(connection, transaction, @"
+                UPDATE ItemTemplates SET Json = json_set(Json, '$.RelatedSkill', 'polearms')
+                 WHERE json_extract(Json, '$.ItemType') = 1 AND json_extract(Json, '$.RelatedSkill') = 'staff'");
+
+        void AddRound(string name, string description, string ammoType, string damageType, decimal weight, decimal volume, int value)
+        {
+            if (!takenTypes.Contains(ammoType) || roundTypes.Contains(ammoType))
+                return;
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = "INSERT INTO ItemTemplates (Json) VALUES (@Json)";
+            insert.Parameters.AddWithValue("@Json", JsonSerializer.Serialize(new ItemTemplate
+            {
+                Name = name, Description = description, ItemType = ItemType.Ammunition,
+                Weight = weight, Volume = volume, Value = value, IsStackable = true, MaxStackSize = 20, DamageType = damageType,
+                CustomProperties = new JsonObject
+                {
+                    ["isAmmunition"] = true, ["ammoType"] = ammoType, ["damageModifier"] = 0
+                }.ToJsonString()
+            }));
+            insert.ExecuteNonQuery();
+        }
+
+        long Count(string sql)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = sql;
+            return Convert.ToInt64(command.ExecuteScalar());
+        }
+
+        static JsonObject? ParseObject(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                return null;
+            try
+            {
+                return JsonNode.Parse(json) as JsonObject;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        static string? Text(JsonObject json, string key) =>
+            json[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+        static bool Flag(JsonObject json, string key) =>
+            json[key] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+        static bool IsType(JsonObject json, ItemType type) =>
+            json["ItemType"] is JsonValue value && value.TryGetValue<int>(out var number) && number == (int)type;
+
+        static void SaveTemplate(SqliteConnection connection, SqliteTransaction transaction, long id, JsonObject json)
+        {
+            using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE ItemTemplates SET Json = @Json WHERE Id = @Id";
+            update.Parameters.AddWithValue("@Json", json.ToJsonString());
+            update.Parameters.AddWithValue("@Id", id);
+            update.ExecuteNonQuery();
+        }
     }
 
     // Stage 10 (design/POWERS.md "Starter spells"; design/STARTER_SPELLS.md): the reviewed starter set, seeded

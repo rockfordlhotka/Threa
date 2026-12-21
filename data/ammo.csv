@@ -18,10 +18,12 @@ HE round,Shotgun HE round,,1,1,0,Rare,12,12 gauge,8,0,,Projectile,TRUE,1,Linear,
 9mm,9mm pistol round,,0.02,0.01,1,Common,100,9mm,6,0,,Projectile,FALSE,0,,0
 9mm HP,9mm hollow point round,,0.02,0.01,3,Uncommon,50,9mm,8,-1,Hollow-Point,Projectile,FALSE,0,,0
 9mm AP,9mm armor piercing round,,0.02,0.01,5,Rare,50,9mm,5,0,Armor piercing,Projectile,FALSE,0,,0
-Arrow,Standard arrow,,0.1,0.05,2,Common,20,Arrow,5,0,,Piercing,FALSE,0,,0
-Broadhead arrow,Hunting arrow with broadhead tip,,0.12,0.05,5,Common,20,Arrow,7,0,,Cutting,FALSE,0,,0
-Bodkin arrow,Armor piercing arrow,,0.12,0.05,8,Uncommon,20,Arrow,5,1,Armor piercing,Piercing,FALSE,0,,0
-Crossbow bolt,Standard crossbow bolt,,0.08,0.03,3,Common,20,Bolt,6,0,,Piercing,FALSE,0,,0
+Arrow,Standard arrow,,0.1,0.05,2,Common,20,Arrow,0,0,,Piercing,FALSE,0,,0
+Broadhead arrow,Hunting arrow with broadhead tip,,0.12,0.05,5,Common,20,Arrow,2,0,,Cutting,FALSE,0,,0
+Bodkin arrow,Armor piercing arrow,,0.12,0.05,8,Uncommon,20,Arrow,0,1,Armor piercing,Piercing,FALSE,0,,0
+Light crossbow bolt,Bolt for a light crossbow,,0.08,0.03,3,Common,20,Light bolt,0,0,,Piercing,FALSE,0,,0
+Heavy crossbow bolt,Bolt for a heavy crossbow,,0.08,0.03,3,Common,20,Heavy bolt,0,0,,Piercing,FALSE,0,,0
+Sling stone,Smooth stone for a slingshot,,0.1,0.01,0,Common,20,Stone,0,0,,Bashing,FALSE,0,,0
 McGovern power load,McGovern power cartridge,,0.1,0.02,10,Common,30,mcgovern,0,0,,Energy,FALSE,0,,0
 .357 round,.357 magnum revolver round,,0.03,0.01,3,Common,50,357,8,0,,Projectile,FALSE,0,,0
 .44 round,.44 magnum revolver round,,0.04,0.01,4,Common,50,44,10,0,,Projectile,FALSE,0,,0
