@@ -956,9 +956,22 @@ Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemS
   template), a gem in a sword only with attacks made with that sword.
 - **Inert:** a socketed item whose charges are spent is inert (`ItemSockets.IsInert`, shown in the sockets panel): it stays,
   its charge-costing powers are refused until the GM (or an over-time recharge) fills it.
-- **Not yet:** the GM's own inventory screen has no socket panel (the GM socketing for a character goes
-  through the Play page or the agent). (Setting or moving an enchanted gem as an extended action that risks it is
-  built: stage 9.)
+- **GM inventory:** the GM's own inventory screen has the sockets panel, the Play page's `SocketsPanel`
+  reused with the GM's own controls in it (`SocketsPanel.GmContent` and its own help text): a card like the
+  open-container card (opening one closes the other). **(default)** Where it opens: a gem button (`bi-cpu`
+  for a chip-only host) on an equipped slot row whose item has sockets, a "Sockets" entry in an inventory
+  tile's menu, and the same button on a row of the open-container card for a host inside a bag. "Set in a
+  socket..." lists what fits the host now and isn't in it (`InventoryView.SocketablesFor`, the inverse of
+  `SocketHostsFor`; set for good in another host and magazine-loaded items are out), and "Take Out" takes
+  the selected socketed item out into the inventory; both go through the item service's move like the
+  screen's other item changes. **(default)** The GM's changes are free: no action cost, no combat check,
+  not through `EquipmentService`. **(default)** The GM does not bypass the gem move: setting or taking out
+  an enchanted item shows the service's refusal in the feedback alert (its move is the extended action,
+  stage 9: "Move gem"); `BeginGemMoveAsync` is not called. Per socketed item: its pools ("Set charges"
+  recharges an inert gem), burn time, "Remove enchantment" and "Remove". **(default)** "Remove" is disabled
+  for an item set for good - it goes only with its host - and `ItemManagementService.RemoveItemFromInventoryAsync`
+  refuses it anyway. **(default)** The inventory grid tile and the equipped slot row show a small count of
+  what's socketed ("◆ 2/3", only when something is) so the GM sees there's something in it.
 
 ## Built (stage 5a): power attacks
 

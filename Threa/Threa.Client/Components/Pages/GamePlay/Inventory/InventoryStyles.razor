@@ -197,53 +197,6 @@
         border-radius: 0 0 4px 4px;
     }
 
-    .container-grid {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        max-height: 300px;
-        overflow-y: auto;
-    }
-
-    .container-item {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 6px 10px;
-        border: 1px solid var(--color-card-border, #dee2e6);
-        border-radius: var(--border-radius, 4px);
-        cursor: pointer;
-        background: var(--color-card-bg, #fff);
-        color: var(--color-text-primary, #212529);
-    }
-
-    .container-item:hover {
-        background: var(--color-bg-tertiary, #f0f0f0);
-    }
-
-    .container-item.selected {
-        border-color: var(--bs-primary);
-        background: rgba(var(--bs-primary-rgb), 0.1);
-    }
-
-    .container-item .item-icon {
-        font-size: 16px;
-        width: 20px;
-        text-align: center;
-        color: var(--color-text-primary, #212529);
-    }
-
-    .container-item .item-name {
-        flex: 1;
-        font-size: 0.9rem;
-        color: var(--color-text-primary, #212529);
-    }
-
-    .container-item .item-qty {
-        color: var(--color-text-muted, #6c757d);
-        font-size: 0.8rem;
-    }
-
     .inventory-tile.is-container {
         border-style: dashed;
     }
@@ -286,3 +239,5 @@
         background: var(--bs-danger);
     }
 </style>
+
+<ContainerListStyles />

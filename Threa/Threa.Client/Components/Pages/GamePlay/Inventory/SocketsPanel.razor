@@ -72,19 +72,27 @@
                 }
             </div>
         }
-        @if (Socketed.Count < count)
+        @if (Socketed.Count < count || HelpText != null)
         {
             <p class="text-muted small mt-2 mb-0">
                 <i class="bi bi-info-circle me-1"></i>
-                @(chipsOnly
+                @(HelpText ?? (chipsOnly
                     ? "Select a skill chip in inventory, then click the Skillwire slot to load it."
-                    : "Select something that fits in inventory, then use \"Set in...\" to set it in a socket.")
+                    : "Select something that fits in inventory, then use \"Set in...\" to set it in a socket."))
             </p>
+        }
+        @if (GmContent is not null)
+        {
+            @* The GM inventory screen's own controls (design/POWERS.md "Built (stage 4)": the GM's socket
+               card); the Play page leaves it out, which adds nothing *@
+            <div class="mt-2">
+                @GmContent
+            </div>
         }
     </div>
     <div class="card-footer">
         <button class="btn btn-outline-warning btn-sm"
-                disabled="@(Selected == null || selectedFixed)"
+                disabled="@(Selected == null || selectedFixed || Busy)"
                 title="@(selectedFixed ? "Set for good: it can't be taken out" : "")"
                 @onclick="OnTakeOut">
             <i class="bi bi-box-arrow-up"></i> @(chipsOnly ? "Unload Chip" : "Take Out")
@@ -114,6 +122,22 @@
     /// <summary>The library of outside sources, for an enchantment's "draws on" line (null: the source's id).</summary>
     [Parameter]
     public GameMechanics.Powers.PowerSourceList? Sources { get; set; }
+
+    /// <summary>
+    /// The GM inventory screen's own controls for the host and its socketed items (design/POWERS.md
+    /// "Built (stage 4)": the GM's socket card), rendered in the card body under the sockets. The Play
+    /// page leaves it out, which adds nothing.
+    /// </summary>
+    [Parameter]
+    public RenderFragment? GmContent { get; set; }
+
+    /// <summary>A change is running: Take Out waits (the GM screen's; the Play page leaves it false).</summary>
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>Replaces the hint under the sockets; the Play page's stands when null.</summary>
+    [Parameter]
+    public string? HelpText { get; set; }
 
     [Parameter]
     public EventCallback<CharacterItem> OnSelect { get; set; }
