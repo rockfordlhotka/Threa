@@ -110,7 +110,8 @@ public class NpcProposalQueue
     {
         lock (_lock)
         {
-            var duplicate = _pending.Values.FirstOrDefault(p =>
+            // A batch of new NPCs isn't one NPC's: several may wait at once
+            var duplicate = proposal.Kind == ProposalKind.CreateNpcs ? null : _pending.Values.FirstOrDefault(p =>
                 p.TableId == proposal.TableId && p.NpcId == proposal.NpcId && p.Kind == proposal.Kind &&
                 (proposal.Kind != ProposalKind.Defend || p.InteractionId == proposal.InteractionId));
             if (duplicate != null)

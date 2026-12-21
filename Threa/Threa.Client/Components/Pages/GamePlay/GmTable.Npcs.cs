@@ -146,6 +146,14 @@ public partial class GmTable
         try
         {
             await agentRunPortal.ExecuteAsync(table!.Id, npc.CharacterId, !npc.AgentControlled);
+            // Other GM views and the NPC agent's turn watcher pick the change up from this
+            await TimeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+            {
+                CharacterId = npc.CharacterId,
+                UpdateType = CharacterUpdateType.General,
+                CampaignId = table!.Id.ToString(),
+                Description = $"{npc.CharacterName} now run by the {(npc.AgentControlled ? "GM" : "NPC agent")}"
+            });
             await RefreshCharacterListAsync();
             StateHasChanged();
         }

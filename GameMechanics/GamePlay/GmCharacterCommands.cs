@@ -593,7 +593,8 @@ public class NpcAgentRunSetter : CommandBase<NpcAgentRunSetter>
     /// <summary>Makes NPC <paramref name="characterId"/> agent-run (<paramref name="agentControlled"/> true) or GM-run.</summary>
     [Execute]
     private async Task ExecuteAsync(Guid tableId, int characterId, bool agentControlled,
-        [Inject] ICharacterDal characterDal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork)
+        [Inject] ICharacterDal characterDal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject] GameMechanics.Agents.NpcDispositionNotifier notifier)
     {
         await unitOfWork.RunAsync(async () =>
         {
@@ -605,6 +606,9 @@ public class NpcAgentRunSetter : CommandBase<NpcAgentRunSetter>
             character.AgentControlled = agentControlled;
             await characterDal.SaveCharacterAsync(character);
         });
+        // Wake the NPC agent's turn watcher, as a side change does: an NPC handed back to the agent
+        // mid-phase is its to act for now
+        notifier.Notify(tableId);
     }
 }
 

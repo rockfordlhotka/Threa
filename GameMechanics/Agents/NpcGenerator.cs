@@ -286,7 +286,7 @@ public sealed class NpcGenerator
         var issues = new List<string>();
         if (archetypes.Count is < 1 or > MaxArchetypes)
             issues.Add($"A batch holds 1 to {MaxArchetypes} archetypes: this one has {archetypes.Count}.");
-        var total = archetypes.Sum(a => Math.Max(0, a.Count));
+        var total = archetypes.Sum(a => Math.Max(0, a?.Count ?? 0));
         if (total is < MinTotalNpcs or > MaxTotalNpcs)
             issues.Add($"The batch's NPCs total {MinTotalNpcs} to {MaxTotalNpcs}: this one totals {total}.");
 
@@ -301,6 +301,11 @@ public sealed class NpcGenerator
         for (int i = 0; i < archetypes.Count; i++)
         {
             var spec = archetypes[i];
+            if (spec == null)
+            {
+                issues.Add($"Archetype {i + 1} is empty (null).");
+                continue;
+            }
             var name = spec.Name?.Trim() ?? "";
             var label = name.Length > 0 ? $"\"{name}\"" : $"Archetype {i + 1}";
             if (name.Length == 0)
@@ -309,6 +314,8 @@ public sealed class NpcGenerator
                 issues.Add($"{label}: Count can't be negative ({spec.Count}).");
             if (spec.Names is { Count: > 0 } && spec.Names.Count > spec.Count)
                 issues.Add($"{label}: Names has {spec.Names.Count} names but Count is {spec.Count}.");
+            if (spec.Names?.Any(string.IsNullOrWhiteSpace) == true)
+                issues.Add($"{label}: Names can't hold a blank name.");
             foreach (var tag in spec.Tags ?? [])
                 if (TemplateTags.Refusal(tag) is { } why)
                     issues.Add($"{label}: tag \"{tag}\" - {why.ToLowerInvariant()}");
@@ -365,7 +372,7 @@ public sealed class NpcGenerator
             }
 
             var attributes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (key, value) in spec.Attributes)
+            foreach (var (key, value) in spec.Attributes ?? [])
             {
                 var canonical = AttributeNames.FirstOrDefault(n => n.Equals(key.Trim(), StringComparison.OrdinalIgnoreCase));
                 if (canonical == null)
@@ -377,7 +384,7 @@ public sealed class NpcGenerator
             }
 
             var skills = new List<(SkillInfo Skill, int Level)>();
-            foreach (var requested in spec.Skills)
+            foreach (var requested in spec.Skills ?? [])
             {
                 var info = FindSkill(skillList, requested.Skill);
                 if (info == null)
@@ -389,8 +396,10 @@ public sealed class NpcGenerator
             }
 
             var items = new List<(ItemSpec Spec, ItemTemplate Template, EquipmentSlot? Slot)>();
-            foreach (var requested in spec.Items)
+            foreach (var requested in spec.Items ?? [])
             {
+                if (requested == null)
+                    continue;
                 var template = FindItem(itemTemplates, requested.Item);
                 if (template == null)
                 {
@@ -412,6 +421,11 @@ public sealed class NpcGenerator
                         continue;
                     }
                 }
+                if (requested.Quantity < 1)
+                {
+                    issues.Add($"{label}: item \"{template.Name}\": quantity must be at least 1 ({requested.Quantity}).");
+                    continue;
+                }
                 items.Add((requested, template, requested.Equip ? slot : null));
             }
 
@@ -420,7 +434,9 @@ public sealed class NpcGenerator
             {
                 var denomination = provider.Denominations
                     .FirstOrDefault(d => d.Code.Equals(code.Trim(), StringComparison.OrdinalIgnoreCase));
-                if (denomination == null)
+                if (amount < 0)
+                    issues.Add($"{label}: money \"{code.Trim()}\" can't be negative ({amount}).");
+                else if (denomination == null)
                     issues.Add($"{label}: money code \"{code.Trim()}\" isn't in the {table.Theme} setting (codes: {string.Join(", ", provider.Denominations.Select(d => d.Code))}).");
                 else
                     money.Add((denomination.Code, amount));
@@ -529,8 +545,7 @@ public sealed class NpcGenerator
             if (p.Reuse)
             {
                 var template = p.ReusedTemplate;
-                var tierName = NpcTiers.FromDifficultyRating(template?.DifficultyRating ?? 1)?.Name ?? "template";
-                lines.Add($"{p.Name} {countText} ({tierName}, {template?.Species}, {p.Disposition}, {run}) - reusing template #{spec.ReuseTemplateId} \"{template?.Name}\"");
+                lines.Add($"{p.Name} {countText} (difficulty {template?.DifficultyRating ?? 0}, {template?.Species}, {p.Disposition}, {run}) - reusing template #{spec.ReuseTemplateId} \"{template?.Name}\"");
                 if (spec.Names is { Count: > 0 })
                     lines.Add($"  Names: {string.Join(", ", spec.Names)}");
                 if (p.WeaponOptions.Count > 0)
@@ -610,7 +625,7 @@ public sealed class NpcGenerator
                 var spawned = new List<NpcSpawnedNpc>();
                 for (int i = 0; i < p.Spec.Count; i++)
                 {
-                    var desired = p.Spec.Names is { Count: > 0 } ? p.Spec.Names[i] : $"{p.Name} {i + 1}";
+                    var desired = p.Spec.Names is { } names && i < names.Count ? names[i].Trim() : $"{p.Name} {i + 1}";
                     var name = FreeName(takenNames, desired, p.Name);
                     takenNames.Add(name);
 
