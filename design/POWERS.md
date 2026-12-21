@@ -705,8 +705,58 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   state to store, in the activation's unit of work) and `CharacterEdit.SourceSpendRefusal`.
 - **Since stage 12:** the NPC agent's `get_npc` shows the sources it can draw on (`Sources`: the ones its powers' costs
   and its items' recharge name, with the library name, the limit left and whether it's cut off for it).
-- **Not yet:** an item recharging from a limited source doesn't draw its amount down (only powers spending from it
-  will). (A cut-off pausing effects already running from it: built in stage 11.)
+- **Recharging from a limited source draws it down** (2026-12-20, Rocky: "implement recharging an item so limited
+  power sources are drawn down"): an over-time item pool that names a source the table limits takes what it gains from
+  the source's amount. The rules are `ItemSourceRecharge` (`GameMechanics/Items/ItemSourceRecharge.cs`): `Owed` (what a
+  pool gained since its stored level, with the recharge period under way kept, `PowerSources.ConnectedFrom`) and
+  `Settle` (everything at the table, against each source's amount). The time system settles it each time the table's
+  clock moves, after the characters are processed and saved, in the same unit of work
+  (`TimeAdvancementService.DrawSourceRechargeAsync`, rounds and time skips): the item levels are stored
+  (`SetPoolLevelAsync`) and each source drawn from is stored with its new amount (`PowerSources.WithAmount`, which
+  keeps the source's own recharge period under way). `TableTimeService` hands back the table as it stands after the
+  draw (`TimeAdvancementResult.SourcesChanged`). A source that runs too low logs one GM-only line ("City grid ran too
+  low to recharge everything drawing on it: Kai's Cyber arm (battery 4 of 6)."); a failure working the draw out is
+  logged GM-only and doesn't stop the advance (owed again next time); a failure storing it rolls the advance back
+  with its own error, as a character's failed save does. **One clock frame:** a character carries how far its clock is
+  from its table's (`CharacterEdit.TableClockOffset`, set when loaded, with the table's states shifted by it); when its
+  clock is brought up to the table's (the time system's `SyncGameTime`, an activation's catch-up) the states move with
+  it (`AlignTableSources`), so the settle and every pool read (`ItemPowers.ItemPoolNow`) see the same outages and limit
+  time, and an item power settled partway through a time skip (a trigger) reads the source at its character's moment
+  (clock less the offset), not at the skip's end. Nothing is loaded at a table with no limited
+  source; an unlimited source still gives for nothing. `ItemActivationService` settles an item's pools the same way
+  before an item power reads or pays them (a use, a switch-on, a trigger, a full-round switch-on completing): in memory
+  for a check (`RefusalAsync` stores nothing), stored with the change, so an item power never spends recharge the
+  source didn't give. **Free, never drawn:** what a pool gained before the GM last set the source's limit and amount
+  (`PowerSourceState.LimitedSinceSeconds`, set by `PowerSources.WithLimit`). Defaults (mine, for Rocky to confirm):
+  - **(default)** The GM's amount stands: setting a limited source's limit or amount makes whatever items gained before
+    it free (not drawn from the old amount or the new one), so the source holds exactly what the GM set. Changing only
+    its rate keeps what items owe it.
+  - **(default)** When a source can't give everything owed, first come first served: characters in id order, then
+    their items in id order (no sharing out in proportion).
+  - **(default)** A pool given less than it was owed loses the recharge periods it waited on an empty source: they
+    don't come back later when the source refills (a battery on a dead grid simply didn't charge); the period under
+    way carries on.
+  - **(default)** The source isn't refused because it is cut off now: the time it was cut off, at the table or for the
+    character, is already left out of what the pool is owed, so what it gained before the cut-off is still drawn.
+  - **(default)** The draw comes out of the source's amount as it stands when the clock stops (not replayed over the
+    span): over a long skip, a source that refills on its own can give more than it held at the start.
+  - **(default)** Fuel never draws (a light's burn time isn't given a source in the item editor), and a pool an item
+    power is draining doesn't recharge, so it draws nothing.
+  - **(default)** A pool owes what it gained since the source was limited, whatever its character's clock was doing: a
+    character seated with a clock behind the table's draws what its items gained catching up from the table's source
+    (one rule, no per-character "seated since" to keep).
+  - **(default)** A source limited before `LimitedSinceSeconds` was kept is limited from the first time items' recharge is
+    settled against it (`ItemSourceRecharge.Settle` stores it, `PowerSources.WithLimitedSince`), so no backlog is drawn
+    from it on the first advance after deploying.
+  - **(default)** The GM setting the table's clock back before a source was limited: nothing is owed to it until the
+    clock passes that time again (its items recharge for nothing meanwhile).
+  - **(default)** A recharge period that straddles `LimitedSinceSeconds` (began before the limit, ends after it) is owed
+    in full: whole periods only, no proration.
+  - **(default)** An item power used or switched on between advances settles only its own item, so it is served first:
+    other items owed from the same source get what it left at the next advance.
+  - The table is re-read for the GM's view after an advance or a combat start that drew on a source (an end-of-advance
+    draw, an item power that switched itself on or completed); switching an item power off settles nothing.
+  (A cut-off pausing effects already running from it: built in stage 11.)
 
 ## Built (stage 3a): casting a power
 

@@ -68,6 +68,12 @@ public class TimeAdvancementResult
     public List<ConcentrationLogLine> Completions { get; init; } = new();
 
     /// <summary>
+    /// Whether items recharging from a limited outside source drew it down (design/POWERS.md "Built (stage 2d)"): the
+    /// table's source state changed, so a table loaded before the advance is stale.
+    /// </summary>
+    public bool SourcesChanged { get; set; }
+
+    /// <summary>
     /// Whether all characters were successfully updated.
     /// </summary>
     public bool Success => FailedCharacterIds.Count == 0;
@@ -202,6 +208,7 @@ public class TimeAdvancementService
                         }
                     }
                 }, cleanUpLinkedEffects: result.FailedCharacterIds.Count == 0); // everyone at the table loaded
+                await DrawSourceRechargeAsync(tableId, loadedCharacters, result);
             });
 
             result.Messages.Add($"Processed {roundCount} round(s) for {result.UpdatedCharacterIds.Count} character(s)");
@@ -292,6 +299,7 @@ public class TimeAdvancementService
                             break;
                     }
                 }, cleanUpLinkedEffects: result.FailedCharacterIds.Count == 0); // everyone at the table loaded
+                await DrawSourceRechargeAsync(tableId, loadedCharacters, result);
             });
 
             var timeDescription = GetTimeDescription(skipUnit, count);
@@ -401,6 +409,10 @@ public class TimeAdvancementService
     private async Task FireItemTriggersAsync(CharacterEdit character, TimeAdvancementResult result, bool combatStarting = false)
     {
         var due = ItemPowers.Due(character, character.LastRoundHealth, combatStarting);
+        // A switch-on settles its item's recharge from a source and may pay from one: the table is re-read after
+        if (due.Any(d => d.Template.Pools.Any(p => !string.IsNullOrEmpty(p.RechargeSource))
+                         || ItemPowers.Spends(d.Effect).Keys.Any(p => Powers.PowerPools.SourceOf(p) != null)))
+            result.SourcesChanged = true;
         character.ClearLastRoundHealth();
         foreach (var trigger in due)
         {
@@ -472,11 +484,12 @@ public class TimeAdvancementService
             }
         }
 
-        foreach (var id in loadedCharacters.Keys)
+        foreach (var id in loadedCharacters.Keys.ToList())
         {
             try
             {
-                await _characterPortal.UpdateAsync(loadedCharacters[id]);
+                // Kept as saved (clone on save): what runs after in the batch reads the saved character
+                loadedCharacters[id] = await _characterPortal.UpdateAsync(loadedCharacters[id]);
                 result.UpdatedCharacterIds.Add(id);
             }
             catch (Exception ex)
@@ -490,6 +503,67 @@ public class TimeAdvancementService
             }
         }
         result.ItemChanges.AddRange(itemChanges);
+    }
+
+    /// <summary>
+    /// After the characters are processed and saved, in the batch's unit of work: the items at the table recharging from
+    /// one of its limited outside sources draw what they gained from it (<see cref="ItemSourceRecharge.Settle"/>), their
+    /// levels and the sources' amounts stored in place. A source that ran too low is logged for the GM, one line per source.
+    /// Nothing is loaded when the table has no limited source. <see cref="TimeAdvancementResult.SourcesChanged"/> is set when
+    /// this draw stored anything (a trigger or an item power completing in the batch sets it too). Working it
+    /// out can't fail the advance: a failure there is reported for the GM and nothing is drawn (it is owed again at the next
+    /// advance); a failure storing it rolls the batch back, as a character's save does.
+    /// </summary>
+    private async Task DrawSourceRechargeAsync(Guid tableId, Dictionary<int, CharacterEdit> loadedCharacters,
+        TimeAdvancementResult result)
+    {
+        ItemSourceRecharge.Settlement settlement;
+        try
+        {
+            var table = await _tableDal.GetTableAsync(tableId);
+            if (table.Sources is not { Count: > 0 } sources || !sources.Values.Any(s => s.Max != null) || loadedCharacters.Count == 0)
+                return;
+            var holders = new List<(CharacterEdit, IEnumerable<CharacterItem>)>();
+            foreach (var (id, character) in loadedCharacters)
+                holders.Add((character, await _itemDal.GetCharacterItemsAsync(id)));
+            settlement = ItemSourceRecharge.Settle(holders, sources, CharacterChronicle.TableTime(table));
+        }
+        catch (Exception ex)
+        {
+            var error = $"Items recharging from the table's limited sources weren't settled: {ex.Message}";
+            result.Messages.Add(error);
+            result.Completions.Add(new ConcentrationLogLine(error, ActivityCategory.Effect, GmOnly: true));
+            return;
+        }
+
+        try
+        {
+            foreach (var draw in settlement.Draws)
+                await _itemDal.SetPoolLevelAsync(draw.ItemId, draw.Kind, draw.Level);
+            foreach (var (sourceId, state) in settlement.Sources)
+                await _tableDal.SetPowerSourceStateAsync(tableId, sourceId, state);
+        }
+        catch (Exception ex)
+        {
+            // Half stored would give items recharge the source never lost (or the reverse): the batch rolls back
+            result.UpdatedCharacterIds.Clear();
+            result.FailedCharacterIds.AddRange(loadedCharacters.Keys.Where(k => !result.FailedCharacterIds.Contains(k)));
+            result.Errors.Add($"Storing items' recharge from the table's limited sources failed: {ex.Message}");
+            result.Errors.Add("Nothing was saved: advance again.");
+            throw new BatchRolledBackException();
+        }
+        if (!settlement.IsEmpty)
+            result.SourcesChanged = true;
+
+        foreach (var group in settlement.Short.GroupBy(d => d.SourceId))
+        {
+            var name = loadedCharacters.Values.Select(c => c.SourceName(group.Key)).FirstOrDefault(n => n != null) ?? group.Key;
+            var items = group.Select(d =>
+                $"{loadedCharacters[d.CharacterId].Name}'s {d.ItemName} ({ItemPoolKinds.Describe(d.Kind).ToLowerInvariant()} {d.Drawn} of {d.Owed})");
+            var line = $"{name} ran too low to recharge everything drawing on it: {string.Join(", ", items)}.";
+            result.Completions.Add(new ConcentrationLogLine(line, ActivityCategory.Effect, GmOnly: true));
+            result.Messages.Add(line);
+        }
     }
 
     // The character's lit fuel-burning lights (stage 14), each with when it runs out and what the log
@@ -545,6 +619,7 @@ public class TimeAdvancementService
         result.ItemChanges.Clear();
         result.HealthChanges.Clear();
         result.Messages.Clear();
+        result.SourcesChanged = false; // what drew on a source rolled back too
     }
 
     private sealed class BatchRolledBackException : Exception;
@@ -557,6 +632,11 @@ public class TimeAdvancementService
         {
             character.CurrentGameTimeSeconds = currentTableTimeSeconds;
         }
+        // The table's outside sources it carries are put on its clock as the batch's time runs (the table's clock already
+        // reads the batch's end, and was read that way when the character was loaded): its clock and the table's run
+        // together from here, this far apart (design/POWERS.md "Built (stage 2d)")
+        if (currentTableTimeSeconds > 0)
+            character.AlignTableSources(character.CurrentGameTimeSeconds - currentTableTimeSeconds);
     }
 
     /// <summary>
@@ -681,6 +761,8 @@ public class TimeAdvancementService
                         // A payload that can't be read is the error path below: the GM is told
                         var action = FullRoundActionPayload.FromJson(result.Payload)
                             ?? throw new InvalidOperationException("its stored action can't be read");
+                        if (action.Kind == FullRoundActionKind.ItemToggle)
+                            advancement.SourcesChanged = true; // a switch-on completing settles its item's recharge
                         if (await _fullRound.CompleteAsync(character, action, loadedCharacters) is not { } completion)
                             return null;
                         // A cast's target counts too: the GM's only when either is an NPC the players can't see; a

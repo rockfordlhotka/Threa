@@ -1567,6 +1567,7 @@ namespace GameMechanics
         nameof(PoolsJson),
         nameof(SourceOutagesJson),
         nameof(TableSourcesJson),
+        nameof(TableClockOffset),
         nameof(SourceNamesJson),
         nameof(Threa.Dal.Dto.Character.SourceOutages),
         nameof(IsBeingSaved),

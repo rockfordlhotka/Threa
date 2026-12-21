@@ -155,6 +155,8 @@ public class TableTimeService
             Log(tableId, $"Round AP not reset: {string.Join("; ", cleared.Errors)}", source, ActivityCategory.Combat);
         foreach (var stopped in cleared.Completions)
             Log(tableId, stopped.Message, source, stopped.Category, stopped.GmOnly);
+        if (cleared.SourcesChanged)
+            table = await _tablePortal.FetchAsync(tableId); // an item power that switched itself on may have drawn a source
         // ...nor moves on the map: the first round's movement starts from nothing
         await ClearRoundMovementAsync(tableId, source, combatChanged: true);
 
@@ -251,6 +253,8 @@ public class TableTimeService
 
         var advancement = await _timeAdvancement.AdvanceRoundsAsync(tableId, count, before);
         log.AddRange(LogErrors(tableId, advancement, source));
+        if (advancement.SourcesChanged)
+            table = await _tablePortal.FetchAsync(tableId); // items recharging drew its limited sources down
         // Tokens that ended the round in a region (stage 9): after the characters' round processing,
         // so an effect a trigger puts on starts at the table's time, not a round ahead of it
         await FireRoundEndTriggersAsync(tableId);
@@ -301,6 +305,8 @@ public class TableTimeService
         log.Add(Log(tableId, $"Advanced time by {DescribeSeconds(seconds, skip)}", source, ActivityCategory.Time));
         var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
         log.AddRange(LogErrors(tableId, advancement, source));
+        if (advancement?.SourcesChanged == true)
+            table = await _tablePortal.FetchAsync(tableId); // items recharging drew its limited sources down
         await EndPlacesAsync(tableId);
         await CheckExtendedActionsAsync(tableId);
 
@@ -347,6 +353,8 @@ public class TableTimeService
             await ClearRoundMovementAsync(tableId, source); // at least a round passed
         var advancement = await ProcessCharactersAsync(tableId, skip, before, source);
         log.AddRange(LogErrors(tableId, advancement, source));
+        if (advancement?.SourcesChanged == true)
+            table = await _tablePortal.FetchAsync(tableId); // items recharging drew its limited sources down
         await EndPlacesAsync(tableId);
         await CheckExtendedActionsAsync(tableId);
 

@@ -84,6 +84,70 @@ public static class PowerSources
     }
 
     /// <summary>
+    /// The latest game time, no earlier than <paramref name="floor"/>, from which <paramref name="seconds"/> of connected
+    /// time (no outage in <paramref name="outages"/> covering it) run up to <paramref name="to"/>: where an item pool's
+    /// recharge period under way began (<see cref="ConnectedSeconds"/> the other way round).
+    /// </summary>
+    public static long ConnectedFrom(IEnumerable<SourceOutage>? outages, long to, long seconds, long floor)
+    {
+        if (seconds <= 0)
+            return Math.Max(floor, to);
+        // The outages clipped to the span, merged where they overlap, walked back from the end
+        var spans = new List<(long start, long end)>();
+        foreach (var (start, end) in (outages ?? [])
+                     .Select(o => (start: Math.Max(o.From, floor), end: Math.Min(o.Until ?? long.MaxValue, to)))
+                     .Where(s => s.end > s.start)
+                     .OrderBy(s => s.start))
+        {
+            if (spans.Count > 0 && start <= spans[^1].end)
+                spans[^1] = (spans[^1].start, Math.Max(spans[^1].end, end));
+            else
+                spans.Add((start, end));
+        }
+        long cursor = to, remaining = seconds;
+        for (var i = spans.Count - 1; i >= 0; i--)
+        {
+            var gap = cursor - spans[i].end;
+            if (gap >= remaining)
+                return cursor - remaining;
+            remaining -= gap;
+            cursor = spans[i].start;
+        }
+        return Math.Max(floor, cursor - remaining);
+    }
+
+    /// <summary>
+    /// A limited source's state holding <paramref name="amount"/> as of <paramref name="now"/> (things recharging from it
+    /// drew it down, <see cref="Items.ItemSourceRecharge"/>), its outages kept. A recharge period of its own under way
+    /// carries on, so a source drawn on every round still refills.
+    /// </summary>
+    public static PowerSourceState WithAmount(PowerSourceState state, int amount, long now)
+    {
+        // Never stored as of before it was (an item power partway through a time skip drawing from it after one later on)
+        now = Math.Max(now, state.AsOfSeconds);
+        var changed = Copy(state);
+        var max = Math.Max(0, state.Max ?? 0);
+        changed.Current = Math.Clamp(amount, 0, max);
+        changed.AsOfSeconds = state.RechargeAmount > 0 && state.RechargeSeconds > 0 && now > state.AsOfSeconds
+                              && Current(state, now) < max
+            ? now - (now - state.AsOfSeconds) % state.RechargeSeconds
+            : now;
+        return changed;
+    }
+
+    /// <summary>
+    /// <paramref name="state"/> with <see cref="PowerSourceState.LimitedSinceSeconds"/> set to <paramref name="now"/>: a
+    /// limited source stored before that was kept, first read by <see cref="Items.ItemSourceRecharge.Settle"/>, owes
+    /// nothing from before it (no backlog drawn at once after the deploy).
+    /// </summary>
+    public static PowerSourceState WithLimitedSince(PowerSourceState state, long now)
+    {
+        var changed = Copy(state);
+        changed.LimitedSinceSeconds = now;
+        return changed;
+    }
+
+    /// <summary>
     /// Why <paramref name="amount"/> can't be drawn from source <paramref name="sourceName"/> by a character, or null if
     /// it can: cut off at the table or for the character, or a limited source holding too little.
     /// </summary>
@@ -103,7 +167,8 @@ public static class PowerSources
 
     /// <summary>
     /// The state after drawing <paramref name="amount"/> at <paramref name="now"/>: a limited source's amount goes down
-    /// (stored as of now); an unlimited one doesn't change (null stays null).
+    /// (<see cref="WithAmount"/>: its own recharge period under way carries on); an unlimited one doesn't change (null
+    /// stays null).
     /// </summary>
     /// <exception cref="InvalidOperationException">It can't (<see cref="SpendRefusal"/>).</exception>
     public static PowerSourceState? Spend(string sourceName, PowerSourceState? state, IEnumerable<SourceOutage>? characterOutages,
@@ -113,10 +178,8 @@ public static class PowerSources
             throw new InvalidOperationException(refusal);
         if (Current(state, now) is not { } current)
             return state;
-        var spent = Copy(state!);
-        spent.Current = current - amount;
-        spent.AsOfSeconds = now;
-        return spent;
+        // As things recharging from it draw it down: its own recharge period under way carries on
+        return WithAmount(state!, current - amount, now);
     }
 
     /// <summary>
@@ -151,6 +214,12 @@ public static class PowerSources
             AsOfSeconds = now,
             RechargeAmount = max == null ? 0 : rechargeAmount,
             RechargeSeconds = max == null ? 0 : rechargeSeconds,
+            // Items recharging from it owe it only what they gain from now (default): the GM's amount stands, whatever they
+            // gained before the GM set it is theirs (for nothing, from an unlimited source or the amount it replaces). The
+            // same limit and amount (the GM changing only its rate) keep what they owe
+            LimitedSinceSeconds = max == null ? null
+                : state?.Max == max && Current(state, now) == current ? state!.LimitedSinceSeconds ?? now
+                : now,
             Outages = [.. outages]
         };
     }
@@ -234,6 +303,8 @@ public static class PowerSources
         if (seconds == 0)
             return shifted;
         shifted.AsOfSeconds += seconds;
+        if (shifted.LimitedSinceSeconds is { } since)
+            shifted.LimitedSinceSeconds = since + seconds;
         foreach (var outage in shifted.Outages)
         {
             outage.From += seconds;
@@ -253,6 +324,7 @@ public static class PowerSources
         AsOfSeconds = state.AsOfSeconds,
         RechargeAmount = state.RechargeAmount,
         RechargeSeconds = state.RechargeSeconds,
+        LimitedSinceSeconds = state.LimitedSinceSeconds,
         Outages = state.Outages.Select(o => new SourceOutage { From = o.From, Until = o.Until }).ToList()
     };
 }

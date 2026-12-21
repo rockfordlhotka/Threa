@@ -42,6 +42,13 @@ public class PowerSourceState
 
     public int RechargeSeconds { get; set; }
 
+    /// <summary>
+    /// The table's game time when the GM last set its limit and amount, or null (unlimited; a limited one stored before this
+    /// was kept gets it the first time items' recharge is settled against it): what items recharging from it gained before
+    /// then isn't drawn from it.
+    /// </summary>
+    public long? LimitedSinceSeconds { get; set; }
+
     /// <summary>When it was or is cut off (a planar disruption, a blackout), newest last.</summary>
     public List<SourceOutage> Outages { get; set; } = [];
 }
