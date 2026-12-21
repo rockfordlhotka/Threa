@@ -101,6 +101,8 @@ public static class ServiceCollectionExtensions
         // NPC agents' proposed actions wait in memory for the GM's approval
         services.AddSingleton<Agents.NpcProposalQueue>();
         services.AddScoped<Agents.NpcAgentActions>();
+        // The GM's NPC generator: catalogs for the agent, and the approved batch of NPCs it creates
+        services.AddScoped<Agents.NpcGenerator>();
         // ...and wait until an NPC has something to decide
         services.AddScoped<Agents.NpcTurnWatcher>();
         // An NPC's disposition can change in play (design/NPC_DISPOSITION.md): the GM's command and

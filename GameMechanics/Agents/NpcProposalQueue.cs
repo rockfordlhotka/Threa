@@ -48,7 +48,11 @@ public enum ProposalKind
     /// <summary>An NPC speaking a line (design/NPC_AGENT_MCP.md stage 9): the GM approves or rejects it,
     /// and on approval the table's log carries the line. Not an action: no AP or FAT, no -1 AS, and it
     /// doesn't break concentration.</summary>
-    Speech
+    Speech,
+    /// <summary>A batch of new NPCs the agent proposes (design/NPC_AGENT_MCP.md "NPC generation"): the GM
+    /// approves the whole batch, and on approval the server creates one template per archetype and spawns
+    /// the requested number of NPCs from each, hidden. Not an action on an NPC: NpcId is 0.</summary>
+    CreateNpcs
     // No Move: an agent moves its NPCs at once (Rocky 2026-12-07; NpcAgentActions.MoveAsync), as it turns them
 }
 
@@ -190,6 +194,7 @@ public class NpcProposalQueue
         ProposalKind.Action => "named action",
         ProposalKind.Disposition => "disposition change",
         ProposalKind.Speech => "line of speech",
+        ProposalKind.CreateNpcs => "new NPCs",
         _ => "buy-forward declaration"
     };
 }

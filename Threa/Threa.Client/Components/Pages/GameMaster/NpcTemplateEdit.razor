@@ -198,6 +198,16 @@ else
                                 </tr>
 
                                 <tr>
+                                    <td>Agent</td>
+                                    <td>
+                                        <div class="form-check">
+                                            <input id="template-agent-controlled" type="checkbox" class="form-check-input" @bind="vm.Model.AgentControlled" />
+                                            <label class="form-check-label" for="template-agent-controlled">Run by the NPC agent: NPCs spawned from this template are the table agent's to run; uncheck when the GM runs them (the agent's tools then refuse to act for them)</label>
+                                        </div>
+                                    </td>
+                                </tr>
+
+                                <tr>
                                     <td>Template Notes</td>
                                     <td>
                                         <RadzenTextArea @bind-Value="vm.Model.TemplateNotes"

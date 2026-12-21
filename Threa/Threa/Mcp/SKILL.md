@@ -18,7 +18,7 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 - **Every tool is scoped to your key's table.** No tool takes a table id. Character ids come from
   `get_table_state`; NPC tools only accept your table's NPCs.
 - **Call the waiting tools as tasks.** `wait_for_npc_turn`, `attack`, `defend`, `set_stance`, `set_disposition`,
-  `say`, `use_skill`, `take_action`, `treat`, `rest`, `reload`, `unload`, `equip`, `unequip`, `toggle_effect`, `use_item`, `activate_power`, `counter_power`, `recover_pool`, `join_extended_action`, `take_step`, `leave_extended_action`, `complete_extended_action`, `buy_back_time` and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
+  `say`, `use_skill`, `take_action`, `treat`, `rest`, `reload`, `unload`, `equip`, `unequip`, `toggle_effect`, `use_item`, `activate_power`, `counter_power`, `recover_pool`, `join_extended_action`, `take_step`, `leave_extended_action`, `complete_extended_action`, `buy_back_time`, `act_in_next_phase` and `create_npcs` can take minutes (the GM has to decide, a player has to defend). As
   tasks they stay `working` until done; as plain calls they hold the request open just as long.
 - **Phases are named around the primary phase P:** `"P-2"`, `"P-1"`, `"P"`, `"P+1"`.
 - **Costs:** an attack, a power cast, a step in an extended action or an active defense costs **1 AP + 1 FAT**, or **2 AP** (`payWith: "2AP"`),
@@ -76,6 +76,8 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 | `act_in_next_phase` | During a buy-forward call: an NPC acts in the called phase with its `"held"` regular action (free, once a round, only if it hasn't acted in P) or an `"extra"` action. |
 | `answer_power_offer` | Answer a **power cast on one of your NPCs** (`offerId` from a `PowerOffer` need, `choice` `"accept"` or `"resist"`). **Not a proposal.** Accept: it lands at once (its effect, its healing). Resist: the NPC fights it off as if it were an attack: a resisted power attack starts (its resistance roll, WIL unless the power names another, against the cast's total), reported next as `Attacked`: answer it with `defend` (the roll is made for you). A hit lands what accepting would have. There is no free decline. Accept what helps the NPC (a friend's heal or ward); resist what an enemy casts on it. |
 | `answer_roll_call` | Answer the GM's **call for a roll** for one NPC (`callId` from a `RollCall` need, `npcId`, optional `apBoost`/`fatBoost`). **Not a proposal**: it rolls at once (AS + 4dF+ vs the call's TV) and comes back with the total, and the SV and its result unless the TV is hidden or there is none. **Not an action**: no base cost, no −1 AS for having acted, nothing counted, concentration and parry mode kept; each AP or FAT of boost is +1 AS, paid from the NPC (refused if it can't pay). Logged at the table (a hidden NPC only in the GM's lines). An NPC that is dead, passed out or no longer at the table is skipped (`Status: "Skipped"`, with the reason). |
+| `get_npc_catalog` | The catalogs you design a batch of NPCs from (`create_npcs`). `section`: `"overview"` (the default) - the table's setting, its currency denominations (code, name, value in the smallest unit), the power tiers with their attribute and skill maxima, the species (id, name, attribute modifiers, size) and the catalog counts; `"skills"` - every skill (id, name, category, primary attribute, magic/theology/psionic, whether it's a standard skill every character has), filtered by `search` (name contains, any case); `"items"` - the real (non-virtual) item templates, the only gear `create_npcs` can give (id, name, type, short description, tags, equipment slots, weapon skill, damage class, value, weight), filtered by `search`, `itemType` and `tag`, at most 100 rows (`ItemMatches` says how many matched); `"templates"` - the GM's existing NPC templates (id, name, category, tags, species, `AgentControlled`) to reuse with `reuseTemplateId` instead of making a new one. Call it before `create_npcs`. |
+| `create_npcs` | Propose a whole batch of new NPCs to the GM - **one proposal for the batch**, with a stat-block preview the GM reads; the GM approves or rejects it on the GM table page. On approval the server creates one reusable NPC template per archetype (category `"Generated"` unless the archetype gives one) and spawns the requested number of NPCs from each onto the table, **hidden**, each with its own name and a small variation (`vary`). Waits for the GM like `say` does - call it as a task. Tiers cap the attributes' base values and the skill levels. Only real catalog items can be given: unknown species, skills or items are refused by name. See "Creating NPCs for the GM" below. |
 
 ## The loop
 
@@ -269,3 +271,78 @@ buy_back_time({ "npcId": 13, "phases": 0 })
 ```json
 act_in_next_phase({ "npcId": 12, "action": "held" })
 ```
+
+
+## Creating NPCs for the GM
+
+The GM asks for a batch ("5 human bandits and one leader"); you design it and propose the whole
+batch with one `create_npcs` call. The workflow:
+
+1. **Read the request** and `get_npc_catalog` (`"overview"`): the table's setting, its currencies,
+   the tiers, the species and the catalog counts.
+2. **Then `get_npc_catalog` `"items"` and `"skills"`** for what the setting actually has: the gear
+   and the skills you design with. **Use only catalog items; if something fitting is missing, say
+   so to the GM instead of substituting silently** - the generator never creates item templates, and
+   an unknown item is refused by name.
+3. **Design each archetype**: species, tier, attributes and skills within the tier's limits (below),
+   weapons + armor + a little everyday kit, money by tier, and a short appearance description with
+   the tactics and personality in `templateNotes` (the GM and the NPC agent read them; the NPC never
+   says them aloud).
+4. **`create_npcs`** with the whole batch (1-6 archetypes, 1-30 NPCs between them), as a task: the
+   GM reads the stat-block preview and approves or rejects. On approval the templates are created
+   and the NPCs spawn hidden; the result says what was made (per archetype: `TemplateId`,
+   `SpawnedNpcs` with ids and names). **Report what was made** to the GM.
+5. **Powers only when the request asks for them**: the archetype's `skills` may include magic/power
+   skills that exist in the skill catalog; nothing beyond that is special.
+
+The tiers (the limits are **maxima**; the floors are 1 for attributes and 0 for skills; the
+attribute limit applies to the **base** values, before species modifiers):
+
+| Tier | Attribute max | Skill max | Guidance |
+|------|---------------|-----------|----------|
+| Minion | 11 | 3 | attrs 8-11, skills 2-3 |
+| Regular | 13 | 4 | attrs ~10 (8-13), main combat skills 4, the rest 3 |
+| Veteran | 14 | 5 | main skills 5 |
+| Elite | 14 | 6 | main skills 6 |
+| Boss | 15 | 8 | main skills 7+, attrs up to 14-15 |
+
+The live "Imperial soldier" template is the Regular example: STR 13, DEX 11, END 11, INT 10,
+ITT 10, WIL 10, PHY 8, SOC 8; Armor/Hand to hand/Handgun/Rifle 4, standard skills 3.
+
+**Who runs an NPC**: each spawned NPC (and its template) has an `AgentControlled` flag - the table's
+NPC agent runs it, or the GM does. Default `true` (agent-run) unless the GM says they'll run one:
+then set the archetype's `agentControlled: false`. A GM-run NPC appears in `get_table_state` with
+`AgentControlled: false`: **never act for it** - the action tools refuse it ("is run by the GM, not
+the agent"); reads (`get_npc`, `get_surroundings`, `get_inventory`, `get_ammo`) stay allowed, and
+the turn watcher never wakes you for one.
+
+A worked example - "5 human bandits and one leader" (fantasy):
+
+```json
+get_npc_catalog({ "section": "overview" })
+get_npc_catalog({ "section": "items", "search": "sword" })
+get_npc_catalog({ "section": "skills", "search": "swords" })
+create_npcs({ "archetypes": "[
+  { \"name\": \"Human Bandit\", \"species\": \"Human\", \"tier\": \"Regular\", \"count\": 5,
+    \"attributes\": { \"STR\": 12, \"DEX\": 11, \"END\": 11, \"INT\": 9, \"ITT\": 10, \"WIL\": 9, \"PHY\": 10, \"SOC\": 8 },
+    \"skills\": [ { \"skill\": \"Swords\", \"level\": 4 }, { \"skill\": \"Bows\", \"level\": 3 }, { \"skill\": \"Dodge\", \"level\": 3 }, { \"skill\": \"Awareness\", \"level\": 3 }, { \"skill\": \"Stealth\", \"level\": 3 } ],
+    \"items\": [ { \"item\": \"Short sword\", \"equip\": true, \"slot\": \"MainHand\" }, { \"item\": \"Short bow\" }, { \"item\": \"Arrow\", \"quantity\": 20 }, { \"item\": \"Leather armor\", \"equip\": true } ],
+    \"money\": { \"sp\": 12 },
+    \"description\": \"Weather-beaten outlaws in boiled leather and mail shirts.\",
+    \"templateNotes\": \"Ambush from the trees, loot and run; never surrender unless outnumbered.\",
+    \"disposition\": \"Hostile\" },
+  { \"name\": \"Bandit Leader\", \"species\": \"Human\", \"tier\": \"Veteran\", \"count\": 1,
+    \"attributes\": { \"STR\": 13, \"DEX\": 12, \"END\": 12, \"INT\": 11, \"ITT\": 11, \"WIL\": 11, \"PHY\": 10, \"SOC\": 10 },
+    \"skills\": [ { \"skill\": \"Swords\", \"level\": 5 }, { \"skill\": \"Hand-to-Hand\", \"level\": 5 }, { \"skill\": \"Dodge\", \"level\": 4 }, { \"skill\": \"Awareness\", \"level\": 4 }, { \"skill\": \"Influence\", \"level\": 4 } ],
+    \"items\": [ { \"item\": \"Longsword\", \"equip\": true, \"slot\": \"MainHand\" }, { \"item\": \"Leather armor\", \"equip\": true } ],
+    \"money\": { \"gp\": 25 },
+    \"description\": \"A scarred veteran of a hundred skirmishes, in well-kept leather.\",
+    \"templateNotes\": \"Calls the retreat when the band fails; fights on to the death only for his pay.\",
+    \"disposition\": \"Hostile\" }
+]" })
+```
+
+(Design with what the catalogs actually hold: the example's item and skill names are illustrative -
+`get_npc_catalog` decides what exists. The bandits spawn as "Human Bandit 1" to "Human Bandit 5"
+with a small random variation each; the templates are saved under the category "Generated" and can
+be reused later with `reuseTemplateId`.)

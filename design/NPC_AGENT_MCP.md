@@ -597,3 +597,48 @@ Guidance with them (`SKILL.md`, and the server's `initialize` instructions in `P
 "Choosing an action" section says who does what (a caster casts, a fighter closes and strikes, the
 wounded fall back, spend AP knowing a defense may need some); and "NPCs know their lair" says to
 lure PCs over a `PcsOnly` trap and never say where one is unless the NPC would.
+
+
+### 12. NPC generation: catalogs, the batch proposal, and the agent-controlled flag (done)
+
+The GM asks the agent for a batch ("5 human bandits and one leader"); the agent designs it and
+proposes the whole thing at once. The decisions Rocky made:
+
+- **New MCP tools on the existing server** (`Threa/Threa/Mcp/NpcAgentCreationTools.cs`), authorised
+  by the existing per-table agent key: no new key type, no LLM inside Threa. `get_npc_catalog`
+  (read-only: overview/skills/items/templates) and `create_npcs` (a waiting tool, task-capable like
+  `say`).
+- **One proposal for the whole batch** (`ProposalKind.CreateNpcs`, `NpcId` 0): the summary is a
+  compact multi-line stat block per archetype the GM reads on the GM table page
+  (`NpcProposalsPanel.razor` renders it with `white-space: pre-line`). Approve → create + spawn
+  hidden; reject → nothing.
+- **On approval the server works as the table's GM**: `ThreaPrincipal.ForTableGameMaster` (a
+  server-made principal with the GM's own player id and role, made only by GameMechanics after the
+  GM approved on their own screen) in its own DI scope (`PowerCastingService`'s pattern). One
+  **reusable template per archetype** through `CharacterEdit` (Category `"Generated"` unless the
+  agent gives one), and the requested NPCs **spawned from it** with the existing `NpcSpawner`
+  (hidden, as it does), each with its own name (a taken name gets the next free number) and, by
+  default, a small variation (`Vary`: ±1 on up to two random attributes within the tier's max).
+  `WeaponOptions`: instance i gets option i % n, equipped in its main hand in place of the
+  template's. `ReuseTemplateId` spawns from an existing template instead (then only Count, Names,
+  AgentControlled, Disposition and WeaponOptions are read). A part-way failure stops where it was
+  and the result says what was created and what failed - no rollback.
+- **Gear: only existing (non-virtual) item templates** from the catalog, added and equipped through
+  `ItemManagementService` as the item editor does. **Item templates are never created**; unknown
+  items are refused with a clear error naming them (all problems of a batch at once, before the
+  proposal).
+- **Powers only when the request asks for them**: magic/power skills that exist in the skill
+  catalog; no special support beyond that.
+- **Tiers** cap the attributes' base values (before species modifiers) and the skill levels:
+  Minion 11/3, Regular 13/4, Veteran 14/5, Elite 14/6, Boss 15/8; floors 1 and 0. The guidance
+  column lives in `SKILL.md`, not in the code. A generated template's `DifficultyRating` is its
+  tier's place (Minion 1 ... Boss 5).
+- **The agent-controlled flag**: every NPC (and template) carries `AgentControlled` (true by
+  default, so the rows stored before it stay agent-run): the table's NPC agent runs the NPC, or the
+  GM does. The GM flips it per NPC on the GM table (an `Agent`/`GM` toggle next to the visibility
+  one) and per template in the template editor. A GM-run NPC is not the agent's: every action tool
+  that acts for an NPC refuses it (`FetchNpcAsync`'s `forAction`; roll-call and power-offer answers
+  refuse too), while reads stay allowed; the turn watcher never wakes the agent for one (its turn,
+  attacks on it, roll calls, power offers, Sighted, side changes); `get_table_state` carries the
+  flag on each NPC row (false for player characters). The spawner copies it from the template and
+  the save-as-template from the NPC.

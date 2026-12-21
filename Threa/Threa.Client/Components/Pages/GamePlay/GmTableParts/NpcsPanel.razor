@@ -68,6 +68,7 @@
                                                       IsSelectable="true"
                                                       OnSelectionChanged="@(() => OnToggleSelection.InvokeAsync(npc.CharacterId))"
                                                       OnReveal="OnReveal"
+                                                      OnToggleAgent="OnToggleAgent"
                                                       OnClick="OnOpen" />
                                     </div>
                                 }
@@ -82,6 +83,7 @@
                 <NpcGroup Title="Hostile" Icon="bi-emoji-angry" HeaderClass="text-danger" Npcs="Roster.Hostile"
                           FocusedCharacterId="FocusedCharacterId" SelectedIds="SelectedIds" ListVersion="ListVersion"
                           OnToggleSelection="OnToggleSelection" OnSelectAll="OnSelectAll" OnDeselectAll="OnDeselectAll"
+                          OnToggleAgent="OnToggleAgent"
                           OnOpen="OnOpen" />
             }
 
@@ -90,6 +92,7 @@
                 <NpcGroup Title="Neutral" Icon="bi-circle" HeaderClass="text-secondary" Npcs="Roster.Neutral"
                           FocusedCharacterId="FocusedCharacterId" SelectedIds="SelectedIds" ListVersion="ListVersion"
                           OnToggleSelection="OnToggleSelection" OnSelectAll="OnSelectAll" OnDeselectAll="OnDeselectAll"
+                          OnToggleAgent="OnToggleAgent"
                           OnOpen="OnOpen" />
             }
 
@@ -98,6 +101,7 @@
                 <NpcGroup Title="Friendly" Icon="bi-heart" HeaderClass="text-success" Npcs="Roster.Friendly"
                           FocusedCharacterId="FocusedCharacterId" SelectedIds="SelectedIds" ListVersion="ListVersion"
                           OnToggleSelection="OnToggleSelection" OnSelectAll="OnSelectAll" OnDeselectAll="OnDeselectAll"
+                          OnToggleAgent="OnToggleAgent"
                           OnOpen="OnOpen" />
             }
         }
@@ -134,6 +138,10 @@
     /// <summary>Show a hidden NPC to the players.</summary>
     [Parameter]
     public EventCallback<TableCharacterInfo> OnReveal { get; set; }
+
+    /// <summary>Switches who runs an NPC (the NPC agent or the GM); the page saves it at once.</summary>
+    [Parameter]
+    public EventCallback<TableCharacterInfo> OnToggleAgent { get; set; }
 
     [Parameter]
     public EventCallback<TableCharacterInfo> OnOpen { get; set; }

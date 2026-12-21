@@ -96,7 +96,9 @@ builder.Services
             "When the GM calls for a roll from NPCs (a RollCall need), answer_roll_call answers each NPC at once (not a proposal; " +
             "not an action; a boost is your choice). A power cast on an NPC (a PowerOffer need) waits for answer_power_offer: " +
             "accept it, or resist it (then defend the resisted attack it starts); there is no free decline. " +
-            "get_proposals lists what is still waiting for the GM. Full guide: the threa skill " +
+            "get_proposals lists what is still waiting for the GM. To create NPCs the GM asked for, read " +
+            "get_npc_catalog, then propose the whole batch with create_npcs (the GM approves it; the NPCs " +
+            "spawn hidden, agent-run unless the GM says they'll run one). Full guide: the threa skill " +
             "document (Threa/Threa/Mcp/SKILL.md in the Threa repo).";
     })
     .WithHttpTransport(o => o.Stateless = true)
@@ -109,7 +111,8 @@ builder.Services
     .WithTools<NpcAgentActionTools>()
     .WithTools<NpcAgentTurnTools>()
     .WithTools<NpcAgentRollCallTools>()
-    .WithTools<NpcAgentPowerOfferTools>();
+    .WithTools<NpcAgentPowerOfferTools>()
+    .WithTools<NpcAgentCreationTools>();
 
 // Health checks for Kubernetes probes
 builder.Services.AddHealthChecks();

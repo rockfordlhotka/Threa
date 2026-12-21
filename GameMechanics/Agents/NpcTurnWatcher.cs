@@ -52,6 +52,8 @@ public sealed record AgentTurnResult(
 /// attack on an NPC, the GM's call for a roll from NPCs (design/CALLED_ROLLS.md, in or out of combat), a power cast
 /// on an NPC waiting for it to accept or resist it (design/POWERS.md "Built (stage 5c)"), a GM announcement
 /// posted since the cursor (stage 9), or a player character walking into an NPC's sight out of combat (stage 10).
+/// A GM-run NPC (its AgentControlled false, design/NPC_AGENT_MCP.md "NPC generation") is never the
+/// agent's: none of its turn, attacks on it, calls, offers, sights or side changes are reported.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -285,17 +287,19 @@ public class NpcTurnWatcher
         var table = await _tablePortal.FetchAsync(tableId);
         var characters = await _characterListPortal.FetchAsync(tableId);
         // Dead NPCs are out of the round: no calls or phases wake them. An attack on one still
-        // waits for its (passive) defense, so attacks list every NPC
-        var npcs = characters.Where(c => c.IsNpc && !c.IsDead).ToList();
+        // waits for its (passive) defense, so attacks list every NPC. A GM-run NPC (AgentControlled
+        // false, design/NPC_AGENT_MCP.md "NPC generation") is never the agent's: nothing about it
+        // wakes it - its turn, attacks on it, roll calls, power offers, sights or side changes
+        var npcs = characters.Where(c => c.IsNpc && !c.IsDead && c.AgentControlled).ToList();
         var npcIds = npcs.Select(c => c.CharacterId).ToList();
-        var allNpcIds = characters.Where(c => c.IsNpc).Select(c => c.CharacterId).ToList();
+        var allNpcIds = characters.Where(c => c.IsNpc && c.AgentControlled).Select(c => c.CharacterId).ToList();
         string Name(int id) => characters.FirstOrDefault(c => c.CharacterId == id)?.CharacterName ?? $"#{id}";
         string Names(IEnumerable<int> ids) => string.Join(", ", ids.Select(Name));
 
         var items = new List<Item>();
         // Every NPC's side (design/NPC_DISPOSITION.md): an event, not an open decision: listed only
         // when it changed since the cursor (IsNew); the cursor carries the current side keys
-        items.AddRange(characters.Where(c => c.IsNpc).Select(SideItem));
+        items.AddRange(characters.Where(c => c.IsNpc && c.AgentControlled).Select(SideItem));
         // The table's log's sequence now, in the cursor as logseq:{n} (stage 9), and the GM's
         // announcements since the cursor's logseq: key: an event like a side change, listed only when
         // new (IsNew). The logseq: key itself is never listed (ToResult drops it)
@@ -596,7 +600,7 @@ public class NpcTurnWatcher
     /// </summary>
     private IEnumerable<Item> RollCallItems(Guid tableId, TableCharacterList characters)
     {
-        var able = characters.Where(c => c.IsNpc && !c.IsDead && !c.IsPassedOut)
+        var able = characters.Where(c => c.IsNpc && !c.IsDead && !c.IsPassedOut && c.AgentControlled)
             .ToDictionary(c => c.CharacterId, c => c.CharacterName);
         foreach (var call in _rollCalls.ForTable(tableId).Where(c => !c.IsClosed).OrderBy(c => c.CalledAt))
         {
@@ -625,7 +629,7 @@ public class NpcTurnWatcher
     /// </summary>
     private IEnumerable<Item> OfferItems(Guid tableId, TableCharacterList characters)
     {
-        var able = characters.Where(c => c.IsNpc && !c.IsDead && !c.IsPassedOut).Select(c => c.CharacterId).ToHashSet();
+        var able = characters.Where(c => c.IsNpc && !c.IsDead && !c.IsPassedOut && c.AgentControlled).Select(c => c.CharacterId).ToHashSet();
         var here = characters.Select(c => c.CharacterId).ToHashSet();
         foreach (var offer in _offers.ForTable(tableId)
                      .Where(o => o.TargetIsNpc && able.Contains(o.TargetId) && here.Contains(o.CasterId)))

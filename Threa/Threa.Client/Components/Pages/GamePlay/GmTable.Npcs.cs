@@ -137,6 +137,25 @@ public partial class GmTable
         }
     }
 
+    /// <summary>
+    /// Switches who runs an NPC (the table's NPC agent or the GM), saved at once like the visibility
+    /// toggle (design/NPC_AGENT_MCP.md "NPC generation").
+    /// </summary>
+    private async Task ToggleNpcAgentRun(GameMechanics.GamePlay.TableCharacterInfo npc)
+    {
+        try
+        {
+            await agentRunPortal.ExecuteAsync(table!.Id, npc.CharacterId, !npc.AgentControlled);
+            await RefreshCharacterListAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Switching who runs NPC {CharacterId} failed at table {TableId}", npc.CharacterId, TableId);
+            errorMessage = $"Failed to change who runs {npc.CharacterName}: {UserErrors.Describe(ex)}";
+        }
+    }
+
     // Multi-selection methods for batch operations
     private void ToggleSelection(int characterId)
     {

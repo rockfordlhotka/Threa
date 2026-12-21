@@ -719,6 +719,20 @@ namespace GameMechanics
       set => SetProperty(IsColdProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> AgentControlledProperty =
+      RegisterProperty<bool>(nameof(AgentControlled), "Agent controlled", true);
+    /// <summary>
+    /// True (the default): the table's NPC agent runs this NPC. False: the GM runs it, and the NPC
+    /// agent's action tools refuse to act for it (design/NPC_AGENT_MCP.md, "NPC generation"). Stored
+    /// with the character; a row stored before the flag existed has no property and reads as true.
+    /// </summary>
+    [Display(Name = "Run by the NPC agent")]
+    public bool AgentControlled
+    {
+      get => GetProperty(AgentControlledProperty);
+      set => SetProperty(AgentControlledProperty, value);
+    }
+
     /// <summary>Whether the caller may set <see cref="IsCold"/>: a game master or administrator (a player can't make their own character invisible to thermal sight).</summary>
     public bool CanEditIsCold() => Security.ThreaPrincipal.IsStaff(ApplicationContext?.User);
 
@@ -873,7 +887,8 @@ namespace GameMechanics
     public int DifficultyRating
     {
       get => GetProperty(DifficultyRatingProperty);
-      private set => LoadProperty(DifficultyRatingProperty, value);
+      // Internal: the NPC generator sets it to the archetype's tier (Minion 1 ... Boss 5), design/NPC_AGENT_MCP.md "NPC generation"
+      internal set => LoadProperty(DifficultyRatingProperty, value);
     }
 
     // Source template tracking (for spawned NPCs)

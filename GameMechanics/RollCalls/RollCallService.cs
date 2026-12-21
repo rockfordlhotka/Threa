@@ -365,6 +365,10 @@ public class RollCallService
         {
             if (agentTable != call.TableId || !answer.IsNpc)
                 return AnswerFail("An agent answers only for its table's NPCs.");
+            // A GM-run NPC (AgentControlled false) is not the agent's to answer for (design/NPC_AGENT_MCP.md
+            // "NPC generation"): the GM answers for it, as for any NPC it runs
+            if (await GmRunRefusalAsync(answer.CharacterId) is { } refusal)
+                return AnswerFail(refusal);
             roller = RollCallRoller.Agent;
         }
         else if (ThreaPrincipal.PlayerId(user) is { } me && !answer.IsNpc && answer.PlayerId == me)
@@ -379,6 +383,22 @@ public class RollCallService
     }
 
     #endregion
+
+    // Why an agent may not answer for the character (null when it may, or when the character is gone -
+    // the roll then skips it with its own reason, as it always has)
+    private async Task<string?> GmRunRefusalAsync(int characterId)
+    {
+        CharacterEdit character;
+        try
+        {
+            character = await _characterPortal.FetchAsync(characterId);
+        }
+        catch (Exception ex) when (Gone.IsGone(ex))
+        {
+            return null;
+        }
+        return character.AgentControlled ? null : $"{character.Name} is run by the GM, not the agent.";
+    }
 
     private async Task<RollCallAnswerResult> RollAsync(RollCall call, RollCallAnswer answer, int boostAP, int boostFAT,
         RollCallRoller roller)

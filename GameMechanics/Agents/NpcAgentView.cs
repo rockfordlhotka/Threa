@@ -21,7 +21,9 @@ public sealed record AgentPool(int Value, int Max, int PendingDamage, int Pendin
 /// <summary>An NPC at the table, as the agent running it sees it. <see cref="Side"/> is what the
 /// disposition means for the fight: "Party" (Friendly: on the party's side), "None" (Neutral: on
 /// nobody's side) or "Against party" (Hostile); <see cref="Disposition"/> is the enum's name
-/// (design/NPC_DISPOSITION.md).</summary>
+/// (design/NPC_DISPOSITION.md). <see cref="AgentControlled"/>: true, the NPC is the agent's to run;
+/// false, the GM runs it instead (the action tools refuse to act for it; the agent may still read
+/// its sheet and surroundings).</summary>
 public sealed record AgentNpcSummary(
     int Id,
     string Name,
@@ -37,7 +39,8 @@ public sealed record AgentNpcSummary(
     string? Effects,
     string? Concentrating,
     bool IsDead = false,
-    string? Side = null);
+    string? Side = null,
+    bool AgentControlled = true);
 
 /// <summary>
 /// A player character at the table, in brief. <see cref="AgentObservedCharacter"/> has what can be
@@ -391,7 +394,7 @@ public class NpcAgentView
             characters.Where(c => !c.IsNpc)
                 .Select(c => new AgentPlayerCharacter(c.CharacterId, c.CharacterName, c.Species, c.WoundCount))
                 .ToList(),
-            PendingAttacks(npcs).Count(),
+            PendingAttacks(npcs.Where(c => c.AgentControlled)).Count(),
             table.IsInCombat ? Timeline(_roundPhases.Get(tableId, table.CurrentRound), characters) : null,
             actions.Select(ToAgentExtendedAction).ToList());
     }
@@ -688,7 +691,9 @@ public class NpcAgentView
     {
         var characters = await _characterListPortal.FetchAsync(tableId);
         var result = new List<AgentPendingAttack>();
-        foreach (var i in PendingAttacks(characters.Where(c => c.IsNpc)).OrderBy(i => i.CreatedAt))
+        // A GM-run NPC (AgentControlled false) is not the agent's: the GM answers for it, so its
+        // attacks are left out of the agent's list (design/NPC_AGENT_MCP.md "NPC generation")
+        foreach (var i in PendingAttacks(characters.Where(c => c.IsNpc && c.AgentControlled)).OrderBy(i => i.CreatedAt))
         {
             // Powers stage 5e (design/POWERS.md "Built (stage 12)"): the instants the NPC could cast as the
             // defense (defend with the instant), when that defense is available against this attack
@@ -816,7 +821,8 @@ public class NpcAgentView
         NullIfBlank(c.EffectSummary),
         c.IsConcentrating ? c.ConcentrationName : null,
         c.IsDead,
-        SideOf(c.Disposition));
+        SideOf(c.Disposition),
+        c.AgentControlled);
 
     private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 

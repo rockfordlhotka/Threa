@@ -178,6 +178,7 @@ public class NpcTemplateCreator : CommandBase<NpcTemplateCreator>
                 IsPlayable = false, // Templates are not directly playable
                 VisibleToPlayers = true, // Templates visible in library
                 IsArchived = false,
+                AgentControlled = source.AgentControlled, // The NPC says who runs it (the agent or the GM)
 
                 // Setting (fantasy/scifi)
                 Setting = source.Setting,
