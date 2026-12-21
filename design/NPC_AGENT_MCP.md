@@ -442,8 +442,8 @@ GM-approved proposals like `attack`. There is no second casting path: `activate_
   and `PowerCost` (what the item's power-setting effects cost, in words; `toggle_effect` and `use_item` pay them, and
   their refusals reach the agent before the GM sees the proposal).
 
-**The tools** (all proposals, kind `Power`, `Counter`, `Gather` or `ExtendedStep`, in the GM's approval queue like
-every other NPC action, `NpcProposalsPanel`):
+**The tools** (all proposals, kind `Power`, `Counter`, `Gather`, `ExtendedStep`, `LeaveExtended` or
+`CompleteExtended`, in the GM's approval queue like every other NPC action, `NpcProposalsPanel`):
 
 - **`activate_power`**: a target, an area's, a place's or a chain's aim (`areaX`/`areaY` or `areaAtCharacterId`;
   `targets`, comma-separated character ids), the action's cost and boost, generic points (2 AP, 1 AP + 1 FAT or a
@@ -472,8 +472,10 @@ every other NPC action, `NpcProposalsPanel`):
   (`ExtendedActions.LeavingRuins`: a ruin-on-break action's leaving is a break of it), as the leaving screen does.
   **Complete** goes through `CompleteAsLeaderAsync`, so only the action's leader may (`get_table_state`'
   `ExtendedActions` gives its `LeaderId`; the GM can too, by hand). The service's refusals (not in it, not running,
-  not the leader) come back at once where they can be read before the GM sees the proposal. Both are proposals of
-  kind `ExtendedStep`, and the service's authorization is the one `JoinAsync` already uses (the table's GM, or the
+  not the leader) come back at once where they can be read before the GM sees the proposal. Both are proposals, of
+  their own kinds (`LeaveExtended` and `CompleteExtended`: the queue holds one pending proposal per NPC per kind, and
+  a step waiting for the GM must not block a leave or a completion), and the service's authorization is the one
+  `JoinAsync` already uses (the table's GM, or the
   character's player; an agent's principal acts for the NPCs at its table - `AccessChecks.CanAccessCharacterAsync` -
   and is no wider for players).
 - **`defend`** with `defense "Power"` and `power`: the instant from `get_pending_attacks`' `Reactions`, cast as the

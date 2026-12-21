@@ -335,7 +335,24 @@ public static class RegionTriggers
         return MapMovement.Shape(region, mps) is { } shape && Inside(shape, new MapPoint(x * mps, y * mps));
     }
 
-    private static bool Inside(IMapShape shape, MapPoint point) => shape.Contains(point) && !shape.IsOnEdge(point);
+    /// <summary>
+    /// Whether the point (meters) is inside the shape: strictly inside - a point on the edge isn't, as a
+    /// path along the edge isn't in it. The one test for "in", shared by the region's own reads and the
+    /// hazards' (MapHazards.DistanceTo).
+    /// </summary>
+    public static bool Inside(IMapShape shape, MapPoint point) => shape.Contains(point) && !shape.IsOnEdge(point);
+
+    /// <summary>
+    /// Whether the token's middle (squares) stands in the region or on its edge (or within a hair of it):
+    /// where a token stands when a way is planned round the region's outline (a trap), it counts as in -
+    /// an outline through the token's own position would wall it in. <see cref="Inside(MapDocumentDto, MapRegionDto, double, double)"/>
+    /// is the strict test: a token whose middle is on the edge isn't in the region.
+    /// </summary>
+    public static bool InsideOrEdge(MapDocumentDto doc, MapRegionDto region, double x, double y)
+    {
+        var mps = MapWallMapping.MetersPerSquare(doc);
+        return MapMovement.Shape(region, mps) is { } shape && shape.Contains(new MapPoint(x * mps, y * mps));
+    }
 
     /// <summary>
     /// Where <paramref name="path"/> (squares, from where the token stands) crosses into and out of
@@ -392,11 +409,16 @@ public static class RegionTriggers
             _ => true
         };
 
+    /// <summary>Whether <paramref name="trigger"/> could still fire on its own: not one the GM fires by
+    /// hand, armed, and not a once-only one that has fired. The one test for "could still fire", shared by
+    /// <see cref="Fires"/> and the hazards' reads (MapHazards).</summary>
+    public static bool CouldFire(MapRegionTriggerDto trigger) =>
+        trigger.When != MapTriggerWhen.Manual && trigger.Armed && !(trigger.OnceOnly && trigger.Fired);
+
     /// <summary>Whether <paramref name="trigger"/> fires for <paramref name="token"/> on
     /// <paramref name="when"/>: armed, not a once-only one that has fired, and for that token.</summary>
     public static bool Fires(MapRegionTriggerDto trigger, MapTriggerWhen when, SceneTokenDto token) =>
-        trigger.When == when && trigger.When != MapTriggerWhen.Manual && trigger.Armed
-        && !(trigger.OnceOnly && trigger.Fired) && Matches(trigger.Who, token);
+        trigger.When == when && CouldFire(trigger) && Matches(trigger.Who, token);
 
     /// <summary>
     /// A token's move from (<paramref name="fromX"/>, <paramref name="fromY"/>) to

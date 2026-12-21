@@ -428,7 +428,7 @@ public class NpcAgentPowerTests : TestBase
 
         var leave = s.Actions.LeaveExtendedActionAsync(s.TableId, s.Acolyte, begun.Id);
         var proposal = await WaitForProposalAsync(s);
-        Assert.AreEqual(ProposalKind.ExtendedStep, proposal.Kind);
+        Assert.AreEqual(ProposalKind.LeaveExtended, proposal.Kind, "Review finding 9: leave has its own kind");
         StringAssert.Contains(proposal.Summary, "Acolyte leaves the workshop");
         Assert.IsFalse(proposal.Summary.Contains("ruins"), proposal.Summary);
         s.Queue.Approve(proposal.Id);
@@ -488,7 +488,7 @@ public class NpcAgentPowerTests : TestBase
 
         var complete = s.Actions.CompleteExtendedActionAsync(s.TableId, s.Brigand, begun.Id);
         var proposal = await WaitForProposalAsync(s);
-        Assert.AreEqual(ProposalKind.ExtendedStep, proposal.Kind);
+        Assert.AreEqual(ProposalKind.CompleteExtended, proposal.Kind, "Review finding 9: complete has its own kind");
         StringAssert.Contains(proposal.Summary, "Brigand completes Great Rite as its leader");
         s.Queue.Approve(proposal.Id);
 
@@ -512,6 +512,54 @@ public class NpcAgentPowerTests : TestBase
         Assert.IsNull(s.Queue.GetPending(s.TableId).FirstOrDefault(), "Nothing waits for the GM");
         Assert.AreEqual(ExtendedActionStatus.Running,
             (await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id)).Status);
+    }
+
+    [TestMethod]
+    public async Task CompleteExtendedAction_LeaderNoLongerTakingPart_RefusedBeforeTheGmSeesIt()
+    {
+        var s = await SetupAsync();
+        // Review finding 7: the leader's concentration dropped them from the action (as CompleteCoreAsync
+        // refuses it): the agent says so at once, before the GM sees the proposal
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().BeginRitualAsync(s.Brigand, "great-rite", null);
+        var dal = Services!.GetRequiredService<IExtendedActionDal>();
+        var action = await dal.GetAsync(begun.Id);
+        action.Participants.RemoveAll(p => p.CharacterId == s.Brigand);
+        await dal.UpdateAsync(action);
+        SignInAsAgent(s.TableId);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.CompleteExtendedActionAsync(s.TableId, s.Brigand, begun.Id));
+
+        StringAssert.Contains(ex.Message, "Brigand is no longer taking part in");
+        Assert.IsNull(s.Queue.GetPending(s.TableId).FirstOrDefault(), "Nothing waits for the GM");
+        Assert.AreEqual(ExtendedActionStatus.Running, (await dal.GetAsync(begun.Id)).Status);
+    }
+
+    [TestMethod]
+    public async Task LeaveExtendedAction_APendingStepDoesntBlockIt()
+    {
+        var s = await SetupAsync();
+        // Review finding 9: leave and complete shared ExtendedStep with take_step and join, and the queue
+        // holds one pending proposal per NPC per kind - a step waiting for the GM blocked a leave. They
+        // have their own kinds now, so the leave goes up beside the step
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().BeginRitualAsync(s.Brigand, "great-rite", null);
+        SignInAsAgent(s.TableId);
+
+        var step = s.Actions.TakeExtendedStepAsync(s.TableId, s.Brigand, begun.Id, "Great Rite",
+            ActionCostType.OneAPOneFat, 0, false, 0, null, null);
+        var stepProposal = await WaitForProposalAsync(s, ProposalKind.ExtendedStep);
+
+        var leave = s.Actions.LeaveExtendedActionAsync(s.TableId, s.Brigand, begun.Id);
+        var leaveProposal = await WaitForProposalAsync(s, ProposalKind.LeaveExtended);
+        StringAssert.Contains(leaveProposal.Summary, "leaving ruins it");
+        s.Queue.Approve(leaveProposal.Id);
+
+        Assert.AreEqual("Done", (await leave).Outcome);
+        Assert.AreEqual(ExtendedActionStatus.Ruined,
+            (await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id)).Status,
+            "The Brigand led the ritual: a break ruins it");
     }
 
     // ----- a reaction: defend with an instant, and counter_power -----

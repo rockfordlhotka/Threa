@@ -177,8 +177,8 @@ public sealed record NpcSeenLight(double X, double Y, double Meters, int Bearing
 public sealed record NpcVisibleDoor(string Id, string Kind, string State, double X, double Y, double Meters, int Bearing, string Compass);
 
 /// <summary>
-/// A hazard the NPC knows of (<see cref="MapHazards"/>): a region on the scene with a trigger that fires on
-/// its own - a trap. <c>X</c>/<c>Y</c> are its middle in squares; <c>Meters</c> is how far its nearest point is
+/// A hazard the NPC knows of (<see cref="MapHazards"/>): a region on the scene with a trigger that could
+/// still fire on its own - a trap (a disarmed or a spent one is not). <c>X</c>/<c>Y</c> are its middle in squares; <c>Meters</c> is how far its nearest point is
 /// from the NPC's token, edge to edge (0 when it stands in it); <c>Bearing</c>/<c>Compass</c> the way to it;
 /// <c>Inside</c> whether the NPC's token middle is in it. <c>FiresOn</c>: whose tokens its own triggers fire
 /// on (Anyone, PcsOnly or NpcsOnly; Anyone when they differ). <c>HurtsNpcs</c>: it fires on an NPC, so
@@ -865,14 +865,18 @@ public sealed class NpcMapQueries
             return new NpcMovePlan { Refusal = "The distance to move must be more than 0 m." };
 
         // The lair's traps (get_surroundings' Hazards): it steps round the ones that would fire on it, unless
-        // told to walk through. Never round one it stands in (it is already in it) or one the goal is in (it
-        // has to go there); one that fires only on PCs is the NPCs' side's trap, safe for them.
+        // told to walk through. Never round one it stands in (an outline through its own position would wall
+        // it in, so a token on the trap's edge counts as in) or one an exact-point goal is in (it has to go
+        // there); a toward goal's point is the target's own middle and the NPC stops within reach, so its
+        // traps keep blocking and it stops at an edge square within reach - if no way is left, the refusal
+        // below says so. One that fires only on PCs is the NPCs' side's trap, safe for them.
         var traps = request.ThroughTraps
             ? []
             : MapHazards.InPlay(ctx.Scene.Document)
                 .Where(r => MapHazards.HurtsNpcs(r)
-                    && !RegionTriggers.Inside(ctx.Scene.Document, r, me.X, me.Y)
-                    && !RegionTriggers.Inside(ctx.Scene.Document, r, goal.Point.X / mps, goal.Point.Y / mps))
+                    && !RegionTriggers.InsideOrEdge(ctx.Scene.Document, r, me.X, me.Y)
+                    && (goal.Accept != null
+                        || !RegionTriggers.Inside(ctx.Scene.Document, r, goal.Point.X / mps, goal.Point.Y / mps)))
                 .ToList();
         // Their outlines block movement the way walls do (a trap is not seen, so it blocks no sight)
         var pathWalls = traps.Count == 0
@@ -882,6 +886,10 @@ public sealed class NpcMapQueries
         var search = MapPathfinding.Search(self.Center, goal, pathWalls, mps, ctx.Width, ctx.Height);
         if (search.Path is not { } path)
         {
+            // The search gave up (the map is too big for it to look round): "no way" isn't certain, and the
+            // traps may not be what's in the way - check this before the trap-specific answer below
+            if (search.GaveUp)
+                return new NpcMovePlan { Refusal = $"The way there is too long to work out: move {npcName} closer first (in steps)." };
             // Through the traps: is there a way at all? Then the traps are what's in the way, and saying so
             // is better than "walls are in the way"
             var through = traps.Count > 0
@@ -903,8 +911,6 @@ public sealed class NpcMapQueries
                               $"{string.Join(" and ", crossed)}; throughTraps: true walks through them anyway."
                 };
             }
-            if (search.GaveUp)
-                return new NpcMovePlan { Refusal = $"The way there is too long to work out: move {npcName} closer first (in steps)." };
             // Would it get there with the doors it sees open? Then a closed door is in the way (a door
             // it doesn't see, a secret one above all, stays shut: the answer mustn't give it away)
             var eye = (await SightAsync(ctx, npcId))?.Eye;

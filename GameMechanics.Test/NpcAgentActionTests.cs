@@ -613,6 +613,10 @@ public class NpcAgentActionTests : TestBase
         var log = Services!.GetRequiredService<IActivityLogService>().GetRecent(s.TableId, 0, 50);
         StringAssert.Contains(log.Single(m => m.Message.Contains("Light the torch")).Message,
             "Brigand: begins Light the torch, taking a full round (takes effect at the end of the round)");
+        // Review finding 2: the result reads as separate sentences - the no-roll line ends with a period
+        // before the appended note
+        StringAssert.Contains(result.Message, "(takes effect at the end of the round). It's Brigand's only action this round",
+            result.Message);
     }
 
     [TestMethod]
@@ -635,6 +639,12 @@ public class NpcAgentActionTests : TestBase
         Assert.IsNotNull(running, "The action's concentration is on");
         Assert.AreEqual(FullRoundActionKind.Check, running!.Payload.Kind, "A check rolled when it completes");
         Assert.AreEqual(2, running.Rounds);
+        // Review finding 1: the table's log carries the screen's line only - the agent's note about get_npc
+        // goes to the result message, so players never see tool wording
+        var log = Services!.GetRequiredService<IActivityLogService>().GetRecent(s.TableId, 0, 50);
+        var line = log.Single(m => m.Message.Contains("Force the lock"));
+        Assert.IsFalse(line.Message.Contains("get_npc"), "The published line doesn't mention get_npc");
+        StringAssert.Contains(result.Message, "get_npc's LastConcentrationCheck has the result", result.Message);
     }
 
     [TestMethod]

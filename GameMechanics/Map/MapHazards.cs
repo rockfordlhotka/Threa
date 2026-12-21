@@ -7,8 +7,12 @@ namespace GameMechanics.Map;
 
 /// <summary>
 /// The hazards on a map (design/BATTLE_MAP.md "Regions and triggers", "Built (stage 22)"): a region with at
-/// least one trigger that fires on its own - not one the GM fires by hand (<see cref="MapTriggerWhen.Manual"/>).
-/// A pressure plate, a pit, a glyph: what a player character finds by searching (<see cref="MapSearch"/>).
+/// least one trigger that could still fire on its own - not one the GM fires by hand
+/// (<see cref="MapTriggerWhen.Manual"/>), not a disarmed one (<see cref="MapRegionTriggerDto.Armed"/> false)
+/// and not a once-only one that has fired (<see cref="MapRegionTriggerDto.OnceOnly"/> with
+/// <see cref="MapRegionTriggerDto.Fired"/>), as <see cref="RegionTriggers.Fires"/> checks. A pressure plate,
+/// a pit, a glyph: what a player character finds by searching (<see cref="MapSearch"/>). A disarmed or spent
+/// trap is not a hazard: not listed, not avoided.
 /// <list type="bullet">
 /// <item>An NPC is the GM's and knows what is hidden (<see cref="MapSearch.NpcsDontSearch"/>), so the NPC
 /// agent's <c>get_surroundings</c> lists them and <c>move</c> steps round the ones that would fire on it.</item>
@@ -21,33 +25,38 @@ public static class MapHazards
     /// (as <see cref="MapShapes.ConeArcSegments"/> draws a cone's arc).</summary>
     public const int CircleSegments = 16;
 
-    /// <summary>Whether the region has a trigger that fires on its own (not only by the GM's hand).</summary>
+    /// <summary>
+    /// Whether the region has a trigger that could still fire on its own: not only the GM's hand, and not a
+    /// disarmed or a spent once-only one (the checks <see cref="RegionTriggers.CouldFire"/> shares with
+    /// <see cref="RegionTriggers.Fires"/>).
+    /// </summary>
     public static bool HasTrigger(MapRegionDto region) =>
-        region.Triggers.Any(t => t.When != MapTriggerWhen.Manual);
+        region.Triggers.Any(RegionTriggers.CouldFire);
 
     /// <summary>
     /// The document's hazard regions: on a layer in play (<see cref="MapLayers.RegionsInPlay"/>, the map's own
-    /// rule for what works) with a trigger that fires on its own.
+    /// rule for what works) with a trigger that could still fire on its own.
     /// </summary>
     public static IReadOnlyList<MapRegionDto> InPlay(MapDocumentDto doc) =>
         [.. MapLayers.RegionsInPlay(doc).Where(HasTrigger)];
 
     /// <summary>
-    /// Whose tokens the region's own triggers fire on: the one they agree on, or
-    /// <see cref="MapTriggerWho.Anyone"/> when they differ.
+    /// Whose tokens the region's own triggers fire on - across the ones that could still fire: the one they
+    /// agree on, or <see cref="MapTriggerWho.Anyone"/> when they differ.
     /// </summary>
     public static MapTriggerWho FiresOn(MapRegionDto region)
     {
-        var who = region.Triggers.Where(t => t.When != MapTriggerWhen.Manual).Select(t => t.Who).Distinct().ToList();
+        var who = region.Triggers.Where(RegionTriggers.CouldFire).Select(t => t.Who).Distinct().ToList();
         return who.Count == 1 ? who[0] : MapTriggerWho.Anyone;
     }
 
     /// <summary>
-    /// Whether the region fires on an NPC (a trigger for anyone or for NPCs): the NPCs' side's trap, the one
-    /// <c>move</c> steps round. One that fires only on PCs is safe for them - and a place to lure PCs over.
+    /// Whether the region fires on an NPC (a trigger for anyone or for NPCs that could still fire): the NPCs'
+    /// side's trap, the one <c>move</c> steps round. One that fires only on PCs is safe for them - and a place
+    /// to lure PCs over. A disarmed or spent trigger doesn't count: such a trap is not avoided.
     /// </summary>
     public static bool HurtsNpcs(MapRegionDto region) =>
-        region.Triggers.Any(t => t.When != MapTriggerWhen.Manual &&
+        region.Triggers.Any(t => RegionTriggers.CouldFire(t) &&
             t.Who is MapTriggerWho.Anyone or MapTriggerWho.NpcsOnly);
 
     /// <summary>
@@ -74,11 +83,13 @@ public static class MapHazards
 
     /// <summary>
     /// How far the token's edge is from the region's nearest point, in meters (0 when it stands in the
-    /// region): the distance <c>get_surroundings</c>' Hazards gives.
+    /// region): the distance <c>get_surroundings</c>' Hazards gives. "In" is the same strict test the
+    /// region's own reads use (<see cref="RegionTriggers.Inside(IMapShape, MapPoint)"/>): a token whose
+    /// middle is on the edge isn't in it.
     /// </summary>
     public static double DistanceTo(MapFootprint from, MapRegionDto region, double metersPerSquare)
     {
-        if (MapMovement.Shape(region, metersPerSquare) is not { } shape || shape.Contains(from.Center))
+        if (MapMovement.Shape(region, metersPerSquare) is not { } shape || RegionTriggers.Inside(shape, from.Center))
             return 0;
         var distance = shape switch
         {

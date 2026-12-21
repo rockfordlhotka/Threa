@@ -31,6 +31,13 @@ public enum ProposalKind
     Gather,
     /// <summary>Stage 12: joining an extended action or taking a step in one.</summary>
     ExtendedStep,
+    /// <summary>Leaving a running extended action the NPC takes part in (leave_extended_action): its own
+    /// kind, so a step waiting for the GM doesn't block a leave (the queue holds one pending proposal
+    /// per NPC per kind).</summary>
+    LeaveExtended,
+    /// <summary>Completing a running extended action as its leader (complete_extended_action): its own
+    /// kind, so a step or a leave waiting doesn't block it.</summary>
+    CompleteExtended,
     /// <summary>A named action the NPC takes as a player's Anonymous Action does
     /// (design/ACTIONS.md "How Long an Action Takes"): one action, a full round or N rounds, with or
     /// without an attribute check.</summary>
@@ -178,6 +185,8 @@ public class NpcProposalQueue
         ProposalKind.Counter => "counter",
         ProposalKind.Gather => "mana gathering",
         ProposalKind.ExtendedStep => "extended action step",
+        ProposalKind.LeaveExtended => "extended action leave",
+        ProposalKind.CompleteExtended => "extended action completion",
         ProposalKind.Action => "named action",
         ProposalKind.Disposition => "disposition change",
         ProposalKind.Speech => "line of speech",

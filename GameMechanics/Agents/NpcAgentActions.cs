@@ -1067,10 +1067,9 @@ public class NpcAgentActions
         string done = result is { } some
             ? some.Describe(plan.Npc.Name)
             : $"{plan.Npc.Name}: begins {name.Trim()}, taking {ActionDuration.Describe(plan.Rounds)} " +
-              $"(takes effect {ActionDuration.WhenItTakesEffect(plan.Rounds)})";
-        if (plan.Rounds > 0)
-            done += $" It's {plan.Npc.Name}'s only action this round (an active defense or a failed Focus check spoils it)" +
-                    (plan.Attribute != null ? "; get_npc's LastConcentrationCheck has the result" : "") + ".";
+              $"(takes effect {ActionDuration.WhenItTakesEffect(plan.Rounds)}).";
+        // The table's log carries the screen's line only (review finding 1): the agent's own note below goes
+        // to the result message, as UseSkillAsync does, so players never see tool wording
         _activityLog.Publish(new ActivityLogMessage
         {
             TableId = tableId,
@@ -1092,6 +1091,9 @@ public class NpcAgentActions
                 GmOnly = hiddenFromPlayers
             });
         }
+        if (plan.Rounds > 0)
+            done += $" It's {plan.Npc.Name}'s only action this round (an active defense or a failed Focus check spoils it)" +
+                    (plan.Attribute != null ? "; get_npc's LastConcentrationCheck has the result" : "") + ".";
 
         var check = result is { } checked_
             ? new AgentCheckResult(checked_.Name, checked_.Roll?.AbilityScore, checked_.Roll?.Roll, checked_.Roll?.Total,
@@ -2715,7 +2717,9 @@ public class NpcAgentActions
             TableId = tableId,
             NpcId = npc.Id,
             NpcName = npc.Name,
-            Kind = ProposalKind.ExtendedStep,
+            // Its own kind (review finding 9): the queue holds one pending proposal per NPC per kind, and
+            // a step waiting for the GM must not block a leave
+            Kind = ProposalKind.LeaveExtended,
             Summary = ruins
                 ? $"{npc.Name} leaves {action.Name}, and leaving ruins it ({action.Name} is ruined by a break)"
                 : $"{npc.Name} leaves {action.Name} ({ExtendedActions.KindWord(action.Kind)})"
@@ -2760,13 +2764,18 @@ public class NpcAgentActions
             throw new AgentActionException(action.LeaderId is { } leader
                 ? $"Only {await NameOfAsync(leader)} can complete {action.Name}: {npc.Name} isn't its leader."
                 : $"{action.Name} has no leader: only the GM can complete it.");
+        // A leader who left the action, or whose concentration dropped them from it, can't complete it
+        // (CompleteCoreAsync refuses the same): say so before the GM sees the proposal
+        if (!action.Participants.Any(p => p.CharacterId == npcId))
+            throw new AgentActionException($"{npc.Name} is no longer taking part in {action.Name}.");
 
         var proposal = Submit(new NpcProposal
         {
             TableId = tableId,
             NpcId = npc.Id,
             NpcName = npc.Name,
-            Kind = ProposalKind.ExtendedStep,
+            // Its own kind (review finding 9): a step or a leave waiting for the GM must not block it
+            Kind = ProposalKind.CompleteExtended,
             Summary = $"{npc.Name} completes {action.Name} as its leader ({ExtendedActions.KindWord(action.Kind)})"
         });
 
