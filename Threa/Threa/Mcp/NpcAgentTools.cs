@@ -42,7 +42,10 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
                  "says it in words), Speed - instant, sorcery or ritual -, TakesRounds (how long it takes), Delivery and " +
                  "Reach, its Effect, Damage, Healing and DispelTags, whether it's a Ritual (begun as an extended action, " +
                  "not cast), and NotCastable: why it can't be cast now), what activate_power casts; ItemPools: the pools its items hold (a battery, charges, a light's fuel; " +
-                 "what an item power's costs draw on); Counters: the powers it can counter now (design/POWERS.md " +
+                 "what an item power's costs draw on; Recharge and RechargeSource: how it recharges - \"1 every 10 min\" - and from " +
+                 "which outside source); Sources: the outside sources it can draw on (name, limit left, cut off, Recharge: " +
+                 "how the table's state recharges it, DrawnBy: what of the NPC's draws on it); Counters: the powers it " +
+                 "can counter now (design/POWERS.md " +
                  "\"Built (stage 5e)\": what they are, who cast them and on whom; counter_power casts an instant " +
                  "against them). Only NPCs at your table.")]
     public async Task<AgentNpcDetail> GetNpcAsync(

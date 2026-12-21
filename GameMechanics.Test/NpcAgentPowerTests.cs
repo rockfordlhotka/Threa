@@ -7,6 +7,7 @@ using GameMechanics.Agents;
 using GameMechanics.Effects;
 using GameMechanics.Combat;
 using GameMechanics.Messaging;
+using GameMechanics.Items;
 using GameMechanics.Messaging.InMemory;
 using GameMechanics.Powers;
 using GameMechanics.Reference;
@@ -528,6 +529,15 @@ public class NpcAgentPowerTests : TestBase
     }
 
     [TestMethod]
+    public void AgentItemPoolEvery_saysTheRateExactly()
+    {
+        Assert.AreEqual("1 every 10 min", AgentItemPool.Every(1, 600));
+        Assert.AreEqual("1 every 1 min 30 s", AgentItemPool.Every(1, 90));
+        Assert.AreEqual("2 every 1 h 30 s", AgentItemPool.Every(2, 3630));
+        Assert.AreEqual("3 every 45 s", AgentItemPool.Every(3, 45));
+    }
+
+    [TestMethod]
     public async Task GetInventory_listsTheItemsPoolsAndPowerCost()
     {
         var s = await SetupAsync();
@@ -563,6 +573,190 @@ public class NpcAgentPowerTests : TestBase
         Assert.AreEqual(5, pool.Max);
         StringAssert.Contains(item.PowerCost!, "Keen edge");
         StringAssert.Contains(item.PowerCost!, "Fire Mana");
+    }
+
+    [TestMethod]
+    public async Task GetNpc_ItemPoolRecharge_saysHowItRechargesAndFromWhichSource()
+    {
+        var s = await SetupAsync();
+        await Services!.GetRequiredService<IPowerSourceDal>().SaveSourceAsync(new PowerSource
+        {
+            Id = "city-grid", Name = "City grid", Tag = "powered"
+        });
+        var template = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Storm gauntlets", ItemType = ItemType.Weapon, EquipmentSlot = EquipmentSlot.MainHand, IsActive = true,
+            Pools =
+            [
+                new ItemPoolDefinition
+                {
+                    Kind = ItemPoolKinds.Battery, Max = 5, Recharge = ItemPoolRecharge.OverTime,
+                    RechargeAmount = 1, RechargeSeconds = 600, RechargeSource = "city-grid"
+                },
+                new ItemPoolDefinition { Kind = ItemPoolKinds.Charges, Max = 3 }
+            ]
+        });
+        await Services!.GetRequiredService<ICharacterItemDal>().AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = s.Brigand, StackSize = 1
+        });
+        SignInAsAgent(s.TableId);
+
+        var detail = await s.View.GetNpcAsync(s.TableId, s.Brigand);
+        var battery = detail.ItemPools!.Single(p => p.Kind == "item:battery");
+        Assert.IsNotNull(battery.Recharge);
+        StringAssert.Contains(battery.Recharge!, "every");
+        StringAssert.Contains(battery.Recharge!, "City grid", "The source is said by its name");
+        Assert.AreEqual("city-grid", battery.RechargeSource);
+        var charges = detail.ItemPools!.Single(p => p.Kind == "item:charges");
+        Assert.IsNull(charges.Recharge, "A pool that never recharges says nothing about it");
+        Assert.IsNull(charges.RechargeSource);
+    }
+
+    [TestMethod]
+    public async Task GetNpc_ItemPowerSourceCost_putsTheSourceInSourcesWithWhatDrawsOnIt()
+    {
+        var s = await SetupAsync();
+        await Services!.GetRequiredService<IPowerSourceDal>().SaveSourceAsync(new PowerSource
+        {
+            Id = "ley-line", Name = "Ley line", Tag = "magical"
+        });
+        var template = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Ley focus", ItemType = ItemType.Jewelry, EquipmentSlot = EquipmentSlot.FingerLeft1, IsActive = true,
+            Effects =
+            [
+                new ItemEffectDefinition
+                {
+                    Name = "Channel", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.WhileEquipped,
+                    IsToggleable = true, IsActive = true,
+                    Power = new PowerSettings
+                    {
+                        PoolCosts = [new PowerPoolCost { Pool = PowerPools.Source("ley-line"), Amount = 1 }]
+                    }
+                }
+            ]
+        });
+        await Services!.GetRequiredService<ICharacterItemDal>().AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = s.Brigand, StackSize = 1
+        });
+        // The table limits the source and sets how it recharges, as the GM does
+        await Services!.GetRequiredService<ITableDal>().SetPowerSourceStateAsync(s.TableId, "ley-line",
+            new PowerSourceState { Max = 10, Current = 8, AsOfSeconds = Start, RechargeAmount = 2, RechargeSeconds = 3600 });
+        SignInAsAgent(s.TableId);
+
+        var detail = await s.View.GetNpcAsync(s.TableId, s.Brigand);
+        var source = detail.Sources!.Single(src => src.Id == "ley-line");
+        Assert.AreEqual("Ley line", source.Name);
+        Assert.IsTrue(source.DrawnBy!.Contains("item power: Ley focus - Channel"),
+            "An item power's cost draws on the source, so the agent sees what draws on it");
+        Assert.AreEqual("2 every 1 h", source.Recharge, "The table's state recharge in words");
+    }
+
+    [TestMethod]
+    public async Task GetInventory_ToggleNotNow_saysWhyItCouldNotBeSwitchedOn()
+    {
+        var s = await SetupAsync();
+        var template = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Cyber arm", ItemType = ItemType.Clothing, EquipmentSlot = EquipmentSlot.ArmRight, IsActive = true,
+            Pools = [new ItemPoolDefinition { Kind = ItemPoolKinds.Battery, Max = 5 }],
+            Effects =
+            [
+                new ItemEffectDefinition
+                {
+                    Name = "Wired reflexes", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.WhileEquipped,
+                    IsToggleable = true, IsActive = true,
+                    Power = new PowerSettings
+                    {
+                        PoolCosts = [new PowerPoolCost { Pool = PowerPools.Item(ItemPoolKinds.Battery), Amount = 1 }]
+                    }
+                }
+            ]
+        });
+        var leg = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Cyber leg", ItemType = ItemType.Clothing, EquipmentSlot = EquipmentSlot.Legs, IsActive = true,
+            Pools = [new ItemPoolDefinition { Kind = ItemPoolKinds.Battery, Max = 5 }],
+            Effects =
+            [
+                new ItemEffectDefinition
+                {
+                    Name = "Wired reflexes", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.WhileEquipped,
+                    IsToggleable = true, IsActive = true,
+                    Power = new PowerSettings
+                    {
+                        PoolCosts = [new PowerPoolCost { Pool = PowerPools.Item(ItemPoolKinds.Battery), Amount = 1 }]
+                    }
+                }
+            ]
+        });
+        var items = Services!.GetRequiredService<ICharacterItemDal>();
+        var empty = await items.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = s.Brigand, StackSize = 1,
+            Pools = new() { [ItemPoolKinds.Battery] = ItemPools.Level(0, 0) }
+        });
+        var full = await items.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = leg.Id, OwnerCharacterId = s.Brigand, StackSize = 1
+        });
+        // Both worn: the empty arm's toggle can't be paid, the full leg's can
+        var management = Services!.GetRequiredService<ItemManagementService>();
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.IsTrue((await management.EquipItemAsync(brigand, empty.Id)).Success);
+        Assert.IsTrue((await management.EquipItemAsync(brigand, full.Id)).Success);
+        SignInAsAgent(s.TableId);
+
+        var inventory = await s.Actions.GetInventoryAsync(s.TableId, s.Brigand);
+        var arm = inventory.Single(i => i.Name == "Cyber arm");
+        var armToggle = arm.Toggles.Single();
+        Assert.IsFalse(armToggle.IsOn);
+        Assert.IsNotNull(armToggle.NotNow, "The empty battery can't pay the toggle");
+        var legItem = inventory.Single(i => i.Name == "Cyber leg");
+        Assert.IsNull(legItem.Toggles.Single().NotNow, "A full battery pays the toggle");
+    }
+
+    [TestMethod]
+    public async Task GetInventory_UseNotNow_saysWhyTheItemCouldNotBeUsed()
+    {
+        var s = await SetupAsync();
+        var template = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Overcharge staff", ItemType = ItemType.Weapon, EquipmentSlot = EquipmentSlot.MainHand, IsActive = true,
+            Pools = [new ItemPoolDefinition { Kind = ItemPoolKinds.Charges, Max = 5 }],
+            Effects =
+            [
+                new ItemEffectDefinition
+                {
+                    Name = "Overcharge", EffectType = EffectType.ItemEffect, Trigger = ItemEffectTrigger.OnUse,
+                    IsActive = true,
+                    Power = new PowerSettings
+                    {
+                        PoolCosts = [new PowerPoolCost { Pool = PowerPools.Item(ItemPoolKinds.Charges), Amount = 1 }]
+                    }
+                }
+            ]
+        });
+        var items = Services!.GetRequiredService<ICharacterItemDal>();
+        var empty = await items.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = s.Brigand, StackSize = 1,
+            Pools = new() { [ItemPoolKinds.Charges] = ItemPools.Level(0, 0) }
+        });
+        var full = await items.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = template.Id, OwnerCharacterId = s.Brigand, StackSize = 1
+        });
+        SignInAsAgent(s.TableId);
+
+        var inventory = await s.Actions.GetInventoryAsync(s.TableId, s.Brigand);
+        var emptyItem = inventory.Single(i => i.Id == empty.Id);
+        Assert.IsTrue(emptyItem.Usable);
+        Assert.IsNotNull(emptyItem.UseNotNow, "The empty charges can't pay the use");
+        var fullItem = inventory.Single(i => i.Id == full.Id);
+        Assert.IsNull(fullItem.UseNotNow, "Full charges pay the use");
     }
 
     // ----- task B: the review findings on the agent's powers (1-5 and 10) -----
