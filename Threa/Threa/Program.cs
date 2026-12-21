@@ -179,8 +179,15 @@ app.MapMcp("/mcp").RequireAuthorization(AgentKeyAuthenticationHandler.PolicyName
 // Battle map images from the database, for whoever may see them (the service checks)
 app.MapMapImages();
 
+// Dev-only: disposable test tables for pointing a real agent at /mcp locally
+// (design/NPC_AGENT_MCP.md "Trying a real agent locally"). They don't exist outside Development.
+if (app.Environment.IsDevelopment())
+    app.MapDevTestTables();
+
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
     .AddAdditionalAssemblies(typeof(Threa.Client.Components._Imports).Assembly);
 
 app.Run();
+
+public partial class Program;
