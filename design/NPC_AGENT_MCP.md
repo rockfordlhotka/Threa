@@ -36,6 +36,33 @@ which the agent does at once and the GM watches.
 - **Every tool is scoped to the key's table.** No tool takes a table id. Character ids are checked
   against the table (and, for NPC tools, against `IsNpc`).
 
+## Trying a real agent locally
+
+The development-only endpoints make a disposable test table, so a real LLM agent can be pointed at
+a local server. **They exist only in Development** (`Program.cs` maps them then; outside it the
+routes do not exist at all), they refuse any request that is not from the loopback interface, and
+they ask for no authentication - so they never answer on a deployed server. The table is built by
+GameMechanics' `DevTestTableService` (never an MCP tool); the endpoints live in
+`Threa/Threa/Services/DevTestTableEndpoints.cs`.
+
+1. Run the web app in Development against a **copy** of a database (never the live one):
+   `ConnectionStrings__Sqlite=<path to the copy>` and `ASPNETCORE_ENVIRONMENT=Development`.
+2. Make a table: `curl -X POST http://localhost:<port>/dev/test-tables -H 'Content-Type: application/json'`
+   - optionally with a JSON body (`pcCount`, `theme`, `withScene`; the header matters: a body sent
+   with any other content type - `curl -d` without it, for instance - is refused with 415). The
+   answer carries the table id, the dev GM's player name and password (to sign in as the GM in the
+   browser), the PCs, the **agent key** and the **MCP URL** to use.
+3. Plug the key into the agent's MCP config as the bearer token for `/mcp` (stateless streamable
+   HTTP, as above) and let it run the table: the GM approves the agent's proposals on the GM page,
+   or with the same `NpcProposalQueue` the tests use.
+4. Clean up: `curl -X DELETE http://localhost:<port>/dev/test-tables/<tableId>` (204; a table the
+   builder did not make is refused with 400). It removes the table, its dev players, their
+   characters, the NPCs spawned there and the templates those batches created.
+
+`GameMechanics.Test/McpScriptedClientTests.cs` drives the same flow end to end with a real MCP
+client and no LLM (the scripted session: read the table, propose NPCs, speak, open the door, move,
+fight), which is also how the endpoints are tested.
+
 ## What an agent can see
 
 - The table: status, combat, round, game time.

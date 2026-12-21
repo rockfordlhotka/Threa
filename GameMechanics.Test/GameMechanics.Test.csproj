@@ -23,9 +23,18 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
+    <PackageReference Include="ModelContextProtocol" Version="2.2.0" />
+    <!-- Pinned over the transitive 10.0.15 that arrives with the web project's references:
+         10.0.15 has a known vulnerability (NU1903) -->
+    <PackageReference Include="Microsoft.Extensions.Validation" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\GameMechanics\GameMechanics.csproj" />
     <ProjectReference Include="..\GameMechanics.Messaging.InMemory\GameMechanics.Messaging.InMemory.csproj" />
     <ProjectReference Include="..\Threa.Dal.SqlLite\Threa.Dal.Sqlite.csproj" />
+    <ProjectReference Include="..\Threa\Threa\Threa.csproj" />
   </ItemGroup>
 
 </Project>

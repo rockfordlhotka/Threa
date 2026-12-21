@@ -105,6 +105,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Agents.NpcGenerator>();
         // ...and wait until an NPC has something to decide
         services.AddScoped<Agents.NpcTurnWatcher>();
+        // Disposable dev test tables for pointing a real agent at a local server (design/NPC_AGENT_MCP.md
+        // "Trying a real agent locally"); the web app exposes them as development-only endpoints
+        services.AddScoped<Agents.DevTestTableService>();
         // An NPC's disposition can change in play (design/NPC_DISPOSITION.md): the GM's command and
         // an approved agent proposal change it through this service, which saves it, tells the table's
         // log and wakes the watcher above through the notifier
