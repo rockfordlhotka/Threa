@@ -529,6 +529,15 @@ public class NpcAgentPowerTests : TestBase
     }
 
     [TestMethod]
+    public void AgentItemPoolEvery_saysTheRateExactly()
+    {
+        Assert.AreEqual("1 every 10 min", AgentItemPool.Every(1, 600));
+        Assert.AreEqual("1 every 1 min 30 s", AgentItemPool.Every(1, 90));
+        Assert.AreEqual("2 every 1 h 30 s", AgentItemPool.Every(2, 3630));
+        Assert.AreEqual("3 every 45 s", AgentItemPool.Every(3, 45));
+    }
+
+    [TestMethod]
     public async Task GetInventory_listsTheItemsPoolsAndPowerCost()
     {
         var s = await SetupAsync();

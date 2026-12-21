@@ -1446,18 +1446,16 @@ public class NpcAgentActions
                 {
                     var isOn = ItemActivationService.IsOn(npc, i.Id, e);
                     // Why switching it on would be refused now (null when it's on or it can): the check toggle_effect
-                    // proposes with - the same request, the same default cost - read as it is
+                    // proposes with, the same request
                     string? notNow = !isOn
-                        ? await _activation.RefusalAsync(npc, new ActivationRequest(ActivationKind.Activate, i.Id, e.Name),
-                            ActionCostType.OneAPOneFat)
+                        ? await NotNowAsync(npc, new ActivationRequest(ActivationKind.Activate, i.Id, e.Name))
                         : null;
                     toggles.Add(new AgentToggle(e.Name, e.Description, e.ToggleApCost, isOn,
                         ItemActivationService.ToggleOnRounds(e), notNow));
                 }
             // Why use_item would be refused now (null when it isn't usable or it can be used): as use_item proposes it
             string? useNotNow = template != null && ItemActivationService.IsUsable(template)
-                ? await _activation.RefusalAsync(npc, new ActivationRequest(ActivationKind.Use, i.Id),
-                    ActionCostType.OneAPOneFat)
+                ? await NotNowAsync(npc, new ActivationRequest(ActivationKind.Use, i.Id))
                 : null;
             result.Add(new AgentInventoryItem(
                 i.Id,
@@ -1481,6 +1479,26 @@ public class NpcAgentActions
                 useNotNow));
         }
         return result;
+    }
+
+    // Why an activation would be refused now, for get_inventory's NotNow/UseNotNow (review findings 1-2): refused
+    // only when both action costs are (1 AP + 1 FAT and 2 AP; the proposal tools take either), with the first's
+    // reason; a check that fails for any other reason (a read failing) leaves it unknown (null) rather than
+    // failing the whole inventory
+    private async Task<string?> NotNowAsync(CharacterEdit npc, ActivationRequest request)
+    {
+        try
+        {
+            if (await _activation.RefusalAsync(npc, request, ActionCostType.OneAPOneFat) is not { } refusal)
+                return null;
+            return await _activation.RefusalAsync(npc, request, ActionCostType.TwoAP) == null ? null : refusal;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Checking whether NPC {NpcId} can activate item {ItemId} failed; listing it without the check",
+                npc.Id, request.ItemId);
+            return null;
+        }
     }
 
     // What the item's power-setting effects cost, in words (null when none of them has power settings)

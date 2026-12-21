@@ -1993,9 +1993,13 @@ GM-approved proposals like `attack`. There is no second casting path: `activate_
   pools and `PowerCost` (what the item's power-setting effects cost, in words; `toggle_effect` and `use_item` pay
   them) and why an off toggle or the use would be refused now (`NotNow`, `UseNotNow`).
   **(default)** The recharge wording ("1 every 10 min", "2 every 1 h from City grid": the amount every so long, in
-  `ItemFuel.Describe`'s duration words, and the source's name when it recharges from one); the `DrawnBy` labels
-  ("power: ...", "item power: <item> - <effect>", "recharge: <item> <pool>"); `NotNow`/`UseNotNow` checked with
-  `ItemActivationService.RefusalAsync` as the 1 AP + 1 FAT cost type (the tools' default), without changing anything.
+  exact hours, minutes and seconds (`AgentItemPool.Every`), and the source's name when it recharges from one); the
+  `DrawnBy` labels ("power: ...", "item power: <item> - <effect>", "recharge: <item> <pool>"), listing every item the
+  NPC carries, equipped or not (`get_inventory`'s `NotNow` says when one can't be used now); `NotNow`/`UseNotNow`
+  checked with `ItemActivationService.RefusalAsync`, without changing anything, and set only when both action costs
+  (1 AP + 1 FAT and 2 AP) are refused, with the first's reason; a check that fails to read leaves them null.
+  Not yet: `ItemPools`' amounts are worked out from time alone, so an item recharging from a limited source that
+  ran dry can show more than it holds until the next advance settles it (the activation's check settles first).
 - **The proposals** (kinds `Power`, `Counter`, `Gather` and `ExtendedStep`, in the GM's approval queue like every other
   NPC action, `NpcProposalsPanel`): the cast, with its summary ("Grax casts Fireball at (12, 7): X 2 from fire mana");
   the counter ("Grax counters Alia's Bolt on Bo with Shadowbolt"); the gathering; joining and stepping an extended

@@ -182,8 +182,8 @@ public sealed record AgentItemPool(string Item, string Kind, string Name, long C
 {
     /// <summary>
     /// Builds it from an item's pool as it stands (<see cref="ItemPools.Of"/>), said by <paramref name="itemName"/>,
-    /// for <paramref name="npc"/>: how it recharges in words (<see cref="ItemFuel.Describe"/>'s duration words;
-    /// null when the pool never recharges), the source it recharges from by its id, and the source's name as the
+    /// for <paramref name="npc"/>: how it recharges in words (<see cref="Every"/>; null when the pool never
+    /// recharges), the source it recharges from by its id, and the source's name as the
     /// NPC carries it for the words.
     /// </summary>
     public static AgentItemPool From(string itemName, ItemPoolState pool, CharacterEdit npc)
@@ -193,13 +193,28 @@ public sealed record AgentItemPool(string Item, string Kind, string Name, long C
         string? recharge = null;
         if (definition.Recharge == ItemPoolRecharge.OverTime && definition.RechargeAmount > 0 && definition.RechargeSeconds > 0)
         {
-            var every = ItemFuel.Describe(definition.RechargeSeconds);
-            recharge = source == null
-                ? $"{definition.RechargeAmount} every {every}"
-                : $"{definition.RechargeAmount} every {every} from {npc.SourceName(source) ?? source}";
+            recharge = Every(definition.RechargeAmount, definition.RechargeSeconds);
+            if (source != null)
+                recharge += $" from {npc.SourceName(source) ?? source}";
         }
         return new AgentItemPool(itemName, PowerPools.Item(definition.Kind), pool.Name, pool.Current, pool.Max,
             recharge, source);
+    }
+
+    /// <summary>
+    /// A recharge rate in words, exactly (review finding 4: nothing rounded away): "1 every 10 min", "2 every 1 h 30 s".
+    /// </summary>
+    public static string Every(int amount, long seconds)
+    {
+        var parts = new List<string>();
+        long h = seconds / 3600, m = seconds % 3600 / 60, s = seconds % 60;
+        if (h > 0)
+            parts.Add($"{h} h");
+        if (m > 0)
+            parts.Add($"{m} min");
+        if (s > 0 || parts.Count == 0)
+            parts.Add($"{s} s");
+        return $"{amount} every {string.Join(" ", parts)}";
     }
 }
 
@@ -605,7 +620,7 @@ public class NpcAgentView
             var state = npc.TableSource(id);
             // The table's state recharge in words (null: unlimited, or it doesn't recharge)
             string? recharge = state?.Max != null && state.RechargeAmount > 0 && state.RechargeSeconds > 0
-                ? $"{state.RechargeAmount} every {ItemFuel.Describe(state.RechargeSeconds)}"
+                ? AgentItemPool.Every(state.RechargeAmount, state.RechargeSeconds)
                 : null;
             return new AgentSource(id, npc.SourceName(id) ?? id, state?.Max, PowerSources.Current(state, now),
                 npc.IsCutOffFrom(id), recharge, drawnBy.GetValueOrDefault(id));
