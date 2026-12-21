@@ -1124,6 +1124,84 @@ public class NpcAgentActions
 
     #endregion
 
+    #region Speech
+
+    /// <summary>
+    /// Proposes a line of speech by an NPC (design/NPC_AGENT_MCP.md stage 9): the GM approves it like
+    /// every other proposal, and on approval the table's log carries it (the NPC's name as its source,
+    /// <see cref="ActivityCategory.Speech"/>), so the players hear it; a hidden NPC's line is the GM's
+    /// to see (<see cref="ActivityLogVisibility"/>). Not an action: no AP or FAT, no -1 AS for having
+    /// acted, and it doesn't break the NPC's concentration. Refused at once when the NPC is dead or
+    /// passed out (it can't speak) or <paramref name="toId"/> isn't at the table; on approval the dead
+    /// and passed-out check runs again with fresh state (the table may have moved on while the GM
+    /// decided).
+    /// </summary>
+    /// <param name="text">What the NPC says; trimmed, 1 to 500 characters.</param>
+    /// <param name="toId">The character it speaks to (one at the table), or null for the whole table.</param>
+    /// <exception cref="AgentActionException">The line is empty or too long, the NPC can't speak, or the addressee isn't at the table.</exception>
+    /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    public async Task<AgentActionResult> SayAsync(Guid tableId, int npcId, string text, int? toId,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var line = text?.Trim() ?? "";
+        if (line.Length == 0)
+            throw new AgentActionException("The line to say can't be empty.");
+        if (line.Length > 500)
+            throw new AgentActionException("The line to say is too long: 500 characters at most.");
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        if (npc.IsDead || npc.IsPassedOut)
+            throw new AgentActionException($"{npc.Name} is {(npc.IsDead ? "dead" : "passed out")}: it can't speak.");
+        string? toName = null;
+        if (toId is { } targetId)
+        {
+            toName = characters.FirstOrDefault(c => c.CharacterId == targetId)?.CharacterName
+                ?? throw new AgentActionException($"Character {targetId} isn't at this table.");
+        }
+        var summary = toName == null
+            ? $"{npc.Name} says: \"{line}\""
+            : $"{npc.Name} says to {toName}: \"{line}\"";
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = npc.Name,
+            Kind = ProposalKind.Speech,
+            TargetId = toId,
+            Summary = summary
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        try
+        {
+            // The table may have moved on since the proposal: check again with fresh state
+            await RequireActiveTableAsync(tableId);
+            var (fresh, _) = await FetchNpcAsync(tableId, npcId);
+            if (fresh.IsDead || fresh.IsPassedOut)
+                throw new AgentActionException($"{fresh.Name} is {(fresh.IsDead ? "dead" : "passed out")} now.");
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the line can't be said: {ex.Message}", proposal.Id);
+        }
+
+        // The table's log: the NPC's own name as its source; a hidden NPC is heard only by the GM
+        _activityLog.Publish(new ActivityLogMessage
+        {
+            TableId = tableId,
+            Message = toName == null ? $"\"{line}\"" : $"To {toName}: \"{line}\"",
+            Source = npc.Name,
+            Category = ActivityCategory.Speech,
+            GmOnly = ActivityLogVisibility.GmOnly(npc)
+        });
+        return AgentActionResult.From(AgentActionOutcome.Done, summary, proposal.Id);
+    }
+
+    #endregion
+
     #region Medical treatment
 
     /// <summary>

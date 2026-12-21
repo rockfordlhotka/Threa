@@ -1371,6 +1371,138 @@ public class NpcAgentActionTests : TestBase
 
     #endregion
 
+    #region Speech
+
+    /// <summary>
+    /// The agent proposes a line of speech (design/NPC_AGENT_MCP.md stage 9), the GM approves, and
+    /// the table's log carries it: the NPC's own name as its source, the Speech category, and - for
+    /// an NPC the players can't see - GM-only.
+    /// </summary>
+    [TestMethod]
+    public async Task Say_GmApproves_PublishesTheLine()
+    {
+        var s = await SetupAsync();
+        var log = Services!.GetRequiredService<IActivityLogService>();
+
+        var say = s.Actions.SayAsync(s.TableId, s.Brigand, "Stand and deliver!", s.Guard);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Speech, proposal.Kind);
+        Assert.AreEqual("Brigand says to Guard: \"Stand and deliver!\"", proposal.Summary);
+        s.Queue.Approve(proposal.Id);
+        var result = await say;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var line = log.GetRecent(s.TableId).Single(m => m.Category == ActivityCategory.Speech);
+        Assert.AreEqual("Brigand", line.Source);
+        Assert.AreEqual("To Guard: \"Stand and deliver!\"", line.Message);
+        Assert.IsFalse(line.GmOnly, "a visible NPC's line is the table's");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Say_WithoutAnAddressee_TheLineIsTheNpcAlone()
+    {
+        var s = await SetupAsync();
+        var log = Services!.GetRequiredService<IActivityLogService>();
+
+        var say = s.Actions.SayAsync(s.TableId, s.Brigand, "You're surrounded.", null);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual("Brigand says: \"You're surrounded.\"", proposal.Summary);
+        s.Queue.Approve(proposal.Id);
+        var result = await say;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var line = log.GetRecent(s.TableId).Single(m => m.Category == ActivityCategory.Speech);
+        Assert.AreEqual("\"You're surrounded.\"", line.Message);
+    }
+
+    [TestMethod]
+    public async Task Say_HiddenNpc_TheLineIsGmOnly()
+    {
+        var s = await SetupAsync();
+        // The GM hides the Brigand from the players (its token leaves a player's SceneView)
+        SignIn(1, "Administrator");
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.VisibleToPlayers = false;
+        brigand = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+        var log = Services!.GetRequiredService<IActivityLogService>();
+
+        var say = s.Actions.SayAsync(s.TableId, s.Brigand, "You'll never take me alive.", null);
+        var proposal = await WaitForProposalAsync(s);
+        s.Queue.Approve(proposal.Id);
+        var result = await say;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var line = log.GetRecent(s.TableId).Single(m => m.Category == ActivityCategory.Speech);
+        Assert.IsTrue(line.GmOnly, "a hidden NPC is heard only by the GM");
+    }
+
+    [TestMethod]
+    public async Task Say_GmRejects_PublishesNothing()
+    {
+        var s = await SetupAsync();
+        var log = Services!.GetRequiredService<IActivityLogService>();
+
+        var say = s.Actions.SayAsync(s.TableId, s.Brigand, "Have mercy!", null);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.IsTrue(s.Queue.Reject(proposal.Id));
+        var result = await say;
+
+        Assert.AreEqual("Rejected", result.Outcome);
+        StringAssert.Contains(result.Message, "Brigand says: \"Have mercy!\"");
+        Assert.IsFalse(log.GetRecent(s.TableId).Any(m => m.Category == ActivityCategory.Speech),
+            "nothing reached the table's log");
+    }
+
+    [TestMethod]
+    public async Task Say_DeadNpc_Refused()
+    {
+        var s = await SetupAsync();
+        SignIn(1, "Administrator");
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.DiedAtGameTime = 1_000_000;
+        brigand = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.SayAsync(s.TableId, s.Brigand, "Any last words?", null));
+
+        StringAssert.Contains(ex.Message, "can't speak");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count, "nothing queued for the GM");
+    }
+
+    [TestMethod]
+    public async Task Say_AddresseeNotAtTheTable_Refused()
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.SayAsync(s.TableId, s.Brigand, "Hello?", 9999));
+
+        StringAssert.Contains(ex.Message, "isn't at this table");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count, "nothing queued for the GM");
+    }
+
+    [TestMethod]
+    public async Task Say_SecondLineWhileOneWaits_RefusedByTheQueue()
+    {
+        var s = await SetupAsync();
+
+        var first = s.Actions.SayAsync(s.TableId, s.Brigand, "First line.", null);
+        var proposal = await WaitForProposalAsync(s);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.SayAsync(s.TableId, s.Brigand, "Second line.", null));
+
+        StringAssert.Contains(ex.Message, "already has a line of speech waiting");
+        s.Queue.Reject(proposal.Id);
+        var result = await first;
+        Assert.AreEqual("Rejected", result.Outcome);
+    }
+
+    #endregion
+
     #region Defend
 
     [TestMethod]

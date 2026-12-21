@@ -541,7 +541,15 @@ else
     }
 
     // The announcement panel sends only non-blank text
-    private void SendAnnouncement(string text) => AddLogEntry(text, ActivityCategory.Announcement);
+    // The GM's own narration: marked so the NPC agent's Announcement wake hears it (and not the app's lines in the GM's name)
+    private void SendAnnouncement(string text) => ActivityLog.Publish(new ActivityLogMessage
+    {
+        TableId = TableId,
+        Message = text,
+        Source = "GM",
+        Category = ActivityCategory.Announcement,
+        IsGmNarration = true
+    });
 
     /// <summary>
     /// Saves the table and keeps the saved copy (the data portal returns a new instance). Returns

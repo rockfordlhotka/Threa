@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace GameMechanics.Messaging;
 
@@ -36,4 +37,16 @@ public interface IActivityLogService
     /// <param name="tableId">The table to get messages for.</param>
     /// <returns>Observable stream of messages.</returns>
     IObservable<ActivityLogMessage> GetStream(Guid tableId);
+
+    /// <summary>
+    /// The table's most recent lines with a <see cref="ActivityLogMessage.Sequence"/> greater than
+    /// <paramref name="afterSequence"/>, oldest first, at most <paramref name="max"/> of them: the
+    /// recent history of the table's log (design/NPC_AGENT_MCP.md stage 9: the NPC agent's
+    /// <c>get_table_log</c> reads it, and the watcher's announcement wake follows it with
+    /// <c>afterSequence</c>). What each implementation keeps, and for how long, is its own.
+    /// </summary>
+    /// <param name="tableId">The table to read.</param>
+    /// <param name="afterSequence">Return only lines published after this sequence (0: everything kept).</param>
+    /// <param name="max">At most this many lines (the most recent ones).</param>
+    IReadOnlyList<ActivityLogMessage> GetRecent(Guid tableId, long afterSequence = 0, int max = 50);
 }

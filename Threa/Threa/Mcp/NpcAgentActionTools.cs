@@ -15,7 +15,7 @@ namespace Threa.Mcp;
 
 /// <summary>
 /// MCP tools for an NPC agent's actions: attack, defend, stances, skill checks, medical treatment,
-/// rest, reload and unload, equip and unequip, item effects and use, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
+/// rest, reload and unload, equip and unequip, item effects and use, a line of speech, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
 /// (<see cref="NpcAgentActions"/>); the call waits for the GM, and for an exchange, until it
 /// resolves. They run as Tasks extension tasks when the client opts in (<see cref="NpcAgentCallMode"/>).
 /// On the battle map, <c>move</c>, <c>turn</c>, <c>set_posture</c> and <c>set_door</c> aren't proposals: they're done at once.
@@ -33,6 +33,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string ActInNextPhase = "act_in_next_phase";
     public const string SetStance = "set_stance";
     public const string SetDisposition = "set_disposition";
+    public const string Say = "say";
     public const string UseSkill = "use_skill";
     public const string Rest = "rest";
     public const string Reload = "reload";
@@ -278,6 +279,28 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 ?? throw new McpException("disposition must be Hostile, Neutral or Friendly.");
             return actions.SetDispositionAsync(tableId, npcId, chosen, reason, cancellationToken);
         });
+    }
+
+    [McpServerTool(Name = Say, Title = "Have an NPC say a line", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes a line of speech by one of your NPCs: `text` (trimmed, 1 to 500 characters), spoken in " +
+                 "character, and optional `toId` (a character at the table it speaks to). " +
+                 "The GM approves or rejects it first, and on approval the table's log carries the line (the NPC's " +
+                 "name as its source), so the players hear it - a hidden NPC's line is the GM's to see. Not an " +
+                 "action: no AP or FAT, no -1 AS for having acted, and it doesn't break the NPC's concentration. " +
+                 "Keep lines short; never let the NPC say what only the GM knows (a GM-only log line, its Notes " +
+                 "or TemplateNotes) or what it can't know. A surrender or a parley can go with `set_disposition`. " +
+                 "Refused at once while the NPC is dead or passed out (it can't speak) or `toId` isn't at the table." +
+                 WaitsForGm)]
+    public async Task<AgentActionResult> SayAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("What the NPC says: trimmed, 1 to 500 characters.")] string text,
+        [Description("Optional: the character it speaks to (its id, from get_table_state).")] int? toId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.SayAsync(tableId, npcId, Required(text, nameof(text)), toId, cancellationToken));
     }
 
     [McpServerTool(Name = UseSkill, Title = "Use a skill or attribute", ReadOnly = false, Destructive = false,

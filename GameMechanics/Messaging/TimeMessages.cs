@@ -237,6 +237,21 @@ public class ActivityLogMessage
     /// skill roll: it can give a hidden NPC away).
     /// </summary>
     public bool GmOnly { get; init; }
+
+    /// <summary>
+    /// The GM typed it into the GM table's announcement box (narration for the table), as opposed to an
+    /// announcement the app writes in the GM's name (a disposition change, an NPC revealed, a trap noticed). The NPC
+    /// agent's <c>Announcement</c> wake fires on these only (design/NPC_AGENT_MCP.md stage 9).
+    /// </summary>
+    public bool IsGmNarration { get; init; }
+
+    /// <summary>
+    /// The line's place in the table's log: set by <see cref="IActivityLogService.Publish"/> when the line
+    /// is published, increasing across the whole process, so a reader can ask for the lines after one it
+    /// has seen (<see cref="IActivityLogService.GetRecent"/>: the NPC agent's <c>get_table_log</c> and
+    /// the watcher's announcement wake). 0 until published.
+    /// </summary>
+    public long Sequence { get; set; }
 }
 
 /// <summary>
@@ -254,6 +269,8 @@ public enum ActivityCategory
     Announcement,
     /// <summary>Character actions (skills, spells, etc.).</summary>
     Action,
+    /// <summary>An NPC speaking a line proposed by its agent and approved by the GM (design/NPC_AGENT_MCP.md stage 9): italic on every screen.</summary>
+    Speech,
     /// <summary>Damage or healing applied.</summary>
     Health,
     /// <summary>Effects applied or removed.</summary>

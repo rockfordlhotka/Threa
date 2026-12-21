@@ -392,9 +392,12 @@ public class NpcTurnWatcherTests : TestBase
         await dispositions.SetAsync(s.TableId, s.Brigand, NpcDisposition.Friendly, null);
         var result = await wait;
 
-        var need = Only(result, "SideChanged");
+        var need = result.Needs.Single(n => n.Kind == "SideChanged" && n.IsNew);
         CollectionAssert.AreEqual(new[] { s.Brigand }, need.NpcIds.ToArray());
         StringAssert.Contains(need.Message, "Brigand is now Friendly: on the party's side");
+        // The change's log line ("Brigand is now Friendly", an Announcement in the GM's name) isn't the GM's
+        // narration: it doesn't come again as an Announcement need
+        Assert.IsFalse(result.Needs.Any(n => n.Kind == "Announcement"), Describe(result));
 
         // Reported once: the next wait with the new cursor doesn't see it again
         var again = await s.Watcher.WaitAsync(s.TableId, result.Cursor, Short);
@@ -415,7 +418,7 @@ public class NpcTurnWatcherTests : TestBase
         await dispositions.SetAsync(s.TableId, s.Brigand, NpcDisposition.Hostile, null);
         var result = await wait;
 
-        var need = Only(result, "SideChanged");
+        var need = result.Needs.Single(n => n.Kind == "SideChanged" && n.IsNew);
         StringAssert.Contains(need.Message, "Brigand is now Hostile: against the party");
     }
 
@@ -434,5 +437,160 @@ public class NpcTurnWatcherTests : TestBase
         var s = await SetupAsync(inCombat: true);
 
         await Assert.ThrowsExactlyAsync<AgentActionException>(() => s.Watcher.WaitAsync(s.TableId, "not-a-cursor", Short));
+    }
+
+    // ---- The GM's announcements (design/NPC_AGENT_MCP.md stage 9) ----
+
+    private IActivityLogService ActivityLog => Services!.GetRequiredService<IActivityLogService>();
+
+    // The GM's narration, as GmTable.razor's SendAnnouncement publishes it
+    private void Narrate(Guid tableId, string text) => ActivityLog.Publish(new ActivityLogMessage
+    {
+        TableId = tableId, Message = text, Source = "GM", Category = ActivityCategory.Announcement, IsGmNarration = true
+    });
+
+    [TestMethod]
+    public async Task Wait_GmAnnouncementAfterTheCursor_WakesAndIsNew()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var first = await s.Watcher.PeekAsync(s.TableId);
+        Assert.IsFalse(first.Needs.Any(n => n.Kind == "Announcement"), Describe(first));
+
+        var wait = await StartWaitingAsync(s, first.Cursor);
+        // The GM announces to the table, as GmTable.razor's SendAnnouncement publishes it
+        Narrate(s.TableId, "The doors close behind you.");
+        var result = await wait;
+
+        var need = Only(result, "Announcement");
+        CollectionAssert.AreEqual(Array.Empty<int>(), need.NpcIds.ToArray());
+        StringAssert.Contains(need.Message, "The GM announces: \"The doors close behind you.\"");
+    }
+
+    [TestMethod]
+    public async Task Wait_AnnouncementBeforeTheCursor_IsNotListed()
+    {
+        var s = await SetupAsync(inCombat: false);
+        Narrate(s.TableId, "An old announcement.");
+
+        // The first call has no logseq: key in its cursor yet, so none is news; its cursor then
+        // carries the log's sequence, and the old announcement is not listed again
+        var first = await s.Watcher.WaitAsync(s.TableId, null, Short);
+        Assert.AreEqual("TimedOut", first.Status, Describe(first));
+        Assert.IsFalse(first.Needs.Any(n => n.Kind == "Announcement"), Describe(first));
+
+        var wait = await StartWaitingAsync(s, first.Cursor);
+        Narrate(s.TableId, "A newer announcement.");
+        var result = await wait;
+
+        var need = Only(result, "Announcement");
+        StringAssert.Contains(need.Message, "A newer announcement.");
+        Assert.IsFalse(result.Needs.Any(n => n.Message.Contains("An old announcement")),
+            "the announcement before the cursor is not listed");
+    }
+
+    [TestMethod]
+    public async Task Wait_NonGmOrNonAnnouncementLines_DoesNotWake()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var wait = await StartWaitingAsync(s, null);
+
+        // The table's other log lines don't churn the agent: not a GM announcement
+        ActivityLog.Publish(s.TableId, "The GM clears their throat.", "GM");
+        ActivityLog.Publish(s.TableId, "The round begins.", "System", ActivityCategory.Time);
+        ActivityLog.Publish(s.TableId, "Brigand says: \"Hey.\"", "Brigand", ActivityCategory.Speech);
+        ActivityLog.Publish(s.TableId, "An announcement from no one in particular.", "Brigand", ActivityCategory.Announcement);
+        // An announcement the app writes in the GM's name (a disposition change, an NPC revealed) isn't narration
+        ActivityLog.Publish(s.TableId, "Brigand appears!", "GM", ActivityCategory.Announcement);
+
+        var result = await wait;
+
+        Assert.AreEqual("TimedOut", result.Status, Describe(result));
+    }
+
+    // ---- A player character walking into an NPC's sight out of combat (design/NPC_AGENT_MCP.md stage 10) ----
+
+    private ISceneDal SceneDal => Services!.GetRequiredService<ISceneDal>();
+    private ITableDal TableDal => Services!.GetRequiredService<ITableDal>();
+
+    /// <summary>Puts up a 20 × 20 scene (1.5 m squares) with these walls and tokens (positions in squares),
+    /// as the table's active scene.</summary>
+    private async Task<int> SceneAsync(Guid tableId, IEnumerable<MapWallDto> walls,
+        params (int CharacterId, double X, double Y)[] tokens)
+    {
+        var scene = await SceneDal.AddSceneAsync(new SceneDto
+        {
+            TableId = tableId,
+            Name = "Keep",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = 1.5 },
+                Walls = walls.ToList()
+            }
+        });
+        foreach (var (id, x, y) in tokens)
+            await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = id, Name = $"#{id}", X = x, Y = y });
+        await TableDal.SetActiveSceneAsync(tableId, scene.Id);
+        return scene.Id;
+    }
+
+    private static MapWallDto Wall(double ax, double ay, double bx, double by) =>
+        new() { Id = Guid.NewGuid(), A = new() { X = ax, Y = ay }, B = new() { X = bx, Y = by } };
+
+    private async Task<SceneTokenDto> TokenOfAsync(int sceneId, int characterId) =>
+        (await SceneDal.GetTokensAsync(sceneId)).Single(t => t.CharacterId == characterId);
+
+    [TestMethod]
+    public async Task Wait_PcWalksIntoAnNpcsSight_OutOfCombat_WakesWithSighted()
+    {
+        var s = await SetupAsync(inCombat: false);
+        // The Brigand north of a wall, the Guard south of it: out of the Brigand's sight to start with
+        var sceneId = await SceneAsync(s.TableId, [Wall(0, 4, 20, 4)], (s.Brigand, 1.5, 1.5), (s.Guard, 1.5, 6.5));
+        var first = await s.Watcher.PeekAsync(s.TableId);
+        Assert.IsFalse(first.Needs.Any(n => n.Kind == "Sighted"), Describe(first));
+
+        var wait = await StartWaitingAsync(s, first.Cursor);
+        // The Guard walks round the wall into the Brigand's sight: a player's move publishes a map
+        // update, which wakes the out-of-combat wait
+        await SceneDal.MoveTokenAsync((await TokenOfAsync(sceneId, s.Guard)).Id, 5.5, 1.5);
+        Services!.GetRequiredService<IMapUpdateService>().Publish(new MapUpdateMessage
+        {
+            TableId = s.TableId, Kind = MapUpdateKind.TokenMoved
+        });
+        var result = await wait;
+
+        var need = Only(result, "Sighted");
+        CollectionAssert.AreEqual(new[] { s.Brigand }, need.NpcIds.ToArray());
+        StringAssert.Contains(need.Message, "Brigand sees Guard");
+        StringAssert.Contains(need.Message, "5 m to the E");
+
+        // The same sighting with the cursor isn't new: an event, listed only when it's new
+        var again = await s.Watcher.PeekAsync(s.TableId, result.Cursor);
+        Assert.AreEqual("TimedOut", again.Status, Describe(again));
+        Assert.IsFalse(again.Needs.Any(n => n.Kind == "Sighted"), Describe(again));
+    }
+
+    [TestMethod]
+    public async Task Wait_FirstCall_CurrentSightingsAreNew()
+    {
+        var s = await SetupAsync(inCombat: false);
+        // The Guard stands in the Brigand's sight before the agent's first call: its starting picture
+        await SceneAsync(s.TableId, [], (s.Brigand, 1.5, 1.5), (s.Guard, 5.5, 1.5));
+
+        var first = await s.Watcher.PeekAsync(s.TableId);
+
+        var need = Only(first, "Sighted");
+        StringAssert.Contains(need.Message, "Brigand sees Guard");
+    }
+
+    [TestMethod]
+    public async Task Wait_InCombat_NoSightedNeeds()
+    {
+        var s = await SetupAsync(inCombat: true);
+        // Both tokens in plain sight: in combat the sight read is skipped, so nothing to report
+        await SceneAsync(s.TableId, [], (s.Brigand, 1.5, 1.5), (s.Guard, 3.5, 1.5));
+
+        var peek = await s.Watcher.PeekAsync(s.TableId);
+
+        Assert.IsFalse(peek.Needs.Any(n => n.Kind == "Sighted"), Describe(peek));
     }
 }
