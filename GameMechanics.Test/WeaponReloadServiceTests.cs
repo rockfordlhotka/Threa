@@ -74,4 +74,18 @@ public class WeaponReloadServiceTests
         CollectionAssert.AreEqual(new[] { rounds },
             WeaponReloadService.CompatibleSources(Weapon(0, 6, "SingleRound", loose: true), sources).ToArray());
     }
+
+    [TestMethod]
+    [DataRow("Quiver", "SingleRound", true)]
+    [DataRow("Clip", "SingleRound", true)]
+    [DataRow("Speedloader", "Cylinder", true)]
+    [DataRow("Speedloader", "SingleRound", false)]
+    [DataRow("Magazine", "SingleRound", false)]
+    public void CompatibleSources_LooseRoundWeapon_TakesRoundsFromWhatFeedsIt(string containerType, string reloadType, bool fits)
+    {
+        var source = Magazine(10);
+        source.ContainerType = containerType;
+
+        Assert.AreEqual(fits, WeaponReloadService.CompatibleSources(Weapon(0, 1, reloadType, loose: true), [source]).Any());
+    }
 }

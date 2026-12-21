@@ -849,6 +849,7 @@ public class TimeAdvancementService
             {
                 var weaponState = WeaponAmmoState.FromJson(weapon.CustomProperties);
                 weaponState.LoadedAmmo += payload.RoundsToLoad;
+                weaponState.LoadedAmmoType = payload.AmmoType ?? weaponState.LoadedAmmoType;
                 weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(
                     weapon.CustomProperties, weaponState);
                 await _itemDal.UpdateItemAsync(weapon);

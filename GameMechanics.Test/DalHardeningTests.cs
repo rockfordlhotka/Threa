@@ -304,13 +304,15 @@ public class DalHardeningTests : TestBase
                 {Weapon(705, "Spear", "", @",""isThrown"":true", "staff")},
                 (706, json_object('Name', '9mm magazine', 'ItemType', 16, 'CustomProperties', '{{""isAmmoContainer"":true,""ammoType"":""9mm""}}')),
                 (707, json_object('Name', 'River pebble', 'ItemType', 15, 'CustomProperties', '{{""ammoType"":""stone""}}')),
+                (709, json_object('Name', 'Quiver', 'ItemType', 16, 'CustomProperties', '{{""isAmmoContainer"":true,""ammoType"":""Arrow"",""containerType"":""Quiver""}}')),
+                (710, json_object('Name', 'Old arrow', 'ItemType', 15, 'IsActive', json('false'), 'CustomProperties', '{{""ammoType"":""Arrow""}}')),
                 (708, json_object('Name', 'Rope', 'ItemType', 0, 'CustomProperties', ''));");
 
         await RestartAsync();
         var dal = Services!.GetRequiredService<IItemTemplateDal>();
         var first = await dal.GetAllTemplatesAsync();
         bool TakesLoose(int id) => RangedWeaponProperties.FromJson(first.Single(t => t.Id == id).CustomProperties)!.AcceptsLooseAmmo;
-        Assert.IsTrue(TakesLoose(701));
+        Assert.IsTrue(TakesLoose(701), "a quiver isn't a magazine");
         Assert.IsTrue(TakesLoose(702));
         Assert.IsFalse(TakesLoose(703), "loaded from its magazine");
         Assert.IsTrue(TakesLoose(704));
@@ -320,7 +322,7 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual("polearms", first.Single(t => t.Id == 705).RelatedSkill);
         Assert.AreEqual("hand-to-hand", first.Single(t => t.Id == 701).RelatedSkill);
 
-        var added = first.Where(t => t.Id > 708).ToList();
+        var added = first.Where(t => t.Id > 710).ToList();
         CollectionAssert.AreEquivalent(new[] { "Arrow", "Heavy crossbow bolt" }, added.Select(t => t.Name).ToArray(),
             "only for the stored weapons, and not where the GM has a round of the type");
         var arrow = added.Single(t => t.Name == "Arrow");
@@ -333,7 +335,7 @@ public class DalHardeningTests : TestBase
         // Run again: nothing more
         await ExecuteAsync("DELETE FROM SchemaVersion WHERE Version >= 35;");
         await RestartAsync();
-        Assert.AreEqual((long)first.Count, await CountAsync("SELECT COUNT(*) FROM ItemTemplates"));
+        Assert.AreEqual(first.Count, (await dal.GetAllTemplatesAsync()).Count);
 
         // A database instance checks its schema once: open the file again, as an app restart would
         async Task RestartAsync()

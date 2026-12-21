@@ -1,6 +1,7 @@
 Name,Description,ShortDescription,Weight,Volume,Value,Rarity,AmmoType,Capacity,ContainerType,AllowedAmmoTypes
 Arrow quiver,Standard quiver for holding arrows,Holds arrows,2,3,10,Common,Arrow,12,Quiver,Arrow
-Crossbow bolt case,Case for crossbow bolts,Holds bolts,1.5,2,12,Common,Bolt,10,Quiver,Bolt
+Light bolt case,Case for light crossbow bolts,Holds bolts,1.5,2,12,Common,Light bolt,10,Quiver,Light bolt
+Heavy bolt case,Case for heavy crossbow bolts,Holds bolts,1.5,2,12,Common,Heavy bolt,10,Quiver,Heavy bolt
 9mm magazine,Standard 9mm pistol magazine,9mm mag,0.3,0.02,5,Common,9mm,15,Magazine,9mm
 9mm extended magazine,Extended 9mm pistol magazine,9mm ext mag,0.4,0.03,15,Uncommon,9mm,25,Magazine,9mm
 5mm magazine,Standard 5mm rifle magazine,5mm mag,0.4,0.03,8,Common,5mm,30,Magazine,5mm

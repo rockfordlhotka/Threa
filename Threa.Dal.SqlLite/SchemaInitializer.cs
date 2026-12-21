@@ -1078,8 +1078,9 @@ internal static class SchemaInitializer
     // was ever imported for them, so they couldn't be loaded. This only mends weapons already stored: a new database has
     // none and gets nothing.
     // - A weapon loaded a round at a time takes loose rounds, unless a magazine of its ammo type exists (the 9mm pistol,
-    //   which is loaded from its magazine).
+    //   which is loaded from its magazine). A quiver, clip or speedloader isn't one: rounds are taken out of it.
     // - The ammunition a stored weapon takes is added when no template of that type is stored (the GM's own is kept).
+    // - Deleted (inactive) templates don't count: the game doesn't show them.
     //   It adds no damage of its own: a bow's damage is the bow's, a gun's is its round's.
     // - The spear's and javelin's melee skill was "staff", which isn't a skill: it is polearms, as the Staff's.
     private static void WireLooseAmmo(SqliteConnection connection, SqliteTransaction transaction)
@@ -1091,7 +1092,8 @@ internal static class SchemaInitializer
             read.CommandText = "SELECT Id, Json FROM ItemTemplates ORDER BY Id";
             using var reader = read.ExecuteReader();
             while (reader.Read())
-                if (ParseObject(reader.GetString(1)) is { } json)
+                if (ParseObject(reader.GetString(1)) is { } json
+                    && !(json["IsActive"] is JsonValue active && active.TryGetValue<bool>(out var isActive) && !isActive))
                     templates.Add((reader.GetInt64(0), json, ParseObject(Text(json, "CustomProperties"))));
         }
 
@@ -1103,7 +1105,10 @@ internal static class SchemaInitializer
             if (settings == null || Text(settings, "ammoType") is not { Length: > 0 } type)
                 continue;
             if (IsType(json, ItemType.AmmoContainer) || (IsType(json, ItemType.Ammunition) && Flag(settings, "isContainer")))
-                magazineTypes.Add(type);
+            {
+                if (Text(settings, "containerType")?.ToLowerInvariant() is not ("quiver" or "clip" or "speedloader"))
+                    magazineTypes.Add(type);
+            }
             else if (IsType(json, ItemType.Ammunition))
                 roundTypes.Add(type);
         }

@@ -44,6 +44,17 @@ public class ItemDataFileTests
     }
 
     [TestMethod]
+    public void AmmoContainers_HoldAmmoInTheFiles()
+    {
+        var rounds = Read("ammo.csv").Select(a => a["AmmoType"]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var container in Read("ammo-containers.csv"))
+        {
+            Assert.IsTrue(rounds.Contains(container["AmmoType"]), $"{container["Name"]}: no {container["AmmoType"]} ammunition");
+            Assert.AreEqual(container["AmmoType"], container["AllowedAmmoTypes"], container["Name"]);
+        }
+    }
+
+    [TestMethod]
     [DataRow("Short bow", "archery")]
     [DataRow("Straight bow", "archery")]
     [DataRow("Long bow", "archery")]

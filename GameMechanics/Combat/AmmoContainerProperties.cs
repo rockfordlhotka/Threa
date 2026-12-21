@@ -98,6 +98,23 @@ public static class AmmoContainerType
 
     public static readonly string[] ValidTypes = [Magazine, Quiver, Speedloader, Belt, Clip, PowerCell];
 
+    /// <summary>
+    /// Whether rounds are taken out of this type of container into the weapon (a quiver, a clip, a speedloader),
+    /// instead of it going into the weapon as a magazine does.
+    /// </summary>
+    public static bool IsFeeder(string? type) => Is(type, Quiver) || Is(type, Clip) || Is(type, Speedloader);
+
+    /// <summary>
+    /// Whether this type of container loads a weapon that takes loose rounds, as
+    /// <see cref="Items.AmmoCompatibilityValidator.CanLoadContainerIntoWeapon"/> pairs them.
+    /// </summary>
+    public static bool FeedsLooseWeapon(string? type, string reloadType) =>
+        Is(type, Quiver)
+        || (Is(type, Clip) && Is(reloadType, "SingleRound"))
+        || (Is(type, Speedloader) && Is(reloadType, "Cylinder"));
+
+    private static bool Is(string? a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
     public static bool IsValid(string type)
     {
         return ValidTypes.Contains(type, StringComparer.OrdinalIgnoreCase);

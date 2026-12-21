@@ -133,13 +133,13 @@ practice. A school the GM added has no default here and is untouched.
 loose rounds, and there was no ammunition for the bows, crossbows and slingshot, so none of them could be loaded.
 
 **Changes:**
-- A ranged weapon with reload type `SingleRound` gets `acceptsLooseAmmo` true, unless an ammo container of its ammo
-  type is stored (the 9mm pistol is loaded from its magazine).
+- A ranged weapon with reload type `SingleRound` gets `acceptsLooseAmmo` true, unless a magazine of its ammo type is
+  stored (the 9mm pistol is loaded from its magazine; a quiver, clip or speedloader doesn't count).
 - Arrow, Light crossbow bolt, Heavy crossbow bolt and Sling stone are added, each only if a stored weapon takes that
   ammo type and no loose ammunition of it is stored. They add no damage: a bow's damage is its own SV modifier.
 - A weapon whose melee skill is `staff` (the spear and javelin; there is no such skill) gets `polearms`.
 
-**Note:** A new database has no item templates, so nothing is added to it. Re-running changes nothing.
+**Note:** Deleted (inactive) templates are ignored. A new database has no item templates, so nothing is added to it. Re-running changes nothing.
 
 ## Adding New Migrations
 

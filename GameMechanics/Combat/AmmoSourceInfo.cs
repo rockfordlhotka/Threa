@@ -38,6 +38,17 @@ public class AmmoSourceInfo
     public bool IsLooseAmmo { get; set; }
 
     /// <summary>
+    /// What kind of container it is (<see cref="AmmoContainerType"/>), or null for loose ammo.
+    /// </summary>
+    public string? ContainerType { get; set; }
+
+    /// <summary>
+    /// Whether rounds are taken out of it to load a weapon and it stays with the character (a quiver, a clip, a
+    /// speedloader), instead of it going into the weapon as a magazine does.
+    /// </summary>
+    public bool IsFeeder => !IsLooseAmmo && AmmoContainerType.IsFeeder(ContainerType);
+
+    /// <summary>
     /// Damage modifier from this ammo type.
     /// </summary>
     public int DamageModifier { get; set; }
