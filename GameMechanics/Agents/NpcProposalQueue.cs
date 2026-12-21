@@ -30,7 +30,10 @@ public enum ProposalKind
     /// <summary>Stage 12: gathering mana for a school.</summary>
     Gather,
     /// <summary>Stage 12: joining an extended action or taking a step in one.</summary>
-    ExtendedStep
+    ExtendedStep,
+    /// <summary>An NPC's disposition change (design/NPC_DISPOSITION.md): it surrenders, switches sides,
+    /// is won over, turns on the party. The GM approves or rejects it.</summary>
+    Disposition
     // No Move: an agent moves its NPCs at once (Rocky 2026-12-07; NpcAgentActions.MoveAsync), as it turns them
 }
 
@@ -167,6 +170,7 @@ public class NpcProposalQueue
         ProposalKind.Counter => "counter",
         ProposalKind.Gather => "mana gathering",
         ProposalKind.ExtendedStep => "extended action step",
+        ProposalKind.Disposition => "disposition change",
         _ => "buy-forward declaration"
     };
 }

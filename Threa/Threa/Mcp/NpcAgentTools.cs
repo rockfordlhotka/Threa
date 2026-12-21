@@ -18,7 +18,8 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
     [McpServerTool(Name = "get_table_state", Title = "Get table state",
         ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Gets the table you run NPCs for: its status, whether it is in combat, the round, " +
-                 "the game time, every NPC (with FAT/VIT pools, AP, wounds and effects), the player " +
+                 "the game time, every NPC (with FAT/VIT pools, AP, wounds, effects and disposition - " +
+                 "its Side: Party, None or Against party; set_disposition proposes a change), the player " +
                  "characters in brief (use observe_character for more), how many attacks on NPCs are waiting, " +
                  "and in combat the round timeline: the stage (Start, BuyBackCall, Timeline, BuyForwardCall), " +
                  "the current and next phase around the primary phase P (\"P-2\", \"P\", \"P+1\") and who acts in which phase. " +
@@ -31,7 +32,7 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
         ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Gets one NPC's full sheet: attributes, skills with ability scores (AS), equipped " +
                  "items, active effects (each with a Suppressed reason when it is suppressed - the effect stays on " +
-                 "the character but does nothing while suppressed), combat stance (set_stance) and pools, PowerPools: its mana, one per school whose mana skill " +
+                 "the character but does nothing while suppressed), combat stance (set_stance), disposition and its Side (set_disposition proposes a change) and pools, PowerPools: its mana, one per school whose mana skill " +
                  "it has (Kind \"mana:fire\", Current and Max, the skill's level), and LastConcentrationCheck: the roll of " +
                  "the last skill it used that needs concentration first (use_skill), made when that concentration " +
                  "completed, or why it wasn't rolled. Size: its species' size (Tiny, Small, Medium, Large, Huge): its token's " +

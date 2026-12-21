@@ -195,6 +195,7 @@ public class NpcAgentActions
     private readonly ManaGatheringService _gathering;
     private readonly ExtendedActionService _extendedActions;
     private readonly IExtendedActionDal _extendedActionDal;
+    private readonly GamePlay.NpcDispositionService _dispositions;
     private readonly ILogger<NpcAgentActions>? _logger;
 
     public NpcAgentActions(
@@ -226,6 +227,7 @@ public class NpcAgentActions
         ManaGatheringService gathering,
         ExtendedActionService extendedActions,
         IExtendedActionDal extendedActionDal,
+        GamePlay.NpcDispositionService dispositions,
         ILogger<NpcAgentActions>? logger = null)
     {
         _prompts = prompts;
@@ -235,6 +237,7 @@ public class NpcAgentActions
         _gathering = gathering;
         _extendedActions = extendedActions;
         _extendedActionDal = extendedActionDal;
+        _dispositions = dispositions;
         _logger = logger;
         _map = map;
         _npcMap = npcMap;
@@ -1054,6 +1057,61 @@ public class NpcAgentActions
         if (CombatService.StanceRefusal(npc, stance, options, cost) is { } refusal)
             throw new AgentActionException(refusal);
         return (npc, options);
+    }
+
+    #endregion
+
+    #region Disposition
+
+    /// <summary>
+    /// Proposes an NPC's disposition change (design/NPC_DISPOSITION.md): it surrenders, switches
+    /// sides, is won over, turns on the party, or is betrayed. Rocky's standing ruling: agents
+    /// propose, the GM approves or rejects; no editing. On approval the disposition is set through
+    /// <see cref="GamePlay.NpcDispositionService"/> (checked again with fresh state: the NPC may have
+    /// died or changed side meanwhile), and the table's log says it (the service writes the line).
+    /// </summary>
+    /// <param name="reason">Why the NPC turns; shown to the GM with the proposal.</param>
+    /// <exception cref="AgentActionException">The NPC is dead, or already has that disposition.</exception>
+    public async Task<AgentActionResult> SetDispositionAsync(Guid tableId, int npcId, Threa.Dal.Dto.NpcDisposition disposition, string? reason,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        if (npc.IsDead)
+            throw new AgentActionException($"{npc.Name} is dead: it can't turn.");
+        if (npc.DefaultDisposition == disposition)
+            throw new AgentActionException($"{npc.Name} is already {disposition}.");
+        var summary = string.IsNullOrWhiteSpace(reason)
+            ? $"{npc.Name} turns {disposition}"
+            : $"{npc.Name} turns {disposition}: {reason.Trim()}";
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = npc.Name,
+            Kind = ProposalKind.Disposition,
+            Summary = summary
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        string done;
+        try
+        {
+            // The table may have moved on since the proposal: check again with fresh state
+            await RequireActiveTableAsync(tableId);
+            var (fresh, _) = await FetchNpcAsync(tableId, npcId);
+            if (fresh.IsDead)
+                throw new AgentActionException($"{fresh.Name} is dead.");
+            done = (await _dispositions.SetAsync(tableId, npcId, disposition, "agent, GM approved")).Message;
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the disposition can't be changed now: {ex.Message}", proposal.Id);
+        }
+        return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id);
     }
 
     #endregion

@@ -424,3 +424,27 @@ every other NPC action, `NpcProposalsPanel`):
   and extended actions it sees are the GM's view (hidden NPCs, hidden TVs), because the NPCs are the GM's.
 - **(default)** A ritual is begun by the NPC itself (`activate_power` on a ritual power, `BeginRitualAsync`), the
   caster joining at once; its steps pour the power in.
+
+### 8. Dispositions in play (done)
+
+An NPC's disposition (its side: Hostile, Neutral, Friendly — design/NPC_DISPOSITION.md) can change
+in play. The agent proposes a switch with **`set_disposition`** (`npcId`, `disposition`, optional
+`reason` for the GM): a proposal the GM approves or rejects like every other NPC action (Rocky's
+standing ruling: agents propose, the GM decides), kind `Disposition` in the approval queue, refused
+before the queue for a dead NPC or one that already has the disposition. On approval the
+disposition is saved through `NpcDispositionService` (the GM's own changes go through the same
+service) and the table's log says it, naming "agent, GM approved".
+
+The agent **hears about switches** through `wait_for_npc_turn`'s new need kind **`SideChanged`**:
+every NPC's side is reported with the key `side:{npcId}:{disposition}`, and the item is news only
+when the NPC changed side since the cursor (an event, not an open decision; an NPC with no side key
+in the cursor isn't news). `NpcDispositionNotifier` wakes a waiting call at once when a disposition
+changes. `get_table_state`/`get_npc` give the NPC's `Side` ("Party", "None" or "Against party")
+besides its `Disposition`.
+
+**Decisions taken (defaults, Rocky to confirm):**
+
+- **(default)** The activity-log line for a change is GM-only when the NPC is hidden from players
+  (`ActivityLogVisibility`), else the table's: a visible NPC's disposition icon is already public.
+- **(default)** The map colours an NPC token's ring by its disposition (hostile red, neutral grey,
+  friendly green; the grey and green are defaults) — design/NPC_DISPOSITION.md "The map".

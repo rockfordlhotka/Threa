@@ -1,0 +1,86 @@
+# NPC Dispositions
+
+**Status: built.** An NPC's disposition is its **side** in the fight, and it can change in play: the
+GM turns an NPC at their table, or an NPC agent proposes the turn and the GM approves it. The
+sides were already read by the battle map (design/BATTLE_MAP.md "Leaving Melee Range") and the
+GM dashboard's grouping; this is what makes them movable.
+
+## The three dispositions
+
+`Threa.Dal/Dto/NpcDisposition.cs` — `Hostile`, `Neutral`, `Friendly`. What they mean at the table:
+
+- **Hostile** — against the party. The default for spawned enemies: PCs and Friendly NPCs are on
+  one side, Hostile NPCs on the other (`SceneCommands.Opposed`: PCs + Friendly NPCs vs Hostile
+  NPCs; a neutral NPC is nobody's).
+- **Neutral** — on nobody's side. Fights no one unless attacked; then it defends, flees, or — if
+  provoked — proposes a switch to Hostile (the agent's `set_disposition`).
+- **Friendly** — on the party's side: it helps and protects the player characters, fights Hostile
+  NPCs, and never attacks a PC unless the GM says so.
+
+Nothing **enforces** the sides: nothing stops a PC or an NPC attacking a Friendly or Neutral NPC —
+it's the GM's table, and a betrayal mid-fight is a story beat, not a rules refusal. The map's
+leave-reach rule reads the sides (an opponent is the other side's character token), and the GM
+dashboard groups the NPCs by their disposition.
+
+## Where it's stored
+
+`Character.DefaultDisposition` (the DTO) / `CharacterEdit.DefaultDisposition`. For a **spawned NPC
+that field IS its current disposition**; on an NPC template it's the default for spawning
+(`NpcSpawner` copies it). No separate field, no schema change: the GM dashboard
+(`TableCharacterInfo.Disposition`), the NPC agent view (`AgentNpcSummary.Disposition` and its
+`Side`: "Party", "None" or "Against party"), the map's token info (`SceneView`'s `Disposition`,
+read live from the character JSON) and the watcher all read it.
+
+## Changing it in play
+
+- **The GM**: the character modal's disposition select (next to Hide/Reveal, GM only, NPCs only)
+  runs the `NpcDispositionSetter` command (the table GM only, like the other GM character commands;
+  the character must be at the table). The service publishes a `CharacterUpdateMessage`
+  ("Now {disposition}") and a map characters-changed update, so the GM dashboard's groups, the icons
+  and the map follow, whether the GM or an approved agent proposal made the change.
+- **The NPC agent** (`set_disposition`): a **proposal the GM approves or rejects** — Rocky's standing
+  ruling: agents propose, the GM decides; no editing. The proposal's summary says the turn and the
+  agent's reason ("{Name} turns Friendly: {reason}"); on approval the disposition is set through the
+  same service (checked again with fresh state: a dead or already-turned NPC fails it), and the log
+  line names "agent, GM approved". Refused before the queue: a dead NPC, one that already has the
+  disposition, or one not at the table.
+- Both go through one operation, `NpcDispositionService.SetAsync(tableId, characterId, disposition,
+  byWhom)` (`GameMechanics/GamePlay/`): it refuses a non-NPC or a character not at the table, is a
+  no-op (reported unchanged) when the disposition is already that value, saves, writes the log line
+  and wakes the watcher (`NpcDispositionNotifier`).
+
+## The activity log
+
+The change is logged as **"{Name} is now {Hostile|Neutral|Friendly}"** (plus " ({byWhom})" when
+there's a by-whom, e.g. the agent's approval). **(default — Rocky to confirm)** the entry is
+**GM-only when the NPC is hidden from players** (`ActivityLogVisibility.HiddenFromPlayers`, the
+same rule as the other hidden-NPC lines), otherwise table-wide: players can already see a visible
+NPC's disposition icon, so the line reveals nothing new.
+
+## Hearing about a switch (the agent)
+
+`NpcTurnWatcher` reports every NPC's side as a `SideChanged` need (key `side:{npcId}:{disposition}`,
+message "{Name} is now {Disposition}: {meaning}" — "on the party's side", "on nobody's side",
+"against the party"). Like `CombatOn`/`CombatOff` it's an **event, not an open decision**: it counts
+as news only when the NPC changed side since the cursor (the cursor holds `side:{npcId}:*` with the
+old value); an NPC with no side key in the cursor — the first call, a newly spawned NPC, an old
+cursor — is not news. The service's change also wakes a waiting `wait_for_npc_turn` at once
+(`NpcDispositionNotifier.Changed`, subscribed alongside the round timeline). The agent re-reads the
+table and plays the NPC's new side.
+
+## The map
+
+An NPC token's ring is coloured by its disposition (`SceneView`'s `Disposition`, passed to the
+canvas as `disposition`; `threa-map.js`'s `npcColor`): **Hostile red** (the colour NPCs always had,
+`COLORS.npc`), **(default — Rocky to confirm)** Neutral grey (`npcNeutral` `0xb8b8b8`) and Friendly
+green (`npcFriendly` `0x5cb85c`). A disposition change redraws the ring. The GM map panel's NPC
+badge follows the same three colours (hidden stays grey).
+
+## What is NOT enforced
+
+- Nothing stops anyone attacking a Friendly or Neutral NPC (or a Friendly NPC attacking a PC):
+  the sides are a reading of the story, and the GM's table decides what happens when they're crossed.
+- The leave-reach rule (design/BATTLE_MAP.md "Built (stage 17)") uses the sides only for **who is
+  an opponent** when a token leaves a melee reach; it doesn't gate attacks.
+- A template's `DefaultDisposition` is the spawning default only; changing a spawned NPC's doesn't
+  touch its template, and spawning again still uses the template's.

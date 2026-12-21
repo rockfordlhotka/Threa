@@ -40,7 +40,9 @@ const COLORS = {
     board: 0x2b2f38,
     grid: 0x000000,
     pc: 0x4aa3ff,
-    npc: 0xd9534f,
+    npc: 0xd9534f,        // a hostile NPC's ring (the colour NPCs always had)
+    npcNeutral: 0xb8b8b8, // a neutral NPC's ring (default - Rocky to confirm)
+    npcFriendly: 0x5cb85c, // a friendly NPC's ring (default - Rocky to confirm)
     object: 0xb0a080,
     mine: 0xffcc33,
     ruler: 0xffeb3b,
@@ -81,6 +83,15 @@ function colorFor(text) {
         hash = (hash * 31 + text.charCodeAt(i)) | 0;
     const hue = Math.abs(hash) % 360;
     return hslToHex(hue, 0.45, 0.42);
+}
+
+/** An NPC token's ring colour by its disposition (design/NPC_DISPOSITION.md): hostile red, neutral
+ * grey, friendly green (the grey and green are defaults - Rocky to confirm). Anything else (a player
+ * character's, an object's, a last-seen marker without a disposition) keeps the hostile red. */
+function npcColor(data) {
+    return data.disposition === 'Friendly' ? COLORS.npcFriendly
+        : data.disposition === 'Neutral' ? COLORS.npcNeutral
+        : COLORS.npc;
 }
 
 function hslToHex(h, s, l) {
@@ -579,7 +590,7 @@ class ThreaMap {
         const data = token.data;
         if (shape) {
             const r = token.radius;
-            const ringColor = data.isMine ? COLORS.mine : data.kind === 'Object' ? COLORS.object : data.isNpc ? COLORS.npc : COLORS.pc;
+            const ringColor = data.isMine ? COLORS.mine : data.kind === 'Object' ? COLORS.object : data.isNpc ? npcColor(data) : COLORS.pc;
             const ringWidth = Math.max(2, r * 0.1);
             // A small arrowhead on the ring, pointing out the way it faces (up, before turning)
             token.notch.clear();
@@ -853,13 +864,14 @@ class ThreaMap {
         token.data = { ...data };
         const r = this.radiusOf(data);
         const shape = !old || old.name !== data.name || old.sizeMeters !== data.sizeMeters || old.isMine !== data.isMine
-            || old.isNpc !== data.isNpc || old.kind !== data.kind || old.hiddenFromPlayers !== data.hiddenFromPlayers
+            || old.isNpc !== data.isNpc || old.disposition !== data.disposition || old.kind !== data.kind
+            || old.hiddenFromPlayers !== data.hiddenFromPlayers
             || old.invisible !== data.invisible || old.onlySensed !== data.onlySensed
             || old.canMove !== data.canMove || token.radius !== r;
         if (shape) {
             token.radius = r;
             token.disc.clear().circle(0, 0, r).fill({ color: colorFor(data.id) });
-            const ringColor = data.isMine ? COLORS.mine : data.kind === 'Object' ? COLORS.object : data.isNpc ? COLORS.npc : COLORS.pc;
+            const ringColor = data.isMine ? COLORS.mine : data.kind === 'Object' ? COLORS.object : data.isNpc ? npcColor(data) : COLORS.pc;
             token.ring.clear().circle(0, 0, r).stroke({ width: Math.max(2, r * 0.1), color: ringColor });
             token.text.text = initials(data.name);
             token.text.style.fontSize = Math.max(8, r * 0.8);
@@ -2680,7 +2692,7 @@ class ThreaMap {
             const r = Math.max(0.15, (g.sizeMeters || 1) / mps / 2) * BASE;
             const view = new Container();
             view.position.set(g.x * BASE, g.y * BASE);
-            const color = g.isNpc ? COLORS.npc : g.kind === 'Object' ? COLORS.object : COLORS.pc;
+            const color = g.isNpc ? npcColor(g) : g.kind === 'Object' ? COLORS.object : COLORS.pc;
             const disc = new Graphics().circle(0, 0, r).fill({ color: 0x000000, alpha: 0.35 });
             const ring = new Graphics();
             const dashes = 12;

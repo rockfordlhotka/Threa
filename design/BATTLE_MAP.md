@@ -1677,7 +1677,10 @@ people").
   Goblin's reach (may allow an opportunity attack, GM's call)." Opponents are the other side's
   character tokens (player characters and friendly NPCs against hostile NPCs, by the NPC's
   `DefaultDisposition`; a neutral NPC is nobody's) who can act; NPCs hidden from players are left
-  out, as the log is the whole table's.
+  out, as the log is the whole table's. The GM can change an NPC's disposition in play (the
+  character modal's select; an NPC agent's `set_disposition` proposal, GM-approved —
+  design/NPC_DISPOSITION.md), and the canvas colours an NPC token's ring by it: hostile red,
+  neutral grey, friendly green (the grey and green are defaults — Rocky to confirm).
 - Client: the Map tab shows the player's own tokens' movement in combat ("Moved 3 / 4 m this round");
   the sprint offer above the canvas (dropped when the map is fetched again or the token moves). `threa-map.js` is
   unchanged (a refused move is put back with its `moveToken`).

@@ -366,6 +366,59 @@ public class NpcTurnWatcherTests : TestBase
         Assert.IsNotNull(tracker.Get(offer.OfferId), "still waiting");
     }
 
+    // ---- A disposition change (design/NPC_DISPOSITION.md) ----
+
+    [TestMethod]
+    public async Task Wait_FirstCall_NoSideChangedNeed()
+    {
+        var s = await SetupAsync(inCombat: false);
+
+        var first = await s.Watcher.WaitAsync(s.TableId, null, Short);
+
+        Assert.IsFalse(first.Needs.Any(n => n.Kind == "SideChanged"), Describe(first));
+        Assert.IsFalse(first.Needs.Any(), "nothing open: " + Describe(first));
+    }
+
+    [TestMethod]
+    public async Task Wait_NpcTurnsFriendly_WakesWithTheSide_Once()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var first = await s.Watcher.PeekAsync(s.TableId);
+        Assert.IsFalse(first.Needs.Any(n => n.Kind == "SideChanged"), Describe(first));
+        var wait = await StartWaitingAsync(s, first.Cursor);
+
+        // The GM turns the Brigand friendly in play; the notifier wakes the wait at once
+        var dispositions = Services!.GetRequiredService<GameMechanics.GamePlay.NpcDispositionService>();
+        await dispositions.SetAsync(s.TableId, s.Brigand, NpcDisposition.Friendly, null);
+        var result = await wait;
+
+        var need = Only(result, "SideChanged");
+        CollectionAssert.AreEqual(new[] { s.Brigand }, need.NpcIds.ToArray());
+        StringAssert.Contains(need.Message, "Brigand is now Friendly: on the party's side");
+
+        // Reported once: the next wait with the new cursor doesn't see it again
+        var again = await s.Watcher.WaitAsync(s.TableId, result.Cursor, Short);
+        Assert.AreEqual("TimedOut", again.Status, Describe(again));
+        Assert.IsFalse(again.Needs.Any(n => n.Kind == "SideChanged"), Describe(again));
+    }
+
+    [TestMethod]
+    public async Task Wait_NpcTurnsAgain_WakesAgainForTheNewSide()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var dispositions = Services!.GetRequiredService<GameMechanics.GamePlay.NpcDispositionService>();
+        await dispositions.SetAsync(s.TableId, s.Brigand, NpcDisposition.Friendly, null);
+        var first = await s.Watcher.WaitAsync(s.TableId, null, Short);
+        Assert.IsFalse(first.Needs.Any(n => n.Kind == "SideChanged"), "the first call's NPC has no side key yet: " + Describe(first));
+
+        var wait = await StartWaitingAsync(s, first.Cursor);
+        await dispositions.SetAsync(s.TableId, s.Brigand, NpcDisposition.Hostile, null);
+        var result = await wait;
+
+        var need = Only(result, "SideChanged");
+        StringAssert.Contains(need.Message, "Brigand is now Hostile: against the party");
+    }
+
     [TestMethod]
     public async Task Wait_Cancelled_Throws()
     {

@@ -18,6 +18,7 @@
 @inject DialogService DialogService
 @inject IDataPortal<GmNotesInfo> gmNotesPortal
 @inject IDataPortal<NpcVisibilitySetter> visibilityPortal
+@inject IDataPortal<NpcDispositionSetter> dispositionPortal
 @inject ITimeEventSubscriber TimeEventSubscriber
 @inject ITimeEventPublisher TimeEventPublisher
 @inject IActivityLogService ActivityLog
@@ -108,6 +109,17 @@
                             <i class="bi @(character.VisibleToPlayers ? "bi-eye-slash" : "bi-eye") me-1"></i>
                             @(character.VisibleToPlayers ? "Hide" : "Reveal")
                         </button>
+                        @* design/NPC_DISPOSITION.md: the NPC's disposition in play, GM only (the same
+                           condition as Hide/Reveal); the change runs the command and reloads, like ToggleVisibility *@
+                        <select class="form-select form-select-sm ms-2" style="width: auto;"
+                                value="@character.DefaultDisposition"
+                                title="The NPC's disposition: who it fights for (Hostile fights the party, Neutral nobody's, Friendly the party's side)"
+                                data-testid="gm-npc-disposition"
+                                @onchange="SetDispositionAsync">
+                            <option value="Hostile">Hostile</option>
+                            <option value="Neutral">Neutral</option>
+                            <option value="Friendly">Friendly</option>
+                        </select>
                     }
                 </div>
             </div>
@@ -434,6 +446,21 @@
                 SourceId = _sourceId
             });
         }
+    }
+
+    /// <summary>design/NPC_DISPOSITION.md: the GM turns an NPC's disposition in play; the GM table's
+    /// disposition groups and the map follow the published character update.</summary>
+    private async Task SetDispositionAsync(ChangeEventArgs e)
+    {
+        if (character == null || !character.IsNpc) return;
+        if (!Enum.TryParse<Threa.Dal.Dto.NpcDisposition>(e.Value?.ToString(), out var disposition)) return;
+        if (character.DefaultDisposition == disposition) return;
+
+        int id = character.Id;
+        // On the stored NPC, then reloaded (a failure shows as the save error). The service
+        // publishes the character update and the map change, for this path and the agent's alike
+        await ((Threa.Services.ICharacterOwner)this).ChangeAndReloadAsync(
+            () => dispositionPortal.ExecuteAsync(TableId, id, disposition));
     }
 
     private async Task LoadTableCharactersAsync()

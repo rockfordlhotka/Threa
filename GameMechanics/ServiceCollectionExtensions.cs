@@ -103,6 +103,11 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Agents.NpcAgentActions>();
         // ...and wait until an NPC has something to decide
         services.AddScoped<Agents.NpcTurnWatcher>();
+        // An NPC's disposition can change in play (design/NPC_DISPOSITION.md): the GM's command and
+        // an approved agent proposal change it through this service, which saves it, tells the table's
+        // log and wakes the watcher above through the notifier
+        services.AddScoped<GamePlay.NpcDispositionService>();
+        services.AddSingleton<Agents.NpcDispositionNotifier>();
 
         // Battle map images: upload checks and the authorized image endpoint's reads
         services.AddScoped<Map.MapImageService>();

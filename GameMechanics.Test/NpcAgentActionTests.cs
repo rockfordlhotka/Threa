@@ -1281,6 +1281,96 @@ public class NpcAgentActionTests : TestBase
     }
 
     #endregion
+
+    #region Disposition
+
+    /// <summary>
+    /// The agent proposes a switch (design/NPC_DISPOSITION.md), the GM approves, and the NPC's
+    /// disposition is saved (the service's log line names the agent and the GM's approval).
+    /// </summary>
+    [TestMethod]
+    public async Task SetDisposition_GmApproves_SavesTheDisposition()
+    {
+        var s = await SetupAsync();
+
+        var change = s.Actions.SetDispositionAsync(s.TableId, s.Brigand, NpcDisposition.Friendly, "It surrenders");
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Disposition, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "Brigand turns Friendly: It surrenders");
+        s.Queue.Approve(proposal.Id);
+        var result = await change;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "Brigand is now Friendly");
+        Assert.AreEqual(NpcDisposition.Friendly, (await FetchAsync(s.Brigand)).DefaultDisposition);
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task SetDisposition_WithoutAReason_TheProposalSaysTheTurnAlone()
+    {
+        var s = await SetupAsync();
+
+        var change = s.Actions.SetDispositionAsync(s.TableId, s.Brigand, NpcDisposition.Neutral, null);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual("Brigand turns Neutral", proposal.Summary);
+        s.Queue.Reject(proposal.Id);
+        var result = await change;
+
+        Assert.AreEqual("Rejected", result.Outcome);
+        Assert.AreEqual(NpcDisposition.Hostile, (await FetchAsync(s.Brigand)).DefaultDisposition, "rejected: nothing changed");
+    }
+
+    [TestMethod]
+    public async Task SetDisposition_GmRejects_NothingChanges()
+    {
+        var s = await SetupAsync();
+
+        var change = s.Actions.SetDispositionAsync(s.TableId, s.Brigand, NpcDisposition.Friendly, "It is persuaded");
+        var proposal = await WaitForProposalAsync(s);
+        Assert.IsTrue(s.Queue.Reject(proposal.Id));
+        var result = await change;
+
+        Assert.AreEqual("Rejected", result.Outcome);
+        StringAssert.Contains(result.Message, "Brigand turns Friendly");
+        Assert.AreEqual(NpcDisposition.Hostile, (await FetchAsync(s.Brigand)).DefaultDisposition);
+    }
+
+    [TestMethod]
+    public async Task SetDisposition_DeadNpc_Refused()
+    {
+        var s = await SetupAsync();
+        SignIn(1, "Administrator");
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.DiedAtGameTime = 1_000_000;
+        brigand = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.SetDispositionAsync(s.TableId, s.Brigand, NpcDisposition.Friendly, null));
+
+        StringAssert.Contains(ex.Message, "dead");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count, "nothing queued for the GM");
+    }
+
+    [TestMethod]
+    public async Task SetDisposition_AlreadyThatDisposition_Refused()
+    {
+        var s = await SetupAsync();
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(s.Brigand);
+        dto.DefaultDisposition = NpcDisposition.Friendly;
+        await characterDal.SaveCharacterAsync(dto);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.SetDispositionAsync(s.TableId, s.Brigand, NpcDisposition.Friendly, null));
+
+        StringAssert.Contains(ex.Message, "already Friendly");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count, "nothing queued for the GM");
+    }
+
+    #endregion
+
     #region Defend
 
     [TestMethod]
