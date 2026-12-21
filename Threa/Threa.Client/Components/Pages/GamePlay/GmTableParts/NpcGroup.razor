@@ -30,6 +30,7 @@
                               IsMultiSelected="@SelectedIds.Contains(npc.CharacterId)"
                               IsSelectable="true"
                               OnSelectionChanged="@(() => OnToggleSelection.InvokeAsync(npc.CharacterId))"
+                              OnToggleAgent="OnToggleAgent"
                               OnClick="OnOpen" />
             </div>
         }
@@ -69,6 +70,10 @@
 
     [Parameter]
     public EventCallback<IEnumerable<TableCharacterInfo>> OnDeselectAll { get; set; }
+
+    /// <summary>Switches who runs an NPC (the NPC agent or the GM); the page saves it at once.</summary>
+    [Parameter]
+    public EventCallback<TableCharacterInfo> OnToggleAgent { get; set; }
 
     [Parameter]
     public EventCallback<TableCharacterInfo> OnOpen { get; set; }

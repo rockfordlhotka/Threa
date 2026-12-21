@@ -203,6 +203,7 @@ public class NpcSpawner : CommandBase<NpcSpawner>
                 IsTemplate = false,
                 IsPlayable = true, // Ready for play immediately
                 VisibleToPlayers = false, // Spawned NPCs start hidden for surprise encounters
+                AgentControlled = template.AgentControlled, // The template says who runs it (the agent or the GM)
 
                 // Disposition - use parameter override or template default
                 DefaultDisposition = Disposition,

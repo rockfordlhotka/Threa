@@ -29,6 +29,7 @@
 @inject IDataPortal<GameMechanics.GamePlay.TableCharacterList> characterListPortal
 @inject IDataPortal<GameMechanics.CharacterEdit> characterPortal
 @inject IDataPortal<GameMechanics.GamePlay.NpcVisibilitySetter> visibilityPortal
+@inject IDataPortal<GameMechanics.GamePlay.NpcAgentRunSetter> agentRunPortal
 @inject IDataPortal<GameMechanics.GamePlay.TableThemeSetter> themeSetterPortal
 @inject IActivityLogService ActivityLog
 @inject ITimeEventPublisher TimeEventPublisher
@@ -108,6 +109,7 @@ else
                        OnSelectAll="SelectAllInSection"
                        OnDeselectAll="DeselectAllInSection"
                        OnReveal="RevealNpc"
+                       OnToggleAgent="ToggleNpcAgentRun"
                        OnOpen="OpenCharacterDetails" />
 
             @* Template Selector Modal *@

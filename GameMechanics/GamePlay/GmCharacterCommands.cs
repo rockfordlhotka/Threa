@@ -575,6 +575,44 @@ public class NpcVisibilitySetter : CommandBase<NpcVisibilitySetter>
 }
 
 /// <summary>
+/// The game master switches who runs an NPC at their table: the table's NPC agent
+/// (<see cref="Threa.Dal.Dto.Character.AgentControlled"/> true, the default) or the GM (false: the
+/// agent's tools then refuse to act for it, and the GM runs it - design/NPC_AGENT_MCP.md "NPC
+/// generation"). One field in one unit of work on the stored character, like <see cref="NpcVisibilitySetter"/>.
+/// </summary>
+[Serializable]
+public class NpcAgentRunSetter : CommandBase<NpcAgentRunSetter>
+{
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(NpcAgentRunSetter), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, GameMechanics.Security.TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    /// <summary>Makes NPC <paramref name="characterId"/> agent-run (<paramref name="agentControlled"/> true) or GM-run.</summary>
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, int characterId, bool agentControlled,
+        [Inject] ICharacterDal characterDal, [Inject] ITableDal tableDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject] GameMechanics.Agents.NpcDispositionNotifier notifier)
+    {
+        await unitOfWork.RunAsync(async () =>
+        {
+            if (!(await tableDal.GetTableCharactersAsync(tableId)).Exists(tc => tc.CharacterId == characterId))
+                throw new InvalidOperationException(GmCharacterChange.NotAtTable);
+            var character = await characterDal.GetCharacterAsync(characterId);
+            if (!character.IsNpc)
+                throw new InvalidOperationException($"{character.Name} isn't an NPC: only NPCs are run by the agent or the GM.");
+            character.AgentControlled = agentControlled;
+            await characterDal.SaveCharacterAsync(character);
+        });
+        // Wake the NPC agent's turn watcher, as a side change does: an NPC handed back to the agent
+        // mid-phase is its to act for now
+        notifier.Notify(tableId);
+    }
+}
+
+/// <summary>
 /// The game master changes an NPC's disposition at their table (design/NPC_DISPOSITION.md):
 /// Hostile, Neutral or Friendly. The NPC agent proposes the same change (`set_disposition`),
 /// which the GM approves or rejects; both go through <see cref="NpcDispositionService"/>, which

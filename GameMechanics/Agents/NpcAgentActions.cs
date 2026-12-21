@@ -428,7 +428,7 @@ public class NpcAgentActions
         Map.MapPoint? at = null)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId, forAction: true);
         if (at == null && targetId == npcId)
             throw new AgentActionException("An NPC can't attack itself.");
         AttackTarget? target = at != null ? null
@@ -816,7 +816,7 @@ public class NpcAgentActions
         if (interaction.DefenderConfirmed)
             throw new AgentActionException($"{interaction.DefenderName}'s defense is already locked in.");
 
-        var (npc, _) = await FetchNpcAsync(tableId, interaction.DefenderId);
+        var (npc, _) = await FetchNpcAsync(tableId, interaction.DefenderId, forAction: true);
         var options = await DefenseOptions.ForCharacterAsync(npc, _itemDal, _skillDal);
         // Stage 16: against an attacker it doesn't see (the map from its side), passive defense only
         options = options.AgainstUnseenAttacker(await _map.AttackerUnseenAsync(tableId, npc.Id, interaction.AttackerId));
@@ -936,7 +936,7 @@ public class NpcAgentActions
             throw new AgentActionException("Name a skill or an attribute (not both).");
         if (targetValue < 1)
             throw new AgentActionException("The TV must be 1 or more.");
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
 
         if (skill != null)
         {
@@ -1123,7 +1123,7 @@ public class NpcAgentActions
             throw new AgentActionException(setting);
         var longRounds = ActionDuration.Rounds(takes, takesRounds);
 
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         string? attributeName = null;
         if (!string.IsNullOrWhiteSpace(attribute))
         {
@@ -1218,7 +1218,7 @@ public class NpcAgentActions
 
     private async Task<(CharacterEdit Npc, DefenseOptions Options)> PlanStanceAsync(Guid tableId, int npcId, CombatStance stance, ActionCost cost)
     {
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var options = await DefenseOptions.ForCharacterAsync(npc, _itemDal, _skillDal);
         if (CombatService.StanceRefusal(npc, stance, options, cost) is { } refusal)
             throw new AgentActionException(refusal);
@@ -1242,7 +1242,7 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         if (npc.IsDead)
             throw new AgentActionException($"{npc.Name} is dead: it can't turn.");
         if (npc.DefaultDisposition == disposition)
@@ -1268,7 +1268,7 @@ public class NpcAgentActions
         {
             // The table may have moved on since the proposal: check again with fresh state
             await RequireActiveTableAsync(tableId);
-            var (fresh, _) = await FetchNpcAsync(tableId, npcId);
+            var (fresh, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
             if (fresh.IsDead)
                 throw new AgentActionException($"{fresh.Name} is dead.");
             var change = await _dispositions.SetAsync(tableId, npcId, disposition, "agent, GM approved");
@@ -1311,7 +1311,7 @@ public class NpcAgentActions
             throw new AgentActionException("The line to say can't be empty.");
         if (line.Length > 500)
             throw new AgentActionException("The line to say is too long: 500 characters at most.");
-        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId, forAction: true);
         if (npc.IsDead || npc.IsPassedOut)
             throw new AgentActionException($"{npc.Name} is {(npc.IsDead ? "dead" : "passed out")}: it can't speak.");
         string? toName = null;
@@ -1342,7 +1342,7 @@ public class NpcAgentActions
         {
             // The table may have moved on since the proposal: check again with fresh state
             await RequireActiveTableAsync(tableId);
-            (speaker, _) = await FetchNpcAsync(tableId, npcId);
+            (speaker, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
             if (speaker.IsDead || speaker.IsPassedOut)
                 throw new AgentActionException($"{speaker.Name} is {(speaker.IsDead ? "dead" : "passed out")} now.");
         }
@@ -1430,7 +1430,7 @@ public class NpcAgentActions
 
     private async Task<TreatmentPlan> PlanTreatmentAsync(Guid tableId, int npcId, int targetId, string? skill, ActionCost cost)
     {
-        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var target = characters.FirstOrDefault(c => c.CharacterId == targetId)
             ?? throw new AgentActionException($"Character {targetId} isn't at your table.");
         var chosen = ChooseMedicalSkill(npc, skill);
@@ -1513,7 +1513,7 @@ public class NpcAgentActions
 
     private async Task<CharacterEdit> PlanRestAsync(Guid tableId, int npcId, int ap)
     {
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         if (CombatService.RestRefusal(npc, ap) is { } refusal)
             throw new AgentActionException(refusal);
         return npc;
@@ -1552,7 +1552,7 @@ public class NpcAgentActions
     {
         await RequireActiveTableAsync(tableId);
         var cost = ActionCost.For(costType);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var plan = await PlanReloadAsync(npc, weapon, ammo, cost);
         var load = WeaponReloadService.PlanReload(plan.Weapon, plan.Source);
         var proposal = Submit(new NpcProposal
@@ -1575,7 +1575,7 @@ public class NpcAgentActions
             // The table may have moved on since the proposal: check again with fresh state. The
             // ammo moves (immediate reloads) in the same transaction as the NPC's save
             await RequireActiveTableAsync(tableId);
-            await FetchNpcAsync(tableId, npcId);
+            await FetchNpcAsync(tableId, npcId, forAction: true);
             await ChangeNpcAsync(npcId, async n =>
             {
                 var current = await PlanReloadAsync(n, plan.Weapon.ItemId.ToString(), plan.Source.ItemId.ToString(), cost);
@@ -1640,7 +1640,7 @@ public class NpcAgentActions
     {
         await RequireActiveTableAsync(tableId);
         var cost = ActionCost.For(costType);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var chosen = await PlanUnloadAsync(npc, weapon, rounds, cost);
         var unload = WeaponReloadService.PlanUnload(chosen, rounds);
         var proposal = Submit(new NpcProposal
@@ -1661,7 +1661,7 @@ public class NpcAgentActions
         try
         {
             await RequireActiveTableAsync(tableId);
-            await FetchNpcAsync(tableId, npcId);
+            await FetchNpcAsync(tableId, npcId, forAction: true);
             await ChangeNpcAsync(npcId, async n =>
             {
                 var current = await PlanUnloadAsync(n, chosen.ItemId.ToString(), rounds, cost);
@@ -1833,7 +1833,7 @@ public class NpcAgentActions
         ActionCostType costType, CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var chosen = await FindItemAsync(npc, item, preferEquipped: false);
         // Something that goes in a socket and not in a slot (a chip, a gem) is socketed instead
         bool socket = ItemSockets.KindOf(chosen.Template) != null
@@ -1860,7 +1860,7 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var chosen = await FindItemAsync(npc, item, preferEquipped: true);
         // Something socketed (a chip, a gem) comes out of its socket
         bool socketed = !chosen.IsEquipped && ItemSockets.KindOf(chosen.Template) != null && chosen.ContainerItemId.HasValue;
@@ -1900,7 +1900,7 @@ public class NpcAgentActions
             // The table may have moved on (combat started or ended): the change is checked and made
             // with fresh state, in one transaction
             await RequireActiveTableAsync(tableId);
-            await FetchNpcAsync(tableId, npc.Id);
+            await FetchNpcAsync(tableId, npc.Id, forAction: true);
             outcome = await _equipment.ChangeAsync(npc.Id, request, await InCombatAsync(tableId), costType);
         }
         catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
@@ -1953,7 +1953,7 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var chosen = await FindItemAsync(npc, item, preferEquipped: true);
         var request = new ActivationRequest(on ? ActivationKind.Activate : ActivationKind.Deactivate, chosen.Id, effect);
         // Named for the GM (the check refuses an unnamed effect on an item with several)
@@ -1979,7 +1979,7 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var chosen = await FindItemAsync(npc, item, preferEquipped: false);
         string takes = chosen.Template != null && ItemActivationService.UseRounds(chosen.Template) is > 0 and var rounds
             ? $", taking {ActionDuration.Describe(rounds)}" : "";
@@ -2010,7 +2010,7 @@ public class NpcAgentActions
         {
             // Checked and made with fresh state, in one transaction
             await RequireActiveTableAsync(tableId);
-            await FetchNpcAsync(tableId, npc.Id);
+            await FetchNpcAsync(tableId, npc.Id, forAction: true);
             outcome = await _activation.ChangeAsync(npc.Id, request, costType,
                 (await _tablePortal.FetchAsync(tableId)).CurrentTimeSeconds);
         }
@@ -2116,7 +2116,7 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var power = FindPower(npc, request.Skill);
 
         // A ritual is never cast: it is begun as an extended action (stage 8b), the caster joining at once
@@ -2158,7 +2158,7 @@ public class NpcAgentActions
         {
             // Checked again with fresh state, then cast (the table may have moved on)
             await RequireActiveTableAsync(tableId);
-            var (fresh, _) = await FetchNpcAsync(tableId, npcId);
+            var (fresh, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
             var freshPower = FindPower(fresh, request.Skill)
                 ?? throw new AgentActionException($"{fresh.Name} no longer has the power {request.Skill}.");
             CheckCastRefusal(fresh, freshPower, cast);
@@ -2258,7 +2258,7 @@ public class NpcAgentActions
         try
         {
             await RequireActiveTableAsync(tableId);
-            await FetchNpcAsync(tableId, npc.Id);
+            await FetchNpcAsync(tableId, npc.Id, forAction: true);
             var begun = await _extendedActions.BeginRitualAsync(npc.Id, power.Skill.Id, targetId);
             return AgentActionResult.From(AgentActionOutcome.Done,
                 $"{npc.Name} begins the ritual {power.Name} as an extended action (\"{begun.Name}\", id {begun.Id}); " +
@@ -2384,7 +2384,7 @@ public class NpcAgentActions
         string? anySchool, bool skipGestures, bool skipVocals, bool skipComponents, CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var instant = FindPower(npc, skill);
         if (instant == null)
             throw new AgentActionException($"{npc.Name} has no power \"{skill}\" to counter with. get_npc lists " +
@@ -2431,7 +2431,7 @@ public class NpcAgentActions
         try
         {
             await RequireActiveTableAsync(tableId);
-            await FetchNpcAsync(tableId, npcId);
+            await FetchNpcAsync(tableId, npcId, forAction: true);
             outcome = await _counters.CounterAsync(npc.Id, kind, counteredId, request);
         }
         // Task C finding 2: the shared filter (a counter's refusals are InvalidOperationException too)
@@ -2467,7 +2467,7 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var kind = NormalizePoolKind(npc, pool);
         // Gathering is for one school's mana pool (review finding 2): FAT and anything that isn't a school can't be gathered for
         if (kind is null || PowerPools.SchoolOf(kind) is not { } || PowerPools.IsAnyMana(kind))
@@ -2494,7 +2494,7 @@ public class NpcAgentActions
         try
         {
             await RequireActiveTableAsync(tableId);
-            await FetchNpcAsync(tableId, npcId);
+            await FetchNpcAsync(tableId, npcId, forAction: true);
             start = await _gathering.StartAsync(npc.Id, kind);
         }
         // Task C finding 2: the shared filter (the gathering's own refusals are InvalidOperationException)
@@ -2563,7 +2563,7 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var action = await FindActionAsync(tableId, actionId);
         if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
             throw new AgentActionException(notRunning);
@@ -2610,7 +2610,7 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var action = await FindActionAsync(tableId, actionId);
         if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
             throw new AgentActionException(notRunning);
@@ -2677,7 +2677,7 @@ public class NpcAgentActions
         try
         {
             await RequireActiveTableAsync(tableId);
-            await FetchNpcAsync(tableId, npcId);
+            await FetchNpcAsync(tableId, npcId, forAction: true);
             step = await _extendedActions.TakeStepAsync(actionId, npc.Id, request);
         }
         // Task C finding 2: the shared filter (a gone action or character comes back Failed, not out of the tool)
@@ -2702,7 +2702,7 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var action = await FindActionAsync(tableId, actionId);
         // The service's own refusals, where they can be read before the GM sees the proposal
         if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
@@ -2756,7 +2756,7 @@ public class NpcAgentActions
         CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var action = await FindActionAsync(tableId, actionId);
         if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
             throw new AgentActionException(notRunning);
@@ -2836,7 +2836,7 @@ public class NpcAgentActions
     public async Task<AgentActionResult> BuyBackAsync(Guid tableId, int npcId, int phases, ActionCostType costType,
         CancellationToken cancellationToken = default)
     {
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var check = await _roundPhases.CheckBuyBackAsync(tableId, npcId, phases, costType);
         if (!check.Succeeded)
             throw new AgentActionException(check.Error!);
@@ -2858,7 +2858,7 @@ public class NpcAgentActions
     public async Task<AgentActionResult> BuyForwardAsync(Guid tableId, int npcId, PhaseSlotKind kind, ActionCostType costType,
         CancellationToken cancellationToken = default)
     {
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var check = await _roundPhases.CheckBuyForwardAsync(tableId, npcId, kind, costType);
         if (!check.Succeeded)
             throw new AgentActionException(check.Error!);
@@ -3159,7 +3159,7 @@ public class NpcAgentActions
     public async Task<AgentActionResult> TurnAsync(Guid tableId, int npcId, double? facing, int? towardId)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId, forAction: true);
         if (towardId is { } targetId && characters.All(c => c.CharacterId != targetId))
             throw new AgentActionException($"Character {targetId} isn't at this table.");
         var plan = await _npcMap.PlanTurnAsync(tableId, npcId, npc.Name, facing, towardId);
@@ -3194,7 +3194,7 @@ public class NpcAgentActions
     public async Task<AgentActionResult> SetPostureAsync(Guid tableId, int npcId, Threa.Dal.Dto.TokenPosture posture, ActionCostType? costType)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         var plan = await _npcMap.PlanPostureAsync(tableId, npcId, npc.Name);
         if (plan.Refusal is { } refusal)
             throw new AgentActionException(refusal);
@@ -3246,7 +3246,7 @@ public class NpcAgentActions
     public async Task<AgentActionResult> SetDoorAsync(Guid tableId, int npcId, Threa.Dal.Dto.MapDoorState state, Guid? doorId)
     {
         await RequireActiveTableAsync(tableId);
-        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
         if (state == Threa.Dal.Dto.MapDoorState.Locked)
             throw new AgentActionException(Map.WallMessages.OnlyGmLocks);
         // In combat or out: a dead or passed-out NPC opens no doors (PlanDoorAsync's can't-act check is combat's)
@@ -3306,7 +3306,7 @@ public class NpcAgentActions
     private async Task<(CharacterEdit Npc, Map.NpcMovePlan Plan, ActionCostType Cost)> PlanMoveAsync(Guid tableId, int npcId,
         Map.NpcMoveRequest request, ActionCostType? costType)
     {
-        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId, forAction: true);
         if (request.TowardCharacterId is { } targetId && characters.All(c => c.CharacterId != targetId))
             throw new AgentActionException($"Character {targetId} isn't at this table.");
         var cost = costType ?? ActionCost.DefaultType(npc.ActionPoints.Available, npc.Fatigue.Value);
@@ -3373,12 +3373,18 @@ public class NpcAgentActions
             throw new AgentActionException($"The table is {table.StatusDisplay.ToLowerInvariant()}, not active.");
     }
 
-    private async Task<(CharacterEdit Npc, TableCharacterList Characters)> FetchNpcAsync(Guid tableId, int npcId)
+    // forAction: the NPC is resolved for an action (an attack, a move, a word...): a GM-run NPC (its
+    // AgentControlled false, design/NPC_AGENT_MCP.md "NPC generation") is not the agent's, and the
+    // action is refused. Reads (get_npc, get_surroundings, get_inventory, get_ammo, the weapon names)
+    // resolve it without the flag: the agent may still look at a GM-run NPC.
+    private async Task<(CharacterEdit Npc, TableCharacterList Characters)> FetchNpcAsync(Guid tableId, int npcId, bool forAction = false)
     {
         var characters = await _characterListPortal.FetchAsync(tableId);
         var info = characters.FirstOrDefault(c => c.CharacterId == npcId);
         if (info is null || !info.IsNpc)
             throw new AgentAccessException($"Character {npcId} isn't an NPC at your table.");
+        if (forAction && !info.AgentControlled)
+            throw new AgentAccessException($"{info.CharacterName} is run by the GM, not the agent.");
         return (await _characterPortal.FetchAsync(npcId), characters);
     }
 

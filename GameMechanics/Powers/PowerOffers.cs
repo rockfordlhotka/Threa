@@ -315,6 +315,12 @@ public class PowerOfferService
             return new PowerOfferAnswer(false, offer.TargetIsNpc
                 ? $"Only the table's NPC agent or the GM can answer for {offer.TargetName}."
                 : $"Only {offer.TargetName}'s player or the GM can answer that.");
+        // A GM-run NPC (AgentControlled false) is not the agent's to answer for (design/NPC_AGENT_MCP.md
+        // "NPC generation"): the GM answers for it, as for any NPC it runs
+        if (ThreaPrincipal.AgentTableId(_applicationContext.User) is { } agentTable
+            && agentTable == offer.TableId && offer.TargetIsNpc
+            && !await AgentRunAsync(offer.TargetId))
+            return new PowerOfferAnswer(false, $"{offer.TargetName} is run by the GM, not the agent.");
         if (!await StillAtTableAsync(offer))
             return new PowerOfferAnswer(false, $"{offer.PowerName} lapsed: {offer.TargetName} or its caster left the table.");
         if (_tracker.Take(offerId) is not { } taken)
@@ -469,6 +475,20 @@ public class PowerOfferService
     /// <summary>What the target of <paramref name="offer"/> resists it with: the power's own, else <see cref="DefaultResistWith"/>.</summary>
     public static string ResistWithOf(PowerOffer offer) =>
         string.IsNullOrWhiteSpace(offer.Power.Check.ResistWith) ? DefaultResistWith : offer.Power.Check.ResistWith.Trim();
+
+    // Whether the target character is the agent's to answer for (true when it's gone: the offer then
+    // lapses on its own read, as it always has)
+    private async Task<bool> AgentRunAsync(int characterId)
+    {
+        try
+        {
+            return (await _characterPortal.FetchAsync(characterId)).AgentControlled;
+        }
+        catch (Exception ex) when (Gone.IsGone(ex))
+        {
+            return true;
+        }
+    }
 
     // The target's own answerer: its player for a player's character, the table's NPC agent for an NPC (Rocky 2026-12-15)
     private bool IsOwn(PowerOffer offer) =>

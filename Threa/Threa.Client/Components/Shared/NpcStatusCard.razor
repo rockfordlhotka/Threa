@@ -37,6 +37,16 @@
             </small>
         </div>
     }
+
+    @* Who runs it: the NPC agent or the GM (switches at once) *@
+    <div class="text-center mt-1">
+        <button class="btn btn-outline-secondary btn-sm py-0 px-1" style="font-size: 0.7rem;"
+                title="@(Character.AgentControlled ? $"{Character.CharacterName} is run by the NPC agent - click for the GM to run it" : $"{Character.CharacterName} is run by the GM - click for the NPC agent to run it")"
+                @onclick="HandleToggleAgent">
+            <i class="bi @(Character.AgentControlled ? "bi-robot" : "bi-person")"></i>
+            @(Character.AgentControlled ? "Agent" : "GM")
+        </button>
+    </div>
 </div>
 
 @code {
@@ -55,6 +65,15 @@
     [Parameter]
     public EventCallback OnSelectionChanged { get; set; }
 
+    /// <summary>Switches who runs the NPC (the NPC agent or the GM); the page saves it at once.</summary>
+    [Parameter]
+    public EventCallback<TableCharacterInfo> OnToggleAgent { get; set; }
+
     [Parameter]
     public EventCallback<TableCharacterInfo> OnClick { get; set; }
+
+    private async Task HandleToggleAgent()
+    {
+        await OnToggleAgent.InvokeAsync(Character);
+    }
 }

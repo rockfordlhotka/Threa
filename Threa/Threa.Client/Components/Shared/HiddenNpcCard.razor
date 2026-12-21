@@ -29,12 +29,20 @@
                 break;
         }
     </div>
-    <button class="btn btn-outline-success btn-sm"
-            title="Reveal to players"
-            @onclick:stopPropagation="true"
-            @onclick="HandleReveal">
-        <i class="bi bi-eye"></i>
-    </button>
+    <div class="d-flex gap-1">
+        <button class="btn btn-outline-secondary btn-sm"
+                title="@(Character.AgentControlled ? $"{Character.CharacterName} is run by the NPC agent - click for the GM to run it" : $"{Character.CharacterName} is run by the GM - click for the NPC agent to run it")"
+                @onclick:stopPropagation="true"
+                @onclick="HandleToggleAgent">
+            <i class="bi @(Character.AgentControlled ? "bi-robot" : "bi-person")"></i>
+        </button>
+        <button class="btn btn-outline-success btn-sm"
+                title="Reveal to players"
+                @onclick:stopPropagation="true"
+                @onclick="HandleReveal">
+            <i class="bi bi-eye"></i>
+        </button>
+    </div>
 </div>
 
 @code {
@@ -53,6 +61,10 @@
     [Parameter]
     public EventCallback<TableCharacterInfo> OnReveal { get; set; }
 
+    /// <summary>Switches who runs the NPC (the NPC agent or the GM); the page saves it at once.</summary>
+    [Parameter]
+    public EventCallback<TableCharacterInfo> OnToggleAgent { get; set; }
+
     [Parameter]
     public EventCallback<TableCharacterInfo> OnClick { get; set; }
 
@@ -64,6 +76,11 @@
     private async Task HandleReveal()
     {
         await OnReveal.InvokeAsync(Character);
+    }
+
+    private async Task HandleToggleAgent()
+    {
+        await OnToggleAgent.InvokeAsync(Character);
     }
 
     private async Task HandleClick()

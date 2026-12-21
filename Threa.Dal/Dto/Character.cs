@@ -28,6 +28,13 @@ public class Character
     /// (design/BATTLE_MAP.md stage 15; every character is warm unless this says otherwise).
     /// </summary>
     public bool IsCold { get; set; }
+
+    /// <summary>
+    /// True: the table's NPC agent runs this NPC (the default, so every NPC stored before this flag
+    /// existed - its JSON has no property - stays agent-run). False: the GM runs it, and the NPC
+    /// agent's tools refuse to act for it (design/NPC_AGENT_MCP.md, "NPC generation").
+    /// </summary>
+    public bool AgentControlled { get; set; } = true;
     public int DamageClass { get; set; }
     public string Height { get; set; } = string.Empty;
     public string Weight { get; set; } = string.Empty;

@@ -53,6 +53,23 @@ public static class ThreaPrincipal
         new(new ClaimsIdentity([new Claim(CharacterClaim, characterId.ToString(System.Globalization.CultureInfo.InvariantCulture))], "threa:server"));
 
     /// <summary>
+    /// A principal for the game master of a table (<paramref name="gmPlayerId"/>, the table's
+    /// <c>GameMasterId</c>, with the GameMaster role that GM's own login has): the server makes it only
+    /// for work the GM has already approved on their own screen - an NPC batch the GM approved on the
+    /// GM table page (design/NPC_AGENT_MCP.md "NPC generation") - and runs it in a DI scope of its own
+    /// whose <c>ApplicationContext.User</c> is it (as <see cref="ForCharacter"/>'s caller does). It has
+    /// the GM's rights at that table, as the GM's own session does. Never make one for anything else:
+    /// only GameMechanics makes these, and only after the GM approved the work.
+    /// </summary>
+    internal static ClaimsPrincipal ForTableGameMaster(int gmPlayerId) =>
+        new(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, gmPlayerId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new Claim(ClaimTypes.Name, $"player{gmPlayerId}"),
+            new Claim(ClaimTypes.Role, Roles.GameMaster)
+        ], "threa:server"));
+
+    /// <summary>
     /// Claim of a server-made principal that reads with the staff rights a cast started with
     /// (<see cref="ForCastCompletion"/>): the time system completes a full-round cast as the server, and
     /// the cast's completion re-plans an area, a chain or a place's aim with the rights the cast itself

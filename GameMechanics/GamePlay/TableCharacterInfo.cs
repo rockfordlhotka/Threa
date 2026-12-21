@@ -223,6 +223,17 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
         private set => LoadProperty(IsNpcProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> AgentControlledProperty = RegisterProperty<bool>(nameof(AgentControlled));
+    /// <summary>
+    /// Whether the table's NPC agent runs this NPC (false for player characters, which the agent
+    /// never runs; false for an NPC the GM runs instead - the agent's tools refuse to act for it).
+    /// </summary>
+    public bool AgentControlled
+    {
+        get => GetProperty(AgentControlledProperty);
+        private set => LoadProperty(AgentControlledProperty, value);
+    }
+
     public static readonly PropertyInfo<NpcDisposition> DispositionProperty = RegisterProperty<NpcDisposition>(nameof(Disposition));
     /// <summary>
     /// The NPC's disposition toward players (Hostile, Neutral, Friendly).
@@ -370,6 +381,7 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
 
             // NPC-specific properties
             IsNpc = character.IsNpc;
+            AgentControlled = character.IsNpc && character.AgentControlled; // PCs are never agent-controlled
             Disposition = character.DefaultDisposition;
             SourceTemplateId = character.SourceTemplateId;
             SourceTemplateName = character.SourceTemplateName;
