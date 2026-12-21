@@ -139,42 +139,10 @@
     </div>
 }
 
-@if (editingBurnItem != null)
+@* The burn time and pool editors: here, or in the sockets card when the item is set in its host *@
+@if (!EditingInSocketsCard)
 {
-    @* Stage 14: a light item's burn time (refilling a lantern, new batteries) *@
-    <div class="alert alert-info mb-3" data-testid="burn-time-editor">
-        <div class="d-flex flex-wrap align-items-center gap-2">
-            <span><i class="bi bi-fire me-1"></i>Burn time for <strong>@GetItemName(editingBurnItem)</strong>:</span>
-            <input type="number" class="form-control form-control-sm" style="width: 110px;" @bind="EditingBurnMinutes" min="0" max="@ItemFuel.MaxBurnMinutes"
-                   data-testid="burn-time-minutes" />
-            <span>minutes</span>
-            <button class="btn btn-sm btn-outline-secondary" @onclick="() => editingBurnSeconds = FullBurnSeconds(editingBurnItem)"
-                    title="A full one's">Full (@MinutesOf(FullBurnSeconds(editingBurnItem)))</button>
-            <button class="btn btn-sm btn-success" @onclick="SaveBurnTimeAsync" disabled="@isProcessing" data-testid="burn-time-save">
-                <i class="bi bi-check me-1"></i>Set
-            </button>
-            <button class="btn btn-sm btn-secondary" @onclick="() => editingBurnItem = null">Cancel</button>
-            <span class="small text-muted">0 is empty. While it's lit, its light lasts that long from now.</span>
-        </div>
-    </div>
-}
-
-@if (editingPoolItem != null && editingPool != null)
-{
-    @* Powers stage 2c: what an item holds of a pool other than fuel (a battery, charges) *@
-    <div class="alert alert-info mb-3" data-testid="item-pool-editor">
-        <div class="d-flex flex-wrap align-items-center gap-2">
-            <span><i class="bi bi-battery-half me-1"></i>@editingPool.Name for <strong>@GetItemName(editingPoolItem)</strong>:</span>
-            <input type="number" class="form-control form-control-sm" style="width: 110px;" @bind="editingPoolAmount" min="0" max="@editingPool.Max"
-                   data-testid="item-pool-amount" />
-            <span>of @editingPool.Max</span>
-            <button class="btn btn-sm btn-outline-secondary" @onclick="() => editingPoolAmount = editingPool.Max">Full</button>
-            <button class="btn btn-sm btn-success" @onclick="SavePoolAsync" disabled="@isProcessing" data-testid="item-pool-save">
-                <i class="bi bi-check me-1"></i>Set
-            </button>
-            <button class="btn btn-sm btn-secondary" @onclick="() => editingPoolItem = null">Cancel</button>
-        </div>
-    </div>
+    @ItemEditors
 }
 
 @if (showAddQuantityPrompt && pendingAddTemplate != null)
@@ -212,7 +180,7 @@
                             {
                                 <div class="d-flex align-items-center gap-1">
                                     <span class="flex-grow-1">@GetItemName(equipped)</span>
-                                    @if (SocketCountOf(equipped) is { } socketCount)
+                                    @if (ContentsOf(equipped).Count > 0 && SocketCountOf(equipped) is { } socketCount)
                                     {
                                         <span class="small" style="color: var(--bs-info, #0dcaf0);"
                                               title="@($"Sockets: {socketCount} used")">◆ @socketCount</span>
@@ -380,7 +348,7 @@
                                 {
                                     <div class="item-icon">@GetItemIcon(item)</div>
                                     <div class="item-name" title="@GetItemName(item)">@GetItemName(item)</div>
-                                    @if (SocketCountOf(item) is { } socketCount)
+                                    @if (ContentsOf(item).Count > 0 && SocketCountOf(item) is { } socketCount)
                                     {
                                         <div class="item-quantity" title="@($"Sockets: {socketCount} used")">◆ @socketCount</div>
                                     }
@@ -558,6 +526,10 @@
                                 </button>
                             }
                         </div>
+                        @if (EditingInSocketsCard)
+                        {
+                            <div class="mt-2">@ItemEditors</div>
+                        }
                     </GmContent>
                 </SocketsPanel>
             </div>
@@ -864,6 +836,53 @@
     }
 
     // === Sockets (design/POWERS.md "Built (stage 4)": the GM's socket panel) ===
+
+    /// <summary>The item being edited (burn time or a pool) is set in the open sockets card's host: its editor shows there.</summary>
+    private bool EditingInSocketsCard =>
+        openSocketsHost is { } host
+        && ((editingBurnItem?.ContainerItemId == host.Id) || (editingPoolItem != null && editingPool != null && editingPoolItem.ContainerItemId == host.Id));
+
+    /// <summary>The burn time and pool editors (one place, shown at the top or in the sockets card).</summary>
+    private RenderFragment ItemEditors => __builder =>
+    {
+        if (editingBurnItem != null)
+        {
+            @* Stage 14: a light item's burn time (refilling a lantern, new batteries) *@
+            <div class="alert alert-info mb-3" data-testid="burn-time-editor">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span><i class="bi bi-fire me-1"></i>Burn time for <strong>@GetItemName(editingBurnItem)</strong>:</span>
+                    <input type="number" class="form-control form-control-sm" style="width: 110px;" @bind="EditingBurnMinutes" min="0" max="@ItemFuel.MaxBurnMinutes"
+                           data-testid="burn-time-minutes" />
+                    <span>minutes</span>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => editingBurnSeconds = FullBurnSeconds(editingBurnItem)"
+                            title="A full one's">Full (@MinutesOf(FullBurnSeconds(editingBurnItem)))</button>
+                    <button class="btn btn-sm btn-success" @onclick="SaveBurnTimeAsync" disabled="@isProcessing" data-testid="burn-time-save">
+                        <i class="bi bi-check me-1"></i>Set
+                    </button>
+                    <button class="btn btn-sm btn-secondary" @onclick="() => editingBurnItem = null">Cancel</button>
+                    <span class="small text-muted">0 is empty. While it's lit, its light lasts that long from now.</span>
+                </div>
+            </div>
+        }
+
+        if (editingPoolItem != null && editingPool != null)
+        {
+            @* Powers stage 2c: what an item holds of a pool other than fuel (a battery, charges) *@
+            <div class="alert alert-info mb-3" data-testid="item-pool-editor">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span><i class="bi bi-battery-half me-1"></i>@editingPool.Name for <strong>@GetItemName(editingPoolItem)</strong>:</span>
+                    <input type="number" class="form-control form-control-sm" style="width: 110px;" @bind="editingPoolAmount" min="0" max="@editingPool.Max"
+                           data-testid="item-pool-amount" />
+                    <span>of @editingPool.Max</span>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => editingPoolAmount = editingPool.Max">Full</button>
+                    <button class="btn btn-sm btn-success" @onclick="SavePoolAsync" disabled="@isProcessing" data-testid="item-pool-save">
+                        <i class="bi bi-check me-1"></i>Set
+                    </button>
+                    <button class="btn btn-sm btn-secondary" @onclick="() => editingPoolItem = null">Cancel</button>
+                </div>
+            </div>
+        }
+    };
 
     /// <summary>Whether the item has sockets (a Skillwire, a socketed sword).</summary>
     private bool HasSockets(CharacterItem item) =>
@@ -1211,13 +1230,15 @@
 
         // A bag goes with everything in it (deleting it alone would spill its contents into the inventory)
         // (what's set in a socket isn't removed on its own: the service removes it with its host)
-        var inside = HoldsItems(item)
-            ? ContainerRules.AllContents(item, items ?? []).Where(i => !IsInASocket(i)).ToList()
-            : [];
+        var allInside = HoldsItems(item) ? ContainerRules.AllContents(item, items ?? []).ToList() : [];
+        var inside = allInside.Where(i => !IsInASocket(i)).ToList();
+        var socketedInside = allInside.Count - inside.Count;
         if (inside.Count > 0)
         {
             var confirmedAll = await DialogService.Confirm(
-                $"Remove {GetItemName(item)} and the {inside.Count} item(s) inside it? To keep them, take them out first.",
+                $"Remove {GetItemName(item)} and the {inside.Count} item(s) inside it"
+                + (socketedInside > 0 ? $" (and the {socketedInside} item(s) set in their sockets)" : "")
+                + "? To keep them, take them out first.",
                 "Remove a Container",
                 new ConfirmOptions { OkButtonText = "Remove All", CancelButtonText = "Cancel" });
             if (confirmedAll != true) return;
@@ -1259,8 +1280,9 @@
                 ShowFeedback($"Cannot remove: {blockReason}", "alert-warning", "bi-exclamation-triangle");
                 return;
             }
-            // Nothing is removed unless everything inside can be (a curse on something in the bag)
-            foreach (var content in inside)
+            // Nothing is removed unless everything inside can be (a curse on something in the bag, or on a gem
+            // set in a host in the bag, which goes with that host)
+            foreach (var content in allInside)
             {
                 if (itemManagementService.GetDropBlockReason(character, content.Id) is { } contentBlock)
                 {

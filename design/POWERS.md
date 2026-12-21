@@ -971,7 +971,7 @@ Decisions 21, 22 and 79. The rules are `ItemSockets` (`GameMechanics/Items/ItemS
   recharges an inert gem), burn time, "Remove enchantment" and "Remove". **(default)** "Remove" is disabled
   for an item set for good - it goes only with its host - and `ItemManagementService.RemoveItemFromInventoryAsync`
   refuses it anyway. **(default)** The inventory grid tile and the equipped slot row show a small count of
-  what's socketed ("◆ 2/3") so the GM sees there's something in it.
+  what's socketed ("◆ 2/3", only when something is) so the GM sees there's something in it.
 
 ## Built (stage 5a): power attacks
 
