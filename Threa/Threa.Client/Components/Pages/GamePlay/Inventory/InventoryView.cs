@@ -195,6 +195,20 @@ public sealed class InventoryView
             .OrderBy(Name)
             .ToList();
 
+    /// <summary>
+    /// The character's items that fit <paramref name="host"/>'s sockets now and are not already in it (the
+    /// inverse of <see cref="SocketHostsFor"/>, the fit checked with <see cref="ItemSockets.Refusal"/> the same
+    /// way): what's set for good in another host (it goes only with that host) and what's loaded in a weapon
+    /// are out. Whether the socketing is allowed at all (an enchanted item, a curse) is the service's.
+    /// </summary>
+    public IReadOnlyList<CharacterItem> SocketablesFor(CharacterItem host) =>
+        TemplateOf(host) is not { } hostTemplate || !HasSockets(host) ? []
+        : Items.Where(i => i.Id != host.Id && i.ContainerItemId != host.Id && !LoadedMagazineIds.Contains(i.Id) && !IsSetForGood(i)
+                && TemplateOf(i) is { } itemTemplate
+                && ItemSockets.Refusal(host, hostTemplate, i, itemTemplate, WithTemplates(Contents(host.Id))) == null)
+            .OrderBy(Name)
+            .ToList();
+
     /// <summary>Whether <paramref name="item"/> is set in its socket for good (a carved rune, a hard-wired chip).</summary>
     public bool IsSetForGood(CharacterItem item) =>
         ParentOf(item) is { } host && ItemSockets.IsPermanent(TemplateOf(host), ItemSockets.KindOf(TemplateOf(item)));

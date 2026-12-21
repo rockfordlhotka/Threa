@@ -6,6 +6,7 @@
 @using GameMechanics.Combat
 @using GameMechanics.Items
 @using GameMechanics.Messaging
+@using Threa.Client.Components.Pages.GamePlay.Inventory
 @using Radzen
 
 @inject IDataPortal<CharacterInventory> inventoryPortal
@@ -211,6 +212,19 @@
                             {
                                 <div class="d-flex align-items-center gap-1">
                                     <span class="flex-grow-1">@GetItemName(equipped)</span>
+                                    @if (SocketCountOf(equipped) is { } socketCount)
+                                    {
+                                        <span class="small" style="color: var(--bs-info, #0dcaf0);"
+                                              title="@($"Sockets: {socketCount} used")">◆ @socketCount</span>
+                                    }
+                                    @if (HasSockets(equipped))
+                                    {
+                                        <button class="btn btn-sm btn-link p-0" @onclick="() => OpenSockets(equipped)"
+                                                title="@(IsChipHost(equipped) ? "Open its chip sockets" : "Open its sockets")"
+                                                data-testid="socket-host-button">
+                                            <i class="bi @(IsChipHost(equipped) ? "bi-cpu" : "bi-gem")"></i>
+                                        </button>
+                                    }
                                     @if (BurnTimeOf(equipped) is { } burn)
                                     {
                                         <button class="btn btn-sm btn-link p-0 text-nowrap @(burn > 0 ? "text-warning" : "text-danger")"
@@ -286,6 +300,13 @@
                                                     <i class="bi bi-box-seam me-2"></i>Open (@ContentsOf(item).Count)
                                                 </button>
                                             }
+                                            @if (HasSockets(item))
+                                            {
+                                                <button class="dropdown-item" @onclick="() => OpenSocketsAndCloseMenu(item)" disabled="@isProcessing"
+                                                        data-testid="socket-menu-item">
+                                                    <i class="bi @(IsChipHost(item) ? "bi-cpu" : "bi-gem") me-2"></i>Sockets (@SocketCountOf(item))
+                                                </button>
+                                            }
                                             @if (CanEquip(item))
                                             {
                                                 <button class="dropdown-item" @onclick="() => EquipItemAndCloseMenu(item)" disabled="@isProcessing">
@@ -359,6 +380,10 @@
                                 {
                                     <div class="item-icon">@GetItemIcon(item)</div>
                                     <div class="item-name" title="@GetItemName(item)">@GetItemName(item)</div>
+                                    @if (SocketCountOf(item) is { } socketCount)
+                                    {
+                                        <div class="item-quantity" title="@($"Sockets: {socketCount} used")">◆ @socketCount</div>
+                                    }
                                     @if (loadedAmmoInfo.HasAmmo)
                                     {
                                         <div class="item-loaded-ammo @loadedAmmoInfo.StatusClass" title="@loadedAmmoInfo.Tooltip">
@@ -447,6 +472,13 @@
                                                     <i class="bi bi-box-arrow-in-down-right"></i>
                                                 </button>
                                             }
+                                            @if (HasSockets(inside))
+                                            {
+                                                <button class="btn btn-sm btn-outline-info py-0" @onclick="() => OpenSockets(inside)"
+                                                        title="Sockets (@SocketCountOf(inside) used)">
+                                                    <i class="bi @(IsChipHost(inside) ? "bi-cpu" : "bi-gem")"></i>
+                                                </button>
+                                            }
                                             @if (!loadedMagazineIds.Contains(inside.Id))
                                             {
                                                 <button class="btn btn-sm btn-outline-primary py-0" @onclick="() => TakeOut(inside)"
@@ -465,6 +497,61 @@
                         </table>
                     }
                 </div>
+            </div>
+        }
+
+        @if (openSocketsHost is { } socketHost)
+        {
+            @* Sockets (design/POWERS.md "Built (stage 4)"): the Play page's sockets panel with the GM's own
+               controls in it, a card like the open-container one (opening one closes the other) *@
+            <div class="mt-3">
+                <SocketsPanel View="view" Host="socketHost" Socketed="ContentsOf(socketHost)"
+                              Selected="selectedSocketItem" Character="Character" Sources="sources"
+                              OnSelect="SelectSocketedItem" OnClose="CloseSocketsPanel" OnTakeOut="TakeOutOfSocketsPanel"
+                              HelpText="Pick what to set in below, or select a socketed item to take out, recharge or remove.">
+                    <GmContent>
+                        <div class="d-flex flex-wrap align-items-center gap-2" data-testid="gm-socket-tools">
+                            <select @key="setInAttempt" class="form-select form-select-sm w-auto"
+                                    title="@($"Set an item in {view.Name(socketHost)}'s sockets")"
+                                    @onchange="OnSetInChanged" disabled="@isProcessing" data-testid="socket-set-in">
+                                <option value="">Set in a socket...</option>
+                                @foreach (var socketable in view.SocketablesFor(socketHost))
+                                {
+                                    <option value="@socketable.Id">@view.Name(socketable)</option>
+                                }
+                            </select>
+                            @if (selectedSocketItem != null)
+                            {
+                                var selected = selectedSocketItem;
+                                @foreach (var pool in OtherPoolsOf(selected))
+                                {
+                                    <button class="btn btn-sm btn-outline-info" @onclick="() => StartEditPool(selected, pool)" disabled="@isProcessing"
+                                            title="Set what it holds (recharging an inert gem)">
+                                        <i class="bi bi-battery-half me-1"></i>@pool.Name (@pool.Amount)
+                                    </button>
+                                }
+                                @if (BurnTimeOf(selected) != null)
+                                {
+                                    <button class="btn btn-sm btn-outline-warning" @onclick="() => StartEditBurnTime(selected)" disabled="@isProcessing">
+                                        <i class="bi bi-fire me-1"></i>Burn time
+                                    </button>
+                                }
+                                @if (selected.Enchantment != null)
+                                {
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => RequestRemoveEnchantment(selected)" disabled="@isProcessing">
+                                        <i class="bi bi-x-octagon me-1"></i>Remove enchantment
+                                    </button>
+                                }
+                                <button class="btn btn-sm btn-outline-danger"
+                                        disabled="@(view.IsSetForGood(selected) || isProcessing)"
+                                        title="@(view.IsSetForGood(selected) ? "Set for good: it goes only with its host" : "Remove it from the character")"
+                                        @onclick="() => RemoveSocketedItem(selected)" data-testid="socket-item-remove">
+                                    <i class="bi bi-trash me-1"></i>Remove
+                                </button>
+                            }
+                        </div>
+                    </GmContent>
+                </SocketsPanel>
             </div>
         }
 
@@ -589,6 +676,18 @@
     // The container whose contents are shown (null: none)
     private CharacterItem? openContainer;
 
+    // The host whose sockets are shown (null: none; opening it closes the open container, and the other way round)
+    private CharacterItem? openSocketsHost;
+
+    // The socketed item selected in the sockets panel
+    private CharacterItem? selectedSocketItem;
+
+    // Changed after each "Set in a socket..." attempt so the dropdown is rebuilt showing the placeholder again
+    private int setInAttempt;
+
+    // The items as stored now, with their templates, as the sockets panel reads them
+    private InventoryView view = InventoryView.Empty;
+
     // Add item flow state (for quantity prompt after template selection)
     private ItemTemplateInfo? pendingAddTemplate = null;
     private int pendingAddQuantity = 1;
@@ -651,6 +750,9 @@
             items = inventory.Items.ToList();
             templates = inventory.Templates;
 
+            // The sockets panel and its "Set in a socket..." list read them through the Play page's inventory view
+            view = new InventoryView(items, templates);
+
             // Collect magazine IDs currently loaded in weapons so they can be hidden from inventory
             loadedMagazineIds = items
                 .Select(i => WeaponAmmoState.FromJson(i.CustomProperties).LoadedMagazineId)
@@ -661,6 +763,10 @@
             // The open container as just loaded (closed if it's gone)
             if (openContainer != null)
                 openContainer = items.FirstOrDefault(i => i.Id == openContainer.Id);
+
+            // The sockets panel's host as just loaded (closed if it's gone)
+            if (openSocketsHost != null)
+                openSocketsHost = items.FirstOrDefault(i => i.Id == openSocketsHost.Id);
         }
         catch (Exception ex)
         {
@@ -690,7 +796,12 @@
     private string ContainerPath(CharacterItem container) =>
         string.Join(" › ", ContainerRules.ContainersAbove(container, items ?? []).Append(container).Select(GetItemName));
 
-    private void OpenContainer(CharacterItem container) => openContainer = container;
+    private void OpenContainer(CharacterItem container)
+    {
+        openContainer = container;
+        // Opening a container closes the sockets card, and the other way round
+        CloseSocketsPanel();
+    }
 
     private void OpenContainerAndCloseMenu(CharacterItem container)
     {
@@ -734,6 +845,114 @@
         {
             isProcessing = false;
         }
+    }
+
+    // === Sockets (design/POWERS.md "Built (stage 4)": the GM's socket panel) ===
+
+    /// <summary>Whether the item has sockets (a Skillwire, a socketed sword).</summary>
+    private bool HasSockets(CharacterItem item) =>
+        TemplateOf(item.ItemTemplateId) is { } template && ItemSockets.HasSockets(template);
+
+    /// <summary>Whether its sockets take only skill chips (a Skillwire).</summary>
+    private bool IsChipHost(CharacterItem item) =>
+        TemplateOf(item.ItemTemplateId) is { } template && ItemSockets.KindsTaken(template) is [SocketKinds.Chip];
+
+    /// <summary>"2/3": what's socketed in the item, or null when it has no sockets (its tile and its slot row show it).</summary>
+    private string? SocketCountOf(CharacterItem item) =>
+        HasSockets(item) ? $"{ContentsOf(item).Count}/{ItemSockets.Count(TemplateOf(item.ItemTemplateId))}" : null;
+
+    private void OpenSockets(CharacterItem host)
+    {
+        openSocketsHost = host;
+        selectedSocketItem = null;
+        // Opening the sockets card closes the open container, and the other way round
+        openContainer = null;
+    }
+
+    private void CloseSocketsPanel()
+    {
+        openSocketsHost = null;
+        selectedSocketItem = null;
+    }
+
+    private void OpenSocketsAndCloseMenu(CharacterItem host)
+    {
+        CloseMenu();
+        OpenSockets(host);
+    }
+
+    private void SelectSocketedItem(CharacterItem item) =>
+        selectedSocketItem = selectedSocketItem?.Id == item.Id ? null : item;
+
+    private async Task OnSetInChanged(ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var itemId))
+            await SetInSocketAsync(itemId);
+        setInAttempt++;
+    }
+
+    /// <summary>
+    /// Sets the item in the open host's sockets. The GM's change is free (no action cost, no combat
+    /// check), through <see cref="ItemManagementService.MoveToContainerAsync"/> like the screen's other
+    /// item changes; an enchanted item the service refuses (its move is the extended action, stage 9:
+    /// the gem move is not begun here), and the refusal shows.
+    /// </summary>
+    private async Task SetInSocketAsync(Guid itemId)
+    {
+        if (openSocketsHost is not { } host) return;
+        isProcessing = true;
+        ClearFeedback();
+        try
+        {
+            var itemName = items?.FirstOrDefault(i => i.Id == itemId) is { } item ? GetItemName(item) : "The item";
+            var hostName = GetItemName(host);
+            var result = await RunWithCharacterAsync(c => itemManagementService.MoveToContainerAsync(c, itemId, host.Id));
+            if (result.Success)
+            {
+                await timeEventPublisher.PublishCharacterUpdateAsync(new CharacterUpdateMessage
+                {
+                    CharacterId = CharacterId,
+                    UpdateType = CharacterUpdateType.InventoryChanged,
+                    CampaignId = TableId.ToString(),
+                    SourceId = "GM",
+                    Description = $"Set {itemName} in {hostName}"
+                });
+                ShowFeedback($"{itemName} set in {hostName}.", "alert-success", "bi-check-circle");
+            }
+            else
+            {
+                ShowFeedback(result.ErrorMessage!, "alert-danger", "bi-exclamation-circle");
+            }
+            selectedSocketItem = null;
+            await LoadItemsAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"Error: {Threa.Services.UserErrors.Describe(ex)}", "alert-danger", "bi-exclamation-circle");
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    /// <summary>
+    /// Takes the socketed item selected in the panel out into the inventory. Set for good the panel
+    /// doesn't offer and the service refuses anyway; an enchanted item the service refuses (its move is
+    /// the extended action, stage 9), and the refusal shows.
+    /// </summary>
+    private async Task TakeOutOfSocketsPanel()
+    {
+        if (selectedSocketItem == null) return;
+        var item = selectedSocketItem;
+        selectedSocketItem = null;
+        await TakeOut(item);
+    }
+
+    private async Task RemoveSocketedItem(CharacterItem item)
+    {
+        selectedSocketItem = null;
+        await RemoveItem(item);
     }
 
     private CharacterItem? GetEquippedItem(EquipmentSlot slot)
