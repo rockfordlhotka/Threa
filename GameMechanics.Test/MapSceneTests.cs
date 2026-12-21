@@ -614,6 +614,23 @@ public class MapSceneTests : TestBase
     }
 
     [TestMethod]
+    public async Task SceneView_NpcToken_CarriesItsDisposition_NullForOthers()
+    {
+        var w = await SetupAsync();
+        await ActivateAsync(w);
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, w.VisibleNpc, 8.5, 8.5);
+        await Portal<TokenPlacer>().ExecuteAsync(w.TableId, w.AlicePc, 2.5, 2.5);
+
+        // The GM turns the NPC friendly in play (design/NPC_DISPOSITION.md)
+        await Portal<NpcDispositionSetter>().ExecuteAsync(w.TableId, w.VisibleNpc, NpcDisposition.Friendly);
+
+        var view = await Portal<SceneView>().FetchAsync(w.TableId);
+        var tokens = view.Tokens!;
+        Assert.AreEqual("Friendly", tokens.Single(t => t.Name == "Innkeeper").Disposition);
+        Assert.IsNull(tokens.Single(t => t.Name == "Alia").Disposition, "a player character's token has none");
+    }
+
+    [TestMethod]
     public async Task SceneView_TableMembersOnly()
     {
         var w = await SetupAsync();

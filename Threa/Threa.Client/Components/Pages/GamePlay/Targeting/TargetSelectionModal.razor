@@ -31,7 +31,7 @@
                             class="list-group-item list-group-item-action d-flex justify-content-between align-items-center @(selectedTargetId == target.CharacterId ? "active" : "")"
                             @onclick="() => SelectTarget(target)">
                         <div>
-                            <i class="bi bi-skull text-danger me-1" title="Hostile"></i>
+                            <i class="bi bi-emoji-angry text-danger me-1" title="Hostile"></i>
                             <strong>@target.CharacterName</strong>@MapLine(target)
                         </div>
                         <span class="badge bg-secondary">NPC</span>

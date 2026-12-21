@@ -573,3 +573,47 @@ public class NpcVisibilitySetter : CommandBase<NpcVisibilitySetter>
         GameMechanics.Messaging.MapUpdateServiceExtensions.CharactersChanged(mapUpdates, tableId);
     }
 }
+
+/// <summary>
+/// The game master changes an NPC's disposition at their table (design/NPC_DISPOSITION.md):
+/// Hostile, Neutral or Friendly. The NPC agent proposes the same change (`set_disposition`),
+/// which the GM approves or rejects; both go through <see cref="NpcDispositionService"/>, which
+/// saves the NPC, tells the table's log and wakes the NPC agent watcher.
+/// </summary>
+[Serializable]
+public class NpcDispositionSetter : CommandBase<NpcDispositionSetter>
+{
+    /// <summary>Who may do what with this object: see GameMechanics.Security.AccessChecks.</summary>
+    [Csla.ObjectAuthorizationRules]
+    public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
+    {
+        Csla.Rules.BusinessRules.AddRule(typeof(NpcDispositionSetter), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, GameMechanics.Security.TableAccess.GameMaster, criteriaIndex: 0));
+    }
+
+    public static readonly PropertyInfo<NpcDispositionChange?> ChangeProperty = RegisterProperty<NpcDispositionChange?>(nameof(Change));
+    /// <summary>What the change came to (the service's result): null until it runs.</summary>
+    public NpcDispositionChange? Change
+    {
+        get => ReadProperty(ChangeProperty);
+        private set => LoadProperty(ChangeProperty, value);
+    }
+
+    /// <summary>Sets NPC <paramref name="characterId"/>'s disposition to <paramref name="disposition"/>.</summary>
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, int characterId, NpcDisposition disposition,
+        [Inject] NpcDispositionService dispositions)
+    {
+        Change = await dispositions.SetAsync(tableId, characterId, disposition, null);
+    }
+
+    /// <summary>
+    /// As above, publishing the character update under the calling page's <paramref name="sourceId"/>
+    /// (the page reloaded the NPC itself, so it skips its own update).
+    /// </summary>
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, int characterId, NpcDisposition disposition, string sourceId,
+        [Inject] NpcDispositionService dispositions)
+    {
+        Change = await dispositions.SetAsync(tableId, characterId, disposition, null, sourceId);
+    }
+}

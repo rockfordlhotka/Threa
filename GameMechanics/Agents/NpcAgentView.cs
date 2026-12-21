@@ -18,7 +18,10 @@ namespace GameMechanics.Agents;
 /// <summary>A FAT or VIT pool.</summary>
 public sealed record AgentPool(int Value, int Max, int PendingDamage, int PendingHealing);
 
-/// <summary>An NPC at the table, as the agent running it sees it.</summary>
+/// <summary>An NPC at the table, as the agent running it sees it. <see cref="Side"/> is what the
+/// disposition means for the fight: "Party" (Friendly: on the party's side), "None" (Neutral: on
+/// nobody's side) or "Against party" (Hostile); <see cref="Disposition"/> is the enum's name
+/// (design/NPC_DISPOSITION.md).</summary>
 public sealed record AgentNpcSummary(
     int Id,
     string Name,
@@ -33,7 +36,8 @@ public sealed record AgentNpcSummary(
     string? Wounds,
     string? Effects,
     string? Concentrating,
-    bool IsDead = false);
+    bool IsDead = false,
+    string? Side = null);
 
 /// <summary>
 /// A player character at the table, in brief. <see cref="AgentObservedCharacter"/> has what can be
@@ -773,7 +777,16 @@ public class NpcAgentView
         NullIfBlank(c.WoundSummary),
         NullIfBlank(c.EffectSummary),
         c.IsConcentrating ? c.ConcentrationName : null,
-        c.IsDead);
+        c.IsDead,
+        SideOf(c.Disposition));
 
     private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
+    // What the disposition means for the fight (design/NPC_DISPOSITION.md): the agent plays the side
+    private static string SideOf(Threa.Dal.Dto.NpcDisposition disposition) => disposition switch
+    {
+        Threa.Dal.Dto.NpcDisposition.Friendly => "Party",
+        Threa.Dal.Dto.NpcDisposition.Neutral => "None",
+        _ => "Against party"
+    };
 }

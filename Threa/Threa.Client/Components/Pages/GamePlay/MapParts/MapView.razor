@@ -7,11 +7,14 @@
 
 @using GameMechanics.Map
 @using GameMechanics.Messaging
+@using GameMechanics.Player
 @using Microsoft.Extensions.Logging
 @using Threa.Services
 
 @inject IJSRuntime JS
+@inject Csla.ApplicationContext ApplicationContext
 @inject IDataPortal<SceneView> viewPortal
+@inject IDataPortal<PlayerMapColorsInfo> mapColorsPortal
 @inject IDataPortal<TokenMover> moverPortal
 @inject IDataPortal<MapPinger> pingerPortal
 @inject IDataPortal<SceneWallEditor> wallEditorPortal
@@ -607,12 +610,39 @@
     /// <summary>The viewer's current view (null until loaded or when it couldn't be).</summary>
     public SceneView? View => view;
 
+    // The viewer's own map colours for their own view (design/NPC_DISPOSITION.md "The map"): null
+    // (or a property null) = the default colours; a change on the profile page applies the next
+    // time the map opens
+    private PlayerMapColorsInfo? mapColors;
+    private Task? mapColorsLoad;
+
+    /// <summary>Loads the current player's own map colours; an NPC agent (no player id) or a failed
+    /// read gets the defaults (no colours sent). The GM is a player too: their own settings apply.</summary>
+    private async Task LoadMapColorsAsync()
+    {
+        var playerId = GameMechanics.Security.ThreaPrincipal.PlayerId(ApplicationContext.User);
+        if (playerId is null)
+            return;
+        try
+        {
+            mapColors = await mapColorsPortal.FetchAsync(playerId.Value);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading the map colours of player {PlayerId} failed; the default colours are used", playerId);
+            mapColors = null;
+        }
+    }
+
     protected override async Task OnInitializedAsync()
     {
         if (!RenderModeProvider.GetRenderMode(this).IsInteractive())
             return;
         subscription = MapUpdates.Subscribe(TableId, OnMapUpdate);
         effectSubscription = MapEffects.Subscribe(TableId, OnMapEffect);
+        // The first render's canvas waits for these (OnAfterRenderAsync), so it's created with them
+        mapColorsLoad = LoadMapColorsAsync();
+        await mapColorsLoad;
         // Through the single-flight reload, which also pushes the view to the canvas: the canvas
         // may already exist when the fetch finishes (and an update arriving meanwhile queues
         // another fetch instead of racing this one)
@@ -627,6 +657,9 @@
         {
             module = await JS.InvokeAsync<IJSObjectReference>("import", "/" + Assets["js/map/threa-map.js"].ToString().TrimStart('/'));
             selfRef = DotNetObjectReference.Create(this);
+            // The first render can come before OnInitializedAsync has the viewer's colours
+            if (mapColorsLoad != null)
+                await mapColorsLoad;
             map = await module.InvokeAsync<IJSObjectReference>("create", host, selfRef, new
             {
                 allowDrag = AllowDrag,
@@ -634,7 +667,17 @@
                 // on a token over a door is the door's
                 tokenClicks = OnTokenClicked.HasDelegate,
                 // Stage 23: the GM table takes characters dragged from its roster
-                characterDrops = OnCharacterDropped.HasDelegate
+                characterDrops = OnCharacterDropped.HasDelegate,
+                // design/NPC_DISPOSITION.md: the viewer's own colours for their own view (#rrggbb,
+                // null: the default colour)
+                colors = new
+                {
+                    pc = mapColors?.PlayerCharacter,
+                    mine = mapColors?.Mine,
+                    hostile = mapColors?.Hostile,
+                    neutral = mapColors?.Neutral,
+                    friendly = mapColors?.Friendly
+                }
             });
             if (disposed)
             {
@@ -823,6 +866,8 @@
                 // Stage 21: how it stands (a badge on the canvas)
                 posture = t.Posture.ToString(),
                 isNpc = t.IsNpc,
+                // design/NPC_DISPOSITION.md: the canvas colours an NPC's ring by its disposition
+                disposition = t.Disposition,
                 hiddenFromPlayers = t.HiddenFromPlayers,
                 // Stage 15: invisible (the GM's view), only sensed in the dark (a player's)
                 invisible = t.IsInvisible,

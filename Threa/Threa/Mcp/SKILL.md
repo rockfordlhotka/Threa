@@ -17,7 +17,7 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 
 - **Every tool is scoped to your key's table.** No tool takes a table id. Character ids come from
   `get_table_state`; NPC tools only accept your table's NPCs.
-- **Call the waiting tools as tasks.** `wait_for_npc_turn`, `attack`, `defend`, `set_stance`,
+- **Call the waiting tools as tasks.** `wait_for_npc_turn`, `attack`, `defend`, `set_stance`, `set_disposition`,
   `use_skill`, `treat`, `rest`, `reload`, `unload`, `equip`, `unequip`, `toggle_effect`, `use_item`, `activate_power`, `counter_power`, `recover_pool`, `join_extended_action`, `take_step`, `buy_back_time` and `act_in_next_phase` can take minutes (the GM has to decide, a player has to defend). As
   tasks they stay `working` until done; as plain calls they hold the request open just as long.
 - **Phases are named around the primary phase P:** `"P-2"`, `"P-1"`, `"P"`, `"P+1"`.
@@ -36,7 +36,7 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 
 | Tool | Use it to |
 |------|-----------|
-| `get_table_state` | The table: combat, round, game time, every NPC (FAT/VIT, AP, wounds, effects, disposition), the player characters in brief, attacks waiting on NPCs, and in combat the round timeline (stage, current/next phase, who acts when). `ExtendedActions`: the extended actions running at the table (id, name, kind, participants, the step TV now, the risk track with how much a failed step adds, and whose step the GM has called for): `take_step` works them, `join_extended_action` joins them. |
+| `get_table_state` | The table: combat, round, game time, every NPC (FAT/VIT, AP, wounds, effects, disposition and its `Side`: `Party`, `None` or `Against party`), the player characters in brief, attacks waiting on NPCs, and in combat the round timeline (stage, current/next phase, who acts when). `ExtendedActions`: the extended actions running at the table (id, name, kind, participants, the step TV now, the risk track with how much a failed step adds, and whose step the GM has called for): `take_step` works them, `join_extended_action` joins them. |
 | `get_npc` | One NPC's full sheet: attributes, skills with AS, equipped items, active effects, combat stance, `LastConcentrationCheck` (the roll made when its last pre-use concentration completed), `Size` (its species' size: Tiny, Small, Medium, Large, Huge), `Powers` (the powers it knows: `Name`, `Schools` (the schools whose mana its costs draw on, their ids), `Cost` in words, `TV` (null: no roll; `Check` says it in words), `Speed` - instant, sorcery or ritual -, `TakesRounds` (how long it takes), `Delivery` and `Reach`, what it does (`Effect`, `Damage`, `Healing`, `DispelTags`), `Ritual` (begun as an extended action, not cast), and `NotCastable`: why it can't be cast now; `activate_power` casts them), `ItemPools` (the pools its items hold: a battery, charges, a light's fuel; `Recharge`/`RechargeSource`: how it recharges and from which outside source), `Counters` (the powers it can counter now: what they are, who cast them and on whom; `counter_power`) and `Sources` (the outside sources it can draw on: name, limit left, cut off, `Recharge`: how the table's state recharges it, `DrawnBy`: what of the NPC's draws on it). |
 | `observe_character` | What your NPCs can see of a player character: appearance, visible wounds, worn and held gear. Never their sheet. |
 | `get_pending_attacks` | Attacks on your NPCs that haven't resolved, with interaction ids for `defend`, and the cover the map suggests for the NPC (`SuggestedCover`, `defend`'s default; `CoverNote` names who is in the line of fire when that is why). These are the facts as the attack was set up: they are taken again when it resolves. `Reactions`: the instants the NPC can cast as the defense now (`defend` with `defense: "Power"` and `power`). |
@@ -65,6 +65,7 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 | `join_extended_action` | Propose that an NPC joins a running extended action (`actionId` from `get_table_state`' `ExtendedActions`): joining ends its other concentration and puts on the action's sustained concentration. |
 | `take_step` | Propose that an NPC takes a step in a running extended action it participates in (`actionId`, `skill`, `payWith`, `boost`, `skipComponents`, and for a ritual the power poured in: `power`, `powerPool`, `anySchool`): the step's AS + boost + the multiple-action penalty + 4dF+ against the step TV now, its SV adding to the running AV. An action that doesn't end the NPC's concentration on the action. |
 | `set_stance` | Propose an NPC's combat stance: `ParryMode` (an action, 1 AP + 1 FAT or 2 AP; then its parries against melee are free until it takes any other action), `DodgeFocus` or `BlockWithShield` (free; that defense becomes the default), or `Normal`. |
+| `set_disposition` | Propose an NPC's disposition change: `Hostile`, `Neutral` or `Friendly` (any case), with an optional `reason` shown to the GM. For an NPC that surrenders, switches sides, is won over, turns on the party, or is betrayed. **The GM must approve it** (refused while the NPC is dead or already has that disposition). A Friendly NPC is on the party's side: it helps and protects the player characters, fights Hostile NPCs, and never attacks a PC unless the GM says so; a Neutral one fights no one unless attacked. |
 | `buy_back_time` | During a buy-back call: phases an NPC buys back for an extra, earlier action (0 = none). |
 | `act_in_next_phase` | During a buy-forward call: an NPC acts in the called phase with its `"held"` regular action (free, once a round, only if it hasn't acted in P) or an `"extra"` action. |
 | `answer_power_offer` | Answer a **power cast on one of your NPCs** (`offerId` from a `PowerOffer` need, `choice` `"accept"` or `"resist"`). **Not a proposal.** Accept: it lands at once (its effect, its healing). Resist: the NPC fights it off as if it were an attack: a resisted power attack starts (its resistance roll, WIL unless the power names another, against the cast's total), reported next as `Attacked`: answer it with `defend` (the roll is made for you). A hit lands what accepting would have. There is no free decline. Accept what helps the NPC (a friend's heal or ward); resist what an enemy casts on it. |
@@ -95,15 +96,24 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 | `Gathering` | An NPC is gathering mana: a concentration under way (`NpcIds` = the NPC). | Nothing to answer: it ends when the mana is in, the pool is full, the FAT would run out, or the table's clock moves it; an action, an active defense or an attack breaks it (what came in stays). |
 | `ExtendedConcentration` | An NPC holds an extended action's concentration (`NpcIds` = the NPC). | Nothing to answer: it may `take_step` in it (a broken concentration ends it). |
 | `CalledStep` | The GM calls for an NPC's step in a running extended action (`NpcIds` = the NPC). | `take_step` for that NPC: the GM's call whose step it is, not a called roll. |
+| `SideChanged` | An NPC's disposition changed since your last cursor (`NpcIds` = the NPC): "is now Friendly: on the party's side", "is now Neutral: on nobody's side" or "is now Hostile: against the party". An event, not an open decision: listed only when it's new. | Nothing to answer: re-read the table (`get_table_state`) and play the NPC's new side. When the story calls for the turn (an NPC surrenders, is bribed or persuaded, is betrayed), propose it with `set_disposition` and let the GM decide. |
 
 ## Playing the NPCs
 
 These are defaults; the GM's word (in their instructions to you, or a rejected proposal) wins.
 
-- **Play each NPC as the character it is.** Its disposition (`Hostile`, `Neutral`, …), description,
-  wounds and gear say how it behaves. With a battle map up an NPC can `move` (close in, fall back,
-  flee); there are no tools for talking yet: an NPC that shouldn't fight on (badly wounded,
-  outmatched, not hostile) doesn't attack, moves away, and defends passively or not at all.
+- **Play each NPC as the character it is.** Its disposition (`Side`: `Party`, `None` or
+  `Against party`), description, wounds and gear say how it behaves. **Hostile** NPCs fight the
+  party. **Friendly NPCs are on the party's side: they help and protect the player characters,
+  fight Hostile NPCs, and never attack a PC unless the GM says so.** **Neutral** NPCs fight no one
+  unless attacked — then they defend, flee, or — if provoked — propose a switch to Hostile. With a
+  battle map up an NPC can `move` (close in, fall back, flee); there are no tools for talking yet:
+  an NPC that shouldn't fight on (badly wounded, outmatched, not hostile) doesn't attack, moves
+  away, and defends passively or not at all.
+- **Dispositions change in play.** A `SideChanged` need says an NPC turned: re-read the table
+  (`get_table_state`) and play the NPC's new side. When the story calls for it (an NPC surrenders,
+  is bribed or persuaded, is betrayed), propose the switch with `set_disposition` (a `reason` for
+  the GM) and let the GM decide — they approve or reject it like every other NPC action.
 - **Look before you act on a map.** `get_surroundings` first: an NPC knows only what it sees and
   what it last saw. A target behind a wall or round a corner can't be attacked; `move` toward it
   (or toward where it was last seen) first. Moving and attacking in one round is fine: 4 m of

@@ -133,7 +133,13 @@
                     <div class="mb-2 d-flex flex-wrap gap-1" data-testid="gm-map-tokens">
                         @foreach (var t in tokens)
                         {
-                            <span class="badge @(t.HiddenFromPlayers ? "bg-secondary" : t.IsNpc ? "bg-danger" : "bg-primary") d-inline-flex align-items-center gap-1">
+                            <span class="badge @(t.HiddenFromPlayers ? "bg-secondary" : t.IsNpc ? NpcBadgeClass(t.Disposition) : "bg-primary") d-inline-flex align-items-center gap-1">
+                                @if (t.IsNpc)
+                                {
+                                    @* design/NPC_DISPOSITION.md: the disposition icons the GM dashboard cards use
+                                       (NpcStatusCard.razor), so the side reads without colour *@
+                                    <i class="@NpcDispositionIcon(t.Disposition)" title="@t.Disposition"></i>
+                                }
                                 @t.Name@(t.HiddenFromPlayers ? " (hidden)" : "")@(t.IsInvisible ? " (invisible)" : "")@(t.HiddenFromPlayers && t.NoticeTV is { } ntv ? $" TV {ntv}" : "")
                                 @if (t.HiddenFromPlayers)
                                 {
@@ -475,4 +481,21 @@
         RunAsync(() => posturePortal.ExecuteAsync(TableId, token.Id, NextPosture(token.Posture)), "The posture wasn't changed");
 
     private static string Meters(double meters) => meters.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+    // design/NPC_DISPOSITION.md: an NPC badge by its disposition (hidden stays grey)
+    private static string NpcBadgeClass(string? disposition) => disposition switch
+    {
+        "Friendly" => "bg-success",
+        "Neutral" => "bg-info text-dark", // not grey: grey is a hidden token's
+        _ => "bg-danger"
+    };
+
+    // design/NPC_DISPOSITION.md: the icon before the name, the same as the GM dashboard cards use
+    // (NpcStatusCard.razor): skull, circle, heart
+    private static string NpcDispositionIcon(string? disposition) => disposition switch
+    {
+        "Friendly" => "bi bi-heart",
+        "Neutral" => "bi bi-circle",
+        _ => "bi bi-emoji-angry"
+    };
 }

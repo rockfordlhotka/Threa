@@ -801,6 +801,15 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         private set => LoadProperty(IsNpcProperty, value);
     }
 
+    public static readonly PropertyInfo<string?> DispositionProperty = RegisterProperty<string?>(nameof(Disposition));
+    /// <summary>An NPC token's disposition as stored now: "Hostile", "Neutral" or "Friendly" (the canvas
+    /// colours the ring by it, design/NPC_DISPOSITION.md); null for a token that isn't an NPC.</summary>
+    public string? Disposition
+    {
+        get => GetProperty(DispositionProperty);
+        private set => LoadProperty(DispositionProperty, value);
+    }
+
     public static readonly PropertyInfo<bool> HiddenFromPlayersProperty = RegisterProperty<bool>(nameof(HiddenFromPlayers));
     /// <summary>Players don't see it (only ever true in a view that sees everything: the GM's, the agent's).</summary>
     public bool HiddenFromPlayers
@@ -994,6 +1003,7 @@ public class SceneTokenInfo : ReadOnlyBase<SceneTokenInfo>
         Rotation = token.Rotation;
         Posture = token.Kind == SceneTokenKind.Character ? token.Posture : TokenPosture.Standing;
         IsNpc = token.Character?.IsNpc ?? false;
+        Disposition = token.Character is { IsNpc: true } character ? character.Disposition.ToString() : null;
         HiddenFromPlayers = !SceneView.PlayersSee(token);
         IsMine = isMine;
         CanMove = canMove;

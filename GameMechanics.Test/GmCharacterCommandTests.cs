@@ -1,12 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Csla;
 using GameMechanics.Effects;
 using GameMechanics.Effects.Behaviors;
 using GameMechanics.GamePlay;
+using GameMechanics.Messaging;
+using GameMechanics.Messaging.InMemory;
 using GameMechanics.Player;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Threa.Dal;
 using Threa.Dal.Dto;
@@ -24,6 +29,14 @@ public class GmCharacterCommandTests : TestBase
     private const int Alice = 101, Gm = 42;
     // The table's clock: start + 10 rounds of 3 s
     private const long TableStart = 100_000, TableNow = TableStart + 30;
+
+    protected override void ConfigureAdditionalServices(IServiceCollection services)
+    {
+        // The disposition command's service (and the table's log it writes) come with the stack
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddGameMechanics();
+        services.AddInMemoryMessaging();
+    }
 
     private sealed record World(int AliceCharacter, int Npc, int Elsewhere, Guid TableId);
 
@@ -64,6 +77,7 @@ public class GmCharacterCommandTests : TestBase
         await tableDal.SaveTableAsync(table);
     }
     private Task<CharacterEdit> LoadAsync(int id) => Portal<CharacterEdit>().FetchAsync(id);
+    private IActivityLogService ActivityLog => Services!.GetRequiredService<IActivityLogService>();
     private static Task Denied(Func<Task> action) => Assert.ThrowsAsync<Csla.Security.SecurityException>(action);
 
     private static async Task<string> RefusedAsync(Func<Task> action) =>
@@ -128,6 +142,7 @@ public class GmCharacterCommandTests : TestBase
             await Denied(() => Portal<WalletSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, new[] { "GP" }, new[] { 999 }));
             await Denied(() => Portal<PowerPoolSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, "mana:fire", 3));
             await Denied(() => Portal<NpcVisibilitySetter>().ExecuteAsync(w.TableId, w.Npc, true));
+            await Denied(() => Portal<NpcDispositionSetter>().ExecuteAsync(w.TableId, w.Npc, NpcDisposition.Neutral));
         }
     }
 
@@ -464,6 +479,62 @@ public class GmCharacterCommandTests : TestBase
         var message = await RefusedAsync(() => Portal<NpcVisibilitySetter>().ExecuteAsync(w.TableId, w.AliceCharacter, false));
         StringAssert.Contains(message, "isn't an NPC");
         Assert.IsTrue((await LoadAsync(w.AliceCharacter)).VisibleToPlayers);
+    }
+
+    #endregion
+
+    #region Disposition
+
+    [TestMethod]
+    public async Task NpcDispositionSetter_ChangesAndPersists_TheNpcsDisposition()
+    {
+        var w = await SetupAsync();
+
+        var result = await Portal<NpcDispositionSetter>().ExecuteAsync(w.TableId, w.Npc, NpcDisposition.Friendly);
+
+        Assert.IsTrue(result!.Change!.Changed);
+        Assert.AreEqual(NpcDisposition.Friendly, (await LoadAsync(w.Npc)).DefaultDisposition);
+
+        // Unchanged when it already has that disposition: a no-op, reported as such
+        var again = await Portal<NpcDispositionSetter>().ExecuteAsync(w.TableId, w.Npc, NpcDisposition.Friendly);
+        Assert.IsFalse(again.Change!.Changed);
+        Assert.AreEqual(NpcDisposition.Friendly, (await LoadAsync(w.Npc)).DefaultDisposition);
+    }
+
+    [TestMethod]
+    public async Task NpcDispositionSetter_PlayersCharacterOrNotAtTheTable_Refused()
+    {
+        var w = await SetupAsync();
+
+        var message = await RefusedAsync(() => Portal<NpcDispositionSetter>().ExecuteAsync(w.TableId, w.AliceCharacter, NpcDisposition.Neutral));
+        StringAssert.Contains(message, "isn't an NPC");
+        Assert.AreEqual(NpcDisposition.Hostile, (await LoadAsync(w.AliceCharacter)).DefaultDisposition);
+
+        Assert.AreEqual(GmCharacterChange.NotAtTable,
+            await RefusedAsync(() => Portal<NpcDispositionSetter>().ExecuteAsync(w.TableId, w.Elsewhere, NpcDisposition.Neutral)));
+    }
+
+    [TestMethod]
+    public async Task NpcDispositionSetter_LogsTheTurn_GmOnlyWhenTheNpcIsHidden()
+    {
+        var w = await SetupAsync();
+        var log = new List<ActivityLogMessage>();
+        using (ActivityLog.Subscribe(w.TableId, m => log.Add(m)))
+        {
+            // The setup's NPC is hidden from players: the line is the GM's only
+            await Portal<NpcDispositionSetter>().ExecuteAsync(w.TableId, w.Npc, NpcDisposition.Friendly);
+            Assert.HasCount(1, log);
+            Assert.AreEqual("Goblin is now Friendly", log[0].Message);
+            Assert.IsTrue(log[0].GmOnly);
+
+            // A visible NPC's disposition is already public in its icon: the line is the table's
+            await Portal<NpcVisibilitySetter>().ExecuteAsync(w.TableId, w.Npc, true);
+            log.Clear();
+            await Portal<NpcDispositionSetter>().ExecuteAsync(w.TableId, w.Npc, NpcDisposition.Neutral);
+            Assert.HasCount(1, log);
+            Assert.AreEqual("Goblin is now Neutral", log[0].Message);
+            Assert.IsFalse(log[0].GmOnly);
+        }
     }
 
     #endregion

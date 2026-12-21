@@ -6,6 +6,7 @@
 @using GameMechanics.Player
 @using System.Security.Claims
 @using Threa.Client.Components.Shared
+@using Threa.Dal.Dto
 
 @inject IDataPortal<GameMechanics.Player.PlayerEdit> playerPortal
 @inject ViewModel<GameMechanics.Player.PlayerEdit> vm
@@ -57,6 +58,50 @@ else
                             Use Gravatar for my avatar
                         </label>
                         <div class="form-text">When disabled, your initials will be shown instead.</div>
+                    </div>
+
+                    <div class="mb-3">
+                        <h6 class="card-title">Map colours</h6>
+                        <div class="text-muted small mb-2">
+                            Only changes what you see. Hostile NPCs have a solid ring, neutral a dashed ring,
+                            friendly a double ring. A change here applies the next time the map opens.
+                        </div>
+                        @{
+                            // The defaults shown are PlayerMapColors.Defaults, the one C# source of truth
+                            // (the canvas defaults in wwwroot/js/map/threa-map.js match it)
+                            var mapColourRows = new (string Label, string Value, Action<string> Set, string Default)[]
+                            {
+                                ("Player characters", vm.Model.MapColorPc, v => vm.Model.MapColorPc = v, PlayerMapColors.Defaults.PlayerCharacter!),
+                                ("My tokens", vm.Model.MapColorMine, v => vm.Model.MapColorMine = v, PlayerMapColors.Defaults.Mine!),
+                                ("Hostile NPCs", vm.Model.MapColorHostile, v => vm.Model.MapColorHostile = v, PlayerMapColors.Defaults.Hostile!),
+                                ("Neutral NPCs", vm.Model.MapColorNeutral, v => vm.Model.MapColorNeutral = v, PlayerMapColors.Defaults.Neutral!),
+                                ("Friendly NPCs", vm.Model.MapColorFriendly, v => vm.Model.MapColorFriendly = v, PlayerMapColors.Defaults.Friendly!)
+                            };
+                        }
+                        @foreach (var (label, value, set, defaultColour) in mapColourRows)
+                        {
+                            <div class="row g-2 align-items-center mb-2">
+                                <div class="col-5">
+                                    <span class="small">@label</span>
+                                </div>
+                                <div class="col-4">
+                                    @* An unset colour shows the default colour in the picker *@
+                                    <input type="color" class="form-control form-control-color"
+                                           value="@(string.IsNullOrEmpty(value) ? defaultColour : value)"
+                                           title="@(string.IsNullOrEmpty(value) ? label + ": the default colour" : label + ": " + value)"
+                                           @onchange="@(e => set((string)(e.Value ?? string.Empty)))" />
+                                </div>
+                                <div class="col-3">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                                            disabled="@string.IsNullOrEmpty(value)"
+                                            @onclick="() => set(string.Empty)">Default</button>
+                                </div>
+                            </div>
+                        }
+                        <button type="button" class="btn btn-sm btn-outline-secondary"
+                                @onclick="() => { foreach (var row in mapColourRows) row.Set(string.Empty); }">
+                            Reset all
+                        </button>
                     </div>
 
                     <details class="mb-3">

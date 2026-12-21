@@ -73,7 +73,8 @@ builder.Services
             "has something to decide; read what you need, decide, propose, and wait again. Everything an " +
             "NPC does is a proposal the GM approves or rejects: attack, defend (attacks on NPCs are in " +
             "get_pending_attacks; the NPC's stance picks the defense when you name none), set_stance " +
-            "(parry mode, dodge focus, block with shield), use_skill (skill and attribute checks), treat " +
+            "(parry mode, dodge focus, block with shield), set_disposition (propose the NPC's side " +
+            "changing - hostile, neutral or friendly - for the GM to approve), use_skill (skill and attribute checks), treat " +
             "(medical treatment), rest, " +
             "reload and unload (get_ammo lists what fits), equip and unequip (get_inventory lists what " +
             "it carries), toggle_effect and use_item, and during " +

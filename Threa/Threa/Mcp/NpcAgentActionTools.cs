@@ -32,6 +32,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string BuyBackTime = "buy_back_time";
     public const string ActInNextPhase = "act_in_next_phase";
     public const string SetStance = "set_stance";
+    public const string SetDisposition = "set_disposition";
     public const string UseSkill = "use_skill";
     public const string Rest = "rest";
     public const string Reload = "reload";
@@ -251,6 +252,30 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             var chosen = ParseEnum<CombatStance>(stance, nameof(stance))
                 ?? throw new McpException("stance must be Normal, ParryMode, DodgeFocus or BlockWithShield.");
             return actions.SetStanceAsync(tableId, npcId, chosen, ParseCost(payWith), cancellationToken);
+        });
+    }
+
+    [McpServerTool(Name = SetDisposition, Title = "Set disposition", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes an NPC's disposition change: for an NPC that surrenders, switches sides, is won over " +
+                 "(bribed or persuaded), turns on the party, or is betrayed. `disposition`: `Hostile` (fights the party), " +
+                 "`Neutral` (fights no one unless attacked) or `Friendly` (on the party's side: helps and protects the " +
+                 "player characters, fights Hostile NPCs). `reason` (optional) is shown to the GM with the proposal. " +
+                 "The GM must approve it first. Refused while the NPC is dead or already has that disposition." +
+                 WaitsForGm)]
+    public async Task<AgentActionResult> SetDispositionAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("Hostile, Neutral or Friendly (any case).")] string disposition,
+        [Description("Optional reason for the turn, shown to the GM with the proposal.")] string? reason = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() =>
+        {
+            var chosen = ParseEnum<Threa.Dal.Dto.NpcDisposition>(disposition, nameof(disposition))
+                ?? throw new McpException("disposition must be Hostile, Neutral or Friendly.");
+            return actions.SetDispositionAsync(tableId, npcId, chosen, reason, cancellationToken);
         });
     }
 

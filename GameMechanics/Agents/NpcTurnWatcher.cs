@@ -15,7 +15,7 @@ using GameMechanics.Time;
 namespace GameMechanics.Agents;
 
 /// <summary>Something at the table that an NPC agent may need to decide about.</summary>
-/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, RollCall, PowerOffer, Gathering, ExtendedConcentration or CalledStep.</param>
+/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, RollCall, PowerOffer, Gathering, ExtendedConcentration, CalledStep or SideChanged.</param>
 /// <param name="Message">What happened and what the agent can do about it.</param>
 /// <param name="NpcIds">The NPCs concerned (empty when it's the whole table).</param>
 /// <param name="Phase">For a call or a phase: "P-2", "P", "P+1".</param>
@@ -36,7 +36,7 @@ public sealed record AgentTurnNeed(
 /// <summary>What <see cref="NpcTurnWatcher.WaitAsync"/> found.</summary>
 /// <param name="Status">"Decide" when something new needs a decision, "TimedOut" when nothing did in time.</param>
 /// <param name="Cursor">Pass it to the next wait, so nothing already reported wakes the agent again.</param>
-/// <param name="Needs">Everything open now (new or not), plus a combat start or end that's new.</param>
+/// <param name="Needs">Everything open now (new or not); a combat start or end and a side change are events: listed only when they're new.</param>
 public sealed record AgentTurnResult(
     string Status,
     string Cursor,
@@ -55,14 +55,22 @@ public sealed record AgentTurnResult(
 /// <remarks>
 /// <para>
 /// Each of those has a key (<c>combat:on</c>, <c>buyback:3</c>, <c>buyforward:3:1</c>,
-/// <c>phase:3:-2</c>, <c>attack:{id}</c>, <c>rollcall:{id}</c>, <c>offer:{id}</c>). The cursor a wait returns holds the keys open at the
+/// <c>phase:3:-2</c>, <c>attack:{id}</c>, <c>rollcall:{id}</c>, <c>offer:{id}</c>,
+/// <c>side:{npcId}:{disposition}</c>). The cursor a wait returns holds the keys open at the
 /// time, and the next wait returns only when a key the cursor doesn't hold appears, or combat ends.
 /// So the agent isn't woken twice for the same phase or attack, and a declaration or a resolved
 /// exchange (which changes nothing an NPC has to decide) doesn't wake it at all.
 /// </para>
 /// <para>
+/// A disposition change (design/NPC_DISPOSITION.md) is news only when the NPC changed side since
+/// the cursor: the cursor holds <c>side:{npcId}:*</c> with the value it had; a different value now is
+/// the news. An NPC with no side key in the cursor (the first call, a newly spawned NPC, an old
+/// cursor) isn't news, like a combat key already in the cursor.
+/// </para>
+/// <para>
 /// It wakes on <see cref="RoundPhaseTracker.Changed"/> (every timeline step, and combat starting or
-/// ending, which resets the timeline), <see cref="RollCallTracker.Changed"/> and <see cref="PowerOfferTracker.Changed"/>; attacks on NPCs are in memory and checked every
+/// ending, which resets the timeline), <see cref="RollCallTracker.Changed"/>, <see cref="PowerOfferTracker.Changed"/>
+/// and <see cref="NpcDispositionNotifier.Changed"/> (an NPC's disposition changed); attacks on NPCs are in memory and checked every
 /// <see cref="PollInterval"/>; everything is read again every <see cref="RefreshInterval"/>
 /// (an NPC joining the table, a change made some other way).
 /// </para>
@@ -81,6 +89,7 @@ public class NpcTurnWatcher
     private readonly PowerOfferTracker _offers;
     private readonly Threa.Dal.IExtendedActionDal _extendedActions;
     private readonly Threa.Dal.ICharacterDal _characters;
+    private readonly NpcDispositionNotifier _dispositions;
 
     public NpcTurnWatcher(
         IDataPortal<TableEdit> tablePortal,
@@ -91,11 +100,13 @@ public class NpcTurnWatcher
         RollCallTracker rollCalls,
         PowerOfferTracker offers,
         Threa.Dal.IExtendedActionDal extendedActions,
-        Threa.Dal.ICharacterDal characters)
+        Threa.Dal.ICharacterDal characters,
+        NpcDispositionNotifier dispositions)
     {
         _offers = offers;
         _extendedActions = extendedActions;
         _characters = characters;
+        _dispositions = dispositions;
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
         _characterPortal = characterPortal;
@@ -125,8 +136,16 @@ public class NpcTurnWatcher
         using var signal = new SemaphoreSlim(0);
         void OnChanged(Guid id)
         {
-            if (id == tableId)
+            if (id != tableId)
+                return;
+            try
+            {
                 signal.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The wait returned while the event was being raised: nothing left to wake
+            }
         }
 
         void OnRollCallChanged(Guid id, Guid callId) => OnChanged(id);
@@ -134,12 +153,13 @@ public class NpcTurnWatcher
         _roundPhases.Changed += OnChanged;
         _rollCalls.Changed += OnRollCallChanged;
         _offers.Changed += OnRollCallChanged;
+        _dispositions.Changed += OnChanged;
         try
         {
             while (true)
             {
                 var situation = await ReadAsync(tableId);
-                if (situation.Items.Any(i => !seen.Contains(i.Key)))
+                if (situation.Items.Any(i => IsNew(i, seen)))
                     return situation.ToResult("Decide", seen);
 
                 // Nothing new: wait for the timeline to move, an attack on an NPC, or a refresh
@@ -158,7 +178,7 @@ public class NpcTurnWatcher
                 }
 
                 if (DateTime.UtcNow >= deadline)
-                    return (await ReadAsync(tableId)) is var last && last.Items.Any(i => !seen.Contains(i.Key))
+                    return (await ReadAsync(tableId)) is var last && last.Items.Any(i => IsNew(i, seen))
                         ? last.ToResult("Decide", seen)
                         : last.ToResult("TimedOut", seen);
             }
@@ -168,6 +188,7 @@ public class NpcTurnWatcher
             _roundPhases.Changed -= OnChanged;
             _rollCalls.Changed -= OnRollCallChanged;
             _offers.Changed -= OnRollCallChanged;
+            _dispositions.Changed -= OnChanged;
         }
     }
 
@@ -176,7 +197,7 @@ public class NpcTurnWatcher
     {
         var seen = DecodeCursor(cursor);
         var situation = await ReadAsync(tableId);
-        return situation.ToResult(situation.Items.Any(i => !seen.Contains(i.Key)) ? "Decide" : "TimedOut", seen);
+        return situation.ToResult(situation.Items.Any(i => IsNew(i, seen)) ? "Decide" : "TimedOut", seen);
     }
 
     private sealed record Item(string Key, string Kind, string Message, IReadOnlyList<int> NpcIds,
@@ -188,9 +209,10 @@ public class NpcTurnWatcher
         public AgentTurnResult ToResult(string status, IReadOnlySet<string> seen)
         {
             var needs = Items
-                // Being in or out of combat is news only when it changed
-                .Where(i => !(i.Key is CombatOn or CombatOff) || !seen.Contains(i.Key))
-                .Select(i => new AgentTurnNeed(i.Kind, i.Message, i.NpcIds, i.Phase, i.InteractionId, !seen.Contains(i.Key), i.CallId,
+                // Being in or out of combat, and a side change, are news only when they changed
+                // (events, not open decisions): a side change is listed only when it's new (IsNew)
+                .Where(i => i.Key is not (CombatOn or CombatOff) && i.Kind != "SideChanged" || IsNew(i, seen))
+                .Select(i => new AgentTurnNeed(i.Kind, i.Message, i.NpcIds, i.Phase, i.InteractionId, IsNew(i, seen), i.CallId,
                     i.OfferId))
                 .ToList();
             return new AgentTurnResult(
@@ -217,6 +239,9 @@ public class NpcTurnWatcher
         string Names(IEnumerable<int> ids) => string.Join(", ", ids.Select(Name));
 
         var items = new List<Item>();
+        // Every NPC's side (design/NPC_DISPOSITION.md): an event, not an open decision: listed only
+        // when it changed since the cursor (IsNew); the cursor carries the current side keys
+        items.AddRange(characters.Where(c => c.IsNpc).Select(SideItem));
         if (!table.IsInCombat)
         {
             items.Add(new Item(CombatOff, "CombatEnded", "The table is out of combat.", []));
@@ -375,6 +400,36 @@ public class NpcTurnWatcher
                     [called]));
         return items;
     }
+
+    /// <summary>
+    /// Whether an item is news for the cursor: one the cursor doesn't hold - except a side change,
+    /// which is news only when the cursor holds <c>side:{npcId}:*</c> with a different value (an NPC
+    /// with no side key in the cursor: the first call, a newly spawned NPC, an old cursor - isn't
+    /// news).
+    /// </summary>
+    private static bool IsNew(Item item, IReadOnlySet<string> seen)
+    {
+        if (item.Kind == "SideChanged" && item.NpcIds is [var npcId])
+        {
+            var prefix = $"side:{npcId}:";
+            return seen.Any(key => key.StartsWith(prefix, StringComparison.Ordinal) && key != item.Key);
+        }
+        return !seen.Contains(item.Key);
+    }
+
+    // An NPC's side (design/NPC_DISPOSITION.md): the key carries the disposition it stands at now
+    private static Item SideItem(TableCharacterInfo npc) => new(
+        $"side:{npc.CharacterId}:{(int)npc.Disposition}",
+        "SideChanged",
+        $"{npc.CharacterName} is now {npc.Disposition}: {SideMeaning(npc.Disposition)}.",
+        [npc.CharacterId]);
+
+    private static string SideMeaning(Threa.Dal.Dto.NpcDisposition disposition) => disposition switch
+    {
+        Threa.Dal.Dto.NpcDisposition.Friendly => "on the party's side",
+        Threa.Dal.Dto.NpcDisposition.Neutral => "on nobody's side",
+        _ => "against the party"
+    };
 
     /// <summary>Attacks on the NPCs that are still waiting for the NPC's defense.</summary>
     private IEnumerable<Item> AttackItems(IReadOnlyList<int> npcIds) =>
