@@ -13,6 +13,7 @@ using GameMechanics.GamePlay;
 using GameMechanics.Map;
 using GameMechanics.Messaging;
 using GameMechanics.Time;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -23,7 +24,9 @@ using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Threa.Dal;
 using Threa.Dal.Dto;
+using Threa.Dal.Sqlite;
 using Threa.Mcp;
+using Threa.Services;
 
 namespace GameMechanics.Test;
 
@@ -548,6 +551,282 @@ public class McpScriptedClientTests
         Assert.AreEqual(DevTestTableRemovalStatus.TableNotFound, missing.Status);
     }
 
+    /// <summary>
+    /// The builder seats its PCs through the app's own join path (TableCharacterAttacher), not by
+    /// adding roster rows directly (finding 1): every PC is activated (playable - the join path
+    /// refuses the rest), at the table, carrying the table's setting and a first-played entry in
+    /// its chronicle.
+    /// </summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task DevTableService_Create_SeesPcsThroughTheJoinPath()
+    {
+        DevTestTableResult table;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var devTables = scope.ServiceProvider.GetRequiredService<DevTestTableService>();
+            table = await devTables.CreateAsync(
+                new DevTestTableOptions { PcCount = 2, Theme = GameSettings.SciFi, WithScene = false },
+                _testTimeout.Token);
+        }
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var sp = scope.ServiceProvider;
+            var characterDal = sp.GetRequiredService<ICharacterDal>();
+            var tableDal = sp.GetRequiredService<ITableDal>();
+            var roster = await tableDal.GetTableCharactersAsync(table.TableId);
+            Assert.HasCount(2, roster);
+            foreach (var pc in table.PlayerCharacters)
+            {
+                var stored = await characterDal.GetCharacterAsync(pc.CharacterId);
+                Assert.IsTrue(stored.IsPlayable, $"{pc.Name} should be playable (the builder activates it)");
+                Assert.AreEqual(GameSettings.SciFi, stored.Setting, $"{pc.Name} should carry the table's setting");
+                Assert.IsTrue(stored.Events.Any(e => e.Kind == CharacterEventKind.FirstPlayed),
+                    $"{pc.Name}'s chronicle should record the first play");
+                Assert.IsTrue(roster.Any(r => r.CharacterId == pc.CharacterId), $"{pc.Name} should be at the table");
+            }
+        }
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var devTables = scope.ServiceProvider.GetRequiredService<DevTestTableService>();
+            var removal = await devTables.RemoveAsync(table.TableId, _testTimeout.Token);
+            Assert.AreEqual(DevTestTableRemovalStatus.Removed, removal.Status);
+        }
+    }
+
+    /// <summary>
+    /// The endpoint's body handling (finding 2): a body sent with a non-JSON content type (what
+    /// <c>curl -d</c> sends) is refused with 415, a body that is not JSON with 400 - never a 500 -
+    /// and a request that sends nothing still builds a table with the defaults.
+    /// </summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task DevEndpoints_BodyHandling()
+    {
+        var client = _factory.CreateClient();
+
+        // the form content type curl -d sends: 415, not a 500
+        var form = await client.PostAsync("/dev/test-tables",
+            new StringContent("""{"pcCount":1}""", Encoding.UTF8, "application/x-www-form-urlencoded"),
+            _testTimeout.Token);
+        Assert.AreEqual(HttpStatusCode.UnsupportedMediaType, form.StatusCode);
+
+        // a JSON content type with a body that is not JSON: 400
+        var bad = await client.PostAsync("/dev/test-tables",
+            new StringContent("""{"pcCount": """, Encoding.UTF8, "application/json"),
+            _testTimeout.Token);
+        Assert.AreEqual(HttpStatusCode.BadRequest, bad.StatusCode);
+
+        // nothing sent: the defaults (3 PCs, fantasy, scene)
+        var noBody = await client.PostAsync("/dev/test-tables", null, _testTimeout.Token);
+        Assert.AreEqual(HttpStatusCode.OK, noBody.StatusCode);
+        var json = JsonNode.Parse(await noBody.Content.ReadAsStringAsync())!;
+        Assert.HasCount(3, json["playerCharacters"]!.AsArray());
+        Assert.IsNotNull(json["sceneId"]);
+
+        var tableId = Guid.Parse(json["tableId"]!.GetValue<string>());
+        var deleted = await client.DeleteAsync($"/dev/test-tables/{tableId}", _testTimeout.Token);
+        Assert.AreEqual(HttpStatusCode.NoContent, deleted.StatusCode);
+    }
+
+    /// <summary>
+    /// The builder's source check is loopback strictly (finding 7): a request from another address -
+    /// the test middleware sets one from the header only it reads - is refused with 403 on both
+    /// endpoints, and <see cref="DevTestTableEndpoints.AllowsSource"/> itself refuses the null a
+    /// Unix-socket or named-pipe listener reports.
+    /// </summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task DevEndpoints_RefuseNonLoopbackSource()
+    {
+        // the rule itself
+        Assert.IsTrue(DevTestTableEndpoints.AllowsSource(IPAddress.Loopback));
+        Assert.IsTrue(DevTestTableEndpoints.AllowsSource(IPAddress.Parse("127.0.0.1")));
+        Assert.IsTrue(DevTestTableEndpoints.AllowsSource(IPAddress.IPv6Loopback));
+        Assert.IsFalse(DevTestTableEndpoints.AllowsSource(IPAddress.Parse("203.0.113.7")));
+        Assert.IsFalse(DevTestTableEndpoints.AllowsSource(null), "no address is not the loopback interface");
+
+        // and a request from another address gets 403, both endpoints
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add(LoopbackConnectionStartupFilter.RemoteAddressHeader, "203.0.113.7");
+        var post = await client.PostAsync("/dev/test-tables",
+            new StringContent("""{"pcCount": 1, "withScene": false}""", Encoding.UTF8, "application/json"),
+            _testTimeout.Token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, post.StatusCode);
+        var delete = await client.DeleteAsync($"/dev/test-tables/{Guid.NewGuid()}", _testTimeout.Token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, delete.StatusCode);
+    }
+
+    /// <summary>
+    /// A <see cref="DevTestTableService.CreateAsync"/> that fails part-way leaves nothing behind
+    /// (finding 3): a scene DAL failing at its first add - the builder's last step, after the
+    /// players, characters, table, roster and key exist - and a cancellation part-way (the token
+    /// cancelled while the first dev player is made) both clean up every devgm-/devpc- player,
+    /// their characters and the [dev] table before they rethrow.
+    /// </summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task DevTableService_Create_FailurePartWay_CleansUpEverything()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<SqliteDatabase>();
+        var unitOfWork = sp.GetRequiredService<IUnitOfWork>();
+
+        // the failing dependency: the scene the builder puts up last fails at its first add
+        var failingTables = new DevTestTableService(
+            sp.GetRequiredService<ITableDal>(),
+            sp.GetRequiredService<IPlayerDal>(),
+            sp.GetRequiredService<ICharacterDal>(),
+            new FailingSceneDal(db),
+            sp.GetRequiredService<TableAgentKeyService>(),
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            unitOfWork);
+        await AssertThrowsAsync<InvalidOperationException>(
+            () => failingTables.CreateAsync(new DevTestTableOptions { PcCount = 2, WithScene = true }, _testTimeout.Token),
+            "the failing scene DAL should fail the create");
+        await AssertNoDevRemnantsAsync();
+
+        // a cancellation part-way (during the first player's make) triggers the same cleanup
+        using var cts = new CancellationTokenSource();
+        var cancellingTables = new DevTestTableService(
+            sp.GetRequiredService<ITableDal>(),
+            new CancellingPlayerDal(db, cts),
+            sp.GetRequiredService<ICharacterDal>(),
+            sp.GetRequiredService<ISceneDal>(),
+            sp.GetRequiredService<TableAgentKeyService>(),
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            unitOfWork);
+        await AssertThrowsAsync<OperationCanceledException>(
+            () => cancellingTables.CreateAsync(new DevTestTableOptions { PcCount = 2, WithScene = false }, cts.Token),
+            "the cancellation should fail the create");
+        await AssertNoDevRemnantsAsync();
+    }
+
+    /// <summary>
+    /// The builder's removal does not depend on the roster (findings 4 and 5): when every PC has
+    /// left the table before the removal, the dev PCs still go (found through the dev players' own
+    /// characters) and so do the batch's NPCs and templates.
+    /// </summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task DevTableService_Remove_PcsLeftTheTable_BatchTemplatesStillGo()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var devTables = sp.GetRequiredService<DevTestTableService>();
+        var tableDal = sp.GetRequiredService<ITableDal>();
+        var playerDal = sp.GetRequiredService<IPlayerDal>();
+        var characterDal = sp.GetRequiredService<ICharacterDal>();
+
+        var made = await devTables.CreateAsync(new DevTestTableOptions { PcCount = 2, WithScene = false }, _testTimeout.Token);
+
+        // a batch template and an NPC spawned from it, at the table (the generator's shape: the
+        // template a character row, the NPC its SourceTemplateId)
+        var templateId = await SaveNpcTemplateAsync(characterDal, "Dev Bandit");
+        var npcId = await SaveSpawnedNpcAsync(characterDal, tableDal, made.TableId, "Dev Bandit 1", templateId);
+
+        // every PC leaves the table before the removal: the roster no longer shows them
+        foreach (var pc in made.PlayerCharacters)
+            await tableDal.RemoveCharacterFromTableAsync(made.TableId, pc.CharacterId);
+
+        var removal = await devTables.RemoveAsync(made.TableId, _testTimeout.Token);
+        Assert.AreEqual(DevTestTableRemovalStatus.Removed, removal.Status);
+
+        // the table and its people went, and so did the batch's NPC and template
+        await AssertMissingAsync<NotFoundException>(
+            () => tableDal.GetTableAsync(made.TableId), "the table should be gone");
+        Assert.IsNull(await playerDal.GetPlayerAsync(made.GameMasterPlayerId), "the dev GM should be gone");
+        foreach (var pc in made.PlayerCharacters)
+        {
+            Assert.IsNull(await playerDal.GetPlayerAsync(pc.PlayerId), "the dev PC player should be gone");
+            await AssertMissingAsync<NotFoundException>(
+                () => characterDal.GetCharacterAsync(pc.CharacterId), "the PC's character should be gone");
+        }
+        await AssertMissingAsync<NotFoundException>(
+            () => characterDal.GetCharacterAsync(npcId), "the spawned NPC should be gone");
+        await AssertMissingAsync<NotFoundException>(
+            () => characterDal.GetCharacterAsync(templateId), "the batch's template should be gone");
+    }
+
+    /// <summary>
+    /// An NPC the GM archived with <see cref="NpcArchiver"/> (off the table, but still a character)
+    /// goes with the table too (finding 5): the removal finds it as a character made after the
+    /// table's PCs, from one of the batch's templates, seated at no other table - and its template
+    /// goes once no character left anywhere comes from it.
+    /// </summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task DevTableService_Remove_ArchivedSpawnedNpcGoesToo()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var devTables = sp.GetRequiredService<DevTestTableService>();
+        var tableDal = sp.GetRequiredService<ITableDal>();
+        var characterDal = sp.GetRequiredService<ICharacterDal>();
+
+        var made = await devTables.CreateAsync(new DevTestTableOptions { PcCount = 1, WithScene = false }, _testTimeout.Token);
+        var templateId = await SaveNpcTemplateAsync(characterDal, "Dev Ghost");
+        var npcId = await SaveSpawnedNpcAsync(characterDal, tableDal, made.TableId, "Dev Ghost 1", templateId);
+
+        // the GM archives it (archived and off the table, the NpcArchiver's unit of work)
+        using (var gm = NewGmScope(made.GameMasterPlayerId))
+        {
+            var archiver = gm.ServiceProvider.GetRequiredService<IDataPortal<NpcArchiver>>();
+            _ = await archiver.ExecuteAsync(npcId, made.TableId);
+        }
+        using (var checkScope = _factory.Services.CreateScope())
+        {
+            var archived = await checkScope.ServiceProvider.GetRequiredService<ICharacterDal>().GetCharacterAsync(npcId);
+            Assert.IsTrue(archived.IsArchived);
+            var roster = await checkScope.ServiceProvider.GetRequiredService<ITableDal>().GetTableCharactersAsync(made.TableId);
+            Assert.IsFalse(roster.Any(r => r.CharacterId == npcId), "the archived NPC is off the roster");
+        }
+
+        var removal = await devTables.RemoveAsync(made.TableId, _testTimeout.Token);
+        Assert.AreEqual(DevTestTableRemovalStatus.Removed, removal.Status);
+
+        await AssertMissingAsync<NotFoundException>(
+            () => tableDal.GetTableAsync(made.TableId), "the table should be gone");
+        await AssertMissingAsync<NotFoundException>(
+            () => characterDal.GetCharacterAsync(npcId), "the archived NPC should be gone");
+        await AssertMissingAsync<NotFoundException>(
+            () => characterDal.GetCharacterAsync(templateId), "the template should be gone once its NPC went");
+    }
+
+    /// <summary>
+    /// A template made before the table, which a batch at the table reused (reuseTemplateId), stays
+    /// (finding 5): its id is below the floor the removal works from (ids only grow), so only the
+    /// spawned NPC - not the template - goes with the table.
+    /// </summary>
+    [TestMethod]
+    [Timeout(120_000)]
+    public async Task DevTableService_Remove_ReusedTemplateStays()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var devTables = sp.GetRequiredService<DevTestTableService>();
+        var tableDal = sp.GetRequiredService<ITableDal>();
+        var characterDal = sp.GetRequiredService<ICharacterDal>();
+
+        // the template exists before the table (another user made it earlier)
+        var templateId = await SaveNpcTemplateAsync(characterDal, "Old Template");
+        var made = await devTables.CreateAsync(new DevTestTableOptions { PcCount = 1, WithScene = false }, _testTimeout.Token);
+        var npcId = await SaveSpawnedNpcAsync(characterDal, tableDal, made.TableId, "From Old Template", templateId);
+
+        var removal = await devTables.RemoveAsync(made.TableId, _testTimeout.Token);
+        Assert.AreEqual(DevTestTableRemovalStatus.Removed, removal.Status);
+
+        await AssertMissingAsync<NotFoundException>(
+            () => tableDal.GetTableAsync(made.TableId), "the table should be gone");
+        await AssertMissingAsync<NotFoundException>(
+            () => characterDal.GetCharacterAsync(npcId), "the NPC spawned from it should be gone");
+        Assert.IsNotNull(await characterDal.GetCharacterAsync(templateId),
+            "the template made before the table (reused by the batch) should stay");
+    }
+
     // --- helpers --------------------------------------------------------------------------------
 
     /// <summary>Asserts the action throws <typeparamref name="T"/> (MSTest has no async throws assert).</summary>
@@ -563,6 +842,108 @@ public class McpScriptedClientTests
             return;
         }
         Assert.Fail(because);
+    }
+
+    /// <summary>
+    /// Asserts the action throws <typeparamref name="T"/> and returns it (this MSTest version has
+    /// no async throws assert of its own, as <see cref="AssertMissingAsync"/> notes).
+    /// </summary>
+    private static async Task<T> AssertThrowsAsync<T>(Func<Task> action, string because)
+        where T : Exception
+    {
+        try
+        {
+            await action();
+        }
+        catch (T ex)
+        {
+            return ex;
+        }
+        catch (Exception ex)
+        {
+            throw new AssertFailedException($"{because}: threw {ex.GetType().Name} instead: {ex.Message}", ex);
+        }
+        throw new AssertFailedException($"{because}: nothing was thrown.");
+    }
+
+    /// <summary>Asserts no trace of a dev test table remains: no devgm-/devpc- player, no devpc- character, no [dev] table.</summary>
+    private async Task AssertNoDevRemnantsAsync()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var players = await sp.GetRequiredService<IPlayerDal>().GetAllPlayersAsync();
+        Assert.IsFalse(players.Any(p => p.Name.StartsWith(DevTestTableService.DevGameMasterNamePrefix, StringComparison.Ordinal)
+                || p.Name.StartsWith("devpc-", StringComparison.Ordinal)),
+            "no dev player should remain after the failed create");
+        var characters = await sp.GetRequiredService<ICharacterDal>().GetAllCharactersAsync();
+        Assert.IsFalse(characters.Any(c => c.Name.StartsWith("devpc-", StringComparison.Ordinal)),
+            "no dev PC character should remain after the failed create");
+        var tables = await sp.GetRequiredService<ITableDal>().GetActiveTablesAsync();
+        Assert.IsFalse(tables.Any(t => t.Name.StartsWith(DevTestTableService.DevTableNamePrefix, StringComparison.Ordinal)),
+            "no dev table should remain after the failed create");
+    }
+
+    /// <summary>An NPC template row, as the generator's batches store them (a character: IsNpc, IsTemplate).</summary>
+    private static async Task<int> SaveNpcTemplateAsync(ICharacterDal characterDal, string name)
+    {
+        var saved = await characterDal.SaveCharacterAsync(new Character
+        {
+            Name = name,
+            IsNpc = true,
+            IsTemplate = true,
+            Setting = GameSettings.Fantasy,
+        });
+        return saved.Id;
+    }
+
+    /// <summary>A spawned NPC row (as NpcSpawner saves it: IsNpc, not a template, from its template), seated at the table.</summary>
+    private static async Task<int> SaveSpawnedNpcAsync(ICharacterDal characterDal, ITableDal tableDal, Guid tableId,
+        string name, int templateId)
+    {
+        var saved = await characterDal.SaveCharacterAsync(new Character
+        {
+            Name = name,
+            IsNpc = true,
+            IsPlayable = true,
+            SourceTemplateId = templateId,
+            SourceTemplateName = "template",
+            Setting = GameSettings.Fantasy,
+        });
+        await tableDal.AddCharacterToTableAsync(new TableCharacter
+        {
+            TableId = tableId, CharacterId = saved.Id, PlayerId = 0, JoinedAt = DateTime.UtcNow,
+        });
+        return saved.Id;
+    }
+
+    /// <summary>A scene DAL whose first add fails: the builder's last step, so a create fails part-way.</summary>
+    private sealed class FailingSceneDal : SceneDal, ISceneDal
+    {
+        public FailingSceneDal(SqliteDatabase db) : base(db) { }
+
+        // only the interface sees this one; every other member is the real DAL's
+        Task<SceneDto> ISceneDal.AddSceneAsync(SceneDto scene) =>
+            throw new InvalidOperationException("The scene DAL fails on purpose.");
+    }
+
+    /// <summary>A player DAL that cancels the caller's token once, while the first dev player is made.</summary>
+    private sealed class CancellingPlayerDal : PlayerDal, IPlayerDal
+    {
+        private readonly CancellationTokenSource _cts;
+        private bool _cancelled;
+
+        public CancellingPlayerDal(SqliteDatabase db, CancellationTokenSource cts) : base(db) => _cts = cts;
+
+        async Task<Threa.Dal.Dto.Player> IPlayerDal.SavePlayerAsync(Threa.Dal.Dto.Player player)
+        {
+            var saved = await base.SavePlayerAsync(player);
+            if (!_cancelled)
+            {
+                _cancelled = true;
+                _cts.Cancel();
+            }
+            return saved;
+        }
     }
 
     private NpcProposalQueue _queue() => _factory.Services.GetRequiredService<NpcProposalQueue>();
@@ -702,6 +1083,9 @@ public sealed class ThreaFactory : WebApplicationFactory<Program>
                 services.Remove(descriptor);
             services.AddSingleton(Dice);
             services.AddSingleton<IDiceRoller>(Dice);
+            // the dev endpoints refuse anything not strictly from the loopback interface, and the
+            // test host sends no address at all: this filter gives every request one (finding 7)
+            services.AddSingleton<IStartupFilter, LoopbackConnectionStartupFilter>();
         });
     }
 
@@ -725,4 +1109,33 @@ public sealed class ThreaFactory : WebApplicationFactory<Program>
             }
         }
     }
+}
+
+
+/// <summary>
+/// The test host's connection filter (finding 7): WebApplicationFactory sends no
+/// <see cref="Microsoft.AspNetCore.Http.Connection.RemoteIpAddress"/>, and the dev test-table
+/// endpoints refuse anything that is not strictly from the loopback interface, so every request
+/// gets the loopback address - unless it asks for another one with <see cref="RemoteAddressHeader"/>,
+/// which only this test middleware reads (the 403 test sets it). Production code carries no test
+/// exception: the endpoints only ever see an address like any real server's.
+/// </summary>
+public sealed class LoopbackConnectionStartupFilter : IStartupFilter
+{
+    /// <summary>The header a test request may carry to ask for another remote address.</summary>
+    public const string RemoteAddressHeader = "X-Threa-Test-Remote-Address";
+
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => application =>
+    {
+        application.Use(async (context, nextMiddleware) =>
+        {
+            if (context.Connection.RemoteIpAddress is null)
+                context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            if (context.Request.Headers.TryGetValue(RemoteAddressHeader, out var requested)
+                && IPAddress.TryParse(requested, out var address))
+                context.Connection.RemoteIpAddress = address;
+            await nextMiddleware();
+        });
+        next(application);
+    };
 }

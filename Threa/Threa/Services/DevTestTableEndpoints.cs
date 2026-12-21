@@ -25,13 +25,15 @@ public static class DevTestTableEndpoints
     }
 
     /// <summary>
-    /// True when the request may use the dev endpoints: from the loopback interface, or from no
-    /// address at all. A real server always sets <see cref="HttpContext.Connection.RemoteIpAddress"/>,
-    /// so the loopback defence holds for real requests; the null is the in-process test host
-    /// (WebApplicationFactory), which sends no address and cannot reach anyone else's machine.
+    /// True when the request may use the dev endpoints: strictly from the loopback interface. A
+    /// request with no address at all is refused - a Unix-socket or named-pipe listener reports no
+    /// <see cref="HttpContext.Connection.RemoteIpAddress"/>, and so is no loopback request. The
+    /// in-process test host (WebApplicationFactory) sends no address either; its test middleware
+    /// gives every request the loopback address (GameMechanics.Test's LoopbackConnectionStartupFilter),
+    /// so production code carries no test exception.
     /// </summary>
     public static bool AllowsSource(IPAddress? remoteIpAddress) =>
-        remoteIpAddress is null || IPAddress.IsLoopback(remoteIpAddress);
+        remoteIpAddress is not null && IPAddress.IsLoopback(remoteIpAddress);
 
     /// <summary>The optional body of <c>POST /dev/test-tables</c> (everything may be left out).</summary>
     private sealed record DevTestTableBody(int? PcCount, string? Theme, bool? WithScene);
@@ -43,15 +45,29 @@ public static class DevTestTableEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         DevTestTableOptions options = new();
-        if (http.Request.ContentLength is > 0)
+        // A body is present when it carries a length or arrives chunked (a Transfer-Encoding:
+        // chunked request has no Content-Length); a request that sends nothing leaves every
+        // option at its default
+        var chunked = http.Request.Headers.TransferEncoding
+            .Any(value => value?.Contains("chunked", StringComparison.OrdinalIgnoreCase) == true);
+        if (http.Request.ContentLength > 0 || chunked)
         {
+            // Anything else than JSON is refused with 415 (curl -d sends the form content type);
+            // a body that is not JSON reads as 400 - never a 500
+            if (!http.Request.HasJsonContentType())
+            {
+                return Results.Text(
+                    "The body must be JSON: send it with -H 'Content-Type: application/json'.",
+                    "text/plain", statusCode: StatusCodes.Status415UnsupportedMediaType);
+            }
+
             DevTestTableBody? body;
             try
             {
                 body = await http.Request.ReadFromJsonAsync<DevTestTableBody>(
                     new JsonSerializerOptions(JsonSerializerDefaults.Web), cancellationToken);
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 return Results.BadRequest($"The body must be a JSON object (pcCount, theme, withScene): {ex.Message}");
             }
