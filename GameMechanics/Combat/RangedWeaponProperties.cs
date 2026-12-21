@@ -254,6 +254,16 @@ public class RangedWeaponProperties : Map.IMapEffectSettings
     }
 
     /// <summary>
+    /// The skill an attack with <paramref name="template"/> uses first: a ranged weapon's <see cref="RangedSkill"/>
+    /// (its <see cref="Threa.Dal.Dto.ItemTemplate.RelatedSkill"/> is only for hitting someone with it in melee: a bow's
+    /// is hand to hand), any other weapon's related skill, or a ranged weapon's without a ranged skill.
+    /// </summary>
+    public static string? AttackSkill(Threa.Dal.Dto.ItemTemplate template) =>
+        FromJson(template.CustomProperties)?.RangedSkill is { } ranged && !string.IsNullOrWhiteSpace(ranged)
+            ? ranged
+            : template.RelatedSkill;
+
+    /// <summary>
     /// Deserializes from JSON string.
     /// </summary>
     public static RangedWeaponProperties? FromJson(string? json)

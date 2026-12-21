@@ -978,6 +978,7 @@ public class NpcAgentActionTests : TestBase
         var weaponState = WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties);
         Assert.AreEqual(15, weaponState.LoadedAmmo);
         Assert.AreEqual(magazine, weaponState.LoadedMagazineId);
+        Assert.AreEqual("9mm", weaponState.LoadedAmmoType, "A shot reads the round's modifiers by the type loaded");
         Assert.AreEqual(3, AmmoContainerState.FromJson((await itemDal.GetItemAsync(magazine))!.CustomProperties).LoadedAmmo);
         var brigand = await FetchAsync(s.Brigand);
         Assert.AreEqual(5, brigand.ActionPoints.Available, "A reload is an action: 1 AP + 1 FAT");

@@ -406,6 +406,8 @@ public class WeaponReloadService
                 throw new InvalidOperationException($"{move.Weapon.Name} or {source.Name} changed: nothing to load.");
             state.LoadedAmmo += rounds;
             state.LoadedMagazineId = source.IsLooseAmmo ? null : source.ItemId;
+            // As a reload that takes concentration records it: a shot reads the round's modifiers by this type
+            state.LoadedAmmoType = source.AmmoType;
             await SaveWeaponStateAsync(character.Id, weaponItem, state);
             int left = StoredRounds(source, sourceItem) - rounds;
             if (source.IsLooseAmmo)

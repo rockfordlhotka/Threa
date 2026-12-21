@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Csla;
+using GameMechanics.Combat;
 using GameMechanics.GamePlay;
 using GameMechanics.Items;
 using GameMechanics.Messaging;
@@ -165,7 +166,7 @@ public sealed class NpcGenerator
                 var rows = matched.Take(ItemRowCap)
                     .Select(t => new AgentItemRow(t.Id, t.Name, t.ItemType.ToString(), t.ShortDescription,
                         TemplateTags.Parse(t.Tags), [.. EquipmentRules.TemplateSlots(t).Select(s => s.ToString())],
-                        t.RelatedSkill, t.DamageClass, t.Value, t.Weight))
+                        RangedWeaponProperties.AttackSkill(t), t.DamageClass, t.Value, t.Weight))
                     .ToList();
                 return new AgentCatalog(Section: SectionItems, Items: rows, ItemMatches: matched.Count);
             }
