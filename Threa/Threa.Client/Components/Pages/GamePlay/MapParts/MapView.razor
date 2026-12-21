@@ -614,6 +614,7 @@
     // (or a property null) = the default colours; a change on the profile page applies the next
     // time the map opens
     private PlayerMapColorsInfo? mapColors;
+    private Task? mapColorsLoad;
 
     /// <summary>Loads the current player's own map colours; an NPC agent (no player id) or a failed
     /// read gets the defaults (no colours sent). The GM is a player too: their own settings apply.</summary>
@@ -639,7 +640,9 @@
             return;
         subscription = MapUpdates.Subscribe(TableId, OnMapUpdate);
         effectSubscription = MapEffects.Subscribe(TableId, OnMapEffect);
-        await LoadMapColorsAsync();
+        // The first render's canvas waits for these (OnAfterRenderAsync), so it's created with them
+        mapColorsLoad = LoadMapColorsAsync();
+        await mapColorsLoad;
         // Through the single-flight reload, which also pushes the view to the canvas: the canvas
         // may already exist when the fetch finishes (and an update arriving meanwhile queues
         // another fetch instead of racing this one)
@@ -654,6 +657,9 @@
         {
             module = await JS.InvokeAsync<IJSObjectReference>("import", "/" + Assets["js/map/threa-map.js"].ToString().TrimStart('/'));
             selfRef = DotNetObjectReference.Create(this);
+            // The first render can come before OnInitializedAsync has the viewer's colours
+            if (mapColorsLoad != null)
+                await mapColorsLoad;
             map = await module.InvokeAsync<IJSObjectReference>("create", host, selfRef, new
             {
                 allowDrag = AllowDrag,

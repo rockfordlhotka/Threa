@@ -94,9 +94,9 @@ function parseHexColor(value) {
 
 /** Lays a circle's path down as `dashes` arc segments: the dashed look of a neutral NPC's ring
  * and of a last-seen ghost marker (design/NPC_DISPOSITION.md "The map"). */
-function dashedCirclePath(g, r, dashes = 12) {
+function dashedCirclePath(g, r, dashes = 12, on = 0.5) {
     for (let i = 0; i < dashes; i++) {
-        const a0 = (i / dashes) * Math.PI * 2, a1 = a0 + Math.PI / dashes;
+        const a0 = (i / dashes) * Math.PI * 2, a1 = a0 + (Math.PI * 2 / dashes) * on;
         g.moveTo(Math.cos(a0) * r, Math.sin(a0) * r).arc(0, 0, r, a0, a1);
     }
 }
@@ -867,14 +867,18 @@ class ThreaMap {
         ring.clear();
         const styled = data.isNpc && !data.isMine && data.kind !== 'Object';
         if (styled && data.disposition === 'Neutral') {
-            dashedCirclePath(ring, r);
+            // Many short dashes (dotted): not the 12 long dashes of a last-seen marker
+            dashedCirclePath(ring, r, 24, 0.3);
             ring.stroke({ width, color: ringColor });
             return;
         }
         ring.circle(0, 0, r).stroke({ width, color: ringColor });
         if (styled && data.disposition === 'Friendly') {
-            // The double ring: a thin second ring just inside the normal one
-            ring.circle(0, 0, Math.max(1, r - width)).stroke({ width: Math.max(1, width * 0.5), color: ringColor });
+            // The double ring: a thinner second ring inside the normal one, with a clear gap
+            // (at least 3 px) between them so it doesn't read as one thick ring
+            const inner = Math.max(1, width * 0.6);
+            const gap = Math.max(3, width * 1.2);
+            ring.circle(0, 0, Math.max(1, r - width / 2 - gap - inner / 2)).stroke({ width: inner, color: ringColor });
         }
     }
 

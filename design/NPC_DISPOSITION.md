@@ -78,15 +78,15 @@ most common kind): **Hostile vermilion** (`COLORS.npc` `0xd55e00`, replacing the
 **Friendly bluish green** (`npcFriendly` `0x009e73`). A disposition change redraws the ring.
 
 **The ring's style says the disposition too, a cue that isn't colour** (design/BATTLE_MAP.md
-points here): **Hostile a solid ring** (as always), **Neutral a dashed ring** (the last-seen
-markers' look, the same drawing code) and **Friendly a double ring** (the ring plus a thin second
-ring just inside it). PCs, objects and the viewer's own tokens keep their plain solid ring. Last-seen
+points here): **Hostile a solid ring** (as always), **Neutral a dotted ring** (24 short
+dashes, unlike the 12 long dashes of a last-seen marker) and **Friendly a double ring** (the ring
+plus a thinner second ring inside it, at least 3 px apart). PCs, objects and the viewer's own tokens keep their plain solid ring. Last-seen
 ghost markers are always dashed; only their colour follows the disposition.
 
 The GM map panel's NPC badge is red for Hostile, green for Friendly and **(default — Rocky to
 confirm)** light blue for Neutral, since grey already marks a hidden token there, and now carries a
 small icon before the name by disposition — the same ones the GM dashboard cards use
-(`NpcStatusCard.razor`): skull, circle, heart — so the side reads without colour there too.
+(`NpcStatusCard.razor`): angry face, circle, heart — so the side reads without colour there too. (The skull icons used before don't exist in the Bootstrap Icons version the app loads, 1.11.3, so hostile showed no icon anywhere; now `bi-emoji-angry` everywhere.)
 
 ### Per-player colours
 
