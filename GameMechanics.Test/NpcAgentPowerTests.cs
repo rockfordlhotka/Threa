@@ -412,6 +412,108 @@ public class NpcAgentPowerTests : TestBase
         Assert.AreEqual(before - 1, await BrigandPoolAsync(s), "The poured power came from fire mana");
     }
 
+    // ----- leave_extended_action and complete_extended_action -----
+
+    [TestMethod]
+    public async Task LeaveExtendedAction_TheNpcLeavesAndItsConcentrationComesOff()
+    {
+        var s = await SetupAsync();
+        // A crafting project the GM sets up (not a ritual: a break doesn't ruin it), the Acolyte joining it
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().CreateAsync(s.TableId,
+            new ExtendedActionSettings { Name = "the workshop", Kind = ExtendedActionKind.Craft, StepSeconds = 60 });
+        var join = s.Actions.JoinExtendedActionAsync(s.TableId, s.Acolyte, begun.Id);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        Assert.AreEqual("Done", (await join).Outcome);
+
+        var leave = s.Actions.LeaveExtendedActionAsync(s.TableId, s.Acolyte, begun.Id);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.ExtendedStep, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "Acolyte leaves the workshop");
+        Assert.IsFalse(proposal.Summary.Contains("ruins"), proposal.Summary);
+        s.Queue.Approve(proposal.Id);
+
+        Assert.AreEqual("Done", (await leave).Outcome);
+        var action = await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id);
+        Assert.IsFalse(action.Participants.Any(p => p.CharacterId == s.Acolyte), "It is out of the action");
+        Assert.AreEqual(ExtendedActionStatus.Running, action.Status, "A craft's isn't ruined by a leaving");
+    }
+
+    [TestMethod]
+    public async Task LeaveExtendedAction_LeavingARitualWarnsThatItRuinsIt()
+    {
+        var s = await SetupAsync();
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().BeginRitualAsync(s.Brigand, "great-rite", null);
+        SignInAsAgent(s.TableId);
+        var join = s.Actions.JoinExtendedActionAsync(s.TableId, s.Acolyte, begun.Id);
+        s.Queue.Approve((await WaitForProposalAsync(s)).Id);
+        await join;
+
+        var leave = s.Actions.LeaveExtendedActionAsync(s.TableId, s.Acolyte, begun.Id);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "leaving ruins it");
+        s.Queue.Approve(proposal.Id);
+
+        Assert.AreEqual("Done", (await leave).Outcome);
+        var action = await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id);
+        Assert.AreEqual(ExtendedActionStatus.Ruined, action.Status, "A ritual's is ruined by a break");
+    }
+
+    [TestMethod]
+    public async Task LeaveExtendedAction_NotInIt_RefusedBeforeTheGmSeesIt()
+    {
+        var s = await SetupAsync();
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().CreateAsync(s.TableId,
+            new ExtendedActionSettings { Name = "the workshop", Kind = ExtendedActionKind.Craft, StepSeconds = 60 });
+        SignInAsAgent(s.TableId);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.LeaveExtendedActionAsync(s.TableId, s.Acolyte, begun.Id));
+
+        StringAssert.Contains(ex.Message, "Acolyte isn't working on the workshop");
+        Assert.IsNull(s.Queue.GetPending(s.TableId).FirstOrDefault(), "Nothing waits for the GM");
+    }
+
+    [TestMethod]
+    public async Task CompleteExtendedAction_TheLeaderCompletesItsRitual()
+    {
+        var s = await SetupAsync();
+        // The Brigand begins the ritual (it is its leader) and its own agent completes it
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().BeginRitualAsync(s.Brigand, "great-rite", null);
+        SignInAsAgent(s.TableId);
+        Assert.AreEqual(s.Brigand, (await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id)).LeaderId);
+
+        var complete = s.Actions.CompleteExtendedActionAsync(s.TableId, s.Brigand, begun.Id);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.ExtendedStep, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "Brigand completes Great Rite as its leader");
+        s.Queue.Approve(proposal.Id);
+
+        Assert.AreEqual("Done", (await complete).Outcome);
+        Assert.AreEqual(ExtendedActionStatus.Completed,
+            (await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id)).Status);
+    }
+
+    [TestMethod]
+    public async Task CompleteExtendedAction_NotTheLeader_RefusedBeforeTheGmSeesIt()
+    {
+        var s = await SetupAsync();
+        SignIn(42);
+        var begun = await Services!.GetRequiredService<ExtendedActionService>().BeginRitualAsync(s.Brigand, "great-rite", null);
+        SignInAsAgent(s.TableId);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.CompleteExtendedActionAsync(s.TableId, s.Acolyte, begun.Id));
+
+        StringAssert.Contains(ex.Message, "isn't its leader");
+        Assert.IsNull(s.Queue.GetPending(s.TableId).FirstOrDefault(), "Nothing waits for the GM");
+        Assert.AreEqual(ExtendedActionStatus.Running,
+            (await Services!.GetRequiredService<IExtendedActionDal>().GetAsync(begun.Id)).Status);
+    }
+
     // ----- a reaction: defend with an instant, and counter_power -----
 
     [TestMethod]

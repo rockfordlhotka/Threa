@@ -39,12 +39,14 @@ internal static class NpcAgentCallMode
         NpcAgentActionTools.Attack, NpcAgentActionTools.Defend,
         NpcAgentActionTools.BuyBackTime, NpcAgentActionTools.ActInNextPhase, NpcAgentActionTools.SetStance,
         NpcAgentActionTools.SetDisposition, NpcAgentActionTools.Say,
-        NpcAgentActionTools.UseSkill, NpcAgentActionTools.Rest, NpcAgentActionTools.Reload, NpcAgentActionTools.Unload,
+        NpcAgentActionTools.UseSkill, NpcAgentActionTools.TakeAction,
+        NpcAgentActionTools.Rest, NpcAgentActionTools.Reload, NpcAgentActionTools.Unload,
         NpcAgentActionTools.Treat, NpcAgentActionTools.Equip, NpcAgentActionTools.Unequip,
         NpcAgentActionTools.ToggleEffect, NpcAgentActionTools.UseItem,
         NpcAgentActionTools.ActivatePower, NpcAgentActionTools.CounterPower,
         NpcAgentActionTools.RecoverPool, NpcAgentActionTools.JoinExtendedAction,
-        NpcAgentActionTools.TakeStep,
+        NpcAgentActionTools.TakeStep, NpcAgentActionTools.LeaveExtendedAction,
+        NpcAgentActionTools.CompleteExtendedAction,
         NpcAgentTurnTools.WaitForNpcTurn
     };
 

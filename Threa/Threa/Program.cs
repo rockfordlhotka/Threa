@@ -78,15 +78,21 @@ builder.Services
             "get_pending_attacks; the NPC's stance picks the defense when you name none), set_stance " +
             "(parry mode, dodge focus, block with shield), set_disposition (propose the NPC's side " +
             "changing - hostile, neutral or friendly - for the GM to approve), say (the NPC speaks a line " +
-            "in character; not an action), use_skill (skill and attribute checks), treat " +
+            "in character; not an action), use_skill (skill and " +
+            "attribute checks), take_action (a named action - \"Bar the door\" - as a player's Anonymous " +
+            "Action: one action, a full round or N rounds, with or without an attribute check), treat " +
             "(medical treatment), rest, " +
             "reload and unload (get_ammo lists what fits), equip and unequip (get_inventory lists what " +
             "it carries), toggle_effect and use_item, and during " +
             "the round timeline's calls buy_back_time and " +
             "act_in_next_phase. Those tools and wait_for_npc_turn wait, so call them as tasks if you " +
-            "can. On the battle map (get_surroundings says what the NPC sees there, from its own eyes) " +
+            "can. On the battle map (get_surroundings says what the NPC sees there, from its own eyes, and " +
+            "its Hazards: the traps on the map it knows of) " +
             "move, turn, set_posture (stand, crouch, go prone) and set_door (open or close a door) aren't proposals: " +
-            "they're done at once and the GM sees them. " +
+            "they're done at once and the GM sees them. move steps round the traps that would fire on the NPC " +
+            "(throughTraps walks through them anyway); one that fires only on PCs is safe for them. " +
+            "An NPC in an extended action may take_step, leave_extended_action or - as its leader - " +
+            "complete_extended_action. " +
             "When the GM calls for a roll from NPCs (a RollCall need), answer_roll_call answers each NPC at once (not a proposal; " +
             "not an action; a boost is your choice). A power cast on an NPC (a PowerOffer need) waits for answer_power_offer: " +
             "accept it, or resist it (then defend the resisted attack it starts); there is no free decline. " +

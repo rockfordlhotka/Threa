@@ -557,6 +557,187 @@ public class NpcAgentActionTests : TestBase
         Assert.IsTrue(note.GmOnly, "...and so is the note that its other concentration ended");
     }
 
+    #region Named actions (take_action)
+
+    [TestMethod]
+    public async Task TakeAction_OneActionWithAnAttribute_RollsChargesAndLogs()
+    {
+        var s = await SetupAsync();
+        _dice.Queue4dFPlusResults(0);
+
+        var action = s.Actions.TakeActionAsync(s.TableId, s.Brigand, "Bar the door", 0, "STR", 8,
+            ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Action, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "Brigand: Bar the door (STR vs TV 8");
+        s.Queue.Approve(proposal.Id);
+        var result = await action;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsNotNull(result.Check);
+        Assert.AreEqual("Bar the door (STR)", result.Check.Name);
+        Assert.AreEqual(8, result.Check.TargetValue);
+        Assert.AreEqual(result.Check.Total - 8, result.Check.SuccessValue);
+        Assert.AreEqual(0, result.Check.TakesRounds, "One action: rolled now");
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(5, brigand.ActionPoints.Available, "An action: 1 AP + 1 FAT");
+        Assert.AreEqual(9, brigand.Fatigue.Value);
+        var log = Services!.GetRequiredService<IActivityLogService>().GetRecent(s.TableId, 0, 50);
+        var line = log.Single(m => m.Message.Contains("Bar the door"));
+        StringAssert.Contains(line.Message, "Brigand: Bar the door (STR) AS");
+        StringAssert.Contains(line.Message, "vs TV 8");
+        Assert.IsFalse(line.GmOnly, "A visible NPC's action is the table's");
+    }
+
+    [TestMethod]
+    public async Task TakeAction_FullRoundWithNoAttribute_StartsAndHoldsTheRound()
+    {
+        var s = await SetupAsync();
+
+        var action = s.Actions.TakeActionAsync(s.TableId, s.Brigand, "Light the torch", 1, null, 8,
+            ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Action, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "Brigand: Light the torch (no roll, takes a full round");
+        s.Queue.Approve(proposal.Id);
+        var result = await action;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsNotNull(result.Check);
+        Assert.AreEqual(1, result.Check.TakesRounds, "Nothing rolled yet: it takes a full round");
+        Assert.IsNull(result.Check.Roll);
+        Assert.IsTrue(result.Check.StartedConcentration);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(0, brigand.ActionPoints.Available, "It holds the round's other AP");
+        Assert.IsNotNull(brigand.GetConcentrationEffect(), "The action's concentration is on");
+        var log = Services!.GetRequiredService<IActivityLogService>().GetRecent(s.TableId, 0, 50);
+        StringAssert.Contains(log.Single(m => m.Message.Contains("Light the torch")).Message,
+            "Brigand: begins Light the torch, taking a full round (takes effect at the end of the round)");
+    }
+
+    [TestMethod]
+    public async Task TakeAction_FullRoundWithAnAttribute_StartsAndIsRolledWhenItCompletes()
+    {
+        var s = await SetupAsync();
+
+        var action = s.Actions.TakeActionAsync(s.TableId, s.Brigand, "Force the lock", 2, "STR", 10,
+            ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "STR vs TV 10, takes 2 rounds");
+        s.Queue.Approve(proposal.Id);
+        var result = await action;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.AreEqual(2, result.Check!.TakesRounds);
+        Assert.IsNull(result.Check.Roll);
+        var brigand = await FetchAsync(s.Brigand);
+        var running = FullRoundActions.Current(brigand);
+        Assert.IsNotNull(running, "The action's concentration is on");
+        Assert.AreEqual(FullRoundActionKind.Check, running!.Payload.Kind, "A check rolled when it completes");
+        Assert.AreEqual(2, running.Rounds);
+    }
+
+    [TestMethod]
+    [DataRow("", "Name the action")]
+    [DataRow("   ", "Name the action")]
+    [DataRow("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "at most 80")]
+    [DataRow(null, "Name the action")]
+    public async Task TakeAction_BadName_RefusedBeforeTheGmSeesIt(string? name, string reason)
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.TakeActionAsync(s.TableId, s.Brigand, name ?? "", 0, "STR", 8, ActionCostType.OneAPOneFat, 0, 0));
+
+        StringAssert.Contains(ex.Message, reason);
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    [DataRow("LUCK", "isn't an attribute")]
+    [DataRow(null, "needs an attribute")]
+    public async Task TakeAction_BadAttribute_RefusedBeforeTheGmSeesIt(string? attribute, string reason)
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.TakeActionAsync(s.TableId, s.Brigand, "Bar the door", 0, attribute, 8, ActionCostType.OneAPOneFat, 0, 0));
+
+        StringAssert.Contains(ex.Message, reason);
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task TakeAction_BoostWithoutAnAttribute_Refused()
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.TakeActionAsync(s.TableId, s.Brigand, "Bar the door", 1, null, 8, ActionCostType.OneAPOneFat, 1, 0));
+
+        StringAssert.Contains(ex.Message, "boost");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task TakeAction_CanNotPay_RefusedBeforeTheGmSeesIt()
+    {
+        var s = await SetupAsync();
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(s.Brigand);
+        dto.ActionPointAvailable = 0;
+        await characterDal.SaveCharacterAsync(dto);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.TakeActionAsync(s.TableId, s.Brigand, "Bar the door", 0, "STR", 8, ActionCostType.OneAPOneFat, 0, 0));
+
+        StringAssert.Contains(ex.Message, "doesn't have the AP and FAT for this");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+
+        // A full-round action is refused the same way (the screen's LongActionRefusal)
+        var full = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.TakeActionAsync(s.TableId, s.Brigand, "Light the torch", 1, null, 8, ActionCostType.OneAPOneFat, 0, 0));
+        StringAssert.Contains(full.Message, "doesn't have the AP and FAT for this");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task TakeAction_GmRejects_NothingHappens()
+    {
+        var s = await SetupAsync();
+
+        var action = s.Actions.TakeActionAsync(s.TableId, s.Brigand, "Bar the door", 0, "STR", 8, ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.IsTrue(s.Queue.Reject(proposal.Id));
+        var result = await action;
+
+        Assert.AreEqual("Rejected", result.Outcome);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(6, brigand.ActionPoints.Available, "Nothing was paid");
+        Assert.AreEqual(10, brigand.Fatigue.Value);
+        Assert.IsNull(brigand.GetConcentrationEffect());
+    }
+
+    [TestMethod]
+    public async Task TakeAction_TablePausedBeforeApproval_FailedAndNotCharged()
+    {
+        var s = await SetupAsync();
+        var action = s.Actions.TakeActionAsync(s.TableId, s.Brigand, "Bar the door", 0, "STR", 8, ActionCostType.OneAPOneFat, 0, 0);
+        var proposal = await WaitForProposalAsync(s);
+        var tableDal = Services!.GetRequiredService<ITableDal>();
+        var table = await tableDal.GetTableAsync(s.TableId);
+        table.Status = TableStatus.Paused;
+        await tableDal.SaveTableAsync(table);
+        s.Queue.Approve(proposal.Id);
+        var result = await action;
+
+        Assert.AreEqual("Failed", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "Approved, but");
+        Assert.AreEqual(6, (await FetchAsync(s.Brigand)).ActionPoints.Available);
+    }
+
+    #endregion
+
     #region Medical treatment
 
     // Teaches the Brigand First-Aid (medical, 2 rounds of treatment)

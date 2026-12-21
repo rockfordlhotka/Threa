@@ -31,6 +31,10 @@ public enum ProposalKind
     Gather,
     /// <summary>Stage 12: joining an extended action or taking a step in one.</summary>
     ExtendedStep,
+    /// <summary>A named action the NPC takes as a player's Anonymous Action does
+    /// (design/ACTIONS.md "How Long an Action Takes"): one action, a full round or N rounds, with or
+    /// without an attribute check.</summary>
+    Action,
     /// <summary>An NPC's disposition change (design/NPC_DISPOSITION.md): it surrenders, switches sides,
     /// is won over, turns on the party. The GM approves or rejects it.</summary>
     Disposition,
@@ -174,6 +178,7 @@ public class NpcProposalQueue
         ProposalKind.Counter => "counter",
         ProposalKind.Gather => "mana gathering",
         ProposalKind.ExtendedStep => "extended action step",
+        ProposalKind.Action => "named action",
         ProposalKind.Disposition => "disposition change",
         ProposalKind.Speech => "line of speech",
         _ => "buy-forward declaration"

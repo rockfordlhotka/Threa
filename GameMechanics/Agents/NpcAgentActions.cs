@@ -993,6 +993,166 @@ public class NpcAgentActions
 
     #endregion
 
+    #region Named actions
+
+    /// <summary>The longest a named action's name may be (<c>take_action</c>'s <c>name</c>).</summary>
+    public const int MaxActionNameLength = 80;
+
+    /// <summary>
+    /// Proposes a named action by an NPC, as a player's Anonymous Action does (design/ACTIONS.md "How Long an
+    /// Action Takes"): "Bar the door", "Light the torch". <paramref name="rounds"/> says how long it takes
+    /// (0 one action, the default; 1 a full round; N rounds); a long action rolls nothing and takes effect when
+    /// its last round ends, or rolls an attribute (<paramref name="attribute"/> against
+    /// <paramref name="targetValue"/>) then. One action needs an attribute to roll, as the screen does. It is an
+    /// action (1 AP + 1 FAT, or 2 AP, plus boosts with an attribute) and ends any concentration, as the screen
+    /// warns. A skill that fits the NPC is <c>use_skill</c>'s; talking is <c>say</c>'s.
+    /// </summary>
+    /// <exception cref="AgentActionException">The request is wrong, or the NPC can't take it now (the refusal says why).</exception>
+    public async Task<AgentActionResult> TakeActionAsync(Guid tableId, int npcId, string name, int rounds, string? attribute,
+        int targetValue, ActionCostType costType, int apBoost, int fatBoost, CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var cost = ActionCost.For(costType, apBoost, fatBoost);
+        var plan = await PlanActionAsync(tableId, npcId, name, rounds, attribute, targetValue, cost, apBoost + fatBoost);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = plan.Npc.Name,
+            Kind = ProposalKind.Action,
+            Summary = plan.Summary
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        SkillCheckOutcome? outcome = null;
+        string? concentrationNote = null;
+        bool hiddenFromPlayers = false;
+        try
+        {
+            // The table may have moved on since the proposal: check again with fresh state, then take it
+            await RequireActiveTableAsync(tableId);
+            await PlanActionAsync(tableId, npcId, name, rounds, attribute, targetValue, cost, apBoost + fatBoost);
+            await ChangeNpcAsync(npcId, n =>
+            {
+                // The log's visibility as the NPC is at approval (the GM may have hidden it since the proposal)
+                hiddenFromPlayers = ActivityLogVisibility.GmOnly(n);
+                if (plan.Rounds <= 0)
+                    // One action: the check, as the screen's Action does
+                    outcome = _combat.CheckAttribute(n, plan.Attribute!, plan.TargetValue, cost, apBoost + fatBoost);
+                else if (plan.Attribute != null)
+                    // A long action with a check: it starts now and is rolled when it completes
+                    outcome = _combat.CheckAttribute(n, plan.Attribute, plan.TargetValue, cost, apBoost + fatBoost,
+                        plan.Rounds, name.Trim());
+                else
+                {
+                    // A long action that rolls nothing: what it did to the concentration it ended is the note
+                    concentrationNote = _combat.TakeLongAction(n, name.Trim(), plan.Rounds, cost);
+                }
+                return Task.FromResult(true);
+            });
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed,
+                $"Approved, but the action can't be taken now: {ex.Message}", proposal.Id);
+        }
+
+        // The line as the screen's Action builds it: the action's name in front of the attribute it rolled
+        var result = outcome is { } rolled && plan.Rounds <= 0
+            ? rolled with { Name = $"{name.Trim()} ({plan.Attribute})" }
+            : outcome;
+        string done = result is { } some
+            ? some.Describe(plan.Npc.Name)
+            : $"{plan.Npc.Name}: begins {name.Trim()}, taking {ActionDuration.Describe(plan.Rounds)} " +
+              $"(takes effect {ActionDuration.WhenItTakesEffect(plan.Rounds)})";
+        if (plan.Rounds > 0)
+            done += $" It's {plan.Npc.Name}'s only action this round (an active defense or a failed Focus check spoils it)" +
+                    (plan.Attribute != null ? "; get_npc's LastConcentrationCheck has the result" : "") + ".";
+        _activityLog.Publish(new ActivityLogMessage
+        {
+            TableId = tableId,
+            Message = done,
+            Source = TableTimeService.GmSource,
+            Category = ActivityCategory.Combat,
+            // The screen's line is the player's own; an NPC's is the GM's when the GM hid it
+            GmOnly = hiddenFromPlayers
+        });
+        var ended = concentrationNote ?? result?.ConcentrationNote;
+        if (ended != null)
+        {
+            _activityLog.Publish(new ActivityLogMessage
+            {
+                TableId = tableId,
+                Message = ended,
+                Source = TableTimeService.GmSource,
+                Category = ActivityCategory.Combat,
+                GmOnly = hiddenFromPlayers
+            });
+        }
+
+        var check = result is { } checked_
+            ? new AgentCheckResult(checked_.Name, checked_.Roll?.AbilityScore, checked_.Roll?.Roll, checked_.Roll?.Total,
+                checked_.TargetValue, checked_.Roll != null ? checked_.SuccessValue : null, checked_.Succeeded,
+                checked_.StartedPreUseConcentration || checked_.StartedFullRoundAction, checked_.ConcentrationRounds,
+                TakesRounds: checked_.StartedFullRoundAction ? checked_.TakesRounds : 0)
+            : new AgentCheckResult(name.Trim(), null, null, null, 0, null, false, true, 0, TakesRounds: plan.Rounds);
+        return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id, check: check);
+    }
+
+    /// <summary>A named action worked out and checked against the NPC as it stands (<see cref="TakeActionAsync"/>).</summary>
+    private sealed record ActionPlan(CharacterEdit Npc, int Rounds, string? Attribute, int TargetValue, string Summary);
+
+    // The request checked and the NPC's state read: the refusals the screen gives, before the GM sees the proposal
+    private async Task<ActionPlan> PlanActionAsync(Guid tableId, int npcId, string name, int rounds, string? attribute,
+        int targetValue, ActionCost cost, int boost)
+    {
+        var actionName = name?.Trim() ?? string.Empty;
+        if (actionName.Length == 0)
+            throw new AgentActionException("Name the action (\"Bar the door\", \"Light the torch\").");
+        if (actionName.Length > MaxActionNameLength)
+            throw new AgentActionException($"An action's name is at most {MaxActionNameLength} characters.");
+        if (rounds < 0)
+            throw new AgentActionException("rounds must be 0 (one action), 1 (a full round) or 2 or more.");
+        var (takes, takesRounds) = ActionDuration.For(rounds);
+        if (ActionDuration.Refusal(takes, takesRounds) is { } setting)
+            throw new AgentActionException(setting);
+        var longRounds = ActionDuration.Rounds(takes, takesRounds);
+
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        string? attributeName = null;
+        if (!string.IsNullOrWhiteSpace(attribute))
+        {
+            attributeName = NormalizeAttribute(npc, attribute!.Trim())
+                ?? throw new AgentActionException($"\"{attribute.Trim()}\" isn't an attribute: STR, DEX, END, INT, ITT, WIL, PHY or SOC.");
+            if (targetValue < 1)
+                throw new AgentActionException("The TV must be 1 or more.");
+        }
+        else if (longRounds <= 0)
+            throw new AgentActionException("An action that takes one action needs an attribute to roll: name one " +
+                "(STR, DEX, END, INT, ITT, WIL, PHY or SOC), or take it as a full round or more, which rolls nothing.");
+        if (attributeName == null && boost > 0)
+            throw new AgentActionException("A boost is paid with the roll: name an attribute for it, or drop the boost.");
+
+        // The screen's own refusals, before the GM sees the proposal
+        var refusal = longRounds > 0
+            ? CombatService.LongActionRefusal(npc, actionName, longRounds, cost)
+            : npc.CannotActReason is { } cannotAct ? $"{cannotAct}: {npc.Name} can't act."
+            : npc.ActionPoints.CanPay(cost) ? null : CombatService.CannotPay(npc, cost);
+        if (refusal != null)
+            throw new AgentActionException(refusal);
+
+        var what = attributeName != null
+            ? $"{attributeName} vs TV {targetValue}" + (longRounds > 0 ? $", takes {ActionDuration.Describe(longRounds)}" : "")
+            : $"no roll, takes {ActionDuration.Describe(longRounds)}";
+        return new ActionPlan(npc, longRounds, attributeName, targetValue,
+            $"{npc.Name}: {actionName} ({what}, {Describe(cost)}" + (boost > 0 ? $", +{boost} boost" : "") + ")");
+    }
+
+    #endregion
+
     #region Stance
 
     /// <summary>
@@ -2526,6 +2686,119 @@ public class NpcAgentActions
         }
         return AgentActionResult.From(AgentActionOutcome.Done,
             $"{step.Message} (SV {ExtendedActions.Signed(step.SuccessValue)}; running AV {step.RunningAV}).", proposal.Id);
+    }
+
+    /// <summary>
+    /// Proposes that an NPC leaves a running extended action it takes part in (<c>leave_extended_action</c>,
+    /// design/POWERS.md "Built (stage 8a)"): its concentration on the action comes off with no penalty and it
+    /// stops contributing. On a ruin-on-break action the leaving ruins it (decision 28), and the proposal's
+    /// summary warns of that as the leaving screen does. On approval
+    /// <see cref="ExtendedActionService.LeaveAsync"/> makes it.
+    /// </summary>
+    /// <exception cref="AgentActionException">It can't be proposed (the refusal says why).</exception>
+    public async Task<AgentActionResult> LeaveExtendedActionAsync(Guid tableId, int npcId, int actionId,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var action = await FindActionAsync(tableId, actionId);
+        // The service's own refusals, where they can be read before the GM sees the proposal
+        if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
+            throw new AgentActionException(notRunning);
+        if (!action.Participants.Any(p => p.CharacterId == npcId))
+            throw new AgentActionException($"{npc.Name} isn't working on {action.Name}.");
+
+        // Leaving before it ends ruins a ruin-on-break action: the GM approves knowing that
+        var ruins = ExtendedActions.LeavingRuins(action);
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npc.Id,
+            NpcName = npc.Name,
+            Kind = ProposalKind.ExtendedStep,
+            Summary = ruins
+                ? $"{npc.Name} leaves {action.Name}, and leaving ruins it ({action.Name} is ruined by a break)"
+                : $"{npc.Name} leaves {action.Name} ({ExtendedActions.KindWord(action.Kind)})"
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        try
+        {
+            await RequireActiveTableAsync(tableId);
+            await _extendedActions.LeaveAsync(actionId, npc.Id);
+        }
+        // Task C finding 2: the shared filter (a gone action or character comes back Failed, not out of the tool)
+        catch (Exception ex) when (IsApprovalFailure(ex))
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed,
+                $"Approved, but it can't leave now: {ex.Message}", proposal.Id);
+        }
+        return AgentActionResult.From(AgentActionOutcome.Done,
+            ruins ? $"{npc.Name} leaves {action.Name}, and leaving ruins it." : $"{npc.Name} leaves {action.Name}.",
+            proposal.Id);
+    }
+
+    /// <summary>
+    /// Proposes that an NPC completes a running extended action it leads (<c>complete_extended_action</c>,
+    /// design/POWERS.md "Built (stage 8b, rule 5)"): only the action's leader may (the GM can too, by hand),
+    /// and a ritual begun from a power delivers its outcome as the cast's. On approval
+    /// <see cref="ExtendedActionService.CompleteAsLeaderAsync"/> makes it.
+    /// </summary>
+    /// <exception cref="AgentActionException">It can't be proposed (the refusal says why).</exception>
+    public async Task<AgentActionResult> CompleteExtendedActionAsync(Guid tableId, int npcId, int actionId,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        var action = await FindActionAsync(tableId, actionId);
+        if (ExtendedActions.NotRunningRefusal(action) is { } notRunning)
+            throw new AgentActionException(notRunning);
+        if (action.LeaderId != npcId)
+            throw new AgentActionException(action.LeaderId is { } leader
+                ? $"Only {await NameOfAsync(leader)} can complete {action.Name}: {npc.Name} isn't its leader."
+                : $"{action.Name} has no leader: only the GM can complete it.");
+
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npc.Id,
+            NpcName = npc.Name,
+            Kind = ProposalKind.ExtendedStep,
+            Summary = $"{npc.Name} completes {action.Name} as its leader ({ExtendedActions.KindWord(action.Kind)})"
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        try
+        {
+            await RequireActiveTableAsync(tableId);
+            await _extendedActions.CompleteAsLeaderAsync(actionId, npc.Id);
+        }
+        catch (Exception ex) when (IsApprovalFailure(ex))
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed,
+                $"Approved, but it can't be completed now: {ex.Message}", proposal.Id);
+        }
+        return AgentActionResult.From(AgentActionOutcome.Done, $"{npc.Name} completes {action.Name}.", proposal.Id);
+    }
+
+    // A character's name for a line that names someone else (an action's leader): its row, else its id
+    // (a gone character's name isn't worth failing the refusal over)
+    private async Task<string> NameOfAsync(int characterId)
+    {
+        try
+        {
+            return (await _characterPortal.FetchAsync(characterId)).Name;
+        }
+        catch (Exception)
+        {
+            return $"character {characterId}";
+        }
     }
 
     // The table's action by id (NotFoundException: there's no such one at this table)

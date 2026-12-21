@@ -351,7 +351,9 @@ public class NpcTurnWatcher
                 if (acting.Count > 0)
                     items.Add(new Item($"phase:{round}:{phase}", "NpcPhase",
                         phase == 0
-                            ? $"Phase P, the primary phase: every NPC may take its regular action now (attack), or hold it for a later phase. NPCs: {Names(acting)}."
+                            ? $"Phase P, the primary phase: every NPC may take its action now - any one of them " +
+                              $"(attack, activate_power, move, reload, use_item, treat, take_action, rest, say...) " +
+                              $"- or hold it for a later phase. NPCs: {Names(acting)}."
                             : $"Phase {Phase(phase)}: {Names(acting)} act now.",
                         acting, Phase(phase)));
                 break;
