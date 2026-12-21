@@ -504,8 +504,9 @@
         {
             @* Sockets (design/POWERS.md "Built (stage 4)"): the Play page's sockets panel with the GM's own
                controls in it, a card like the open-container one (opening one closes the other) *@
+            <ContainerListStyles />
             <div class="mt-3">
-                <SocketsPanel View="view" Host="socketHost" Socketed="ContentsOf(socketHost)"
+                <SocketsPanel View="view" Busy="isProcessing" Host="socketHost" Socketed="ContentsOf(socketHost)"
                               Selected="selectedSocketItem" Character="Character" Sources="sources"
                               OnSelect="SelectSocketedItem" OnClose="CloseSocketsPanel" OnTakeOut="TakeOutOfSocketsPanel"
                               HelpText="Pick what to set in below, or select a socketed item to take out, recharge or remove.">
@@ -522,7 +523,7 @@
                                 @foreach (var stack in view.SocketableStacksFor(socketHost))
                                 {
                                     @* One goes in a socket, not a stack: shown so the GM sees why it isn't offered *@
-                                    <option value="" disabled>@view.Name(stack) x@(stack.StackSize) (one at a time: set its quantity to 1 first)</option>
+                                    <option value="" disabled>@view.Name(stack) x@(stack.StackSize) (a stack: only a single one goes in a socket)</option>
                                 }
                             </select>
                             @if (selectedSocketItem != null)
@@ -548,8 +549,10 @@
                                     </button>
                                 }
                                 <button class="btn btn-sm btn-outline-danger"
-                                        disabled="@(view.IsSetForGood(selected) || isProcessing)"
-                                        title="@(view.IsSetForGood(selected) ? "Set for good: it goes only with its host" : "Remove it from the character")"
+                                        disabled="@(view.IsSetForGood(selected) || selected.Enchantment != null || isProcessing)"
+                                        title="@(view.IsSetForGood(selected) ? "Set for good: it goes only with its host"
+                                                 : selected.Enchantment != null ? "Enchanted: it goes only with its host (or remove the enchantment first)"
+                                                 : "Remove it from the character")"
                                         @onclick="() => RemoveSocketedItem(selected)" data-testid="socket-item-remove">
                                     <i class="bi bi-trash me-1"></i>Remove
                                 </button>
@@ -865,6 +868,10 @@
     /// <summary>Whether the item has sockets (a Skillwire, a socketed sword).</summary>
     private bool HasSockets(CharacterItem item) =>
         TemplateOf(item.ItemTemplateId) is { } template && ItemSockets.HasSockets(template);
+
+    /// <summary>Whether the item is set in a socket, or inside something that is (it goes with that host).</summary>
+    private bool IsInASocket(CharacterItem item) =>
+        ContainerRules.ContainersAbove(item, items ?? []).Any(HasSockets);
 
     /// <summary>Whether its sockets take only skill chips (a Skillwire).</summary>
     private bool IsChipHost(CharacterItem item) =>
@@ -1203,7 +1210,10 @@
         var needsConfirmation = item.IsEquipped || (template?.Rarity >= ItemRarity.Rare);
 
         // A bag goes with everything in it (deleting it alone would spill its contents into the inventory)
-        var inside = HoldsItems(item) ? ContainerRules.AllContents(item, items ?? []) : [];
+        // (what's set in a socket isn't removed on its own: the service removes it with its host)
+        var inside = HoldsItems(item)
+            ? ContainerRules.AllContents(item, items ?? []).Where(i => !IsInASocket(i)).ToList()
+            : [];
         if (inside.Count > 0)
         {
             var confirmedAll = await DialogService.Confirm(

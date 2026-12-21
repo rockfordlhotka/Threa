@@ -92,7 +92,7 @@
     </div>
     <div class="card-footer">
         <button class="btn btn-outline-warning btn-sm"
-                disabled="@(Selected == null || selectedFixed)"
+                disabled="@(Selected == null || selectedFixed || Busy)"
                 title="@(selectedFixed ? "Set for good: it can't be taken out" : "")"
                 @onclick="OnTakeOut">
             <i class="bi bi-box-arrow-up"></i> @(chipsOnly ? "Unload Chip" : "Take Out")
@@ -130,6 +130,10 @@
     /// </summary>
     [Parameter]
     public RenderFragment? GmContent { get; set; }
+
+    /// <summary>A change is running: Take Out waits (the GM screen's; the Play page leaves it false).</summary>
+    [Parameter]
+    public bool Busy { get; set; }
 
     /// <summary>Replaces the hint under the sockets; the Play page's stands when null.</summary>
     [Parameter]

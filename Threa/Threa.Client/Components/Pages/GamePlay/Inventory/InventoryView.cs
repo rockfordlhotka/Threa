@@ -217,12 +217,30 @@ public sealed class InventoryView
 
     /// <summary>
     /// Stacks of something <paramref name="host"/>'s sockets take ("Ruby x3"): one item goes in a socket, not a
-    /// stack, so they aren't in <see cref="SocketablesFor"/>; listed so the screen can say why.
+    /// stack, so they aren't in <see cref="SocketablesFor"/>; listed so the screen can say why. Only those a
+    /// single one of would fit now (<see cref="ItemSockets.Refusal"/> on a one-item copy).
     /// </summary>
-    public IReadOnlyList<CharacterItem> SocketableStacksFor(CharacterItem host) =>
-        Items.Where(i => i.StackSize > 1 && i.ContainerItemId != host.Id && Takes(host, i))
+    public IReadOnlyList<CharacterItem> SocketableStacksFor(CharacterItem host)
+    {
+        if (TemplateOf(host) is not { } hostTemplate || !HasSockets(host))
+            return [];
+        var above = ContainerRules.ContainersAbove(host, Items).Select(c => c.Id).ToHashSet();
+        return Items.Where(i => i.StackSize > 1 && i.Id != host.Id && i.ContainerItemId != host.Id && !above.Contains(i.Id)
+                && !LoadedMagazineIds.Contains(i.Id) && !IsSetForGood(i)
+                && TemplateOf(i) is { } itemTemplate
+                && ItemSockets.Refusal(host, hostTemplate, OneOf(i), itemTemplate, WithTemplates(Contents(host.Id))) == null)
             .OrderBy(Name)
             .ToList();
+    }
+
+    // A single one of the stack, for the fit check (what ItemSockets.Refusal reads of the item)
+    private static CharacterItem OneOf(CharacterItem stack) => new()
+    {
+        Id = stack.Id,
+        ItemTemplateId = stack.ItemTemplateId,
+        CustomName = stack.CustomName,
+        StackSize = 1
+    };
 
     /// <summary>Whether <paramref name="item"/> is set in its socket for good (a carved rune, a hard-wired chip).</summary>
     public bool IsSetForGood(CharacterItem item) =>
