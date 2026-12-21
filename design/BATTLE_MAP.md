@@ -1679,8 +1679,9 @@ people").
   `DefaultDisposition`; a neutral NPC is nobody's) who can act; NPCs hidden from players are left
   out, as the log is the whole table's. The GM can change an NPC's disposition in play (the
   character modal's select; an NPC agent's `set_disposition` proposal, GM-approved —
-  design/NPC_DISPOSITION.md), and the canvas colours an NPC token's ring by it: hostile red,
-  neutral grey, friendly green (the grey and green are defaults — Rocky to confirm).
+  design/NPC_DISPOSITION.md "The map"), and the canvas colours an NPC token's ring by it — hostile
+  vermilion, neutral grey, friendly bluish green (defaults — Rocky to confirm) — and styles it by
+  disposition too (hostile solid, neutral dashed, friendly double ring), a cue that isn't colour.
 - Client: the Map tab shows the player's own tokens' movement in combat ("Moved 3 / 4 m this round");
   the sprint offer above the canvas (dropped when the map is fetched again or the token moves). `threa-map.js` is
   unchanged (a refused move is put back with its `moveToken`).
@@ -2556,7 +2557,8 @@ on #293", questions 46 and 47).
 - Client: PixiJS 8.23.0 vendored unchanged as `wwwroot/js/map/pixi-8.23.0.min.mjs` (the version in
   the name; README next to it), loaded by `wwwroot/js/map/threa-map.js`, which `MapView.razor`
   imports. Containers per layer (board, background, grid, tokens, ruler, pings); tokens are discs
-  in a ring (gold: yours; blue: PCs; red: NPCs; faded: hidden from players) with the portrait
+  in a ring (gold: yours; blue: PCs; NPCs coloured and styled by their disposition —
+  design/NPC_DISPOSITION.md "The map"; faded: hidden from players) with the portrait
   masked in, or initials. Pan (drag empty space or right-drag), wheel zoom, token drag (one
   `MoveToken` call on drop; on a square grid the token settles in the middle of its square; a
   refused move puts it back), ruler (meters and Range, `MapRange.RangeValue` mirrored), ping (Ping

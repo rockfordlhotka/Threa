@@ -71,11 +71,38 @@ table and plays the NPC's new side.
 ## The map
 
 An NPC token's ring is coloured by its disposition (`SceneView`'s `Disposition`, passed to the
-canvas as `disposition`; `threa-map.js`'s `npcColor`): **Hostile red** (the colour NPCs always had,
-`COLORS.npc`), **(default — Rocky to confirm)** Neutral grey (`npcNeutral` `0xb8b8b8`) and Friendly
-green (`npcFriendly` `0x5cb85c`). A disposition change redraws the ring. The GM map panel's NPC
-badge is red for Hostile, green for Friendly and **(default — Rocky to confirm)** light blue for
-Neutral, since grey already marks a hidden token there.
+canvas as `disposition`; `threa-map.js`'s `npcColor`). The defaults are the Okabe-Ito
+colour-blind-safe palette (red vs green is the classic problem for red-green colour blindness, the
+most common kind): **Hostile vermilion** (`COLORS.npc` `0xd55e00`, replacing the old red),
+**(default — Rocky to confirm)** Neutral grey (`npcNeutral` `0xb8b8b8`) and
+**Friendly bluish green** (`npcFriendly` `0x009e73`). A disposition change redraws the ring.
+
+**The ring's style says the disposition too, a cue that isn't colour** (design/BATTLE_MAP.md
+points here): **Hostile a solid ring** (as always), **Neutral a dashed ring** (the last-seen
+markers' look, the same drawing code) and **Friendly a double ring** (the ring plus a thin second
+ring just inside it). PCs, objects and the viewer's own tokens keep their plain solid ring. Last-seen
+ghost markers are always dashed; only their colour follows the disposition.
+
+The GM map panel's NPC badge is red for Hostile, green for Friendly and **(default — Rocky to
+confirm)** light blue for Neutral, since grey already marks a hidden token there, and now carries a
+small icon before the name by disposition — the same ones the GM dashboard cards use
+(`NpcStatusCard.razor`): skull, circle, heart — so the side reads without colour there too.
+
+### Per-player colours
+
+Each player picks their own colours for their own view (the profile page's "Map colours" section:
+a colour picker per role — player character, my tokens, hostile, neutral, friendly — a "Default"
+button per row and "Reset all"). They are stored on the player (`Player.MapColors`, the JSON row:
+`PlayerMapColors`, five nullable `#rrggbb` strings, null = the default; `PlayerEdit`'s
+`MapColorPc`/`MapColorMine`/`MapColorHostile`/`MapColorNeutral`/`MapColorFriendly`, empty string =
+null, each validated empty or `#rrggbb`). No schema change. The map canvas takes them in its
+`create` options (`colors`) and overrides its defaults with them (`ThreaMap.colors`; an invalid hex
+is ignored), so they change **only what that player sees** — nobody else's tokens move for them.
+The GM is a player too: the GM's own settings apply on the GM table's map. A change on the profile
+page applies the **next time the map opens**. The defaults shown in the UI are
+`PlayerMapColors.Defaults`, the one C# source of truth; the canvas defaults (`COLORS` in
+`threa-map.js`) are the same hex values. The map reads them through `PlayerMapColorsInfo`
+(a read-only object fetched by the caller's own player id).
 
 ## What is NOT enforced
 

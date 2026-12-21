@@ -61,6 +61,48 @@ namespace GameMechanics.Player
             set => SetProperty(UseGravatarProperty, value);
         }
 
+        // The player's own map colours (design/NPC_DISPOSITION.md "The map"): empty string = the
+        // default colour (stored as null); each is #rrggbb or empty, checked below
+        public static readonly PropertyInfo<string> MapColorPcProperty = RegisterProperty<string>(nameof(MapColorPc));
+        /// <summary>A player character's token ring colour (#rrggbb), empty for the default.</summary>
+        public string MapColorPc
+        {
+            get => GetProperty(MapColorPcProperty);
+            set => SetProperty(MapColorPcProperty, value);
+        }
+
+        public static readonly PropertyInfo<string> MapColorMineProperty = RegisterProperty<string>(nameof(MapColorMine));
+        /// <summary>The viewer's own tokens' ring colour (#rrggbb), empty for the default.</summary>
+        public string MapColorMine
+        {
+            get => GetProperty(MapColorMineProperty);
+            set => SetProperty(MapColorMineProperty, value);
+        }
+
+        public static readonly PropertyInfo<string> MapColorHostileProperty = RegisterProperty<string>(nameof(MapColorHostile));
+        /// <summary>A hostile NPC's ring colour (#rrggbb), empty for the default.</summary>
+        public string MapColorHostile
+        {
+            get => GetProperty(MapColorHostileProperty);
+            set => SetProperty(MapColorHostileProperty, value);
+        }
+
+        public static readonly PropertyInfo<string> MapColorNeutralProperty = RegisterProperty<string>(nameof(MapColorNeutral));
+        /// <summary>A neutral NPC's ring colour (#rrggbb), empty for the default.</summary>
+        public string MapColorNeutral
+        {
+            get => GetProperty(MapColorNeutralProperty);
+            set => SetProperty(MapColorNeutralProperty, value);
+        }
+
+        public static readonly PropertyInfo<string> MapColorFriendlyProperty = RegisterProperty<string>(nameof(MapColorFriendly));
+        /// <summary>A friendly NPC's ring colour (#rrggbb), empty for the default.</summary>
+        public string MapColorFriendly
+        {
+            get => GetProperty(MapColorFriendlyProperty);
+            set => SetProperty(MapColorFriendlyProperty, value);
+        }
+
         public static readonly PropertyInfo<string> SecretQuestionProperty = RegisterProperty<string>(nameof(SecretQuestion));
         public string SecretQuestion
         {
@@ -108,6 +150,11 @@ namespace GameMechanics.Player
                 { MessageText = "Secret question cannot exceed 200 characters" });
             BusinessRules.AddRule(new MaxLength(SecretAnswerProperty, 100)
                 { MessageText = "Secret answer cannot exceed 100 characters" });
+
+            // Map colours (design/NPC_DISPOSITION.md): each empty (the default colour) or #rrggbb
+            foreach (var property in new[] { MapColorPcProperty, MapColorMineProperty, MapColorHostileProperty,
+                         MapColorNeutralProperty, MapColorFriendlyProperty })
+                BusinessRules.AddRule(new MapColorRule(property));
         }
 
         [Fetch]
@@ -128,6 +175,12 @@ namespace GameMechanics.Player
                 ImageUrl = data.ImageUrl;
                 ContactEmail = data.ContactEmail;
                 UseGravatar = data.UseGravatar;
+                var colors = data.MapColors;
+                MapColorPc = colors?.PlayerCharacter ?? string.Empty;
+                MapColorMine = colors?.Mine ?? string.Empty;
+                MapColorHostile = colors?.Hostile ?? string.Empty;
+                MapColorNeutral = colors?.Neutral ?? string.Empty;
+                MapColorFriendly = colors?.Friendly ?? string.Empty;
                 SecretQuestion = data.SecretQuestion;
                 SecretAnswer = string.Empty;
                 CurrentPassword = string.Empty;
@@ -165,6 +218,7 @@ namespace GameMechanics.Player
                 player.ImageUrl = ImageUrl;
                 player.ContactEmail = ContactEmail;
                 player.UseGravatar = UseGravatar;
+                player.MapColors = BuildMapColors();
                 player.SecretQuestion = question;
                 if (newAnswer.Length > 0)
                 {
@@ -178,6 +232,49 @@ namespace GameMechanics.Player
             LoadProperty(IdProperty, result.Id);
             LoadProperty(SecretAnswerProperty, string.Empty);
             LoadProperty(CurrentPasswordProperty, string.Empty);
+        }
+
+        /// <summary>
+        /// The five map colours as stored (design/NPC_DISPOSITION.md "The map"): each empty string
+        /// is null (the default colour); with none set there is no MapColors at all, the shape an
+        /// existing row has.
+        /// </summary>
+        private Threa.Dal.Dto.PlayerMapColors? BuildMapColors()
+        {
+            var colors = new Threa.Dal.Dto.PlayerMapColors
+            {
+                PlayerCharacter = NullIfEmpty(MapColorPc),
+                Mine = NullIfEmpty(MapColorMine),
+                Hostile = NullIfEmpty(MapColorHostile),
+                Neutral = NullIfEmpty(MapColorNeutral),
+                Friendly = NullIfEmpty(MapColorFriendly)
+            };
+            return colors.PlayerCharacter is null && colors.Mine is null && colors.Hostile is null
+                && colors.Neutral is null && colors.Friendly is null ? null : colors;
+        }
+
+        private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+    }
+
+    /// <summary>
+    /// A map colour property (design/NPC_DISPOSITION.md "The map"): empty (the default colour) or
+    /// #rrggbb; anything else fails the rule and with it IsSavable.
+    /// </summary>
+    public sealed class MapColorRule : Csla.Rules.BusinessRule
+    {
+        private static readonly System.Text.RegularExpressions.Regex Pattern = new("^#[0-9a-fA-F]{6}$");
+
+        public MapColorRule(Csla.Core.IPropertyInfo primaryProperty)
+            : base(primaryProperty)
+        {
+            InputProperties.Add(primaryProperty);
+        }
+
+        protected override void Execute(Csla.Rules.IRuleContext context)
+        {
+            var value = PrimaryProperty is { } property ? (string?)context.InputPropertyValues[property] : null;
+            if (!string.IsNullOrEmpty(value) && !Pattern.IsMatch(value))
+                context.AddErrorResult("Map colours must be a hex colour like #d55e00, or empty for the default");
         }
     }
 }

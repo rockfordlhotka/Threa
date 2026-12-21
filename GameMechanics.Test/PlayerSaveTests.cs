@@ -332,4 +332,139 @@ public class PlayerSaveTests : TestBase
     {
         Assert.AreEqual(expected, Roles.Canonical(input));
     }
+
+    // The player's own map colours (design/NPC_DISPOSITION.md "The map"): five #rrggbb colours,
+    // empty on the object (null stored) for the default colour
+
+    private static async Task<PlayerEdit> FetchEditAsync(IDataPortal<PlayerEdit> portal, int id)
+    {
+        var edit = await portal.FetchAsync(id);
+        await WaitWhileBusyAsync(edit);
+        return edit;
+    }
+
+    [TestMethod]
+    public async Task PlayerEditSave_MapColors_Set_StoresThemAndFetchesBack()
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync(roles: "Player");
+        var portal = provider.GetRequiredService<IDataPortal<PlayerEdit>>();
+
+        var edit = await FetchEditAsync(portal, saved.Id);
+        edit.MapColorPc = "#112233";
+        edit.MapColorMine = "#445566";
+        edit.MapColorHostile = "#d55e00";
+        edit.MapColorNeutral = "#b8b8b8";
+        edit.MapColorFriendly = "#009e73";
+        await WaitWhileBusyAsync(edit);
+        _ = await edit.SaveAsync();
+
+        var stored = await provider.GetRequiredService<IPlayerDal>().GetPlayerAsync(saved.Id);
+        Assert.IsNotNull(stored!.MapColors);
+        Assert.AreEqual("#112233", stored.MapColors!.PlayerCharacter);
+        Assert.AreEqual("#445566", stored.MapColors.Mine);
+        Assert.AreEqual("#d55e00", stored.MapColors.Hostile);
+        Assert.AreEqual("#b8b8b8", stored.MapColors.Neutral);
+        Assert.AreEqual("#009e73", stored.MapColors.Friendly);
+
+        var reread = await FetchEditAsync(portal, saved.Id);
+        Assert.AreEqual("#112233", reread.MapColorPc);
+        Assert.AreEqual("#445566", reread.MapColorMine);
+        Assert.AreEqual("#d55e00", reread.MapColorHostile);
+        Assert.AreEqual("#b8b8b8", reread.MapColorNeutral);
+        Assert.AreEqual("#009e73", reread.MapColorFriendly);
+    }
+
+    [TestMethod]
+    public async Task PlayerEditSave_MapColorsUnset_StoresNothingAndEmptyIsTheDefault()
+    {
+        // An existing row has no MapColors: the edit loads it as five empty strings (the defaults)
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync(roles: "Player");
+        var dal = provider.GetRequiredService<IPlayerDal>();
+        Assert.IsNull((await dal.GetPlayerAsync(saved.Id))!.MapColors);
+        var portal = provider.GetRequiredService<IDataPortal<PlayerEdit>>();
+
+        var edit = await FetchEditAsync(portal, saved.Id);
+        Assert.AreEqual(string.Empty, edit.MapColorPc);
+        Assert.AreEqual(string.Empty, edit.MapColorMine);
+        Assert.AreEqual(string.Empty, edit.MapColorHostile);
+        Assert.AreEqual(string.Empty, edit.MapColorNeutral);
+        Assert.AreEqual(string.Empty, edit.MapColorFriendly);
+
+        // One colour set: it alone is stored, the rest stay null (the defaults)
+        edit.MapColorHostile = "#d55e00";
+        await WaitWhileBusyAsync(edit);
+        _ = await edit.SaveAsync();
+        var stored = await dal.GetPlayerAsync(saved.Id);
+        Assert.AreEqual("#d55e00", stored!.MapColors?.Hostile);
+        Assert.IsNull(stored.MapColors!.PlayerCharacter);
+        Assert.IsNull(stored.MapColors.Mine);
+        Assert.IsNull(stored.MapColors.Neutral);
+        Assert.IsNull(stored.MapColors.Friendly);
+
+        // Cleared again: empty is stored as null, and with none set there is no MapColors at all
+        edit.MapColorHostile = string.Empty;
+        await WaitWhileBusyAsync(edit);
+        _ = await edit.SaveAsync();
+        stored = await dal.GetPlayerAsync(saved.Id);
+        Assert.IsNull(stored!.MapColors, "Empty colours are stored as null (the defaults)");
+    }
+
+    [DataTestMethod]
+    [DataRow("red")]
+    [DataRow("#12345")]
+    [DataRow("#gggggg")]
+    [DataRow("d55e00")]
+    public async Task PlayerEditFetch_MapColourNotHex_RuleFails(string colour)
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync(roles: "Player");
+        var portal = provider.GetRequiredService<IDataPortal<PlayerEdit>>();
+
+        var edit = await FetchEditAsync(portal, saved.Id);
+        Assert.IsTrue(edit.IsValid);
+        edit.MapColorHostile = colour;
+        Assert.IsFalse(edit.IsValid, $"\"{colour}\" is not a map colour");
+        Assert.IsFalse(edit.IsSavable);
+
+        // The other four are still fine, and a valid hex passes the rule again
+        edit.MapColorHostile = "#009e73";
+        Assert.IsTrue(edit.IsValid);
+    }
+
+    [TestMethod]
+    public async Task PlayerMapColorsInfo_Fetch_ReturnsThePlayersColours()
+    {
+        var provider = InitServices(seedData: false);
+        var saved = await AddFullPlayerAsync(roles: "Player");
+        var editPortal = provider.GetRequiredService<IDataPortal<PlayerEdit>>();
+        var infoPortal = provider.GetRequiredService<IDataPortal<PlayerMapColorsInfo>>();
+
+        // The saved colours, for the map canvas (the caller's own view)
+        var edit = await FetchEditAsync(editPortal, saved.Id);
+        edit.MapColorPc = "#112233";
+        edit.MapColorMine = "#445566";
+        edit.MapColorHostile = "#d55e00";
+        edit.MapColorNeutral = "#b8b8b8";
+        edit.MapColorFriendly = "#009e73";
+        await WaitWhileBusyAsync(edit);
+        _ = await edit.SaveAsync();
+
+        var info = await infoPortal.FetchAsync(saved.Id);
+        Assert.AreEqual("#112233", info.PlayerCharacter);
+        Assert.AreEqual("#445566", info.Mine);
+        Assert.AreEqual("#d55e00", info.Hostile);
+        Assert.AreEqual("#b8b8b8", info.Neutral);
+        Assert.AreEqual("#009e73", info.Friendly);
+
+        // Unset: null (the default colours)
+        var other = await AddFullPlayerAsync(email: "other", roles: "Player");
+        var none = await infoPortal.FetchAsync(other.Id);
+        Assert.IsNull(none.PlayerCharacter);
+        Assert.IsNull(none.Mine);
+        Assert.IsNull(none.Hostile);
+        Assert.IsNull(none.Neutral);
+        Assert.IsNull(none.Friendly);
+    }
 }

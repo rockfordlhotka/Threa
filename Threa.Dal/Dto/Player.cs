@@ -22,4 +22,7 @@ public class Player
     public DateTime? ResetTokenExpiresUtc { get; set; }
     public string ContactEmail { get; set; } = string.Empty;  // For Gravatar (separate from Email which stores username)
     public bool UseGravatar { get; set; } = true;  // Default to using Gravatar when ContactEmail provided
+    // The player's own map colours (design/NPC_DISPOSITION.md "The map"): null (an existing row, or
+    // nothing set) = every colour the default; stored inside the JSON, no schema change
+    public PlayerMapColors? MapColors { get; set; }
 }

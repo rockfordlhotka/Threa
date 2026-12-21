@@ -40,9 +40,9 @@ const COLORS = {
     board: 0x2b2f38,
     grid: 0x000000,
     pc: 0x4aa3ff,
-    npc: 0xd9534f,        // a hostile NPC's ring (the colour NPCs always had)
-    npcNeutral: 0xb8b8b8, // a neutral NPC's ring (default - Rocky to confirm)
-    npcFriendly: 0x5cb85c, // a friendly NPC's ring (default - Rocky to confirm)
+    npc: 0xd55e00,          // a hostile NPC's ring (Okabe-Ito vermilion, the colour-blind-safe default - Rocky to confirm)
+    npcNeutral: 0xb8b8b8,   // a neutral NPC's ring (grey, default - Rocky to confirm)
+    npcFriendly: 0x009e73,  // a friendly NPC's ring (Okabe-Ito bluish green, default - Rocky to confirm)
     object: 0xb0a080,
     mine: 0xffcc33,
     ruler: 0xffeb3b,
@@ -85,13 +85,20 @@ function colorFor(text) {
     return hslToHex(hue, 0.45, 0.42);
 }
 
-/** An NPC token's ring colour by its disposition (design/NPC_DISPOSITION.md): hostile red, neutral
- * grey, friendly green (the grey and green are defaults - Rocky to confirm). Anything else (a player
- * character's, an object's, a last-seen marker without a disposition) keeps the hostile red. */
-function npcColor(data) {
-    return data.disposition === 'Friendly' ? COLORS.npcFriendly
-        : data.disposition === 'Neutral' ? COLORS.npcNeutral
-        : COLORS.npc;
+/** A #rrggbb hex string as a number, or null (an invalid or missing colour is ignored). */
+function parseHexColor(value) {
+    return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value.trim())
+        ? parseInt(value.trim().substring(1), 16)
+        : null;
+}
+
+/** Lays a circle's path down as `dashes` arc segments: the dashed look of a neutral NPC's ring
+ * and of a last-seen ghost marker (design/NPC_DISPOSITION.md "The map"). */
+function dashedCirclePath(g, r, dashes = 12) {
+    for (let i = 0; i < dashes; i++) {
+        const a0 = (i / dashes) * Math.PI * 2, a1 = a0 + Math.PI / dashes;
+        g.moveTo(Math.cos(a0) * r, Math.sin(a0) * r).arc(0, 0, r, a0, a1);
+    }
 }
 
 function hslToHex(h, s, l) {
@@ -189,7 +196,8 @@ function loadTexture(url) {
  * Creates the map in `host` (an empty element that sets its size). `dotnet` is a
  * DotNetObjectReference with MoveToken(id, x, y) and Ping(x, y); TokenClicked(id) and
  * TemplatePlaced(x, y, towardX, towardY) (stage 7); CharacterDropped(characterId, x, y) (stage 23).
- * Options: { allowDrag, tokenClicks, characterDrops }.
+ * Options: { allowDrag, tokenClicks, characterDrops, colors }, colors being the viewer's own
+ * { pc, mine, hostile, neutral, friendly } (#rrggbb; anything missing or invalid keeps the default).
  */
 export async function create(host, dotnet, options) {
     const map = new ThreaMap(host, dotnet, options || {});
@@ -207,6 +215,15 @@ class ThreaMap {
         this.tokenClicks = !!options.tokenClicks;
         // Stage 23: characters dragged from the GM table's roster are dropped here (CharacterDropped)
         this.characterDrops = !!options.characterDrops;
+        // The viewer's own colours for their own view (design/NPC_DISPOSITION.md "The map"): any
+        // #rrggbb override of the defaults above; an invalid one is ignored
+        this.colors = { ...COLORS };
+        const given = options.colors || {};
+        for (const [key, value] of [['pc', given.pc], ['mine', given.mine], ['npc', given.hostile],
+            ['npcNeutral', given.neutral], ['npcFriendly', given.friendly]]) {
+            const color = parseHexColor(value);
+            if (color != null) this.colors[key] = color;
+        }
         this.tool = 'select';
         this.scene = null;
         this.sceneKey = null;
@@ -590,7 +607,7 @@ class ThreaMap {
         const data = token.data;
         if (shape) {
             const r = token.radius;
-            const ringColor = data.isMine ? COLORS.mine : data.kind === 'Object' ? COLORS.object : data.isNpc ? npcColor(data) : COLORS.pc;
+            const ringColor = data.isMine ? this.colors.mine : data.kind === 'Object' ? this.colors.object : data.isNpc ? this.npcColor(data) : this.colors.pc;
             const ringWidth = Math.max(2, r * 0.1);
             // A small arrowhead on the ring, pointing out the way it faces (up, before turning)
             token.notch.clear();
@@ -831,6 +848,36 @@ class ThreaMap {
         return Math.max(0.15, (data.sizeMeters || 1) / mps / 2) * BASE;
     }
 
+    /** An NPC token's ring colour by its disposition (design/NPC_DISPOSITION.md): the viewer's own
+     * colours (this.colors, the Okabe-Ito defaults). Anything else (a player character's, an object's,
+     * a last-seen marker without a disposition) keeps the hostile colour. */
+    npcColor(data) {
+        return data.disposition === 'Friendly' ? this.colors.npcFriendly
+            : data.disposition === 'Neutral' ? this.colors.npcNeutral
+            : this.colors.npc;
+    }
+
+    /** Draws a token's ring; an NPC character token's ring also carries its disposition's style, a
+     * cue that isn't colour (design/NPC_DISPOSITION.md "The map"): hostile solid, neutral dashed,
+     * friendly a double ring. PCs, objects and the viewer's own ("mine") stay a plain solid ring. */
+    drawTokenRing(token, data, r) {
+        const ringColor = data.isMine ? this.colors.mine : data.kind === 'Object' ? this.colors.object : data.isNpc ? this.npcColor(data) : this.colors.pc;
+        const width = Math.max(2, r * 0.1);
+        const ring = token.ring;
+        ring.clear();
+        const styled = data.isNpc && !data.isMine && data.kind !== 'Object';
+        if (styled && data.disposition === 'Neutral') {
+            dashedCirclePath(ring, r);
+            ring.stroke({ width, color: ringColor });
+            return;
+        }
+        ring.circle(0, 0, r).stroke({ width, color: ringColor });
+        if (styled && data.disposition === 'Friendly') {
+            // The double ring: a thin second ring just inside the normal one
+            ring.circle(0, 0, Math.max(1, r - width)).stroke({ width: Math.max(1, width * 0.5), color: ringColor });
+        }
+    }
+
     createToken(data) {
         const view = new Container();
         view.eventMode = 'static';
@@ -871,8 +918,7 @@ class ThreaMap {
         if (shape) {
             token.radius = r;
             token.disc.clear().circle(0, 0, r).fill({ color: colorFor(data.id) });
-            const ringColor = data.isMine ? COLORS.mine : data.kind === 'Object' ? COLORS.object : data.isNpc ? npcColor(data) : COLORS.pc;
-            token.ring.clear().circle(0, 0, r).stroke({ width: Math.max(2, r * 0.1), color: ringColor });
+            this.drawTokenRing(token, data, r);
             token.text.text = initials(data.name);
             token.text.style.fontSize = Math.max(8, r * 0.8);
             token.label.text = shortName(data.name);
@@ -2692,14 +2738,11 @@ class ThreaMap {
             const r = Math.max(0.15, (g.sizeMeters || 1) / mps / 2) * BASE;
             const view = new Container();
             view.position.set(g.x * BASE, g.y * BASE);
-            const color = g.isNpc ? npcColor(g) : g.kind === 'Object' ? COLORS.object : COLORS.pc;
+            const color = g.isNpc ? this.npcColor(g) : g.kind === 'Object' ? this.colors.object : this.colors.pc;
             const disc = new Graphics().circle(0, 0, r).fill({ color: 0x000000, alpha: 0.35 });
+            // Always dashed (a last-seen marker), whatever the disposition; only the colour follows it
             const ring = new Graphics();
-            const dashes = 12;
-            for (let i = 0; i < dashes; i++) {
-                const a0 = (i / dashes) * Math.PI * 2, a1 = a0 + Math.PI / dashes;
-                ring.moveTo(Math.cos(a0) * r, Math.sin(a0) * r).arc(0, 0, r, a0, a1);
-            }
+            dashedCirclePath(ring, r);
             ring.stroke({ width: Math.max(2, r * 0.08), color, alpha: 0.8 });
             const text = new Text({ text: initials(g.name), style: { fontFamily: 'sans-serif', fontSize: Math.max(8, r * 0.7), fill: 0xffffff, fontWeight: 'bold' } });
             text.anchor.set(0.5);
