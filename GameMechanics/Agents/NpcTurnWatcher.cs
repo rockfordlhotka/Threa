@@ -181,10 +181,12 @@ public class NpcTurnWatcher
         // the table's other log lines don't churn it. The table's map (stage 10): a token moving into or
         // out of an NPC's sight wakes an out-of-combat wait (the next pass reads the sights again); in
         // combat the sight read is skipped, so the flag stays false and map updates there wake nothing.
-        bool outOfCombat = false;
+        // Starts true: an update during the first read is not lost (a needless wake in combat costs one read)
+        bool outOfCombat = true;
         void OnMapUpdate(MapUpdateMessage message)
         {
-            if (outOfCombat)
+            // Volatile: the flag is set by the waiting loop and read on the publisher's thread
+            if (Volatile.Read(ref outOfCombat))
                 OnChanged(tableId);
         }
 
@@ -203,7 +205,7 @@ public class NpcTurnWatcher
             while (true)
             {
                 var situation = await ReadAsync(tableId, seen);
-                outOfCombat = !situation.InCombat;
+                Volatile.Write(ref outOfCombat, !situation.InCombat);
                 if (situation.Items.Any(i => IsNew(i, seen)))
                     return situation.ToResult("Decide", seen);
 
@@ -509,7 +511,8 @@ public class NpcTurnWatcher
     private async Task<List<Item>> AnnouncementItemsAsync(Guid tableId, long afterSequence)
     {
         var items = new List<Item>();
-        foreach (var line in _activityLog.GetRecent(tableId, afterSequence))
+        // Every line after the cursor the history still holds (not the default 50: a busy log would push narration out)
+        foreach (var line in _activityLog.GetRecent(tableId, afterSequence, int.MaxValue))
             if (line.IsGmNarration)
                 items.Add(new Item($"announce:{line.Sequence}", "Announcement",
                     $"The GM announces: \"{line.Message}\"", [], Sequence: line.Sequence));

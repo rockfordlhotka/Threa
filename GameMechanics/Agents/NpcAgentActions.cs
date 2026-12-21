@@ -1175,27 +1175,29 @@ public class NpcAgentActions
         if (decision != ProposalStatus.Approved)
             return NotApproved(decision, proposal, cancellationToken);
 
+        CharacterEdit speaker;
         try
         {
             // The table may have moved on since the proposal: check again with fresh state
             await RequireActiveTableAsync(tableId);
-            var (fresh, _) = await FetchNpcAsync(tableId, npcId);
-            if (fresh.IsDead || fresh.IsPassedOut)
-                throw new AgentActionException($"{fresh.Name} is {(fresh.IsDead ? "dead" : "passed out")} now.");
+            (speaker, _) = await FetchNpcAsync(tableId, npcId);
+            if (speaker.IsDead || speaker.IsPassedOut)
+                throw new AgentActionException($"{speaker.Name} is {(speaker.IsDead ? "dead" : "passed out")} now.");
         }
         catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
         {
             return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the line can't be said: {ex.Message}", proposal.Id);
         }
 
-        // The table's log: the NPC's own name as its source; a hidden NPC is heard only by the GM
+        // The table's log: the NPC's own name as its source; a hidden NPC is heard only by the GM. Read from the
+        // fresh NPC: one the GM hid while the proposal waited must not be heard by the players
         _activityLog.Publish(new ActivityLogMessage
         {
             TableId = tableId,
             Message = toName == null ? $"\"{line}\"" : $"To {toName}: \"{line}\"",
-            Source = npc.Name,
+            Source = speaker.Name,
             Category = ActivityCategory.Speech,
-            GmOnly = ActivityLogVisibility.GmOnly(npc)
+            GmOnly = ActivityLogVisibility.GmOnly(speaker)
         });
         return AgentActionResult.From(AgentActionOutcome.Done, summary, proposal.Id);
     }
@@ -2965,6 +2967,9 @@ public class NpcAgentActions
         var (npc, _) = await FetchNpcAsync(tableId, npcId);
         if (state == Threa.Dal.Dto.MapDoorState.Locked)
             throw new AgentActionException(Map.WallMessages.OnlyGmLocks);
+        // In combat or out: a dead or passed-out NPC opens no doors (PlanDoorAsync's can't-act check is combat's)
+        if (npc.IsDead || npc.IsPassedOut)
+            throw new AgentActionException($"{npc.Name} is {(npc.IsDead ? "dead" : "passed out")}: it can't open or close a door.");
         var plan = await _npcMap.PlanDoorAsync(tableId, npcId, npc.Name, state, doorId);
         if (plan.Refusal is { } refusal)
             throw new AgentActionException(refusal);

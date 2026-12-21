@@ -39,14 +39,16 @@ public interface IActivityLogService
     IObservable<ActivityLogMessage> GetStream(Guid tableId);
 
     /// <summary>
-    /// The table's most recent lines with a <see cref="ActivityLogMessage.Sequence"/> greater than
-    /// <paramref name="afterSequence"/>, oldest first, at most <paramref name="max"/> of them: the
+    /// The table's lines with a <see cref="ActivityLogMessage.Sequence"/> greater than
+    /// <paramref name="afterSequence"/>, oldest first, at most <paramref name="max"/> of them (with no
+    /// <paramref name="afterSequence"/> the most recent ones; after one, the oldest after it, so a reader
+    /// paging forward with the last sequence it saw misses nothing the history still holds): the
     /// recent history of the table's log (design/NPC_AGENT_MCP.md stage 9: the NPC agent's
     /// <c>get_table_log</c> reads it, and the watcher's announcement wake follows it with
     /// <c>afterSequence</c>). What each implementation keeps, and for how long, is its own.
     /// </summary>
     /// <param name="tableId">The table to read.</param>
     /// <param name="afterSequence">Return only lines published after this sequence (0: everything kept).</param>
-    /// <param name="max">At most this many lines (the most recent ones).</param>
+    /// <param name="max">At most this many lines (the most recent ones, or with <paramref name="afterSequence"/> the first ones after it).</param>
     IReadOnlyList<ActivityLogMessage> GetRecent(Guid tableId, long afterSequence = 0, int max = 50);
 }

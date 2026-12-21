@@ -429,7 +429,23 @@ public class MapAgentTests : TestBase
             Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Open, null));
 
         StringAssert.Contains(ex.Message, "Goblin is passed out");
-        StringAssert.Contains(ex.Message, "can't open or close doors this round");
+        StringAssert.Contains(ex.Message, "can't open or close a door");
+    }
+
+    [TestMethod]
+    public async Task SetDoor_DeadNpcOutOfCombat_Refused()
+    {
+        var w = await SetupAsync(combat: false);
+        await SceneAsync(w.TableId, RoomWith(Guid.NewGuid(), MapDoorState.Closed), (w.Goblin, 3.5, 2.0));
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(w.Goblin);
+        dto.IsPassedOut = true;
+        await characterDal.SaveCharacterAsync(dto);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Open, null));
+
+        StringAssert.Contains(ex.Message, "Goblin is passed out: it can't open or close a door");
     }
 
     [TestMethod]

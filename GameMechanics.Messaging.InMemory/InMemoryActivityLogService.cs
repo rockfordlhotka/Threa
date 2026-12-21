@@ -49,9 +49,11 @@ public class InMemoryActivityLogService : IActivityLogService
     {
         // The sequence is set here, before the line reaches the subscribers: a subscriber woken by it
         // (the NPC agent's announcement wake) reads the history with GetRecent and must find the line
-        message.Sequence = Interlocked.Increment(ref _sequence);
+        // Numbered inside the lock, so each table's lines are stored in sequence order (a reader taking the
+        // newest line's sequence must never see a lower one land after it)
         lock (_historyLock)
         {
+            message.Sequence = Interlocked.Increment(ref _sequence);
             if (!_history.TryGetValue(message.TableId, out var lines))
                 _history[message.TableId] = lines = [];
             lines.Add(message);
@@ -76,7 +78,10 @@ public class InMemoryActivityLogService : IActivityLogService
         {
             if (!_history.TryGetValue(tableId, out var lines) || max <= 0)
                 return [];
-            return lines.Where(m => m.Sequence > afterSequence).TakeLast(max).ToList();
+            // From the start: the newest lines; after a sequence: the oldest lines after it, so a reader paging
+            // forward with the last sequence it saw misses nothing
+            var after = lines.Where(m => m.Sequence > afterSequence);
+            return (afterSequence > 0 ? after.Take(max) : after.TakeLast(max)).ToList();
         }
     }
 

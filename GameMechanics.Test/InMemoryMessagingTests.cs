@@ -347,6 +347,24 @@ public class InMemoryMessagingTests
     }
 
     [TestMethod]
+    public void ActivityLog_GetRecent_AfterASequence_PagesForwardWithoutSkipping()
+    {
+        using var bus = new InMemoryMessageBus();
+        var log = NewActivityLog(bus);
+        var table = Guid.NewGuid();
+        log.Publish(table, "Line 1.", "GM");
+        var start = log.GetRecent(table).Last().Sequence;
+        for (var i = 2; i <= 6; i++)
+            log.Publish(table, $"Line {i}.", "GM");
+
+        // After a sequence: the oldest lines after it, so paging forward misses none
+        var page = log.GetRecent(table, start, max: 2);
+        CollectionAssert.AreEqual(new[] { "Line 2.", "Line 3." }, page.Select(m => m.Message).ToArray());
+        var next = log.GetRecent(table, page.Last().Sequence, max: 2);
+        CollectionAssert.AreEqual(new[] { "Line 4.", "Line 5." }, next.Select(m => m.Message).ToArray());
+    }
+
+    [TestMethod]
     public void ActivityLog_GetRecent_KeepsTheLast200LinesPerTable()
     {
         using var bus = new InMemoryMessageBus();
