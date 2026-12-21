@@ -519,6 +519,11 @@
                                 {
                                     <option value="@socketable.Id">@view.Name(socketable)</option>
                                 }
+                                @foreach (var stack in view.SocketableStacksFor(socketHost))
+                                {
+                                    @* One goes in a socket, not a stack: shown so the GM sees why it isn't offered *@
+                                    <option value="" disabled>@view.Name(stack) x@(stack.StackSize) (one at a time: set its quantity to 1 first)</option>
+                                }
                             </select>
                             @if (selectedSocketItem != null)
                             {
@@ -736,6 +741,9 @@
         if (Character == null || Character.Id == 0)
         {
             items = new List<CharacterItem>();
+            view = InventoryView.Empty;
+            openContainer = null;
+            CloseSocketsPanel();
             isLoading = false;
             return;
         }
@@ -767,6 +775,11 @@
             // The sockets panel's host as just loaded (closed if it's gone)
             if (openSocketsHost != null)
                 openSocketsHost = items.FirstOrDefault(i => i.Id == openSocketsHost.Id);
+
+            // The selected socketed item as just loaded (cleared when it's no longer in the open host)
+            if (selectedSocketItem != null)
+                selectedSocketItem = openSocketsHost == null ? null
+                    : items.FirstOrDefault(i => i.Id == selectedSocketItem.Id && i.ContainerItemId == openSocketsHost.Id);
         }
         catch (Exception ex)
         {
@@ -943,17 +956,12 @@
     /// </summary>
     private async Task TakeOutOfSocketsPanel()
     {
+        // The selection stays on a refusal or a cancel; the reload clears it once the item is out
         if (selectedSocketItem == null) return;
-        var item = selectedSocketItem;
-        selectedSocketItem = null;
-        await TakeOut(item);
+        await TakeOut(selectedSocketItem);
     }
 
-    private async Task RemoveSocketedItem(CharacterItem item)
-    {
-        selectedSocketItem = null;
-        await RemoveItem(item);
-    }
+    private Task RemoveSocketedItem(CharacterItem item) => RemoveItem(item);
 
     private CharacterItem? GetEquippedItem(EquipmentSlot slot)
     {
@@ -1203,6 +1211,18 @@
                 "Remove a Container",
                 new ConfirmOptions { OkButtonText = "Remove All", CancelButtonText = "Cancel" });
             if (confirmedAll != true) return;
+            needsConfirmation = false;
+        }
+
+        // A host goes with what's set in its sockets (the service removes them with it)
+        var socketed = HasSockets(item) ? ContentsOf(item) : [];
+        if (socketed.Count > 0)
+        {
+            var confirmedHost = await DialogService.Confirm(
+                $"Remove {GetItemName(item)} and the {socketed.Count} item(s) set in it ({string.Join(", ", socketed.Select(GetItemName))})? To keep them, take them out first.",
+                "Remove an Item with Sockets",
+                new ConfirmOptions { OkButtonText = "Remove All", CancelButtonText = "Cancel" });
+            if (confirmedHost != true) return;
             needsConfirmation = false;
         }
 

@@ -199,13 +199,28 @@ public sealed class InventoryView
     /// The character's items that fit <paramref name="host"/>'s sockets now and are not already in it (the
     /// inverse of <see cref="SocketHostsFor"/>, the fit checked with <see cref="ItemSockets.Refusal"/> the same
     /// way): what's set for good in another host (it goes only with that host) and what's loaded in a weapon
-    /// are out. Whether the socketing is allowed at all (an enchanted item, a curse) is the service's.
+    /// are out, and so is anything the host is itself inside (an item can't go inside what holds it).
+    /// Whether the socketing is allowed at all (an enchanted item, a curse) is the service's.
     /// </summary>
-    public IReadOnlyList<CharacterItem> SocketablesFor(CharacterItem host) =>
-        TemplateOf(host) is not { } hostTemplate || !HasSockets(host) ? []
-        : Items.Where(i => i.Id != host.Id && i.ContainerItemId != host.Id && !LoadedMagazineIds.Contains(i.Id) && !IsSetForGood(i)
+    public IReadOnlyList<CharacterItem> SocketablesFor(CharacterItem host)
+    {
+        if (TemplateOf(host) is not { } hostTemplate || !HasSockets(host))
+            return [];
+        var above = ContainerRules.ContainersAbove(host, Items).Select(c => c.Id).ToHashSet();
+        return Items.Where(i => i.Id != host.Id && i.ContainerItemId != host.Id && !above.Contains(i.Id)
+                && !LoadedMagazineIds.Contains(i.Id) && !IsSetForGood(i)
                 && TemplateOf(i) is { } itemTemplate
                 && ItemSockets.Refusal(host, hostTemplate, i, itemTemplate, WithTemplates(Contents(host.Id))) == null)
+            .OrderBy(Name)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Stacks of something <paramref name="host"/>'s sockets take ("Ruby x3"): one item goes in a socket, not a
+    /// stack, so they aren't in <see cref="SocketablesFor"/>; listed so the screen can say why.
+    /// </summary>
+    public IReadOnlyList<CharacterItem> SocketableStacksFor(CharacterItem host) =>
+        Items.Where(i => i.StackSize > 1 && i.ContainerItemId != host.Id && Takes(host, i))
             .OrderBy(Name)
             .ToList();
 
