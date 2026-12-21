@@ -159,8 +159,9 @@ public sealed class AgentActionException(string message) : Exception(message);
 /// checked before the GM sees it and again when the GM approves (the table may have moved on),
 /// then runs the way the GM page would run it: the exchange through
 /// <see cref="ITargetingInteractionManager"/> and <see cref="CombatService"/>, a declaration
-/// through <see cref="RoundPhaseService"/>. Two exceptions are done at once, not proposed: a move on the
-/// battle map (<see cref="MoveAsync"/>; Rocky 2026-12-07) and a turn (<see cref="TurnAsync"/>).
+/// through <see cref="RoundPhaseService"/>. A few are done at once on the battle map, not proposed: a
+/// move (<see cref="MoveAsync"/>; Rocky 2026-12-07), a turn (<see cref="TurnAsync"/>), a token's posture
+/// (<see cref="SetPostureAsync"/>) and a door (<see cref="SetDoorAsync")).
 /// </summary>
 /// <remarks>
 /// Proposals never go to the shared activity log: players would see what the NPCs are about to do.
@@ -188,6 +189,7 @@ public class NpcAgentActions
     private readonly IDataPortal<Map.TokenMover> _tokenMover;
     private readonly IDataPortal<Map.TokenTurner> _tokenTurner;
     private readonly IDataPortal<Map.TokenPostureSetter> _postureSetter;
+    private readonly IDataPortal<Map.DoorSetter> _doorSetter;
     private readonly Map.TriggerPromptQueue _prompts;
     private readonly ISceneDal _sceneDal;
     private readonly PowerCastingService _casting;
@@ -220,6 +222,7 @@ public class NpcAgentActions
         IDataPortal<Map.TokenMover> tokenMover,
         IDataPortal<Map.TokenTurner> tokenTurner,
         IDataPortal<Map.TokenPostureSetter> postureSetter,
+        IDataPortal<Map.DoorSetter> doorSetter,
         Map.TriggerPromptQueue prompts,
         ISceneDal sceneDal,
         PowerCastingService casting,
@@ -244,6 +247,7 @@ public class NpcAgentActions
         _tokenMover = tokenMover;
         _tokenTurner = tokenTurner;
         _postureSetter = postureSetter;
+        _doorSetter = doorSetter;
         _unitOfWork = unitOfWork;
         _exchange = exchange;
         _queue = queue;
@@ -2861,6 +2865,60 @@ public class NpcAgentActions
         DataPortalException { BusinessException: Csla.Security.SecurityException } => "it isn't allowed to change that token",
         DataPortalException dp => dp.BusinessExceptionMessage ?? dp.Message,
         Csla.Security.SecurityException => "it isn't allowed to change that token",
+        _ => ex.Message
+    }).TrimEnd('.');
+
+    /// <summary>
+    /// Opens or closes a door on the battle map (design/NPC_AGENT_MCP.md stage 6), at once (not a proposal,
+    /// as a move, a turn or a posture is), through <see cref="Map.DoorSetter"/>'s agent path: the NPC's token
+    /// is checked again inside the command's unit of work (an NPC token of the table, the door's reach, its
+    /// lock and tokens locked re-checked there). The door must be one the NPC sees (get_surroundings' Doors;
+    /// a secret one counts: NPCs are the GM's and know what is hidden), within its token's reach
+    /// (<see cref="Map.DoorSetter.ReachMeters"/>, nothing that stops movement in between), not locked (only
+    /// the GM unlocks doors) and not while the GM has locked token movement; in combat an NPC that can't act
+    /// is refused. Opening or closing is free, as it is for players: no AP, not an action. The table's log
+    /// says it; a hidden NPC's door use is the GM's to see (<see cref="ActivityLogVisibility"/>).
+    /// </summary>
+    /// <exception cref="AgentActionException">It can't (no map or token, locked, can't act, the door isn't one it sees, out of reach or locked).</exception>
+    /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    public async Task<AgentActionResult> SetDoorAsync(Guid tableId, int npcId, Threa.Dal.Dto.MapDoorState state, Guid? doorId)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        if (state == Threa.Dal.Dto.MapDoorState.Locked)
+            throw new AgentActionException(Map.WallMessages.OnlyGmLocks);
+        var plan = await _npcMap.PlanDoorAsync(tableId, npcId, npc.Name, state, doorId);
+        if (plan.Refusal is { } refusal)
+            throw new AgentActionException(refusal);
+        var word = state == Threa.Dal.Dto.MapDoorState.Open ? "open" : "closed";
+        var verb = word == "open" ? "opens" : "closes";
+        if (plan.AlreadyInState)
+            return AgentActionResult.From(AgentActionOutcome.Done, $"{npc.Name} finds the door already {word}.", null);
+        try
+        {
+            await _doorSetter.ExecuteAsync(tableId, plan.DoorId, state, plan.TokenId);
+        }
+        catch (Exception ex) when (ex is DataPortalException or Csla.Security.SecurityException)
+        {
+            throw new AgentActionException($"{npc.Name} can't {verb} the door: {DoorFailure(ex)}.");
+        }
+        // The table's log: one line, GM-only when the NPC is hidden from players (as its pre-use rolls are)
+        _activityLog.Publish(new ActivityLogMessage
+        {
+            TableId = tableId,
+            Message = $"{npc.Name} {verb} the door.",
+            Source = npc.Name,
+            GmOnly = ActivityLogVisibility.GmOnly(npc)
+        });
+        return AgentActionResult.From(AgentActionOutcome.Done, $"{npc.Name} {verb} the door.", null);
+    }
+
+    /// <summary>Why <see cref="Map.DoorSetter"/> didn't open or close the door, for the agent.</summary>
+    private static string DoorFailure(Exception ex) => (ex switch
+    {
+        DataPortalException { BusinessException: Csla.Security.SecurityException } => "it isn't allowed to use that door",
+        DataPortalException dp => dp.BusinessExceptionMessage ?? dp.Message,
+        Csla.Security.SecurityException => "it isn't allowed to use that door",
         _ => ex.Message
     }).TrimEnd('.');
 

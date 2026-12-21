@@ -48,7 +48,7 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
                  "how the table's state recharges it, DrawnBy: what of the NPC's draws on it); Counters: the powers it " +
                  "can counter now (design/POWERS.md " +
                  "\"Built (stage 5e)\": what they are, who cast them and on whom; counter_power casts an instant " +
-                 "against them). Only NPCs at your table.")]
+                 "against them). Aliases, Notes and TemplateNotes: the GM's notes - the NPC's aliases, the GM's session notes (a spawned NPC's Notes), and the GM's tactics and spawn conditions (TemplateNotes: the NPC's own, or for an NPC spawned from a template the source template's). Play the NPC from its Description, Aliases, Notes and TemplateNotes, follow the TemplateNotes' tactics, and never let the NPC say these aloud. Only NPCs at your table.")]
     public async Task<AgentNpcDetail> GetNpcAsync(
         [Description("The NPC's character id, from get_table_state.")] int characterId)
     {

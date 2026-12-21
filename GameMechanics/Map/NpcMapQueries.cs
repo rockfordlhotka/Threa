@@ -241,6 +241,20 @@ public sealed record NpcPosturePlan
 }
 
 /// <summary>
+/// An NPC's token and door for <c>set_door</c> (<see cref="NpcMapQueries.PlanDoorAsync"/>): <see cref="Refusal"/>
+/// when it can't; else its token, the door and the state asked for, and <see cref="AlreadyInState"/> when the door
+/// is in that state now (the agent says so and changes nothing).
+/// </summary>
+public sealed record NpcDoorPlan
+{
+    public string? Refusal { get; init; }
+    public Guid TokenId { get; init; }
+    public Guid DoorId { get; init; }
+    public MapDoorState State { get; init; }
+    public bool AlreadyInState { get; init; }
+}
+
+/// <summary>
 /// The way an NPC would move (<see cref="NpcMapQueries.PlanMoveAsync"/>): <see cref="Refusal"/> when
 /// it can't; else the path in squares (its first point where the token stands), its meters, and the
 /// sprint it needs (null: none).
@@ -578,6 +592,105 @@ public sealed class NpcMapQueries
         if (ctx.Table.IsInCombat && me.Character is { } who && MapMovement.CannotActReason(who) is { } cannotAct)
             return new NpcPosturePlan { Refusal = $"{cannotAct}: {npcName} can't change posture this round." };
         return new NpcPosturePlan { TokenId = me.Id, Posture = me.Posture, InCombat = ctx.Table.IsInCombat };
+    }
+
+    /// <summary>
+    /// NPC <paramref name="npcId"/>'s token and the door it would set for an agent's <c>set_door</c>: the door
+    /// <paramref name="doorId"/> names, else the nearest one it can reach (edge to edge, as get_surroundings lists
+    /// them). The door must be one the NPC sees now (get_surroundings' Doors; a secret door counts: NPCs are the
+    /// GM's and know what is hidden), its token must reach it (<see cref="DoorSetter.Reach"/> with
+    /// <see cref="DoorSetter.ReachMeters"/>: near enough, nothing that stops movement in between), it must not be
+    /// locked (only the GM unlocks doors) and token movement must not be locked; in combat an NPC that can't act
+    /// is refused, as for a turn or a posture. A door already in <paramref name="state"/> comes back with
+    /// <see cref="NpcDoorPlan.AlreadyInState"/> (the agent says so; nothing changes).
+    /// </summary>
+    /// <exception cref="Csla.Security.SecurityException">The caller isn't the table's agent or GM.</exception>
+    public async Task<NpcDoorPlan> PlanDoorAsync(Guid tableId, int npcId, string npcName, MapDoorState state, Guid? doorId)
+    {
+        await RequireAgentOrGmAsync(tableId);
+        var ctx = await LoadAsync(tableId);
+        if (ctx == null)
+            return new NpcDoorPlan { Refusal = "There is no battle map up at this table." };
+        if (ctx.TokenOf(npcId) is not { } me)
+            return new NpcDoorPlan { Refusal = $"{npcName} has no token on the map: the GM places it." };
+        if (ctx.Scene.TokensLocked)
+            return new NpcDoorPlan { Refusal = SceneMessages.TokensLocked };
+        if (ctx.Table.IsInCombat && me.Character is { } who && MapMovement.CannotActReason(who) is { } cannotAct)
+            return new NpcDoorPlan { Refusal = $"{cannotAct}: {npcName} can't open or close doors this round." };
+
+        var sight = await SightAsync(ctx, npcId);
+        var mps = ctx.Mps;
+        // A door counts when the NPC sees it now (get_surroundings' rule: a point either side of it in its sight)
+        MapWall? Seen(MapWall wall) =>
+            wall.Door != DoorKind.None && sight != null && SeesDoor(sight.Eye, wall, mps) ? wall : null;
+        // The door's stored setting, for the reach check and its state
+        MapWallDto? Stored(MapWall wall) =>
+            ctx.Scene.Document.Walls.FirstOrDefault(w => w.Id.ToString() == wall.Id);
+
+        MapWall door;
+        MapWallDto setting;
+        if (doorId is { } id)
+        {
+            var named = ctx.Walls.FirstOrDefault(w => w.Id == id.ToString());
+            if (named is null || Seen(named) is null)
+                return new NpcDoorPlan
+                {
+                    Refusal = $"{npcName} doesn't see that door (get_surroundings lists the doors it sees)."
+                };
+            if (Stored(named) is not { } stored)
+                return new NpcDoorPlan { Refusal = WallMessages.DoorGone };
+            door = named;
+            setting = stored;
+            // Its token must reach the named door too: too far, or a wall in between, refuse it
+            switch (DoorSetter.Reach(ctx.Scene.Document, setting, me))
+            {
+                case DoorSetter.DoorReach.TooFar:
+                    return new NpcDoorPlan
+                    {
+                        Refusal = $"{npcName} is too far from that door: its edge must be within {DoorSetter.ReachMeters} m of it."
+                    };
+                case DoorSetter.DoorReach.Blocked:
+                    return new NpcDoorPlan { Refusal = $"{npcName} can't reach that door: something is in the way." };
+            }
+        }
+        else
+        {
+            // The nearest door it can reach, edge to edge
+            var self = ctx.Footprint(me);
+            MapWall? nearest = null;
+            MapWallDto? nearestSetting = null;
+            var nearestMeters = double.MaxValue;
+            foreach (var wall in ctx.Walls)
+            {
+                if (Seen(wall) is null || Stored(wall) is not { } stored ||
+                    DoorSetter.Reach(ctx.Scene.Document, stored, me) != DoorSetter.DoorReach.Reachable)
+                    continue;
+                var middle = (wall.A + wall.B) * 0.5;
+                var meters = Math.Max(0, self.Center.DistanceTo(middle) - self.Radius);
+                if (meters < nearestMeters)
+                    (nearest, nearestSetting, nearestMeters) = (wall, stored, meters);
+            }
+            if (nearest is null || nearestSetting is null)
+                return new NpcDoorPlan
+                {
+                    Refusal = $"{npcName} can't reach any door: none it sees is within reach (get_surroundings lists them; move closer)."
+                };
+            door = nearest;
+            setting = nearestSetting;
+        }
+
+        if (setting.DoorState == MapDoorState.Locked)
+            return new NpcDoorPlan
+            {
+                Refusal = door.Door == DoorKind.Shutter ? WallMessages.ShuttersBarred : "The door is locked: only the GM can unlock it."
+            };
+        return new NpcDoorPlan
+        {
+            TokenId = me.Id,
+            DoorId = setting.Id,
+            State = state,
+            AlreadyInState = setting.DoorState == state
+        };
     }
 
     /// <summary>

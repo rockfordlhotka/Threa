@@ -330,10 +330,23 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   when it has the FAT; `CombatService.StandUp`: ends concentration and parry mode; refused as a player's is). Refused while
   the GM has locked tokens or, in combat, when the NPC can't act. A prone NPC's `move` crawls (1 m a round, no sprint: the
   plan stops there and says why).
+- **`set_door`** (**not a proposal**, as `move` is): opens or closes a door on the battle map at once through
+  `DoorSetter`'s agent path (`NpcAgentActions.SetDoorAsync`, `NpcMapQueries.PlanDoorAsync`): `state` `"Open"` or
+  `"Closed"` (any case; `"Locked"` is refused: only the GM locks or unlocks doors), optional `door` (a door `Id` from
+  `get_surroundings`' `Doors`; left out, the nearest door the NPC can reach - none in reach is refused). The door must
+  be one the NPC sees now (a **secret** door counts: NPCs are the GM's and know what is hidden), its token must reach
+  it (`DoorSetter.Reach` with `DoorSetter.ReachMeters`: too far, or a wall in between, refuse it with different
+  messages), it must not be locked ("only the GM can unlock it") and token movement must not be locked; in combat an
+  NPC that can't act is refused, as for a turn. Opening or closing is free, as it is for players: no AP, not an
+  action. The table's log says it ("Goblin opens the door."), GM-only for a hidden NPC
+  (`ActivityLogVisibility`). The command re-checks inside its unit of work that the token is an NPC token of the
+  table and re-checks reach, locked and tokens locked; the type rule is the players' (`TableAccess.Member`, the
+  table's agent included - as `TokenMoveRule` lets the agent move), and the player path never runs for the agent
+  (it has no token of its own). The same `WallsChanged` map update is published.
 - **`move`** (**not a proposal**, Rocky 2026-12-07: "an agent should be able to move an npc it
   controls"; until then it was a proposal of kind `Move`, now gone): `toward` a character (into melee
   reach, its longest weapon's since stage 17, if the NPC sees it, else to where it last saw it) or to `x`,`y` in squares, at most `distance` m.
-  The server finds the way round walls (never through closed doors), and in combat meters it as a
+  The server finds the way round walls; it never paths through a closed door (`set_door` opens it), and in combat meters it as a
   player's move: past 4 m the NPC takes and pays a sprint action (`sprint`: `"sprint"` by default,
   `"none"`, or `"fullround"`); past what it may move it stops short. The move is made at once through
   `TokenMover` as the agent (checked, metered and region-triggered as a player's, not the GM's free

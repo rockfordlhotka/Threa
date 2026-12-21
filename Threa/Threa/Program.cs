@@ -81,7 +81,8 @@ builder.Services
             "the round timeline's calls buy_back_time and " +
             "act_in_next_phase. Those tools and wait_for_npc_turn wait, so call them as tasks if you " +
             "can. On the battle map (get_surroundings says what the NPC sees there, from its own eyes) " +
-            "move, turn and set_posture (stand, crouch, go prone) aren't proposals: they're done at once and the GM sees them. " +
+            "move, turn, set_posture (stand, crouch, go prone) and set_door (open or close a door) aren't proposals: " +
+            "they're done at once and the GM sees them. " +
             "When the GM calls for a roll from NPCs (a RollCall need), answer_roll_call answers each NPC at once (not a proposal; " +
             "not an action; a boost is your choice). A power cast on an NPC (a PowerOffer need) waits for answer_power_offer: " +
             "accept it, or resist it (then defend the resisted attack it starts); there is no free decline. " +

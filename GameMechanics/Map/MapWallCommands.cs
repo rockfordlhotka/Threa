@@ -484,8 +484,12 @@ public class SceneWallEditor : CommandBase<SceneWallEditor>
 /// sets any door (a secret one too) to any state. A player opens or closes an ordinary door, or
 /// shutters, that isn't locked, while token movement isn't locked, when one of
 /// their tokens can reach it (<see cref="Reach"/>: its edge within <see cref="ReachMeters"/> and no
-/// wall in between). The state is the scene's own, set in place (<see cref="ISceneDal.SetDoorStateAsync"/>);
-/// the table's map views redraw.
+/// wall in between). The table's NPC agent opens or closes a door for one of its NPCs' tokens
+/// (<c>set_door</c>, design/NPC_AGENT_MCP.md stage 6): it passes the token id, and the command checks
+/// that token is an NPC token of the table and re-checks reach, locked and tokens locked inside its
+/// unit of work; a secret door counts (NPCs are the GM's and know what is hidden). Opening or closing
+/// is free, as it is for players; locking is the GM's alone. The state is the scene's own, set in
+/// place (<see cref="ISceneDal.SetDoorStateAsync"/>); the table's map views redraw.
 /// </summary>
 [Serializable]
 public class DoorSetter : CommandBase<DoorSetter>
@@ -567,6 +571,67 @@ public class DoorSetter : CommandBase<DoorSetter>
         State = state;
         if (changed)
             SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.WallsChanged, SceneId = sceneId });
+    }
+
+    /// <summary>
+    /// Opens or closes a door for one of the table's NPCs' tokens (design/NPC_AGENT_MCP.md stage 6;
+    /// <c>set_door</c>, done at once as a move or a turn is): the caller must be the table's NPC agent
+    /// (<see cref="ThreaPrincipal.AgentTableId"/>), and <paramref name="npcTokenId"/> its NPC's token. The
+    /// token is checked inside the unit of work - an NPC token on the table's active scene - and reach,
+    /// the door's lock state and tokens locked are re-checked there too (the plan read them moments
+    /// before). A secret door counts (NPCs are the GM's and know what is hidden); locking stays the
+    /// GM's alone (<see cref="WallMessages.OnlyGmLocks"/>). The type rule is the players'
+    /// (<see cref="TableAccess.Member"/>, the table's agent included): this overload is what lets the
+    /// agent run, and the player path above never does (an agent has no token of its own,
+    /// <see cref="AccessChecks.IsOwnToken"/>). Publishes the same <see cref="MapUpdateKind.WallsChanged"/>.
+    /// </summary>
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, Guid doorId, MapDoorState state, Guid npcTokenId,
+        [Inject] ITableDal tableDal, [Inject] ISceneDal sceneDal, [Inject] IUnitOfWork unitOfWork,
+        [Inject] ApplicationContext applicationContext,
+        [Inject(AllowNull = true)] IMapUpdateService? updates)
+    {
+        if (!Enum.IsDefined(state))
+            throw new ArgumentOutOfRangeException(nameof(state));
+        if (state == MapDoorState.Locked)
+            throw new InvalidOperationException(WallMessages.OnlyGmLocks);
+        if (ThreaPrincipal.AgentTableId(applicationContext.User) != tableId)
+            throw new Csla.Security.SecurityException("Only the table's NPC agent opens or closes doors for its NPCs.");
+        var sceneId = await unitOfWork.RunAsync(async () =>
+        {
+            var scene = await SceneCommand.ActiveSceneAsync(tableId, tableDal, sceneDal);
+            var token = await sceneDal.GetTokenAsync(npcTokenId)
+                ?? throw new InvalidOperationException(SceneMessages.TokenGone);
+            if (token.SceneId != scene.Id)
+                throw new InvalidOperationException(SceneMessages.SceneNotUp);
+            if (token.Kind != SceneTokenKind.Character || token.Character is not { IsNpc: true })
+                throw new Csla.Security.SecurityException("The agent may only use its NPCs' tokens: this one isn't one of the table's.");
+            // Doors are part of moving about: locked token movement holds them too
+            if (scene.TokensLocked)
+                throw new InvalidOperationException(SceneMessages.TokensLocked);
+            var door = scene.Document.Walls.FirstOrDefault(w => w.Id == doorId);
+            if (door == null)
+                throw new InvalidOperationException(WallMessages.DoorGone);
+            if (door.Door == MapDoorKind.None)
+                throw new InvalidOperationException(WallMessages.NotADoor);
+            if (door.DoorState == MapDoorState.Locked)
+                throw new InvalidOperationException(door.Door == MapDoorKind.Shutter ? WallMessages.ShuttersBarred : WallMessages.DoorLocked);
+            switch (Reach(scene.Document, door, token))
+            {
+                case DoorReach.TooFar:
+                    throw new InvalidOperationException(WallMessages.TooFarFromDoor);
+                case DoorReach.Blocked:
+                    throw new InvalidOperationException(WallMessages.DoorBehindWall);
+            }
+            if (door.DoorState == state)
+                return (int?)null;
+            // One field in place (the document's version is for the editor's changes)
+            await sceneDal.SetDoorStateAsync(scene.Id, doorId, state);
+            return (int?)scene.Id;
+        });
+        State = state;
+        if (sceneId != null)
+            SceneCommand.Publish(updates, new MapUpdateMessage { TableId = tableId, Kind = MapUpdateKind.WallsChanged, SceneId = sceneId.Value });
     }
 
     private static double Radius(SceneTokenDto token) => MapTokenSize.Meters(token) / 2;
