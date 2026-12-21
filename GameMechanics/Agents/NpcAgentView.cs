@@ -173,9 +173,35 @@ public sealed record AgentPower(
 /// <summary>
 /// A pool an NPC's item holds (design/POWERS.md "Built (stage 2c)"; <c>get_npc</c>'s ItemPools,
 /// <c>get_inventory</c>'s per item): a battery, charges or a light's fuel - <c>Kind</c> as an item power names
-/// it (<c>item:battery</c>, <c>item:charges</c>), its name, how much it holds now and full.
+/// it (<c>item:battery</c>, <c>item:charges</c>), its name, how much it holds now and full, and how it recharges
+/// (<c>Recharge</c>: "1 every 10 min", "2 every 1 h from City grid"; null when the pool never recharges, and
+/// <c>RechargeSource</c> the outside source it recharges from - null without one).
 /// </summary>
-public sealed record AgentItemPool(string Item, string Kind, string Name, long Current, int Max);
+public sealed record AgentItemPool(string Item, string Kind, string Name, long Current, int Max,
+    string? Recharge = null, string? RechargeSource = null)
+{
+    /// <summary>
+    /// Builds it from an item's pool as it stands (<see cref="ItemPools.Of"/>), said by <paramref name="itemName"/>,
+    /// for <paramref name="npc"/>: how it recharges in words (<see cref="ItemFuel.Describe"/>'s duration words;
+    /// null when the pool never recharges), the source it recharges from by its id, and the source's name as the
+    /// NPC carries it for the words.
+    /// </summary>
+    public static AgentItemPool From(string itemName, ItemPoolState pool, CharacterEdit npc)
+    {
+        var definition = pool.Definition;
+        var source = string.IsNullOrEmpty(definition.RechargeSource) ? null : definition.RechargeSource;
+        string? recharge = null;
+        if (definition.Recharge == ItemPoolRecharge.OverTime && definition.RechargeAmount > 0 && definition.RechargeSeconds > 0)
+        {
+            var every = ItemFuel.Describe(definition.RechargeSeconds);
+            recharge = source == null
+                ? $"{definition.RechargeAmount} every {every}"
+                : $"{definition.RechargeAmount} every {every} from {npc.SourceName(source) ?? source}";
+        }
+        return new AgentItemPool(itemName, PowerPools.Item(definition.Kind), pool.Name, pool.Current, pool.Max,
+            recharge, source);
+    }
+}
 
 /// <summary>
 /// A power the NPC could counter now (design/POWERS.md "Built (stage 5e)"; <c>counter_power</c>): someone
@@ -189,10 +215,14 @@ public sealed record AgentCounterable(string Kind, Guid Id, int CasterId, string
 /// <summary>
 /// An outside source an NPC can draw on (design/POWERS.md "Built (stage 2d)"; <c>get_npc</c>'s Sources): its
 /// library name, its limit at the table (<c>Max</c>; null: unlimited, decision 23's default) and how much is left
-/// of it (<c>Current</c>, recharging over time worked out when read; null with no limit), and whether it's cut off
-/// for the NPC now (its table's outage, or the GM's cut-off for it alone).
+/// of it (<c>Current</c>, recharging over time worked out when read; null with no limit), whether it's cut off
+/// for the NPC now (its table's outage, or the GM's cut-off for it alone), how the table's state recharges it
+/// (<c>Recharge</c>: "2 every 1 h"; null when unlimited or it doesn't recharge), and what of the NPC's draws on
+/// it (<c>DrawnBy</c>, as short labels: "power: &lt;power name&gt;", "item power: &lt;item name&gt; - &lt;effect
+/// name&gt;", "recharge: &lt;item name&gt; &lt;pool name&gt;").
 /// </summary>
-public sealed record AgentSource(string Id, string Name, int? Max, int? Current, bool CutOff);
+public sealed record AgentSource(string Id, string Name, int? Max, int? Current, bool CutOff,
+    string? Recharge = null, IReadOnlyList<string>? DrawnBy = null);
 
 /// <summary>An instant the NPC could cast as a defense in the exchange (design/POWERS.md "Built (stage 5e)":
 /// <c>defend</c> with <c>DefenseType.Power</c>), its skill and the mana it asks of any one school (0 without).</summary>
@@ -537,24 +567,49 @@ public class NpcAgentView
             sourceId => npc.SourceName(sourceId));
     }
 
-    // The outside sources the NPC can draw on (design/POWERS.md "Built (stage 2d)"): the ones its powers' costs
-    // and its items' recharge name, as they stand at its table for it (its own cut-offs included)
+    // The outside sources the NPC can draw on (design/POWERS.md "Built (stage 2d)"): the ones its powers' costs,
+    // its items' powers' costs and its items' pools' recharge name, as they stand at its table for it (its own
+    // cut-offs included), each with what of the NPC's draws on it (DrawnBy: its own powers, then its items'
+    // powers, then its items' pools' recharge)
     private async Task<IReadOnlyList<AgentSource>> BuildSourcesAsync(CharacterEdit npc, List<CharacterItem> items)
     {
         var ids = new List<string>();
+        var drawnBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        void Draw(string id, string label)
+        {
+            if (!ids.Contains(id))
+                ids.Add(id);
+            if (!drawnBy.TryGetValue(id, out var labels))
+                drawnBy[id] = labels = [];
+            if (!labels.Contains(label))
+                labels.Add(label);
+        }
         foreach (var power in PowerCasting.Powers(npc))
             foreach (var cost in power.Power.PoolCosts)
-                if (PowerPools.SourceOf(cost.Pool) is { } id && !ids.Contains(id))
-                    ids.Add(id);
+                if (PowerPools.SourceOf(cost.Pool) is { } id)
+                    Draw(id, $"power: {power.Name}");
+        foreach (var item in items)
+            foreach (var effect in item.Template?.Effects ?? [])
+                if (effect.IsActive && effect.Power != null)
+                    foreach (var cost in effect.Power.PoolCosts)
+                        if (PowerPools.SourceOf(cost.Pool) is { } id)
+                            Draw(id, $"item power: {ItemName(item)} - {effect.Name}");
         foreach (var item in items)
             foreach (var pool in item.Template?.Pools ?? [])
-                if (!string.IsNullOrEmpty(pool.RechargeSource) && !ids.Contains(pool.RechargeSource))
-                    ids.Add(pool.RechargeSource);
+                if (!string.IsNullOrEmpty(pool.RechargeSource))
+                    Draw(pool.RechargeSource, $"recharge: {ItemName(item)} {ItemPoolKinds.Describe(pool.Kind)}");
 
         var now = npc.CurrentGameTimeSeconds;
-        return ids.Select(id => new AgentSource(id, npc.SourceName(id) ?? id, npc.TableSource(id)?.Max,
-                PowerSources.Current(npc.TableSource(id), now), npc.IsCutOffFrom(id)))
-            .ToList();
+        return ids.Select(id =>
+        {
+            var state = npc.TableSource(id);
+            // The table's state recharge in words (null: unlimited, or it doesn't recharge)
+            string? recharge = state?.Max != null && state.RechargeAmount > 0 && state.RechargeSeconds > 0
+                ? $"{state.RechargeAmount} every {ItemFuel.Describe(state.RechargeSeconds)}"
+                : null;
+            return new AgentSource(id, npc.SourceName(id) ?? id, state?.Max, PowerSources.Current(state, now),
+                npc.IsCutOffFrom(id), recharge, drawnBy.GetValueOrDefault(id));
+        }).ToList();
     }
 
     // The pools the NPC's items hold (design/POWERS.md "Built (stage 2c)"), equipped first; the items are
@@ -564,8 +619,7 @@ public class NpcAgentView
         return items
             .OrderByDescending(i => i.IsEquipped)
             .SelectMany(i => ItemPools.Of(i, i.Template, npc)
-                .Select(p => new AgentItemPool(i.CustomName ?? i.Template?.Name ?? "(unknown item)",
-                    PowerPools.Item(p.Kind), p.Name, p.Current, p.Max)))
+                .Select(p => AgentItemPool.From(ItemName(i), p, npc)))
             .ToList();
     }
 
@@ -671,8 +725,10 @@ public class NpcAgentView
     private static bool IsVisibleSlot(Threa.Dal.Dto.EquipmentSlot slot) =>
         slot != Threa.Dal.Dto.EquipmentSlot.None && (int)slot < 100;
 
+    private static string ItemName(CharacterItem i) => i.CustomName ?? i.Template?.Name ?? "(unknown item)";
+
     private static AgentItem ToAgentItem(Threa.Dal.Dto.CharacterItem i) => new(
-        i.CustomName ?? i.Template?.Name ?? "(unknown item)",
+        ItemName(i),
         i.EquippedSlot.ToString(),
         i.Template?.ItemType.ToString() ?? "",
         i.Template?.DamageType);

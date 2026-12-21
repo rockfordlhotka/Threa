@@ -669,6 +669,8 @@ Decisions 17, 22 and 70-72. The rules are `ItemPools` (`GameMechanics/Items/Item
 - **Since stage 12:** the NPC agent sees item pools: `get_npc` lists them as `ItemPools` (`NpcAgentView`), and
   `get_inventory` lists each item's pools with `PowerCost` {EM} what the item's power-setting effects cost, in words
   (`toggle_effect` and `use_item` pay them, and their refusals reach the agent before the GM sees the proposal).
+  Both say how each pool recharges (`Recharge`, in words, and `RechargeSource`), and `get_inventory` adds why a
+  toggle or the use would be refused now (`NotNow`, `UseNotNow`).
 
 ## Built (stage 2d): outside sources
 
@@ -703,8 +705,9 @@ character off; item pools can recharge from a source). The rules are `PowerSourc
   (`ItemPools.Current` with the outages, `ItemPools.Of` reading them from the character).
 - **For stage 3:** `PowerSources.SpendRefusal`/`Spend` (cut off, or a limited source with too little; `Spend` gives the
   state to store, in the activation's unit of work) and `CharacterEdit.SourceSpendRefusal`.
-- **Since stage 12:** the NPC agent's `get_npc` shows the sources it can draw on (`Sources`: the ones its powers' costs
-  and its items' recharge name, with the library name, the limit left and whether it's cut off for it).
+- **Since stage 12:** the NPC agent's `get_npc` shows the sources it can draw on (`Sources`: the ones its powers'
+  costs, its items' powers' costs and its items' recharge name, with the library name, the limit left, whether it's
+  cut off for it, how the table's state recharges it (`Recharge`) and what of the NPC's draws on it (`DrawnBy`).
 - **Recharging from a limited source draws it down** (2026-12-20, Rocky: "implement recharging an item so limited
   power sources are drawn down"): an over-time item pool that names a source the table limits takes what it gains from
   the source's amount. The rules are `ItemSourceRecharge` (`GameMechanics/Items/ItemSourceRecharge.cs`): `Owed` (what a
@@ -1980,12 +1983,19 @@ GM-approved proposals like `attack`. There is no second casting path: `activate_
 
 - **What the agent sees** (`NpcAgentView`): `get_npc` lists the NPC's powers (`PowerCasting.Powers`/`Find`: name,
   school(s), cost in words (`PowerCasting.DescribeCost`), the check (`DescribeCheck`), reach (`DescribeReach`), damage,
-  healing, dispel tags, `Ritual`, and `NotCastableNow` when it can't be cast now), its items' pools (`ItemPools.Of`)
-  and the powers it can counter now (`PowerCounterService.CounterableAsync`), and the outside sources it can draw on
-  (`Sources`: name, limit left, cut off); `get_table_state` lists the table's
-  running extended actions (`ExtendedActionService.GetForTableAsync`); `get_pending_attacks` lists the instants the NPC
-  can cast as the defense now (`DefenseOptions.Reactions`); `get_inventory` lists each item's pools and `PowerCost`
-  (what the item's power-setting effects cost, in words; `toggle_effect` and `use_item` pay them).
+  healing, dispel tags, `Ritual`, and `NotCastableNow` when it can't be cast now), its items' pools (`ItemPools.Of`,
+  built in one place, `AgentItemPool.From`, with how each recharges - `Recharge`, `RechargeSource`) and the powers it
+  can counter now (`PowerCounterService.CounterableAsync`), and the outside sources it can draw on (`Sources`: name,
+  limit left, cut off, `Recharge`: how the table's state recharges it, `DrawnBy`: what of the NPC's draws on it -
+  its own powers' costs, its items' powers' costs and its items' pools' recharge, all collected); `get_table_state`
+  lists the table's running extended actions (`ExtendedActionService.GetForTableAsync`); `get_pending_attacks` lists
+  the instants the NPC can cast as the defense now (`DefenseOptions.Reactions`); `get_inventory` lists each item's
+  pools and `PowerCost` (what the item's power-setting effects cost, in words; `toggle_effect` and `use_item` pay
+  them) and why an off toggle or the use would be refused now (`NotNow`, `UseNotNow`).
+  **(default)** The recharge wording ("1 every 10 min", "2 every 1 h from City grid": the amount every so long, in
+  `ItemFuel.Describe`'s duration words, and the source's name when it recharges from one); the `DrawnBy` labels
+  ("power: ...", "item power: <item> - <effect>", "recharge: <item> <pool>"); `NotNow`/`UseNotNow` checked with
+  `ItemActivationService.RefusalAsync` as the 1 AP + 1 FAT cost type (the tools' default), without changing anything.
 - **The proposals** (kinds `Power`, `Counter`, `Gather` and `ExtendedStep`, in the GM's approval queue like every other
   NPC action, `NpcProposalsPanel`): the cast, with its summary ("Grax casts Fireball at (12, 7): X 2 from fire mana");
   the counter ("Grax counters Alia's Bolt on Bo with Shadowbolt"); the gathering; joining and stepping an extended

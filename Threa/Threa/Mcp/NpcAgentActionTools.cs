@@ -408,8 +408,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "container (or Skillwire, for a slotted chip) it's in, whether a curse keeps it on, and what changing " +
                  "it takes in combat (InCombat: Action, or NotInCombat). Pools: the pools the item holds (a battery, " +
                  "charges, a light's fuel; design/POWERS.md \"Built (stage 2c)\"), what an item power's costs draw on " +
-                 "(item:battery, item:charges); PowerCost: what the item's power-setting effects cost, in words " +
-                 "(toggle_effect and use_item pay them).")]
+                 "(item:battery, item:charges), and how each recharges (Recharge, RechargeSource); PowerCost: what the " +
+                 "item's power-setting effects cost, in words (toggle_effect and use_item pay them); NotNow on a " +
+                 "toggle and UseNotNow on the item: why switching it on or use_item would be refused now.")]
     public async Task<Inventory> GetInventoryAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId)

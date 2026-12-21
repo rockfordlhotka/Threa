@@ -120,7 +120,8 @@ public sealed record AgentAmmoSource(string Name, bool IsMagazine, int Rounds, i
 /// POWERS.md "Built (stage 2c)"), what an item power's costs draw on (<c>item:battery</c>, <c>item:charges</c>).
 /// <c>PowerCost</c>: what the item's power effects cost, in words (design/POWERS.md "Built (stage 12)":
 /// <c>toggle_effect</c> and <c>use_item</c> pay them, and their refusals reach the agent before the GM sees
-/// the proposal).
+/// the proposal). <c>UseNotNow</c>: why <c>use_item</c> would be refused now (null when it isn't usable or it
+/// can be used).
 /// </summary>
 public sealed record AgentInventoryItem(
     Guid Id,
@@ -137,11 +138,14 @@ public sealed record AgentInventoryItem(
     IReadOnlyList<AgentToggle> Toggles,
     int UseTakesRounds = 0,
     IReadOnlyList<AgentItemPool>? Pools = null,
-    string? PowerCost = null);
+    string? PowerCost = null,
+    string? UseNotNow = null);
 
-/// <summary>An item effect that can be turned on and off: its AP cost (0 = free; not an action), whether it's on, and how
-/// long turning it on takes (<see cref="Combat.ActionDuration.Rounds"/>: 0 at once, 1 a full round, N rounds).</summary>
-public sealed record AgentToggle(string Effect, string? Description, int ApCost, bool IsOn, int OnTakesRounds = 0);
+/// <summary>An item effect that can be turned on and off: its AP cost (0 = free; not an action), whether it's on, how
+/// long turning it on takes (<see cref="Combat.ActionDuration.Rounds"/>: 0 at once, 1 a full round, N rounds) and
+/// <c>NotNow</c>: why switching it on would be refused now (null when it's on or it can be).</summary>
+public sealed record AgentToggle(string Effect, string? Description, int ApCost, bool IsOn, int OnTakesRounds = 0,
+    string? NotNow = null);
 
 /// <summary>
 /// Thrown when an agent's action can't be proposed: the table, the NPC or the situation doesn't
@@ -1427,39 +1431,56 @@ public class NpcAgentActions
         var (npc, _) = await FetchNpcAsync(tableId, npcId);
         var items = await _itemDal.GetCharacterItemsAsync(npc.Id);
         var names = items.ToDictionary(i => i.Id, i => ItemName(i));
-        return items
-            .OrderByDescending(i => i.IsEquipped)
-            .ThenBy(i => ItemName(i))
-            .Select(i =>
-            {
-                var template = i.Template;
-                bool equippable = template != null && EquipmentRules.IsEquippable(template);
-                bool chip = ItemSockets.KindOf(template) != null;
-                var slots = i.IsEquipped ? EquipmentService.SlotsOf(i) : equippable ? EquipmentRules.TemplateSlots(template!) : [];
-                return new AgentInventoryItem(
-                    i.Id,
-                    ItemName(i),
-                    template?.ItemType.ToString() ?? "",
-                    i.StackSize,
-                    EquipmentService.SlotsOf(i).Select(s => s.ToString()).ToList(),
-                    equippable ? EquipmentRules.TemplateSlots(template!).Select(s => s.ToString()).ToList() : [],
-                    template?.OccupiesAllSlots == true,
-                    i.ContainerItemId is { } c ? names.GetValueOrDefault(c) : null,
-                    equippable ? EquipmentRules.InCombat(template!, slots).ToString()
-                        : chip ? CombatEquipChange.Action.ToString() : null,
-                    npc.Effects.Any(e => e.SourceItemId == i.Id && e.IsBlockingUnequip),
-                    template != null && ItemActivationService.IsUsable(template),
-                    template == null ? [] : ItemActivationService.ToggleableEffects(template)
-                        .Select(e => new AgentToggle(e.Name, e.Description, e.ToggleApCost, ItemActivationService.IsOn(npc, i.Id, e),
-                            ItemActivationService.ToggleOnRounds(e)))
-                        .ToList(),
-                    template != null && ItemActivationService.IsUsable(template) ? ItemActivationService.UseRounds(template) : 0,
-                    ItemPools.Of(i, template, npc)
-                        .Select(p => new AgentItemPool(ItemName(i), PowerPools.Item(p.Kind), p.Name, p.Current, p.Max))
-                        .ToList(),
-                    template == null ? null : ItemPowerCost(npc, template));
-            })
-            .ToList();
+        var result = new List<AgentInventoryItem>();
+        // Checked per item, in order: the refusal reads the item fresh and changes nothing (ItemActivationService's
+        // checks), and what it settles in memory it settles on its own reads, so nothing of one item reaches the next
+        foreach (var i in items.OrderByDescending(i => i.IsEquipped).ThenBy(i => ItemName(i)))
+        {
+            var template = i.Template;
+            bool equippable = template != null && EquipmentRules.IsEquippable(template);
+            bool chip = ItemSockets.KindOf(template) != null;
+            var slots = i.IsEquipped ? EquipmentService.SlotsOf(i) : equippable ? EquipmentRules.TemplateSlots(template!) : [];
+            var toggles = new List<AgentToggle>();
+            if (template != null)
+                foreach (var e in ItemActivationService.ToggleableEffects(template))
+                {
+                    var isOn = ItemActivationService.IsOn(npc, i.Id, e);
+                    // Why switching it on would be refused now (null when it's on or it can): the check toggle_effect
+                    // proposes with - the same request, the same default cost - read as it is
+                    string? notNow = !isOn
+                        ? await _activation.RefusalAsync(npc, new ActivationRequest(ActivationKind.Activate, i.Id, e.Name),
+                            ActionCostType.OneAPOneFat)
+                        : null;
+                    toggles.Add(new AgentToggle(e.Name, e.Description, e.ToggleApCost, isOn,
+                        ItemActivationService.ToggleOnRounds(e), notNow));
+                }
+            // Why use_item would be refused now (null when it isn't usable or it can be used): as use_item proposes it
+            string? useNotNow = template != null && ItemActivationService.IsUsable(template)
+                ? await _activation.RefusalAsync(npc, new ActivationRequest(ActivationKind.Use, i.Id),
+                    ActionCostType.OneAPOneFat)
+                : null;
+            result.Add(new AgentInventoryItem(
+                i.Id,
+                ItemName(i),
+                template?.ItemType.ToString() ?? "",
+                i.StackSize,
+                EquipmentService.SlotsOf(i).Select(s => s.ToString()).ToList(),
+                equippable ? EquipmentRules.TemplateSlots(template!).Select(s => s.ToString()).ToList() : [],
+                template?.OccupiesAllSlots == true,
+                i.ContainerItemId is { } c ? names.GetValueOrDefault(c) : null,
+                equippable ? EquipmentRules.InCombat(template!, slots).ToString()
+                    : chip ? CombatEquipChange.Action.ToString() : null,
+                npc.Effects.Any(e => e.SourceItemId == i.Id && e.IsBlockingUnequip),
+                template != null && ItemActivationService.IsUsable(template),
+                toggles,
+                template != null && ItemActivationService.IsUsable(template) ? ItemActivationService.UseRounds(template) : 0,
+                ItemPools.Of(i, template, npc)
+                    .Select(p => AgentItemPool.From(ItemName(i), p, npc))
+                    .ToList(),
+                template == null ? null : ItemPowerCost(npc, template),
+                useNotNow));
+        }
+        return result;
     }
 
     // What the item's power-setting effects cost, in words (null when none of them has power settings)
