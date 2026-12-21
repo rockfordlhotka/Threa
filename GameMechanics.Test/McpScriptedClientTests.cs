@@ -550,6 +550,11 @@ public class McpScriptedClientTests
                     "the waiting call should have sent at least one progress notification");
                 Assert.IsTrue(notifications.Any(n => n.Message == NpcAgentProgress.WaitingForTableMessage),
                     "the notifications should say the call is waiting for the table");
+                // Progress<T> reports on the thread pool, so arrival order isn't guaranteed: check the
+                // values are distinct positive counts (the server increases it with each beat, as the MCP spec wants)
+                var values = notifications.Select(n => n.Progress).ToList();
+                Assert.AreEqual(values.Count, values.Distinct().Count(), "progress must increase with each notification (MCP spec)");
+                Assert.IsTrue(values.All(v => v >= 1), "the beats count from 1");
             }
         }
         finally

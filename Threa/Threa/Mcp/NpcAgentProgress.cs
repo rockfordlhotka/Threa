@@ -6,8 +6,8 @@ namespace Threa.Mcp;
 
 /// <summary>
 /// Keeps a waiting tool call alive against a client's idle timeout: Claude Code gives up on a call
-/// that sends no response or progress for 300 s, and the waiting tools (<see cref="NpcAgentCallMode.TaskTools":
-/// wait_for_npc_turn and the tools that wait for the GM's decision>) can hold the call open for minutes.
+/// that sends no response or progress for 300 s, and the waiting tools (<see cref="NpcAgentCallMode.TaskTools"/>:
+/// wait_for_npc_turn and the tools that wait for the GM's decision) can hold the call open for minutes.
 /// While such a call runs and its request carries a <c>progressToken</c>, this sends an MCP progress
 /// notification (notifications/progress) about every <see cref="ProgressInterval"/> with a short message
 /// ("waiting for the GM", or "waiting for the table" for wait_for_npc_turn), so the call is not idle.
@@ -74,23 +74,30 @@ public static class NpcAgentProgress
     private static async Task ReportAsync(
         McpServer server, ProgressToken progressToken, string message, CancellationToken cancellationToken)
     {
+        // The spec wants each notification's progress to be larger than the last one's: count the beats
+        // (no total - the wait has no known length)
+        var beats = 0;
+        var failuresInARow = 0;
         while (true)
         {
             try
             {
                 await Task.Delay(ProgressInterval, cancellationToken);
                 await server.NotifyProgressAsync(progressToken,
-                    new ProgressNotificationValue { Progress = 0, Message = message },
+                    new ProgressNotificationValue { Progress = ++beats, Message = message },
                     cancellationToken: cancellationToken);
+                failuresInARow = 0;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return; // the call ended or was cancelled
             }
             catch (Exception)
             {
-                // The client is gone or its stream closed: stop reporting; the call's own result carries the rest
-                return;
+                // One failed write needn't end the keep-alive (the call goes on holding its stream);
+                // a few in a row mean the client is gone: stop reporting, the call's result carries the rest
+                if (++failuresInARow >= 3)
+                    return;
             }
         }
     }
