@@ -268,6 +268,9 @@ like a character"):
   | `Attacked` | `attack:{interaction}` | An attack on an NPC is waiting for its defense |
   | `RollCall` | `rollcall:{call}` | The GM's call for a roll is waiting for NPCs that can roll (design/CALLED_ROLLS.md "Built (stage 4)"); in or out of combat; `CallId` for `answer_roll_call` |
   | `PowerOffer` | `offer:{offer}` | A power cast on a living NPC is waiting for it to accept or resist it (design/POWERS.md "Built (stage 5c)"); `OfferId` for `answer_power_offer` (accept, or resist: a resisted power attack the NPC then defends) |
+  | `SideChanged` | `side:{npcId}:{disposition}` | An NPC's disposition changed (stage 8): an event, listed only when it's new |
+  | `Announcement` | `announce:{sequence}` | A GM announcement posted since the cursor's `logseq:{n}` (stage 9): an event, listed only when it's new |
+  | `Sighted` | `sees:{npcId}:{pcId}` | Out of combat, a player character walked into an NPC's sight (stage 10): an event, listed only when it's new |
 
 - The result's **cursor** holds the keys open at the time; the next wait returns only when a key
   it doesn't hold appears (or combat ends). So the agent isn't woken twice for the same phase or
@@ -275,7 +278,8 @@ like a character"):
   now is returned at once, except that being out of combat isn't news. `Needs` lists everything
   open, with `IsNew` on what woke the agent.
 - It wakes on `RoundPhaseTracker.Changed` (every timeline step; combat starting or ending and a
-  new round reset the timeline) and `RollCallTracker.Changed`, checks attacks on NPCs (in memory) every 0.5 s, and reads the
+  new round reset the timeline), `RollCallTracker.Changed`, `NpcDispositionNotifier.Changed` (stage 8), the table's
+  activity log (a GM announcement, stage 9) and the table's map updates (an out-of-combat wait, stage 10), checks attacks on NPCs (in memory) every 0.5 s, and reads the
   table again every 15 s. It waits up to `waitMinutes` (default 30, at most 110, under the task
   store's 2 h TTL), then returns `TimedOut`.
 - The guide for the NPC agent (a dedicated agent built on the RockBot framework) is `Threa/Threa/Mcp/SKILL.md`: conventions, the tools, the loop (orient,
@@ -330,10 +334,23 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   when it has the FAT; `CombatService.StandUp`: ends concentration and parry mode; refused as a player's is). Refused while
   the GM has locked tokens or, in combat, when the NPC can't act. A prone NPC's `move` crawls (1 m a round, no sprint: the
   plan stops there and says why).
+- **`set_door`** (**not a proposal**, as `move` is): opens or closes a door on the battle map at once through
+  `DoorSetter`'s agent path (`NpcAgentActions.SetDoorAsync`, `NpcMapQueries.PlanDoorAsync`): `state` `"Open"` or
+  `"Closed"` (any case; `"Locked"` is refused: only the GM locks or unlocks doors), optional `door` (a door `Id` from
+  `get_surroundings`' `Doors`; left out, the nearest door the NPC can reach - none in reach is refused). The door must
+  be one the NPC sees now (a **secret** door counts: NPCs are the GM's and know what is hidden), its token must reach
+  it (`DoorSetter.Reach` with `DoorSetter.ReachMeters`: too far, or a wall in between, refuse it with different
+  messages), it must not be locked ("only the GM can unlock it") and token movement must not be locked; in combat an
+  NPC that can't act is refused, as for a turn. Opening or closing is free, as it is for players: no AP, not an
+  action. The table's log says it ("Goblin opens the door."), GM-only for a hidden NPC
+  (`ActivityLogVisibility`). The command re-checks inside its unit of work that the token is an NPC token of the
+  table and re-checks reach, locked and tokens locked; the type rule is the players' (`TableAccess.Member`, the
+  table's agent included - as `TokenMoveRule` lets the agent move), and the player path never runs for the agent
+  (it has no token of its own). The same `WallsChanged` map update is published.
 - **`move`** (**not a proposal**, Rocky 2026-12-07: "an agent should be able to move an npc it
   controls"; until then it was a proposal of kind `Move`, now gone): `toward` a character (into melee
   reach, its longest weapon's since stage 17, if the NPC sees it, else to where it last saw it) or to `x`,`y` in squares, at most `distance` m.
-  The server finds the way round walls (never through closed doors), and in combat meters it as a
+  The server finds the way round walls; it never paths through a closed door (`set_door` opens it), and in combat meters it as a
   player's move: past 4 m the NPC takes and pays a sprint action (`sprint`: `"sprint"` by default,
   `"none"`, or `"fullround"`); past what it may move it stops short. The move is made at once through
   `TokenMover` as the agent (checked, metered and region-triggered as a player's, not the GM's free
@@ -448,3 +465,62 @@ besides its `Disposition`.
   (`ActivityLogVisibility`), else the table's: a visible NPC's disposition icon is already public.
 - **(default)** The map colours an NPC token's ring by its disposition (hostile red, neutral grey,
   friendly green; the grey and green are defaults) — design/NPC_DISPOSITION.md "The map".
+
+### 9. The table's log, a voice, and the GM's announcements (done)
+
+The activity log was pub/sub only; the agent now has the table's recent history and a voice, and
+the GM's announcements wake it.
+
+- **The log keeps a recent history** (design stage of its own, `GameMechanics/Messaging`): every
+  `ActivityLogMessage` carries a `Sequence`, set by `IActivityLogService.Publish` when the line is
+  published and increasing across the whole process, and `IActivityLogService.GetRecent(tableId,
+  afterSequence, max)` returns the table's most recent lines with a higher sequence, oldest first,
+  at most `max`. `InMemoryActivityLogService` keeps the last 200 lines per table in memory
+  (thread-safe); a restart loses them, and the doc comment says so. It is the one implementation.
+- **`get_table_log`** (read only): `afterSequence` (optional) and `max` (default 30, at most 100);
+  each line comes back with `Sequence`, `Time` (the message's timestamp), `Source`, `Category`,
+  `Message` and `GmOnly`. The agent works for the GM, so it gets GM-only lines too, flagged: the
+  players didn't see those, and an NPC mustn't act on or say what only the GM knows.
+- **`say`** (`npcId`, `text` - trimmed, 1 to 500 characters - and optional `toId`, a character at
+  the table it speaks to): a **proposal** the GM approves (kind `Speech`, "line of speech"), waited
+  for as a task like `set_disposition`; the proposal's summary is `{NPC} says to {Name}: "{text}"`
+  or `{NPC} says: "{text}"`. **Not an action**: no AP or FAT, no -1 AS for having acted, and it
+  doesn't break concentration. Refused at once when the NPC is dead or passed out (it can't speak)
+  or `toId` isn't at the table; on approval the dead/passed-out check runs again with fresh state
+  (Failed "Approved, but ..."). On approval one activity line is published: `Source` the NPC's name,
+  the new `ActivityCategory.Speech` (italic on every screen: the GM table, the Play page and the
+  character modal), `Message` `"{text}"` or `To {Name}: "{text}"`, and `GmOnly =
+  ActivityLogVisibility.GmOnly(npc)` - a hidden NPC is heard only by the GM.
+- **`Announcement` wake** (`wait_for_npc_turn`): a GM announcement posted since the cursor - an
+  activity line marked `IsGmNarration` (what `GmTable.razor`'s `SendAnnouncement` publishes when the
+  GM types into the announcement box; not the app's own Announcement lines in the GM's name, such as a
+  disposition change, which has its own `SideChanged`, or "X appears!") - is an event, like `SideChanged`: listed only when new. The cursor
+  gets a `logseq:{n}` key with the table's highest log sequence at the read (0 when none); an
+  announcement item's key is `announce:{sequence}` and its message `The GM announces: "{text}"`. It
+  is news only when the cursor holds a `logseq:` key whose number is lower than its sequence (no
+  `logseq:` key, as on the first call, means none is news), read from `GetRecent(tableId,
+  cursorSeq)`. While waiting, the watcher also subscribes to the table's activity log and wakes only
+  on a GM announcement, so the table's other log lines don't churn the agent.
+
+### 10. Sighted out of combat (done)
+
+Out of combat nothing woke the agent when a player character walked into an NPC's view. The watcher
+now reports it as the need kind **`Sighted`**: out of combat only, with a battle map up, each NPC at
+the table that is alive, not passed out and has a token on the active scene reads what it sees
+(`NpcMapQueries.GetSurroundingsAsync`, injected into the watcher; its reach argument stays the
+default), and for each seen token with `Kind == "PlayerCharacter"`, a `CharacterId` and
+`OnlySensed == false` there is an item with key `sees:{npcId}:{pcId}`, kind `Sighted`, `NpcIds` =
+[npcId] and message `{NPC} sees {PC} {meters} m to the {compass}` (meters rounded to whole numbers).
+
+- An **event**: listed only when new (its key not in the cursor). A PC that leaves sight drops its
+  key, so seeing it again is news again. With no cursor (the first call) every current sighting is
+  new: the agent's starting picture.
+- The wait also subscribes to the table's map updates (`IMapUpdateService.Subscribe`) and releases
+  its signal on any update while out of combat (the flag follows the last read: in combat the sight
+  read is skipped, so map updates there wake nothing). Cost: the whole sight read is skipped in
+  combat, with no map, or with no NPC tokens; a failure reading one NPC's surroundings skips that
+  NPC, and nothing goes to the table's log.
+- The advice in `SKILL.md` is accurate to what the tools allow: a fight is the GM's to start -
+  `attack` out of combat is still a proposal the GM approves or rejects (there is no combat-state
+  refusal in the attack path), so a `Sighted` need says hail (`say`), hide or flee (`move`,
+  `set_posture`) or raise the alarm (`say`), not "attack".

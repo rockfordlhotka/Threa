@@ -265,6 +265,71 @@ public class NpcAgentTests : TestBase
     }
 
     [TestMethod]
+    public async Task GetNpcAsync_GmNotes_AliasesNotesAndTemplateNotes()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var npcId = await AddCharacterAsync(tableId, "Bandit", isNpc: true);
+        var portal = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var bandit = await portal.FetchAsync(npcId);
+        bandit.Aliases = "Red Bill, the road's tax";
+        bandit.Notes = "Runs for the guild, not the duke.";
+        bandit.TemplateNotes = "Tactics: fight from the rocks; flee at half wounds.";
+        bandit = await bandit.SaveAsync();
+
+        var npc = await Services!.GetRequiredService<NpcAgentView>().GetNpcAsync(tableId, npcId);
+
+        Assert.AreEqual("Red Bill, the road's tax", npc.Aliases);
+        Assert.AreEqual("Runs for the guild, not the duke.", npc.Notes);
+        Assert.AreEqual("Tactics: fight from the rocks; flee at half wounds.", npc.TemplateNotes);
+    }
+
+    [TestMethod]
+    public async Task GetNpcAsync_NoNotes_Null()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var npcId = await AddCharacterAsync(tableId, "Bandit", isNpc: true);
+
+        var npc = await Services!.GetRequiredService<NpcAgentView>().GetNpcAsync(tableId, npcId);
+
+        Assert.IsNull(npc.Aliases);
+        Assert.IsNull(npc.Notes);
+        Assert.IsNull(npc.TemplateNotes);
+    }
+
+    [TestMethod]
+    public async Task GetNpcAsync_SpawnedNpc_TemplateNotesFallBackToTheSourceTemplate()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var portal = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var template = portal.Create(42);
+        template.Name = "Bandit template";
+        template.IsNpc = true;
+        template.IsTemplate = true;
+        template.TemplateNotes = "Spawn at the crossroads at night.";
+        template = await template.SaveAsync();
+
+        // The NPC as NpcSpawner makes it: SourceTemplateId set, TemplateNotes cleared, the GM's
+        // session notes in Notes
+        var npcId = await AddCharacterAsync(tableId, "Bandit", isNpc: true);
+        var bandit = await portal.FetchAsync(npcId);
+        bandit.SourceTemplateId = template.Id;
+        bandit.Notes = "Met Alia's party at the crossroads.";
+        bandit = await bandit.SaveAsync();
+        var view = Services!.GetRequiredService<NpcAgentView>();
+
+        var npc = await view.GetNpcAsync(tableId, npcId);
+        Assert.AreEqual("Spawn at the crossroads at night.", npc.TemplateNotes, "The source template's notes");
+        Assert.AreEqual("Met Alia's party at the crossroads.", npc.Notes);
+
+        // A deleted template just gives null (a read failure too)
+        await Services!.GetRequiredService<ICharacterDal>().DeleteCharacterAsync(template.Id);
+        Assert.IsNull((await view.GetNpcAsync(tableId, npcId)).TemplateNotes);
+    }
+
+    [TestMethod]
     public async Task GetNpcAsync_NpcWithAManaSkill_ItsPowerPools()
     {
         InitServices();

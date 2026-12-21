@@ -15,10 +15,10 @@ namespace Threa.Mcp;
 
 /// <summary>
 /// MCP tools for an NPC agent's actions: attack, defend, stances, skill checks, medical treatment,
-/// rest, reload and unload, equip and unequip, item effects and use, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
+/// rest, reload and unload, equip and unequip, item effects and use, a line of speech, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
 /// (<see cref="NpcAgentActions"/>); the call waits for the GM, and for an exchange, until it
 /// resolves. They run as Tasks extension tasks when the client opts in (<see cref="NpcAgentCallMode"/>).
-/// On the battle map, <c>move</c> and <c>turn</c> aren't proposals: they're done at once.
+/// On the battle map, <c>move</c>, <c>turn</c>, <c>set_posture</c> and <c>set_door</c> aren't proposals: they're done at once.
 /// </summary>
 /// <remarks>
 /// The table comes from the agent key's claims on the MCP request (<see cref="MessageContext.User"/>),
@@ -33,6 +33,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string ActInNextPhase = "act_in_next_phase";
     public const string SetStance = "set_stance";
     public const string SetDisposition = "set_disposition";
+    public const string Say = "say";
     public const string UseSkill = "use_skill";
     public const string Rest = "rest";
     public const string Reload = "reload";
@@ -50,6 +51,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string Move = "move";
     public const string Turn = "turn";
     public const string SetPosture = "set_posture";
+    public const string SetDoor = "set_door";
 
     private const string WaitsForGm =
         " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM decides" +
@@ -277,6 +279,28 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 ?? throw new McpException("disposition must be Hostile, Neutral or Friendly.");
             return actions.SetDispositionAsync(tableId, npcId, chosen, reason, cancellationToken);
         });
+    }
+
+    [McpServerTool(Name = Say, Title = "Have an NPC say a line", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes a line of speech by one of your NPCs: `text` (trimmed, 1 to 500 characters), spoken in " +
+                 "character, and optional `toId` (a character at the table it speaks to). " +
+                 "The GM approves or rejects it first, and on approval the table's log carries the line (the NPC's " +
+                 "name as its source), so the players hear it - a hidden NPC's line is the GM's to see. Not an " +
+                 "action: no AP or FAT, no -1 AS for having acted, and it doesn't break the NPC's concentration. " +
+                 "Keep lines short; never let the NPC say what only the GM knows (a GM-only log line, its Notes " +
+                 "or TemplateNotes) or what it can't know. A surrender or a parley can go with `set_disposition`. " +
+                 "Refused at once while the NPC is dead or passed out (it can't speak) or `toId` isn't at the table." +
+                 WaitsForGm)]
+    public async Task<AgentActionResult> SayAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("What the NPC says: trimmed, 1 to 500 characters.")] string text,
+        [Description("Optional: the character it speaks to (its id, from get_table_state).")] int? toId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.SayAsync(tableId, npcId, Required(text, nameof(text)), toId, cancellationToken));
     }
 
     [McpServerTool(Name = UseSkill, Title = "Use a skill or attribute", ReadOnly = false, Destructive = false,
@@ -814,8 +838,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "character (toward: its id). Toward a character it sees, it stops within melee reach (its longest melee weapon's, " +
                  "get_surroundings' MeleeReach), on a free square it " +
                  "sees the target from; toward one it has lost sight of, it goes to where it last saw it; a character it hasn't " +
-                 "seen can't be moved toward. The server finds the way: a straight line, else round walls and closed doors (it " +
-                 "never opens doors: a closed door in the way refuses the move). In combat the move is metered as a player's: " +
+                 "seen can't be moved toward. The server finds the way: a straight line, else round walls; it never paths " +
+                 "through a closed door: open it with set_door first (a closed door in the way refuses the move). In combat the move is metered as a player's: " +
                  "4 m of free positioning a round; when the move needs more, the NPC takes and pays a sprint action (1 AP + 1 " +
                  "FAT, or 2 AP: up to 9 m this round) unless it can't pay or you say sprint \"none\"; \"fullround\" also allows " +
                  "a full-round sprint (25 m, no other action this round). Past what it may move, it stops short. Something on " +
@@ -921,6 +945,38 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 _ => throw new McpException("posture must be Standing, Crouching or Prone.")
             };
             return actions.SetPostureAsync(tableId, npcId, chosen, string.IsNullOrWhiteSpace(payWith) ? null : ParseCost(payWith));
+        });
+    }
+
+    [McpServerTool(Name = SetDoor, Title = "Open or close a door on the battle map", ReadOnly = false, Destructive = false,
+        Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Opens or closes a door on the battle map, at once: it isn't a proposal (as move, turn and set_posture " +
+                 "are). state: \"Open\" or \"Closed\" (any case); \"Locked\" is refused (only the GM locks or unlocks " +
+                 "doors). door: a door's Id from get_surroundings' Doors; left out, the nearest door the NPC can reach " +
+                 "(none in reach is refused). The door must be one the NPC sees (get_surroundings lists the doors it sees; " +
+                 "a secret door counts: NPCs are the GM's and know what is hidden), its token must reach it (within " +
+                 "1.5 m of the token's edge, nothing that stops movement in between) and it " +
+                 "must not be locked (\"it's locked: only the GM can unlock it\" is refused). Free, as it is for players: " +
+                 "no AP, not an action; the table's log says it (a hidden NPC's door use is the GM's to see). Refused " +
+                 "while the GM has locked token movement, or in combat when the NPC can't act. A door already in that " +
+                 "state: the result says so and nothing changes.")]
+    public async Task<AgentActionResult> SetDoorAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("\"Open\" or \"Closed\" (any case).")] string state,
+        [Description("Optional: the door's Id, from get_surroundings' Doors. Left out: the nearest door the NPC can reach.")] Guid? door = null)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() =>
+        {
+            var chosen = state?.Trim().ToLowerInvariant() switch
+            {
+                "open" => Threa.Dal.Dto.MapDoorState.Open,
+                "closed" or "close" => Threa.Dal.Dto.MapDoorState.Closed,
+                "locked" => throw new McpException(WallMessages.OnlyGmLocks),
+                _ => throw new McpException("state must be \"Open\" or \"Closed\".")
+            };
+            return actions.SetDoorAsync(tableId, npcId, chosen, door);
         });
     }
 

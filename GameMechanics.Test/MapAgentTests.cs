@@ -111,6 +111,18 @@ public class MapAgentTests : TestBase
     private static MapWallDto Door(double ax, double ay, double bx, double by, MapDoorState state) =>
         new() { Id = Guid.NewGuid(), A = new() { X = ax, Y = ay }, B = new() { X = bx, Y = by }, Door = MapDoorKind.Door, DoorState = state };
 
+    private static MapWallDto Door(Guid id, double ax, double ay, double bx, double by, MapDoorState state,
+        MapDoorKind kind = MapDoorKind.Door) =>
+        new() { Id = id, A = new() { X = ax, Y = ay }, B = new() { X = bx, Y = by }, Door = kind, DoorState = state };
+
+    // The room with a door of this id in its east wall (a secret one when asked)
+    private static List<MapWallDto> RoomWith(Guid doorId, MapDoorState state, MapDoorKind kind = MapDoorKind.Door) =>
+    [
+        Wall(0, 0, 4, 0), Wall(0, 4, 4, 4), Wall(0, 0, 0, 4),
+        Wall(4, 0, 4, 1.5), Wall(4, 2.5, 4, 4),
+        Door(doorId, 4, 1.5, 4, 2.5, state, kind)
+    ];
+
     // A closed room from (0, 0) to (4, 4) squares, its east wall a door in the middle (y 1.5 to 2.5)
     private static List<MapWallDto> Room(MapDoorState? door) =>
     [
@@ -261,6 +273,206 @@ public class MapAgentTests : TestBase
         await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
 
         await Assert.ThrowsAsync<AgentAccessException>(() => Actions.GetSurroundingsAsync(w.TableId, w.Alia));
+    }
+
+    // ----- set_door -----
+
+    /// <summary>The agent's door use, made at once (as a move is): no proposal waits for the GM.</summary>
+    private async Task<AgentActionResult> SetDoorNowAsync(World w, MapDoorState state, Guid? door = null)
+    {
+        var result = await Actions.SetDoorAsync(w.TableId, w.Goblin, state, door);
+        Assert.AreEqual(nameof(AgentActionOutcome.Done), result.Outcome, result.Message);
+        Assert.IsNull(result.ProposalId);
+        Assert.IsEmpty(Queue.GetPending(w.TableId), "Not a proposal: nothing waits for the GM");
+        return result;
+    }
+
+    private async Task<MapDoorState> DoorStateAsync(int sceneId, Guid doorId) =>
+        (await SceneDal.GetSceneAsync(sceneId)).Document.Walls.Single(x => x.Id == doorId).DoorState;
+
+    [TestMethod]
+    public async Task SetDoor_AClosedDoorInReach_OpenedAndClosedAtOnce_LogsTheLine()
+    {
+        var w = await SetupAsync();
+        var doorId = Guid.NewGuid();
+        var sceneId = await SceneAsync(w.TableId, RoomWith(doorId, MapDoorState.Closed), (w.Goblin, 3.5, 2.0));
+        var lines = new List<ActivityLogMessage>();
+        var updates = new List<MapUpdateMessage>();
+        using (Services!.GetRequiredService<IActivityLogService>().Subscribe(w.TableId, lines.Add))
+        using (Services!.GetRequiredService<IMapUpdateService>().Subscribe(w.TableId, updates.Add))
+        {
+            var opened = await SetDoorNowAsync(w, MapDoorState.Open);
+            Assert.AreEqual("Goblin opens the door.", opened.Message);
+            Assert.AreEqual(MapDoorState.Open, await DoorStateAsync(sceneId, doorId));
+            var closed = await SetDoorNowAsync(w, MapDoorState.Closed);
+            Assert.AreEqual("Goblin closes the door.", closed.Message);
+            Assert.AreEqual(MapDoorState.Closed, await DoorStateAsync(sceneId, doorId));
+            // Already in that state: the result says so, nothing changes, nothing new is logged
+            var again = await SetDoorNowAsync(w, MapDoorState.Closed);
+            StringAssert.Contains(again.Message, "already closed");
+        }
+
+        Assert.AreEqual(2, lines.Count, string.Join(" | ", lines.Select(l => l.Message)));
+        Assert.AreEqual("Goblin opens the door.", lines[0].Message);
+        Assert.AreEqual("Goblin closes the door.", lines[1].Message);
+        Assert.IsTrue(lines.All(l => l.Source == "Goblin"));
+        Assert.IsTrue(lines.All(l => !l.GmOnly), "a visible NPC's door use is the table's");
+        Assert.IsTrue(updates.Count(u => u.Kind == MapUpdateKind.WallsChanged && u.SceneId == sceneId) >= 2,
+            "the table's map views redraw");
+        Assert.AreEqual(6, (await GoblinAsync(w)).ActionPoints.Available, "Free: no AP");
+    }
+
+    [TestMethod]
+    public async Task SetDoor_TooFar_Refused_NamedAndNearestSaysSo()
+    {
+        var w = await SetupAsync();
+        var doorId = Guid.NewGuid();
+        var sceneId = await SceneAsync(w.TableId, RoomWith(doorId, MapDoorState.Closed), (w.Goblin, 1.5, 1.5));
+
+        var nearest = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Open, null));
+        StringAssert.Contains(nearest.Message, "can't reach any door");
+
+        var named = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Open, doorId));
+        StringAssert.Contains(named.Message, "too far");
+
+        Assert.AreEqual(MapDoorState.Closed, await DoorStateAsync(sceneId, doorId));
+        Assert.IsEmpty(Queue.GetPending(w.TableId));
+    }
+
+    [TestMethod]
+    public async Task SetDoor_LockedDoor_Refused()
+    {
+        var w = await SetupAsync();
+        var doorId = Guid.NewGuid();
+        var sceneId = await SceneAsync(w.TableId, RoomWith(doorId, MapDoorState.Locked), (w.Goblin, 3.5, 2.0));
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Open, null));
+
+        StringAssert.Contains(ex.Message, "locked");
+        StringAssert.Contains(ex.Message, "only the GM can unlock it");
+        Assert.AreEqual(MapDoorState.Locked, await DoorStateAsync(sceneId, doorId));
+    }
+
+    [TestMethod]
+    public async Task SetDoor_LockedState_Refused()
+    {
+        var w = await SetupAsync();
+        var doorId = Guid.NewGuid();
+        await SceneAsync(w.TableId, RoomWith(doorId, MapDoorState.Closed), (w.Goblin, 3.5, 2.0));
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Locked, null));
+
+        Assert.AreEqual(WallMessages.OnlyGmLocks, ex.Message);
+    }
+
+    [TestMethod]
+    public async Task SetDoor_SecretDoorItSees_Opens()
+    {
+        var w = await SetupAsync();
+        var doorId = Guid.NewGuid();
+        var sceneId = await SceneAsync(w.TableId, RoomWith(doorId, MapDoorState.Closed, MapDoorKind.Secret), (w.Goblin, 3.5, 2.0));
+
+        var result = await SetDoorNowAsync(w, MapDoorState.Open);
+
+        Assert.AreEqual("Goblin opens the door.", result.Message);
+        Assert.AreEqual(MapDoorState.Open, await DoorStateAsync(sceneId, doorId));
+    }
+
+    [TestMethod]
+    public async Task SetDoor_HiddenNpc_TheLineIsGmOnly()
+    {
+        var w = await SetupAsync();
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(w.Goblin);
+        dto.VisibleToPlayers = false;
+        await characterDal.SaveCharacterAsync(dto);
+        await SceneAsync(w.TableId, RoomWith(Guid.NewGuid(), MapDoorState.Closed), (w.Goblin, 3.5, 2.0));
+
+        var lines = new List<ActivityLogMessage>();
+        using (Services!.GetRequiredService<IActivityLogService>().Subscribe(w.TableId, lines.Add))
+            await SetDoorNowAsync(w, MapDoorState.Open);
+
+        Assert.AreEqual("Goblin opens the door.", lines.Single().Message);
+        Assert.IsTrue(lines.Single().GmOnly, "a hidden NPC's door use is the GM's to see");
+    }
+
+    [TestMethod]
+    public async Task SetDoor_TokensLocked_Refused()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, RoomWith(Guid.NewGuid(), MapDoorState.Closed), (w.Goblin, 3.5, 2.0));
+        SignIn(42, GameMechanics.Player.Roles.GameMaster);
+        await Services!.GetRequiredService<IDataPortal<TokenLockSetter>>().ExecuteAsync(w.TableId, true);
+        SignInAsAgent(w.TableId);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Open, null));
+
+        Assert.AreEqual(SceneMessages.TokensLocked, ex.Message);
+    }
+
+    [TestMethod]
+    public async Task SetDoor_InCombatNpcCantAct_Refused()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, RoomWith(Guid.NewGuid(), MapDoorState.Closed), (w.Goblin, 3.5, 2.0));
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(w.Goblin);
+        dto.IsPassedOut = true;
+        await characterDal.SaveCharacterAsync(dto);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Open, null));
+
+        StringAssert.Contains(ex.Message, "Goblin is passed out");
+        StringAssert.Contains(ex.Message, "can't open or close a door");
+    }
+
+    [TestMethod]
+    public async Task SetDoor_DeadNpcOutOfCombat_Refused()
+    {
+        var w = await SetupAsync(combat: false);
+        await SceneAsync(w.TableId, RoomWith(Guid.NewGuid(), MapDoorState.Closed), (w.Goblin, 3.5, 2.0));
+        var characterDal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await characterDal.GetCharacterAsync(w.Goblin);
+        dto.IsPassedOut = true;
+        await characterDal.SaveCharacterAsync(dto);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Open, null));
+
+        StringAssert.Contains(ex.Message, "Goblin is passed out: it can't open or close a door");
+    }
+
+    [TestMethod]
+    public async Task SetDoor_ADoorItDoesntSee_Refused()
+    {
+        var w = await SetupAsync();
+        // The room's door is 2.5 m off in the dark: the Goblin doesn't see it, so it can't name it
+        var scene = await SceneDal.AddSceneAsync(new SceneDto
+        {
+            TableId = w.TableId, Name = "Cell",
+            Document = new MapDocumentDto
+            {
+                Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = Mps }, AmbientLight = 0,
+                Walls = RoomWith(Guid.NewGuid(), MapDoorState.Closed)
+            }
+        });
+        await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = w.Goblin, Name = "g", X = 1.5, Y = 1.5 });
+        await TableDal.SetActiveSceneAsync(w.TableId, scene.Id);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Open, null));
+        StringAssert.Contains(ex.Message, "can't reach any door");
+
+        var named = await Assert.ThrowsAsync<AgentActionException>(() =>
+            Actions.SetDoorAsync(w.TableId, w.Goblin, MapDoorState.Open,
+                scene.Document.Walls.Single(x => x.Door == MapDoorKind.Door).Id));
+        StringAssert.Contains(named.Message, "doesn't see that door");
     }
 
     // ----- move -----

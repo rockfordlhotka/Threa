@@ -33,7 +33,11 @@ public enum ProposalKind
     ExtendedStep,
     /// <summary>An NPC's disposition change (design/NPC_DISPOSITION.md): it surrenders, switches sides,
     /// is won over, turns on the party. The GM approves or rejects it.</summary>
-    Disposition
+    Disposition,
+    /// <summary>An NPC speaking a line (design/NPC_AGENT_MCP.md stage 9): the GM approves or rejects it,
+    /// and on approval the table's log carries the line. Not an action: no AP or FAT, no -1 AS, and it
+    /// doesn't break concentration.</summary>
+    Speech
     // No Move: an agent moves its NPCs at once (Rocky 2026-12-07; NpcAgentActions.MoveAsync), as it turns them
 }
 
@@ -171,6 +175,7 @@ public class NpcProposalQueue
         ProposalKind.Gather => "mana gathering",
         ProposalKind.ExtendedStep => "extended action step",
         ProposalKind.Disposition => "disposition change",
+        ProposalKind.Speech => "line of speech",
         _ => "buy-forward declaration"
     };
 }

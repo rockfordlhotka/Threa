@@ -114,7 +114,12 @@ public sealed record AgentEffect(string Name, string Type, string? Description, 
 /// <c>LastConcentrationCheck</c>: the roll of its last skill used with pre-use concentration, made when that
 /// concentration completed (or why it wasn't rolled), with its game time; null if none yet. <c>Size</c> (stage 20): its
 /// species' size, Tiny, Small, Medium, Large or Huge: the target size TV modifier against a ranged attack on it
-/// (Tiny +2, Small +1, Large -1, Huge -2) and its token's footprint (0.5, 0.75, 1, 2, 3 m) unless the GM sized it.</summary>
+/// (Tiny +2, Small +1, Large -1, Huge -2) and its token's footprint (0.5, 0.75, 1, 2, 3 m) unless the GM sized it.
+/// The GM's notes (<c>Aliases</c>, <c>Notes</c> and <c>TemplateNotes</c>, null when blank): the NPC's aliases and the
+/// GM's session notes (a spawned NPC's <c>Notes</c> carries them), and the GM's tactics and spawn-condition notes -
+/// the NPC's own <c>TemplateNotes</c>, or for an NPC spawned from a template the source template's (the spawner
+/// clears <c>TemplateNotes</c> on spawn; a deleted template or a read failure gives null). Play the NPC from these;
+/// they are the GM's notes, never something the NPC says aloud.</summary>
 public sealed record AgentNpcDetail(
     AgentNpcSummary Summary,
     int DamageClass,
@@ -130,7 +135,10 @@ public sealed record AgentNpcDetail(
     IReadOnlyList<AgentPower>? Powers = null,
     IReadOnlyList<AgentItemPool>? ItemPools = null,
     IReadOnlyList<AgentCounterable>? Counters = null,
-    IReadOnlyList<AgentSource>? Sources = null);
+    IReadOnlyList<AgentSource>? Sources = null,
+    string? Aliases = null,
+    string? Notes = null,
+    string? TemplateNotes = null);
 
 /// <summary>One of an NPC's power pools (design/POWERS.md stage 2; FAT and VIT are <see cref="AgentPool"/>): a school's mana (<c>Kind</c> "mana:fire"), how much is in it and its max.</summary>
 public sealed record AgentPowerPool(string Kind, string Name, int Current, int Max);
@@ -315,6 +323,7 @@ public class NpcAgentView
     private readonly IDataPortal<TableCharacterList> _characterListPortal;
     private readonly IDataPortal<CharacterEdit> _characterPortal;
     private readonly ICharacterItemDal _itemDal;
+    private readonly ICharacterDal _characters;
     private readonly ITargetingInteractionManager _targeting;
     private readonly IGameTimeFormatService _timeFormat;
     private readonly RoundPhaseTracker _roundPhases;
@@ -331,6 +340,7 @@ public class NpcAgentView
         IDataPortal<TableCharacterList> characterListPortal,
         IDataPortal<CharacterEdit> characterPortal,
         ICharacterItemDal itemDal,
+        ICharacterDal characters,
         ITargetingInteractionManager targeting,
         IGameTimeFormatService timeFormat,
         RoundPhaseTracker roundPhases,
@@ -346,6 +356,7 @@ public class NpcAgentView
         _characterListPortal = characterListPortal;
         _characterPortal = characterPortal;
         _itemDal = itemDal;
+        _characters = characters;
         _targeting = targeting;
         _timeFormat = timeFormat;
         _roundPhases = roundPhases;
@@ -428,7 +439,9 @@ public class NpcAgentView
 
     /// <summary>
     /// One NPC's full sheet: attributes, skills with ability scores, equipped items, active effects, its powers
-    /// (design/POWERS.md "Built (stage 12)"), the pools its items hold and the powers it could counter now.
+    /// (design/POWERS.md "Built (stage 12)"), the pools its items hold and the powers it could counter now, and
+    /// the GM's notes: <c>Aliases</c>, <c>Notes</c> (the GM's session notes) and <c>TemplateNotes</c> (its own, or
+    /// its source template's for an NPC spawned from one - the spawner clears them on spawn).
     /// </summary>
     /// <exception cref="AgentAccessException">The character isn't an NPC at this table.</exception>
     public async Task<AgentNpcDetail> GetNpcAsync(Guid tableId, int characterId)
@@ -468,7 +481,32 @@ public class NpcAgentView
                 .Select(c => new AgentCounterable(c.Kind.ToString(), c.Id, c.CasterId, c.CasterName,
                     c.PowerName, c.TargetId, c.TargetName))
                 .ToList(),
-            await BuildSourcesAsync(npc, items));
+            await BuildSourcesAsync(npc, items),
+            NullIfBlank(npc.Aliases),
+            NullIfBlank(npc.Notes),
+            await TemplateNotesAsync(npc));
+    }
+
+    // The GM's "tactics, spawn conditions" notes (design/NPC_AGENT_MCP.md): the NPC's own TemplateNotes; for an
+    // NPC spawned from a template (NpcSpawner clears TemplateNotes on spawn and keeps SourceTemplateId), the
+    // source template's. A deleted template or a read failing just gives null: the sheet is the agent's to read,
+    // and a note missing never fails it
+    private async Task<string?> TemplateNotesAsync(CharacterEdit npc)
+    {
+        if (!string.IsNullOrWhiteSpace(npc.TemplateNotes))
+            return npc.TemplateNotes;
+        if (npc.SourceTemplateId is not { } templateId)
+            return null;
+        try
+        {
+            return NullIfBlank((await _characters.GetCharacterAsync(templateId)).TemplateNotes);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger?.LogWarning(ex, "Reading the source template {TemplateId} of NPC {NpcId} failed: its TemplateNotes are left out",
+                templateId, npc.Id);
+            return null;
+        }
     }
 
     // The NPC's powers (PowerCasting.Powers), as the Magic tab lists them, each with why it can't be cast now

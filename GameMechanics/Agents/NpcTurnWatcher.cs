@@ -15,7 +15,7 @@ using GameMechanics.Time;
 namespace GameMechanics.Agents;
 
 /// <summary>Something at the table that an NPC agent may need to decide about.</summary>
-/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, RollCall, PowerOffer, Gathering, ExtendedConcentration, CalledStep or SideChanged.</param>
+/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, RollCall, PowerOffer, Gathering, ExtendedConcentration, CalledStep, SideChanged, Announcement or Sighted.</param>
 /// <param name="Message">What happened and what the agent can do about it.</param>
 /// <param name="NpcIds">The NPCs concerned (empty when it's the whole table).</param>
 /// <param name="Phase">For a call or a phase: "P-2", "P", "P+1".</param>
@@ -36,7 +36,7 @@ public sealed record AgentTurnNeed(
 /// <summary>What <see cref="NpcTurnWatcher.WaitAsync"/> found.</summary>
 /// <param name="Status">"Decide" when something new needs a decision, "TimedOut" when nothing did in time.</param>
 /// <param name="Cursor">Pass it to the next wait, so nothing already reported wakes the agent again.</param>
-/// <param name="Needs">Everything open now (new or not); a combat start or end and a side change are events: listed only when they're new.</param>
+/// <param name="Needs">Everything open now (new or not); a combat start or end, a side change, an announcement and a sighting are events: listed only when they're new.</param>
 public sealed record AgentTurnResult(
     string Status,
     string Cursor,
@@ -49,17 +49,21 @@ public sealed record AgentTurnResult(
 /// <summary>
 /// Waits until a table's NPCs have something to decide (design/NPC_AGENT_MCP.md, stage 5): combat
 /// starting or ending, a call for buy-backs or buy-forwards, a phase in which an NPC acts, an
-/// attack on an NPC, the GM's call for a roll from NPCs (design/CALLED_ROLLS.md, in or out of combat), or a power cast
-/// on an NPC waiting for it to accept or resist it (design/POWERS.md "Built (stage 5c)").
+/// attack on an NPC, the GM's call for a roll from NPCs (design/CALLED_ROLLS.md, in or out of combat), a power cast
+/// on an NPC waiting for it to accept or resist it (design/POWERS.md "Built (stage 5c)"), a GM announcement
+/// posted since the cursor (stage 9), or a player character walking into an NPC's sight out of combat (stage 10).
 /// </summary>
 /// <remarks>
 /// <para>
 /// Each of those has a key (<c>combat:on</c>, <c>buyback:3</c>, <c>buyforward:3:1</c>,
 /// <c>phase:3:-2</c>, <c>attack:{id}</c>, <c>rollcall:{id}</c>, <c>offer:{id}</c>,
-/// <c>side:{npcId}:{disposition}</c>). The cursor a wait returns holds the keys open at the
-/// time, and the next wait returns only when a key the cursor doesn't hold appears, or combat ends.
-/// So the agent isn't woken twice for the same phase or attack, and a declaration or a resolved
-/// exchange (which changes nothing an NPC has to decide) doesn't wake it at all.
+/// <c>side:{npcId}:{disposition}</c>, <c>announce:{sequence}</c>, <c>sees:{npcId}:{pcId}</c>). The
+/// cursor a wait returns holds the keys open at the time, and the next wait returns only when a key
+/// the cursor doesn't hold appears, or combat ends. So the agent isn't woken twice for the same phase
+/// or attack, and a declaration or a resolved exchange (which changes nothing an NPC has to decide)
+/// doesn't wake it at all. The cursor also carries <c>logseq:{n}</c>, the table's log sequence at the
+/// read (stage 9): an announcement with a higher sequence is news only when the cursor holds a
+/// <c>logseq:</c> key lower than it (no <c>logseq:</c> key, as on the first call, means none is news).
 /// </para>
 /// <para>
 /// A disposition change (design/NPC_DISPOSITION.md) is news only when the NPC changed side since
@@ -68,9 +72,19 @@ public sealed record AgentTurnResult(
 /// cursor) isn't news, like a combat key already in the cursor.
 /// </para>
 /// <para>
+/// A sighting (stage 10) is news while the PC stays in the NPC's sight and its <c>sees:</c> key isn't
+/// in the cursor: a PC that leaves sight drops its key, so seeing it again is news again. Out of
+/// combat only, with a battle map up: each alive, awake NPC with a token on the active scene reads
+/// what it sees (NpcMapQueries.GetSurroundingsAsync) and a player character it sees (not only senses
+/// in the dark) is a need. With no cursor (the first call) every current sighting is new: the
+/// agent's starting picture. In combat the read is skipped.
+/// </para>
+/// <para>
 /// It wakes on <see cref="RoundPhaseTracker.Changed"/> (every timeline step, and combat starting or
-/// ending, which resets the timeline), <see cref="RollCallTracker.Changed"/>, <see cref="PowerOfferTracker.Changed"/>
-/// and <see cref="NpcDispositionNotifier.Changed"/> (an NPC's disposition changed); attacks on NPCs are in memory and checked every
+/// ending, which resets the timeline), <see cref="RollCallTracker.Changed"/>, <see cref="PowerOfferTracker.Changed"/>,
+/// <see cref="NpcDispositionNotifier.Changed"/> (an NPC's disposition changed), the table's activity log
+/// (a GM announcement, stage 9) and the table's map updates (an out-of-combat wait, stage 10: a token
+/// moving into or out of an NPC's sight); attacks on NPCs are in memory and checked every
 /// <see cref="PollInterval"/>; everything is read again every <see cref="RefreshInterval"/>
 /// (an NPC joining the table, a change made some other way).
 /// </para>
@@ -79,6 +93,10 @@ public class NpcTurnWatcher
 {
     private const string CombatOn = "combat:on";
     private const string CombatOff = "combat:off";
+
+    /// <summary>The cursor's log-sequence key prefix (stage 9): <c>logseq:{n}</c>, the table's log
+    /// sequence at the read.</summary>
+    private const string LogSeqPrefix = "logseq:";
 
     private readonly IDataPortal<TableEdit> _tablePortal;
     private readonly IDataPortal<TableCharacterList> _characterListPortal;
@@ -90,6 +108,9 @@ public class NpcTurnWatcher
     private readonly Threa.Dal.IExtendedActionDal _extendedActions;
     private readonly Threa.Dal.ICharacterDal _characters;
     private readonly NpcDispositionNotifier _dispositions;
+    private readonly Map.NpcMapQueries _npcMap;
+    private readonly IActivityLogService _activityLog;
+    private readonly IMapUpdateService _mapUpdates;
 
     public NpcTurnWatcher(
         IDataPortal<TableEdit> tablePortal,
@@ -101,12 +122,18 @@ public class NpcTurnWatcher
         PowerOfferTracker offers,
         Threa.Dal.IExtendedActionDal extendedActions,
         Threa.Dal.ICharacterDal characters,
-        NpcDispositionNotifier dispositions)
+        NpcDispositionNotifier dispositions,
+        Map.NpcMapQueries npcMap,
+        IActivityLogService activityLog,
+        IMapUpdateService mapUpdates)
     {
         _offers = offers;
         _extendedActions = extendedActions;
         _characters = characters;
         _dispositions = dispositions;
+        _npcMap = npcMap;
+        _activityLog = activityLog;
+        _mapUpdates = mapUpdates;
         _tablePortal = tablePortal;
         _characterListPortal = characterListPortal;
         _characterPortal = characterPortal;
@@ -150,15 +177,35 @@ public class NpcTurnWatcher
 
         void OnRollCallChanged(Guid id, Guid callId) => OnChanged(id);
 
+        // The table's log (stage 9): a GM announcement posted since the wait started wakes it at once;
+        // the table's other log lines don't churn it. The table's map (stage 10): a token moving into or
+        // out of an NPC's sight wakes an out-of-combat wait (the next pass reads the sights again); in
+        // combat the sight read is skipped, so the flag stays false and map updates there wake nothing.
+        // Starts true: an update during the first read is not lost (a needless wake in combat costs one read)
+        bool outOfCombat = true;
+        void OnMapUpdate(MapUpdateMessage message)
+        {
+            // Volatile: the flag is set by the waiting loop and read on the publisher's thread
+            if (Volatile.Read(ref outOfCombat))
+                OnChanged(tableId);
+        }
+
         _roundPhases.Changed += OnChanged;
         _rollCalls.Changed += OnRollCallChanged;
         _offers.Changed += OnRollCallChanged;
         _dispositions.Changed += OnChanged;
+        var logSubscription = _activityLog.Subscribe(tableId, message =>
+        {
+            if (message.IsGmNarration)
+                OnChanged(tableId);
+        });
+        var mapSubscription = _mapUpdates.Subscribe(tableId, OnMapUpdate);
         try
         {
             while (true)
             {
-                var situation = await ReadAsync(tableId);
+                var situation = await ReadAsync(tableId, seen);
+                Volatile.Write(ref outOfCombat, !situation.InCombat);
                 if (situation.Items.Any(i => IsNew(i, seen)))
                     return situation.ToResult("Decide", seen);
 
@@ -178,13 +225,15 @@ public class NpcTurnWatcher
                 }
 
                 if (DateTime.UtcNow >= deadline)
-                    return (await ReadAsync(tableId)) is var last && last.Items.Any(i => IsNew(i, seen))
+                    return (await ReadAsync(tableId, seen)) is var last && last.Items.Any(i => IsNew(i, seen))
                         ? last.ToResult("Decide", seen)
                         : last.ToResult("TimedOut", seen);
             }
         }
         finally
         {
+            logSubscription.Dispose();
+            mapSubscription.Dispose();
             _roundPhases.Changed -= OnChanged;
             _rollCalls.Changed -= OnRollCallChanged;
             _offers.Changed -= OnRollCallChanged;
@@ -196,12 +245,13 @@ public class NpcTurnWatcher
     public async Task<AgentTurnResult> PeekAsync(Guid tableId, string? cursor = null)
     {
         var seen = DecodeCursor(cursor);
-        var situation = await ReadAsync(tableId);
+        var situation = await ReadAsync(tableId, seen);
         return situation.ToResult(situation.Items.Any(i => IsNew(i, seen)) ? "Decide" : "TimedOut", seen);
     }
 
     private sealed record Item(string Key, string Kind, string Message, IReadOnlyList<int> NpcIds,
-        string? Phase = null, Guid? InteractionId = null, Guid? CallId = null, Guid? OfferId = null);
+        string? Phase = null, Guid? InteractionId = null, Guid? CallId = null, Guid? OfferId = null,
+        long Sequence = 0);
 
     private sealed record Situation(bool InCombat, int Round, RoundPhaseState? Timeline,
         IReadOnlyList<int> NpcIds, IReadOnlyList<Item> Items)
@@ -209,9 +259,13 @@ public class NpcTurnWatcher
         public AgentTurnResult ToResult(string status, IReadOnlySet<string> seen)
         {
             var needs = Items
-                // Being in or out of combat, and a side change, are news only when they changed
-                // (events, not open decisions): a side change is listed only when it's new (IsNew)
-                .Where(i => i.Key is not (CombatOn or CombatOff) && i.Kind != "SideChanged" || IsNew(i, seen))
+                // Being in or out of combat, a side change, an announcement and a sighting are news only
+                // when they changed (events, not open decisions): a side change, an announcement or a
+                // sighting is listed only when it's new (IsNew); the logseq: key is the cursor's
+                // bookkeeping (stage 9), never a need
+                .Where(i => !i.Key.StartsWith(LogSeqPrefix, StringComparison.Ordinal)
+                    && (i.Key is not (CombatOn or CombatOff) && i.Kind is not ("SideChanged" or "Announcement" or "Sighted")
+                        || IsNew(i, seen)))
                 .Select(i => new AgentTurnNeed(i.Kind, i.Message, i.NpcIds, i.Phase, i.InteractionId, IsNew(i, seen), i.CallId,
                     i.OfferId))
                 .ToList();
@@ -226,7 +280,7 @@ public class NpcTurnWatcher
         }
     }
 
-    private async Task<Situation> ReadAsync(Guid tableId)
+    private async Task<Situation> ReadAsync(Guid tableId, IReadOnlySet<string> seen)
     {
         var table = await _tablePortal.FetchAsync(tableId);
         var characters = await _characterListPortal.FetchAsync(tableId);
@@ -242,6 +296,16 @@ public class NpcTurnWatcher
         // Every NPC's side (design/NPC_DISPOSITION.md): an event, not an open decision: listed only
         // when it changed since the cursor (IsNew); the cursor carries the current side keys
         items.AddRange(characters.Where(c => c.IsNpc).Select(SideItem));
+        // The table's log's sequence now, in the cursor as logseq:{n} (stage 9), and the GM's
+        // announcements since the cursor's logseq: key: an event like a side change, listed only when
+        // new (IsNew). The logseq: key itself is never listed (ToResult drops it)
+        // The log's sequence is read before the announcements (a line published between the two reads is reported now,
+        // not missed), and the key is never below the newest announcement reported (or the next wait reports it again)
+        var logNow = _activityLog.GetRecent(tableId, 0, 1).LastOrDefault()?.Sequence ?? 0;
+        var announcements = await AnnouncementItemsAsync(tableId, LogSequenceIn(seen) ?? 0);
+        var highest = Math.Max(logNow, announcements.Count > 0 ? announcements.Max(a => a.Sequence) : 0);
+        items.Add(new Item($"logseq:{highest}", "LogSequence", "", [], Sequence: highest));
+        items.AddRange(announcements);
         if (!table.IsInCombat)
         {
             items.Add(new Item(CombatOff, "CombatEnded", "The table is out of combat.", []));
@@ -250,6 +314,8 @@ public class NpcTurnWatcher
             items.AddRange(OfferItems(tableId, characters));
             items.AddRange(await ConcentrationItemsAsync(npcIds, Name));
             items.AddRange(await StepCallItemsAsync(tableId, allNpcIds, Name));
+            // Stage 10: out of combat only, a player character walking into an NPC's sight is news
+            items.AddRange(await SightedItemsAsync(tableId, npcs, Name));
             return new Situation(false, table.CurrentRound, null, npcIds, items);
         }
 
@@ -405,16 +471,90 @@ public class NpcTurnWatcher
     /// Whether an item is news for the cursor: one the cursor doesn't hold - except a side change,
     /// which is news only when the cursor holds <c>side:{npcId}:*</c> with a different value (an NPC
     /// with no side key in the cursor: the first call, a newly spawned NPC, an old cursor - isn't
-    /// news).
+    /// news), and a GM announcement, which is news only when the cursor holds a <c>logseq:</c> key
+    /// whose number is lower than the line's (no <c>logseq:</c> key, as on the first call, means none
+    /// is news).
     /// </summary>
     private static bool IsNew(Item item, IReadOnlySet<string> seen)
     {
+        if (item.Kind == "LogSequence")
+            return false; // the cursor's own bookkeeping (stage 9): it never wakes and is never listed
         if (item.Kind == "SideChanged" && item.NpcIds is [var npcId])
         {
             var prefix = $"side:{npcId}:";
             return seen.Any(key => key.StartsWith(prefix, StringComparison.Ordinal) && key != item.Key);
         }
+        if (item.Kind == "Announcement")
+            return LogSequenceIn(seen) is { } seq && item.Sequence > seq;
         return !seen.Contains(item.Key);
+    }
+
+    /// <summary>The highest <c>logseq:</c> key number in the cursor, or null when it holds none
+    /// (the first call): stage 9's record of where the table's log stood at the read.</summary>
+    private static long? LogSequenceIn(IReadOnlySet<string> seen)
+    {
+        long? highest = null;
+        foreach (var key in seen)
+            if (key.StartsWith(LogSeqPrefix, StringComparison.Ordinal)
+                && long.TryParse(key[LogSeqPrefix.Length..], out var n)
+                && (highest == null || n > highest.Value))
+                highest = n;
+        return highest;
+    }
+
+    /// <summary>
+    /// The GM's announcements posted after <paramref name="afterSequence"/> (stage 9): the table's log
+    /// lines the GM typed into the announcement box (<see cref="ActivityLogMessage.IsGmNarration"/>, what
+    /// GmTable.razor's SendAnnouncement publishes; not the app's own lines in the GM's name) - read from the log's recent history. An event like a side change:
+    /// listed only when new (IsNew: the cursor's logseq: key lower than the line's).
+    /// </summary>
+    private async Task<List<Item>> AnnouncementItemsAsync(Guid tableId, long afterSequence)
+    {
+        var items = new List<Item>();
+        // Every line after the cursor the history still holds (not the default 50: a busy log would push narration out)
+        foreach (var line in _activityLog.GetRecent(tableId, afterSequence, int.MaxValue))
+            if (line.IsGmNarration)
+                items.Add(new Item($"announce:{line.Sequence}", "Announcement",
+                    $"The GM announces: \"{line.Message}\"", [], Sequence: line.Sequence));
+        return items;
+    }
+
+    /// <summary>
+    /// Player characters the table's NPCs see that they didn't see at the last wait (stage 10): out of
+    /// combat only, with a battle map up, each NPC at the table that is alive and not passed out reads
+    /// what it sees (<see cref="Map.NpcMapQueries.GetSurroundingsAsync"/>, its reach left at the
+    /// default); a token it sees that is a player character - and not one it only senses in the dark -
+    /// is a need. An event like a side change: listed only when new (its key not in the cursor); a PC
+    /// that leaves sight drops its key, so seeing it again is news again. With no cursor (the first
+    /// call) every current sighting is new: the agent's starting picture. A failure reading one NPC's
+    /// surroundings skips that NPC, and nothing goes to the table's log.
+    /// </summary>
+    private async Task<List<Item>> SightedItemsAsync(Guid tableId, List<TableCharacterInfo> npcs, Func<int, string> name)
+    {
+        var items = new List<Item>();
+        foreach (var npc in npcs.Where(c => !c.IsPassedOut))
+        {
+            Map.NpcSurroundings surroundings;
+            try
+            {
+                surroundings = await _npcMap.GetSurroundingsAsync(tableId, npc.CharacterId, npc.CharacterName);
+            }
+            catch (Exception)
+            {
+                continue; // gone or unreadable since the table was read: skip that NPC, say nothing
+            }
+            if (!surroundings.OnMap)
+                continue; // no token on the active scene: nothing it sees to report
+            foreach (var token in surroundings.Sees)
+            {
+                if (token.Kind != "PlayerCharacter" || token.CharacterId is not { } pcId || token.OnlySensed)
+                    continue; // an NPC, an object, or one it only senses in the dark: not a sighting
+                items.Add(new Item($"sees:{npc.CharacterId}:{pcId}", "Sighted",
+                    $"{name(npc.CharacterId)} sees {token.Name} {Math.Round(token.Meters)} m to the {token.Compass}",
+                    [npc.CharacterId]));
+            }
+        }
+        return items;
     }
 
     // An NPC's side (design/NPC_DISPOSITION.md): the key carries the disposition it stands at now

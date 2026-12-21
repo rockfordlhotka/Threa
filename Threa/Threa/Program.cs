@@ -69,19 +69,24 @@ builder.Services
         options.ServerInstructions =
             "Threa is a tabletop RPG assistant. Your agent key belongs to one game table, and you run " +
             "that table's NPCs for its game master. Start with get_table_state, then get_npc for the " +
-            "NPCs you control. Then loop: wait_for_npc_turn (pass back its cursor) tells you when an NPC " +
-            "has something to decide; read what you need, decide, propose, and wait again. Everything an " +
+            "NPCs you control, and get_table_log for what the table's log says so far (the GM-only lines " +
+            "flagged: an NPC mustn't act on or say what only the GM knows). Then loop: wait_for_npc_turn " +
+            "(pass back its cursor) tells you when an NPC has something to decide - or when the GM " +
+            "announces something (Announcement) or a player character walks into an NPC's sight out of " +
+            "combat (Sighted); read what you need, decide, propose, and wait again. Everything an " +
             "NPC does is a proposal the GM approves or rejects: attack, defend (attacks on NPCs are in " +
             "get_pending_attacks; the NPC's stance picks the defense when you name none), set_stance " +
             "(parry mode, dodge focus, block with shield), set_disposition (propose the NPC's side " +
-            "changing - hostile, neutral or friendly - for the GM to approve), use_skill (skill and attribute checks), treat " +
+            "changing - hostile, neutral or friendly - for the GM to approve), say (the NPC speaks a line " +
+            "in character; not an action), use_skill (skill and attribute checks), treat " +
             "(medical treatment), rest, " +
             "reload and unload (get_ammo lists what fits), equip and unequip (get_inventory lists what " +
             "it carries), toggle_effect and use_item, and during " +
             "the round timeline's calls buy_back_time and " +
             "act_in_next_phase. Those tools and wait_for_npc_turn wait, so call them as tasks if you " +
             "can. On the battle map (get_surroundings says what the NPC sees there, from its own eyes) " +
-            "move, turn and set_posture (stand, crouch, go prone) aren't proposals: they're done at once and the GM sees them. " +
+            "move, turn, set_posture (stand, crouch, go prone) and set_door (open or close a door) aren't proposals: " +
+            "they're done at once and the GM sees them. " +
             "When the GM calls for a roll from NPCs (a RollCall need), answer_roll_call answers each NPC at once (not a proposal; " +
             "not an action; a boost is your choice). A power cast on an NPC (a PowerOffer need) waits for answer_power_offer: " +
             "accept it, or resist it (then defend the resisted attack it starts); there is no free decline. " +

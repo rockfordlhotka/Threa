@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using GameMechanics.Agents;
+using GameMechanics.Messaging;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
@@ -10,7 +11,7 @@ namespace Threa.Mcp;
 /// key the request authenticated with, never from a tool argument.
 /// </summary>
 [McpServerToolType]
-public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
+public sealed class NpcAgentTools(NpcAgentView view, GameMechanics.Messaging.IActivityLogService activityLog, IHttpContextAccessor http)
 {
     private Guid TableId => (http.HttpContext ?? throw new InvalidOperationException("No HTTP request."))
         .User.GetAgentTableId();
@@ -48,7 +49,7 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
                  "how the table's state recharges it, DrawnBy: what of the NPC's draws on it); Counters: the powers it " +
                  "can counter now (design/POWERS.md " +
                  "\"Built (stage 5e)\": what they are, who cast them and on whom; counter_power casts an instant " +
-                 "against them). Only NPCs at your table.")]
+                 "against them). Aliases, Notes and TemplateNotes: the GM's notes - the NPC's aliases, the GM's session notes (a spawned NPC's Notes), and the GM's tactics and spawn conditions (TemplateNotes: the NPC's own, or for an NPC spawned from a template the source template's). Play the NPC from its Description, Aliases, Notes and TemplateNotes, follow the TemplateNotes' tactics, and never let the NPC say these aloud. Only NPCs at your table.")]
     public async Task<AgentNpcDetail> GetNpcAsync(
         [Description("The NPC's character id, from get_table_state.")] int characterId)
     {
@@ -80,6 +81,40 @@ public sealed class NpcAgentTools(NpcAgentView view, IHttpContextAccessor http)
             throw new McpException(ex.Message);
         }
     }
+
+    [McpServerTool(Name = "get_table_log", Title = "Get the table's log",
+        ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Gets the table's recent activity log lines, oldest first: what the GM and the system posted " +
+                 "(announcements, time, combat), what characters did (attacks, skills, powers) and what NPCs " +
+                 "said (Speech). Each line has its Sequence (pass the highest back as afterSequence for the " +
+                 "lines after it, oldest first: page forward until fewer than max come back), Time, Source, Category, Message and GmOnly. You work for the GM, so you get " +
+                 "the GM-only lines too, flagged: the players didn't see those, and an NPC mustn't act on or " +
+                 "say what only the GM knows. Only the lines the table keeps are there (the most recent ones; " +
+                 "a server restart loses them). wait_for_npc_turn wakes you on a GM announcement (Announcement); " +
+                 "this is the rest.")]
+    public TableLog GetTableLog(
+        [Description("Optional: only the lines published after this log Sequence (0 or left out: the most recent ones).")] long? afterSequence = null,
+        [Description("At most this many lines (default 30, at most 100): the most recent, or with afterSequence the first ones after it.")] int max = 30)
+    {
+        if (max is < 1 or > 100)
+            throw new McpException("max must be from 1 to 100.");
+        var lines = activityLog.GetRecent(TableId, afterSequence ?? 0, max);
+        return new TableLog([.. lines.Select(m =>
+            new AgentLogLine(m.Sequence, m.Timestamp, m.Source, m.Category.ToString(), m.Message, m.GmOnly))]);
+    }
+
+    /// <summary>Structured output must be an object, so the list is wrapped.</summary>
+    public sealed record TableLog(IReadOnlyList<AgentLogLine> Lines);
+
+    /// <summary>One line of the table's activity log, as the agent reads it (<c>get_table_log</c>).</summary>
+    /// <param name="Sequence">The line's place in the log, increasing: pass the highest back as
+    /// <c>afterSequence</c> for the lines since.</param>
+    /// <param name="Time">When the line was published.</param>
+    /// <param name="Source">Who the line is about or from ("GM", a character's name, the system).</param>
+    /// <param name="Category">The line's category (General, Combat, Time, Announcement, Action, Speech, ...).</param>
+    /// <param name="GmOnly">True when only the GM saw the line: you work for the GM, so you get these too,
+    /// flagged; an NPC mustn't act on or say what only the GM knows.</param>
+    public sealed record AgentLogLine(long Sequence, DateTime Time, string Source, string Category, string Message, bool GmOnly);
 
     [McpServerTool(Name = "get_pending_attacks", Title = "Get pending attacks on NPCs",
         ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]

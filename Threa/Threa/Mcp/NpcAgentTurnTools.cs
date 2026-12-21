@@ -30,8 +30,14 @@ public sealed class NpcAgentTurnTools(NpcTurnWatcher watcher)
                  "of its own running (Gathering: it gathers mana; ExtendedConcentration: it works an extended action - " +
                  "both reported so you know what it's doing, nothing to answer), or the GM calling for an NPC's step " +
                  "in a running extended action (CalledStep: answer with take_step), or an NPC's disposition " +
-                 "changing (SideChanged: it turned sides - an event, not a decision: re-read the table and play its new side). " +
-                 "Needs lists everything open, IsNew marks what wasn't in the cursor. " +
+                 "changing (SideChanged: it turned sides - an event, not a decision: re-read the table and play its new side), " +
+                 "or a GM announcement posted since your last cursor (Announcement: the GM narrated or announced something to " +
+                 "the table - an event, not a decision: read it and let your NPCs react - say, move, propose actions; " +
+                 "get_table_log has the rest), or a player character walking into one of your NPCs' sight out of combat " +
+                 "(Sighted: an event - decide how it reacts: hail them (say), hide or flee (move, set_posture), raise the " +
+                 "alarm; a fight is the GM's to start). " +
+                 "Needs lists everything open, IsNew marks what wasn't in the cursor; a side change, an announcement and a " +
+                 "sighting are listed only when they're new. " +
                  "Pass the returned cursor to the next call so you aren't woken again for the same thing; leave it " +
                  "out the first time (then whatever is open now is returned at once). Status is \"Decide\", or " +
                  "\"TimedOut\" when nothing came up in time: just call again with the cursor. Call it as a task if " +

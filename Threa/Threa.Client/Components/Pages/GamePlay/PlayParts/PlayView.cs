@@ -60,6 +60,7 @@ public static class PlayView
             ActivityCategory.Effect => "text-warning",
             ActivityCategory.Time => "text-info",
             ActivityCategory.Session => "text-secondary fst-italic",
+            ActivityCategory.Speech => "fst-italic",
             ActivityCategory.Player => "text-muted",
             _ => ""
         };

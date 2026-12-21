@@ -289,4 +289,113 @@ public class InMemoryMessagingTests
 
         CollectionAssert.AreEqual(new[] { 2, 3 }, received);
     }
+
+    // ---- The activity log's recent history (design/NPC_AGENT_MCP.md stage 9) ----
+
+    private static InMemoryActivityLogService NewActivityLog(InMemoryMessageBus bus) =>
+        new(bus, NullLogger<InMemoryActivityLogService>.Instance);
+
+    [TestMethod]
+    public void ActivityLog_GetRecent_OldestFirst_WithIncreasingSequences()
+    {
+        using var bus = new InMemoryMessageBus();
+        var log = NewActivityLog(bus);
+        var table = Guid.NewGuid();
+        log.Publish(table, "First.", "GM");
+        log.Publish(table, "Second.", "GM");
+        log.Publish(table, "Third.", "Guard");
+
+        var recent = log.GetRecent(table);
+
+        CollectionAssert.AreEqual(new[] { "First.", "Second.", "Third." }, recent.Select(m => m.Message).ToArray());
+        Assert.IsTrue(recent[0].Sequence < recent[1].Sequence
+            && recent[1].Sequence < recent[2].Sequence, "the sequences increase with the lines");
+        Assert.IsTrue(recent.All(m => m.TableId == table));
+    }
+
+    [TestMethod]
+    public void ActivityLog_GetRecent_AfterSequence_OnlyTheLinesSince()
+    {
+        using var bus = new InMemoryMessageBus();
+        var log = NewActivityLog(bus);
+        var table = Guid.NewGuid();
+        log.Publish(table, "Old.", "GM");
+        log.Publish(table, "Newer.", "GM");
+        log.Publish(table, "Newest.", "GM");
+        var upTo = log.GetRecent(table, max: 2).First().Sequence; // "Newer.": only "Newest." is after it
+
+        var recent = log.GetRecent(table, upTo);
+
+        CollectionAssert.AreEqual(new[] { "Newest." }, recent.Select(m => m.Message).ToArray());
+        CollectionAssert.AreEqual(Array.Empty<ActivityLogMessage>(), log.GetRecent(table, recent[0].Sequence).ToArray(),
+            "everything seen: nothing newer");
+    }
+
+    [TestMethod]
+    public void ActivityLog_GetRecent_Max_TakesTheMostRecentLines()
+    {
+        using var bus = new InMemoryMessageBus();
+        var log = NewActivityLog(bus);
+        var table = Guid.NewGuid();
+        for (var i = 1; i <= 5; i++)
+            log.Publish(table, $"Line {i}.", "GM");
+
+        var recent = log.GetRecent(table, max: 2);
+
+        CollectionAssert.AreEqual(new[] { "Line 4.", "Line 5." }, recent.Select(m => m.Message).ToArray(),
+            "the most recent, oldest first");
+    }
+
+    [TestMethod]
+    public void ActivityLog_GetRecent_AfterASequence_PagesForwardWithoutSkipping()
+    {
+        using var bus = new InMemoryMessageBus();
+        var log = NewActivityLog(bus);
+        var table = Guid.NewGuid();
+        log.Publish(table, "Line 1.", "GM");
+        var start = log.GetRecent(table).Last().Sequence;
+        for (var i = 2; i <= 6; i++)
+            log.Publish(table, $"Line {i}.", "GM");
+
+        // After a sequence: the oldest lines after it, so paging forward misses none
+        var page = log.GetRecent(table, start, max: 2);
+        CollectionAssert.AreEqual(new[] { "Line 2.", "Line 3." }, page.Select(m => m.Message).ToArray());
+        var next = log.GetRecent(table, page.Last().Sequence, max: 2);
+        CollectionAssert.AreEqual(new[] { "Line 4.", "Line 5." }, next.Select(m => m.Message).ToArray());
+    }
+
+    [TestMethod]
+    public void ActivityLog_GetRecent_KeepsTheLast200LinesPerTable()
+    {
+        using var bus = new InMemoryMessageBus();
+        var log = NewActivityLog(bus);
+        var table = Guid.NewGuid();
+        for (var i = 1; i <= 250; i++)
+            log.Publish(table, $"Line {i}.", "GM");
+
+        var recent = log.GetRecent(table, max: 500);
+
+        Assert.AreEqual(200, recent.Count, "the cap: a restart loses them, the doc comment says so");
+        Assert.AreEqual("Line 51.", recent[0].Message, "the oldest kept");
+        Assert.AreEqual("Line 250.", recent[^1].Message);
+    }
+
+    [TestMethod]
+    public void ActivityLog_GetRecent_TablesKeptApart()
+    {
+        using var bus = new InMemoryMessageBus();
+        var log = NewActivityLog(bus);
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        log.Publish(first, "At the first.", "GM");
+        log.Publish(second, "At the second.", "GM");
+        log.Publish(first, "Again at the first.", "GM");
+
+        CollectionAssert.AreEqual(new[] { "At the first.", "Again at the first." },
+            log.GetRecent(first).Select(m => m.Message).ToArray());
+        CollectionAssert.AreEqual(new[] { "At the second." },
+            log.GetRecent(second).Select(m => m.Message).ToArray());
+        CollectionAssert.AreEqual(Array.Empty<ActivityLogMessage>(), log.GetRecent(Guid.NewGuid()).ToArray(),
+            "a table with no lines: nothing kept");
+    }
 }

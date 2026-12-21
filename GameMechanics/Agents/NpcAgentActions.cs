@@ -159,8 +159,9 @@ public sealed class AgentActionException(string message) : Exception(message);
 /// checked before the GM sees it and again when the GM approves (the table may have moved on),
 /// then runs the way the GM page would run it: the exchange through
 /// <see cref="ITargetingInteractionManager"/> and <see cref="CombatService"/>, a declaration
-/// through <see cref="RoundPhaseService"/>. Two exceptions are done at once, not proposed: a move on the
-/// battle map (<see cref="MoveAsync"/>; Rocky 2026-12-07) and a turn (<see cref="TurnAsync"/>).
+/// through <see cref="RoundPhaseService"/>. A few are done at once on the battle map, not proposed: a
+/// move (<see cref="MoveAsync"/>; Rocky 2026-12-07), a turn (<see cref="TurnAsync"/>), a token's posture
+/// (<see cref="SetPostureAsync"/>) and a door (<see cref="SetDoorAsync")).
 /// </summary>
 /// <remarks>
 /// Proposals never go to the shared activity log: players would see what the NPCs are about to do.
@@ -188,6 +189,7 @@ public class NpcAgentActions
     private readonly IDataPortal<Map.TokenMover> _tokenMover;
     private readonly IDataPortal<Map.TokenTurner> _tokenTurner;
     private readonly IDataPortal<Map.TokenPostureSetter> _postureSetter;
+    private readonly IDataPortal<Map.DoorSetter> _doorSetter;
     private readonly Map.TriggerPromptQueue _prompts;
     private readonly ISceneDal _sceneDal;
     private readonly PowerCastingService _casting;
@@ -220,6 +222,7 @@ public class NpcAgentActions
         IDataPortal<Map.TokenMover> tokenMover,
         IDataPortal<Map.TokenTurner> tokenTurner,
         IDataPortal<Map.TokenPostureSetter> postureSetter,
+        IDataPortal<Map.DoorSetter> doorSetter,
         Map.TriggerPromptQueue prompts,
         ISceneDal sceneDal,
         PowerCastingService casting,
@@ -244,6 +247,7 @@ public class NpcAgentActions
         _tokenMover = tokenMover;
         _tokenTurner = tokenTurner;
         _postureSetter = postureSetter;
+        _doorSetter = doorSetter;
         _unitOfWork = unitOfWork;
         _exchange = exchange;
         _queue = queue;
@@ -1116,6 +1120,86 @@ public class NpcAgentActions
             return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the disposition can't be changed now: {ex.Message}", proposal.Id);
         }
         return AgentActionResult.From(AgentActionOutcome.Done, done, proposal.Id);
+    }
+
+    #endregion
+
+    #region Speech
+
+    /// <summary>
+    /// Proposes a line of speech by an NPC (design/NPC_AGENT_MCP.md stage 9): the GM approves it like
+    /// every other proposal, and on approval the table's log carries it (the NPC's name as its source,
+    /// <see cref="ActivityCategory.Speech"/>), so the players hear it; a hidden NPC's line is the GM's
+    /// to see (<see cref="ActivityLogVisibility"/>). Not an action: no AP or FAT, no -1 AS for having
+    /// acted, and it doesn't break the NPC's concentration. Refused at once when the NPC is dead or
+    /// passed out (it can't speak) or <paramref name="toId"/> isn't at the table; on approval the dead
+    /// and passed-out check runs again with fresh state (the table may have moved on while the GM
+    /// decided).
+    /// </summary>
+    /// <param name="text">What the NPC says; trimmed, 1 to 500 characters.</param>
+    /// <param name="toId">The character it speaks to (one at the table), or null for the whole table.</param>
+    /// <exception cref="AgentActionException">The line is empty or too long, the NPC can't speak, or the addressee isn't at the table.</exception>
+    /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    public async Task<AgentActionResult> SayAsync(Guid tableId, int npcId, string text, int? toId,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var line = text?.Trim() ?? "";
+        if (line.Length == 0)
+            throw new AgentActionException("The line to say can't be empty.");
+        if (line.Length > 500)
+            throw new AgentActionException("The line to say is too long: 500 characters at most.");
+        var (npc, characters) = await FetchNpcAsync(tableId, npcId);
+        if (npc.IsDead || npc.IsPassedOut)
+            throw new AgentActionException($"{npc.Name} is {(npc.IsDead ? "dead" : "passed out")}: it can't speak.");
+        string? toName = null;
+        if (toId is { } targetId)
+        {
+            toName = characters.FirstOrDefault(c => c.CharacterId == targetId)?.CharacterName
+                ?? throw new AgentActionException($"Character {targetId} isn't at this table.");
+        }
+        var summary = toName == null
+            ? $"{npc.Name} says: \"{line}\""
+            : $"{npc.Name} says to {toName}: \"{line}\"";
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = npc.Name,
+            Kind = ProposalKind.Speech,
+            TargetId = toId,
+            Summary = summary
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        CharacterEdit speaker;
+        try
+        {
+            // The table may have moved on since the proposal: check again with fresh state
+            await RequireActiveTableAsync(tableId);
+            (speaker, _) = await FetchNpcAsync(tableId, npcId);
+            if (speaker.IsDead || speaker.IsPassedOut)
+                throw new AgentActionException($"{speaker.Name} is {(speaker.IsDead ? "dead" : "passed out")} now.");
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the line can't be said: {ex.Message}", proposal.Id);
+        }
+
+        // The table's log: the NPC's own name as its source; a hidden NPC is heard only by the GM. Read from the
+        // fresh NPC: one the GM hid while the proposal waited must not be heard by the players
+        _activityLog.Publish(new ActivityLogMessage
+        {
+            TableId = tableId,
+            Message = toName == null ? $"\"{line}\"" : $"To {toName}: \"{line}\"",
+            Source = speaker.Name,
+            Category = ActivityCategory.Speech,
+            GmOnly = ActivityLogVisibility.GmOnly(speaker)
+        });
+        return AgentActionResult.From(AgentActionOutcome.Done, summary, proposal.Id);
     }
 
     #endregion
@@ -2861,6 +2945,63 @@ public class NpcAgentActions
         DataPortalException { BusinessException: Csla.Security.SecurityException } => "it isn't allowed to change that token",
         DataPortalException dp => dp.BusinessExceptionMessage ?? dp.Message,
         Csla.Security.SecurityException => "it isn't allowed to change that token",
+        _ => ex.Message
+    }).TrimEnd('.');
+
+    /// <summary>
+    /// Opens or closes a door on the battle map (design/NPC_AGENT_MCP.md stage 6), at once (not a proposal,
+    /// as a move, a turn or a posture is), through <see cref="Map.DoorSetter"/>'s agent path: the NPC's token
+    /// is checked again inside the command's unit of work (an NPC token of the table, the door's reach, its
+    /// lock and tokens locked re-checked there). The door must be one the NPC sees (get_surroundings' Doors;
+    /// a secret one counts: NPCs are the GM's and know what is hidden), within its token's reach
+    /// (<see cref="Map.DoorSetter.ReachMeters"/>, nothing that stops movement in between), not locked (only
+    /// the GM unlocks doors) and not while the GM has locked token movement; in combat an NPC that can't act
+    /// is refused. Opening or closing is free, as it is for players: no AP, not an action. The table's log
+    /// says it; a hidden NPC's door use is the GM's to see (<see cref="ActivityLogVisibility"/>).
+    /// </summary>
+    /// <exception cref="AgentActionException">It can't (no map or token, locked, can't act, the door isn't one it sees, out of reach or locked).</exception>
+    /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    public async Task<AgentActionResult> SetDoorAsync(Guid tableId, int npcId, Threa.Dal.Dto.MapDoorState state, Guid? doorId)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        if (state == Threa.Dal.Dto.MapDoorState.Locked)
+            throw new AgentActionException(Map.WallMessages.OnlyGmLocks);
+        // In combat or out: a dead or passed-out NPC opens no doors (PlanDoorAsync's can't-act check is combat's)
+        if (npc.IsDead || npc.IsPassedOut)
+            throw new AgentActionException($"{npc.Name} is {(npc.IsDead ? "dead" : "passed out")}: it can't open or close a door.");
+        var plan = await _npcMap.PlanDoorAsync(tableId, npcId, npc.Name, state, doorId);
+        if (plan.Refusal is { } refusal)
+            throw new AgentActionException(refusal);
+        var word = state == Threa.Dal.Dto.MapDoorState.Open ? "open" : "closed";
+        var verb = word == "open" ? "opens" : "closes";
+        if (plan.AlreadyInState)
+            return AgentActionResult.From(AgentActionOutcome.Done, $"{npc.Name} finds the door already {word}.", null);
+        try
+        {
+            await _doorSetter.ExecuteAsync(tableId, plan.DoorId, state, plan.TokenId);
+        }
+        catch (Exception ex) when (ex is DataPortalException or Csla.Security.SecurityException)
+        {
+            throw new AgentActionException($"{npc.Name} can't {verb} the door: {DoorFailure(ex)}.");
+        }
+        // The table's log: one line, GM-only when the NPC is hidden from players (as its pre-use rolls are)
+        _activityLog.Publish(new ActivityLogMessage
+        {
+            TableId = tableId,
+            Message = $"{npc.Name} {verb} the door.",
+            Source = npc.Name,
+            GmOnly = ActivityLogVisibility.GmOnly(npc)
+        });
+        return AgentActionResult.From(AgentActionOutcome.Done, $"{npc.Name} {verb} the door.", null);
+    }
+
+    /// <summary>Why <see cref="Map.DoorSetter"/> didn't open or close the door, for the agent.</summary>
+    private static string DoorFailure(Exception ex) => (ex switch
+    {
+        DataPortalException { BusinessException: Csla.Security.SecurityException } => "it isn't allowed to use that door",
+        DataPortalException dp => dp.BusinessExceptionMessage ?? dp.Message,
+        Csla.Security.SecurityException => "it isn't allowed to use that door",
         _ => ex.Message
     }).TrimEnd('.');
 
