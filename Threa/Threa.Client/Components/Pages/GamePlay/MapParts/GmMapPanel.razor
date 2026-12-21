@@ -480,7 +480,7 @@
     private static string NpcBadgeClass(string? disposition) => disposition switch
     {
         "Friendly" => "bg-success",
-        "Neutral" => "bg-secondary",
+        "Neutral" => "bg-info text-dark", // not grey: grey is a hidden token's
         _ => "bg-danger"
     };
 }

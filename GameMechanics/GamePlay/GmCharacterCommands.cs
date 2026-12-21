@@ -605,4 +605,15 @@ public class NpcDispositionSetter : CommandBase<NpcDispositionSetter>
     {
         Change = await dispositions.SetAsync(tableId, characterId, disposition, null);
     }
+
+    /// <summary>
+    /// As above, publishing the character update under the calling page's <paramref name="sourceId"/>
+    /// (the page reloaded the NPC itself, so it skips its own update).
+    /// </summary>
+    [Execute]
+    private async Task ExecuteAsync(Guid tableId, int characterId, NpcDisposition disposition, string sourceId,
+        [Inject] NpcDispositionService dispositions)
+    {
+        Change = await dispositions.SetAsync(tableId, characterId, disposition, null, sourceId);
+    }
 }

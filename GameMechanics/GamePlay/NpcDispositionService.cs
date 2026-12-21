@@ -67,9 +67,15 @@ public class NpcDispositionService
     /// already has that disposition (<see cref="NpcDispositionChange.Changed"/> is false).
     /// </summary>
     /// <param name="byWhom">Who turns the NPC, named in the log line ("agent, GM approved"); null for none.</param>
-    /// <exception cref="InvalidOperationException">The character isn't an NPC, or isn't at the table.</exception>
-    public async Task<NpcDispositionChange> SetAsync(Guid tableId, int characterId, NpcDisposition disposition, string? byWhom)
+    /// <param name="sourceId">The caller's source id for the published character update (a page that
+    /// already reloaded skips its own update); null for the service's own.</param>
+    /// <exception cref="InvalidOperationException">The disposition isn't one of the three, or the character
+    /// isn't an NPC, or isn't at the table.</exception>
+    public async Task<NpcDispositionChange> SetAsync(Guid tableId, int characterId, NpcDisposition disposition, string? byWhom,
+        string? sourceId = null)
     {
+        if (!Enum.IsDefined(disposition))
+            throw new InvalidOperationException($"{(int)disposition} isn't a disposition: Hostile, Neutral or Friendly.");
         var changed = false;
         var gmOnly = false;
         var name = "";
@@ -103,16 +109,24 @@ public class NpcDispositionService
             Category = ActivityCategory.Announcement,
             GmOnly = gmOnly
         });
-        _notifier.Notify(tableId);
         // The token's ring colour on the maps, and the pages showing the NPC (the GM table's
         // disposition groups), follow the change whoever made it: the GM or an approved agent proposal
         _mapUpdates.CharactersChanged(tableId);
-        await PublishAsync(tableId, characterId, disposition);
+        await PublishAsync(tableId, characterId, disposition, sourceId);
+        // The change is saved: a failing watcher handler mustn't make it look as if it wasn't
+        try
+        {
+            _notifier.Notify(tableId);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Waking the NPC agent watcher after the disposition change of character {CharacterId} failed", characterId);
+        }
         return new NpcDispositionChange(true, characterId, name, disposition, message);
     }
 
     // Tells the pages showing the NPC to reload it (a failure only logs)
-    private async Task PublishAsync(Guid tableId, int characterId, NpcDisposition disposition)
+    private async Task PublishAsync(Guid tableId, int characterId, NpcDisposition disposition, string? sourceId)
     {
         if (_publisher == null)
             return;
@@ -126,7 +140,7 @@ public class NpcDispositionService
                 UpdateType = CharacterUpdateType.General,
                 CampaignId = tableId.ToString(),
                 Description = $"Now {disposition}",
-                SourceId = SourceId
+                SourceId = sourceId ?? SourceId
             });
         }
         catch (Exception ex)

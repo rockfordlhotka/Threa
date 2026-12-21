@@ -1105,7 +1105,11 @@ public class NpcAgentActions
             var (fresh, _) = await FetchNpcAsync(tableId, npcId);
             if (fresh.IsDead)
                 throw new AgentActionException($"{fresh.Name} is dead.");
-            done = (await _dispositions.SetAsync(tableId, npcId, disposition, "agent, GM approved")).Message;
+            var change = await _dispositions.SetAsync(tableId, npcId, disposition, "agent, GM approved");
+            // Turned some other way while the proposal waited: nothing was done
+            if (!change.Changed)
+                throw new AgentActionException(change.Message);
+            done = change.Message;
         }
         catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException)
         {

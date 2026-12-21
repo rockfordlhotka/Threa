@@ -74,7 +74,8 @@ An NPC token's ring is coloured by its disposition (`SceneView`'s `Disposition`,
 canvas as `disposition`; `threa-map.js`'s `npcColor`): **Hostile red** (the colour NPCs always had,
 `COLORS.npc`), **(default — Rocky to confirm)** Neutral grey (`npcNeutral` `0xb8b8b8`) and Friendly
 green (`npcFriendly` `0x5cb85c`). A disposition change redraws the ring. The GM map panel's NPC
-badge follows the same three colours (hidden stays grey).
+badge is red for Hostile, green for Friendly and **(default — Rocky to confirm)** light blue for
+Neutral, since grey already marks a hidden token there.
 
 ## What is NOT enforced
 

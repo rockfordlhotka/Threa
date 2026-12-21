@@ -136,8 +136,16 @@ public class NpcTurnWatcher
         using var signal = new SemaphoreSlim(0);
         void OnChanged(Guid id)
         {
-            if (id == tableId)
+            if (id != tableId)
+                return;
+            try
+            {
                 signal.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The wait returned while the event was being raised: nothing left to wake
+            }
         }
 
         void OnRollCallChanged(Guid id, Guid callId) => OnChanged(id);
