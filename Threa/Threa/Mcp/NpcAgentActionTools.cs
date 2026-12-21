@@ -35,6 +35,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string SetDisposition = "set_disposition";
     public const string Say = "say";
     public const string UseSkill = "use_skill";
+    public const string TakeAction = "take_action";
     public const string Rest = "rest";
     public const string Reload = "reload";
     public const string Unload = "unload";
@@ -48,6 +49,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string RecoverPool = "recover_pool";
     public const string JoinExtendedAction = "join_extended_action";
     public const string TakeStep = "take_step";
+    public const string LeaveExtendedAction = "leave_extended_action";
+    public const string CompleteExtendedAction = "complete_extended_action";
     public const string Move = "move";
     public const string Turn = "turn";
     public const string SetPosture = "set_posture";
@@ -341,6 +344,39 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             string.IsNullOrWhiteSpace(attribute) ? null : attribute.Trim(),
             targetValue, ParseCost(payWith), NotNegative(apBoost, nameof(apBoost)), NotNegative(fatBoost, nameof(fatBoost)),
             cancellationToken, noticeId));
+    }
+
+    [McpServerTool(Name = TakeAction, Title = "Take a named action", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes a named action by one of your NPCs - \"Bar the door\", \"Light the torch\" - as a player's " +
+                 "Anonymous Action does (design/ACTIONS.md \"How Long an Action Takes\"). `name` (trimmed, 1 to 80 characters) " +
+                 "says what it is; `rounds` says how long it takes: 0 one action (the default), 1 a full round, or N rounds. " +
+                 "One action needs an `attribute` to roll (STR, DEX, END, INT, ITT, WIL, PHY or SOC) against `targetValue` " +
+                 "(default 8): AS + 4dF+ vs TV, success at SV 0+. A full round or longer rolls nothing and takes effect at " +
+                 "the end of its last round, unless you name an `attribute` for it - then it is rolled then (its AS as it " +
+                 "stands then, and get_npc's LastConcentrationCheck has the result). A long action is the NPC's only " +
+                 "action that round: it holds the round's other AP, and an active defense or a failed Focus check spoils it. " +
+                 "It is an action (1 AP + 1 FAT, or 2 AP, plus boosts with an attribute, each +1 AS) and it ends any " +
+                 "concentration. Prefer `use_skill` when a skill fits (its own AS, its concentration and its light) and " +
+                 "`say` when the NPC is only talking; this is for what no skill covers." + WaitsForGm +
+                 " Refused at once (a tool error) on a bad name, rounds or attribute, or when the NPC can't act or pay.")]
+    public async Task<AgentActionResult> TakeActionAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("What the action is, in a few words (\"Bar the door\"): trimmed, 1 to 80 characters.")] string name,
+        [Description("How long it takes: 0 one action (the default), 1 a full round, or N rounds (2 or more).")] int rounds = 0,
+        [Description("An attribute for the roll: STR, DEX, END, INT, ITT, WIL, PHY or SOC. Required for one action; " +
+                    "leave out for a full round or longer that rolls nothing.")] string? attribute = null,
+        [Description("The target value (default 8, a standard task).")] int targetValue = GameRules.StandardTV,
+        [Description(PayWithDescription)] string? payWith = null,
+        [Description("Optional AP spent for +1 AS each (with an attribute).")] int apBoost = 0,
+        [Description("Optional FAT spent for +1 AS each (with an attribute).")] int fatBoost = 0,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.TakeActionAsync(tableId, npcId, Required(name, nameof(name)), rounds,
+            string.IsNullOrWhiteSpace(attribute) ? null : attribute.Trim(), targetValue, ParseCost(payWith),
+            NotNegative(apBoost, nameof(apBoost)), NotNegative(fatBoost, nameof(fatBoost)), cancellationToken));
     }
 
     [McpServerTool(Name = Treat, Title = "Give medical treatment", ReadOnly = false, Destructive = false,
@@ -741,6 +777,39 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             string.IsNullOrWhiteSpace(anySchool) ? null : anySchool.Trim(), cancellationToken));
     }
 
+    [McpServerTool(Name = LeaveExtendedAction, Title = "Leave an extended action", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs leaves a running extended action it takes part in (get_table_state's " +
+                 "ExtendedActions): its concentration on the action comes off with no penalty and it stops contributing. " +
+                 "On a ruin-on-break action (a ritual's, by default) leaving before it ends ruins it, and the proposal " +
+                 "says so for the GM to weigh. On approval ExtendedActionService makes it. The GM's approval comes first " +
+                 "(a default).")]
+    public async Task<AgentActionResult> LeaveExtendedActionAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The extended action's id, from get_table_state's ExtendedActions.")] int actionId,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.LeaveExtendedActionAsync(tableId, npcId, actionId, cancellationToken));
+    }
+
+    [McpServerTool(Name = CompleteExtendedAction, Title = "Complete an extended action", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your NPCs completes a running extended action it leads (get_table_state's " +
+                 "ExtendedActions gives its LeaderId): only the action's leader may (the GM can too, by hand). A ritual " +
+                 "begun from a power delivers its outcome as the cast's; any other undertaking just reports. On approval " +
+                 "ExtendedActionService makes it. The GM's approval comes first (a default).")]
+    public async Task<AgentActionResult> CompleteExtendedActionAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id.")] int npcId,
+        [Description("The extended action's id, from get_table_state's ExtendedActions.")] int actionId,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.CompleteExtendedActionAsync(tableId, npcId, actionId, cancellationToken));
+    }
+
     [McpServerTool(Name = BuyBackTime, Title = "Buy back time", ReadOnly = false, Destructive = false, Idempotent = false,
         OpenWorld = false, UseStructuredContent = true)]
     [Description("While the GM calls for buy-backs (round timeline stage BuyBackCall), proposes how many phases one of " +
@@ -801,7 +870,12 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "its effects) sees farther through it in its cone, the way the NPC faces. Lights: lights it sees burning (a light " +
                  "is seen farther than what it lights; a torch in the dark may be someone it doesn't see). LastSeen: where it " +
                  "last saw tokens it has lost sight of and how long ago (they may have moved: this isn't where they are); the " +
-                 "Doors it sees (Open, Closed, Locked); its own position and Facing (degrees clockwise from north, with " +
+                 "Doors it sees (Open, Closed, Locked); Hazards: the traps on the map it knows of (an NPC is the GM's and " +
+                 "knows what is hidden) - each region with a trigger that fires on its own, nearest first, at most 20: Id, " +
+                 "Name, its middle in squares, Meters to its nearest point from the NPC's token edge (0 when it stands in " +
+                 "it), Bearing and Compass, Inside, FiresOn (Anyone, PcsOnly or NpcsOnly: whose tokens it fires on), " +
+                 "HurtsNpcs (it fires on an NPC, so move steps round it) and the GM's Notes; Regions drawn by a power on a " +
+                 "place count too. Its own position and Facing (degrees clockwise from north, with " +
                  "FacingCompass; each character it sees has its Facing too), the map's size in squares and meters per square; in " +
                  "combat its Movement this round (moved, limit, left, the next sprint and whether it can take it). Light in the " +
                  "rules: each token's Light, the light the NPC sees it in (Bright; Dim: ranged attacks +1 TV, noticing -2 AS; " +
@@ -845,8 +919,11 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "a full-round sprint (25 m, no other action this round). Past what it may move, it stops short. Something on " +
                  "the map can stop it on the way (the result says where it stopped). The result says where it ended, how far it " +
                  "moved and what it paid. A prone NPC crawls: 1 m a round and no sprint, until it stands up (set_posture). " +
-                 "Refused (a tool error) while the GM has locked tokens, with no movement left this " +
-                 "round, or in combat when the NPC can't act.")]
+                 "It steps round the traps that would fire on it (get_surroundings' Hazards with HurtsNpcs; a region it " +
+                 "stands in or one the goal is in is never stepped round), and a way that only goes through one refuses the " +
+                 "move saying which: throughTraps true walks through them anyway. One that fires only on PCs is the NPCs' " +
+                 "side's trap, safe for them, and is walked over. Refused (a tool error) while the GM has locked tokens, " +
+                 "with no movement left this round, or in combat when the NPC can't act.")]
     public async Task<AgentActionResult> MoveAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,
@@ -861,6 +938,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional: the way it faces once it has moved, degrees clockwise from north (0 = up the map, 90 = " +
                      "east) or a compass point (N, NE, E, SE, S, SW, W, NW). Left out, it keeps facing as it does: moving " +
                      "doesn't turn it.")] string? facing = null,
+        [Description("Optional: walk through the traps that would fire on it (get_surroundings' Hazards with HurtsNpcs) " +
+                     "instead of stepping round them. Default false.")] bool throughTraps = false,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
@@ -882,7 +961,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                 "fullround" or "full-round" or "full round" => NpcSprintPolicy.FullRound,
                 _ => throw new McpException("sprint must be \"sprint\", \"none\" or \"fullround\".")
             };
-            var move = new NpcMoveRequest { ToX = x, ToY = y, TowardCharacterId = toward, MaxMeters = distance, Sprint = policy, Facing = faceTo };
+            var move = new NpcMoveRequest { ToX = x, ToY = y, TowardCharacterId = toward, MaxMeters = distance, Sprint = policy, Facing = faceTo, ThroughTraps = throughTraps };
             return actions.MoveAsync(tableId, npcId, move, string.IsNullOrWhiteSpace(payWith) ? null : ParseCost(payWith),
                 cancellationToken);
         });

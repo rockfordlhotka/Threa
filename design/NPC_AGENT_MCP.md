@@ -137,8 +137,8 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
 - One pending proposal per NPC per kind (per attack, for defenses). A proposal waits up to an
   hour for the GM, then it's withdrawn; so is one whose call or task the agent cancels.
 - Tools (`Threa/Threa/Mcp/NpcAgentActionTools.cs`): `attack`, `defend`, `buy_back_time`,
-  `act_in_next_phase`, `set_stance` (stage 4a), `use_skill` (stage 4b), `rest`, `reload` and
-  `unload` (stage 4c), `treat` (stage 4d), `equip` and `unequip` (stage 4e), `toggle_effect` and `use_item` (stage 4f), `move` (stage 6), `activate_power`, `counter_power`, `recover_pool`, `join_extended_action` and `take_step` (stage 7), and the read tools `get_proposals`, `get_ammo`, `get_inventory` and `get_surroundings` (stage 6). Results are `AgentActionResult`:
+  `act_in_next_phase`, `set_stance` (stage 4a), `use_skill` (stage 4b), `take_action` (4b-2), `rest`, `reload` and
+  `unload` (stage 4c), `treat` (stage 4d), `equip` and `unequip` (stage 4e), `toggle_effect` and `use_item` (stage 4f), `move` (stage 6), `activate_power`, `counter_power`, `recover_pool`, `join_extended_action`, `take_step`, `leave_extended_action` and `complete_extended_action` (stage 7), and the read tools `get_proposals`, `get_ammo`, `get_inventory` and `get_surroundings` (stage 6). Results are `AgentActionResult`:
   `Outcome` (Done, Rejected, Withdrawn, Failed, Cancelled), a message, and for an exchange the
   resolution (hit, AV, TV, SV, location, FAT/VIT damage, wounds).
 - The action tools run as **Tasks** when the client opts in (`WithTasks` with an
@@ -187,6 +187,33 @@ like a character"):
   pre-use skill the result says concentration began (no roll yet); the completion roll is logged
   for the GM only when the NPC is hidden from the players (`ActivityLogVisibility`; the start line too) and kept on the NPC, where the agent reads it: `get_npc`'s
   `LastConcentrationCheck` (the roll as logged, or why it wasn't rolled, interrupted included, with its game time; cleared when the next pre-use concentration starts).
+
+### 4b-2. Named actions: `take_action` (done)
+
+Players have an "Anonymous Action" (`AnonymousActionMode.razor`): a **named** action - "Light the
+torch", "Bar the door" - that takes one action, a full round or N rounds, with an optional attribute
+check (design/ACTIONS.md "How Long an Action Takes"). NPCs had only `use_skill`, which needs a skill
+or an attribute and no name.
+
+- **`take_action`** (`npcId`, `name` - trimmed, 1-80 characters -, `rounds`: 0 one action (the
+  default), 1 a full round, N >= `ActionDuration.MinRounds` N rounds, an optional `attribute` with
+  `targetValue` (8), `payWith`, `apBoost`/`fatBoost` - a boost needs the attribute) proposes the
+  action with the **same rules as that screen**:
+  - one action needs an attribute to roll, as the screen does;
+  - a long action with no attribute rolls nothing: `CombatService.TakeLongAction(npc, name, rounds,
+    cost)`, and what it did to the concentration it ended is the second log line;
+  - a long action with an attribute starts now and is rolled when its last round ends
+    (`CombatService.CheckAttribute(..., rounds, name)`, the name in the log line);
+  - one action with an attribute: `CombatService.CheckAttribute(npc, attribute, tv, cost, boost)`,
+    the log line naming the action in front of the attribute.
+- The screen's own refusals come back **before the GM sees the proposal** (`ActionDuration.Refusal`,
+  `CombatService.LongActionRefusal`, can't act, `CombatService.CannotPay`), as everywhere else. It is
+  an action (1 AP + 1 FAT, or 2 AP, plus boosts) and ends concentration, as the screen warns.
+- A proposal of kind `Action` ("named action", the panel's "Action"), summary
+  `{NPC}: {name} ({attribute} vs TV {tv}[, takes a full round], {cost})`; re-planned with fresh state
+  on approval (Failed "Approved, but the action can't be taken now: ..."). The result carries
+  `Check` with `TakesRounds` set for a long action (nothing rolled yet then), and the log line is
+  GM-only for a hidden NPC (`ActivityLogVisibility`), as the screen's is.
 
 ### 4c. Rest, reload and unload (done)
 
@@ -371,6 +398,20 @@ With a battle map up at the table (design/BATTLE_MAP.md, "Built (stage 10)"), an
   knows what is hidden, so there is no `search` tool and the server's Search (`MapSearch`) refuses an
   NPC. Notice TVs and what players' characters found never reach the agent; `get_surroundings` lists
   secret doors as Secret, as before.
+- **Hazards** (stage 11): "knows what is hidden" is now shown, not just assumed. `get_surroundings`
+  lists `Hazards` - each region on the active scene, on a layer in play (`MapLayers.RegionsInPlay`,
+  the map's own rule for what works; a region a power drew on a place counts), with at least one
+  trigger whose `When` isn't `Manual` (`MapHazards`): `Id`, `Name`, its middle in squares
+  (`RegionTriggers.Middle`), `Meters` to its nearest point from the NPC's token edge (0 when it stands
+  in it), `Bearing`/`Compass`, `Inside` (`RegionTriggers.Inside`), `FiresOn` (the `Who` its own
+  triggers agree on, `Anyone` when they differ), `HurtsNpcs` (a trigger for `Anyone` or `NpcsOnly`)
+  and the GM's `Notes`. Nearest first, at most 20.
+  **`move` steps round them**: by default the path search treats each region that fires on an NPC's
+  outline as blocking (`MapHazards.Outline`: a polygon's edges, a circle's as a 16-sided polygon),
+  except one the NPC is already inside or one that contains the goal point; a way that only goes
+  through one refuses the move naming the traps and saying `throughTraps: true` walks through anyway.
+  A region that fires only on PCs is never avoided: it is the NPCs' side's trap, safe for them, and a
+  place to lure PCs over. `throughTraps` (default false) skips the avoidance.
 
 ### 7. Powers (done)
 
@@ -401,8 +442,8 @@ GM-approved proposals like `attack`. There is no second casting path: `activate_
   and `PowerCost` (what the item's power-setting effects cost, in words; `toggle_effect` and `use_item` pay them, and
   their refusals reach the agent before the GM sees the proposal).
 
-**The tools** (all proposals, kind `Power`, `Counter`, `Gather` or `ExtendedStep`, in the GM's approval queue like
-every other NPC action, `NpcProposalsPanel`):
+**The tools** (all proposals, kind `Power`, `Counter`, `Gather`, `ExtendedStep`, `LeaveExtended` or
+`CompleteExtended`, in the GM's approval queue like every other NPC action, `NpcProposalsPanel`):
 
 - **`activate_power`**: a target, an area's, a place's or a chain's aim (`areaX`/`areaY` or `areaAtCharacterId`;
   `targets`, comma-separated character ids), the action's cost and boost, generic points (2 AP, 1 AP + 1 FAT or a
@@ -425,6 +466,18 @@ every other NPC action, `NpcProposalsPanel`):
   `get_table_state`' `ExtendedActions`; a step's skill, cost and boost, skipped components, and for a ritual the power
   poured in (`power`, `powerPool`, `anySchool`: mana, FAT or an outside source, all or nothing). Both go through the
   GM's approval (a default).
+- **`leave_extended_action`** and **`complete_extended_action`** (stage 11; design/POWERS.md "Built (stage 8a)",
+  "8b, rule 5"): the action's id. **Leave** goes through `ExtendedActionService.LeaveAsync` - the concentration comes
+  off with no penalty - and its proposal's summary warns when leaving ruins the action
+  (`ExtendedActions.LeavingRuins`: a ruin-on-break action's leaving is a break of it), as the leaving screen does.
+  **Complete** goes through `CompleteAsLeaderAsync`, so only the action's leader may (`get_table_state`'
+  `ExtendedActions` gives its `LeaderId`; the GM can too, by hand). The service's refusals (not in it, not running,
+  not the leader) come back at once where they can be read before the GM sees the proposal. Both are proposals, of
+  their own kinds (`LeaveExtended` and `CompleteExtended`: the queue holds one pending proposal per NPC per kind, and
+  a step waiting for the GM must not block a leave or a completion), and the service's authorization is the one
+  `JoinAsync` already uses (the table's GM, or the
+  character's player; an agent's principal acts for the NPCs at its table - `AccessChecks.CanAccessCharacterAsync` -
+  and is no wider for players).
 - **`defend`** with `defense "Power"` and `power`: the instant from `get_pending_attacks`' `Reactions`, cast as the
   defense.
 - **`wait_for_npc_turn`** reports what powers need: `Gathering` (an NPC gathers mana) and `ExtendedConcentration` (an
@@ -524,3 +577,23 @@ default), and for each seen token with `Kind == "PlayerCharacter"`, a `Character
   `attack` out of combat is still a proposal the GM approves or rejects (there is no combat-state
   refusal in the attack path), so a `Sighted` need says hail (`say`), hide or flee (`move`,
   `set_posture`) or raise the alarm (`say`), not "attack".
+
+### 11. Follow-ups: named actions, the lair's traps, leaving or finishing an undertaking (done)
+
+Three gaps a table ran into, each filled the way the rest of the agent is filled (a GM-approved
+proposal, the same services the screens use, the refusal before the queue):
+
+- **`take_action`** (4b-2): a named action, as a player's Anonymous Action is - the rules of that
+  screen, through `CombatService.TakeLongAction` / `CheckAttribute`, kind `Action`.
+- **The lair's traps** (stage 6): `get_surroundings`' `Hazards` and `move` stepping round the ones
+  that would fire on the NPC (`MapHazards`), with `throughTraps` to walk through anyway. An NPC is
+  the GM's and "knows what is hidden"; now it is told where they are.
+- **`leave_extended_action` / `complete_extended_action`** (stage 7): an NPC can leave an extended
+  action it is in, and - as its leader - complete one. `get_table_state`' `ExtendedActions` carries
+  the `LeaderId` so the agent knows whose to complete.
+
+Guidance with them (`SKILL.md`, and the server's `initialize` instructions in `Program.cs`): the
+`NpcPhase` need now lists what an NPC may do with its action instead of saying "attack"; a
+"Choosing an action" section says who does what (a caster casts, a fighter closes and strikes, the
+wounded fall back, spend AP knowing a defense may need some); and "NPCs know their lair" says to
+lure PCs over a `PcsOnly` trap and never say where one is unless the NPC would.

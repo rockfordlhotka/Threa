@@ -351,7 +351,9 @@ public class NpcTurnWatcher
                 if (acting.Count > 0)
                     items.Add(new Item($"phase:{round}:{phase}", "NpcPhase",
                         phase == 0
-                            ? $"Phase P, the primary phase: every NPC may take its regular action now (attack), or hold it for a later phase. NPCs: {Names(acting)}."
+                            ? $"Phase P, the primary phase: every NPC may take its action now - any one of them " +
+                              $"(attack, activate_power, move, reload, use_item, treat, take_action, rest, say...) " +
+                              $"- or hold it for a later phase. NPCs: {Names(acting)}."
                             : $"Phase {Phase(phase)}: {Names(acting)} act now.",
                         acting, Phase(phase)));
                 break;
@@ -419,26 +421,31 @@ public class NpcTurnWatcher
             {
                 var effect = character.Effects.FirstOrDefault(e => e.EffectType == Threa.Dal.Dto.EffectType.Concentration
                     && ConcentrationState.FromJson(e.BehaviorState)?.ConcentrationType == ExtendedActions.ConcentrationType);
-                var actionName = effect == null ? null : await ActionNameAsync(
+                var action = effect == null ? null : await ActionAsync(
                     ConcentrationState.FromJson(effect.BehaviorState)?.DeferredActionPayload);
+                // Review finding 8: the message lists every way out - take_step, leave_extended_action and,
+                // for the action's leader, complete_extended_action - not only the step
+                var options = action is { } some && some.LeaderId == id
+                    ? "take_step in it, leave_extended_action or - as its leader - complete_extended_action"
+                    : "take_step in it or leave_extended_action";
                 items.Add(new Item($"extended:{id}", "ExtendedConcentration",
-                    $"{name(id)} holds {actionName ?? "an extended action"}'s concentration (an extended action " +
-                    "under way; a broken concentration ends it). It may take_step in it (join_extended_action " +
-                    "joins another one).",
+                    $"{name(id)} holds {action?.Name ?? "an extended action"}'s concentration (an extended action " +
+                    $"under way; a broken concentration ends it). It may {options} " +
+                    "(join_extended_action joins another one).",
                     [id]));
             }
         }
         return items;
     }
 
-    // The name of an extended action by its id (from a concentration's payload), or null when it's gone
-    private async Task<string?> ActionNameAsync(string? payload)
+    // The extended action by the id a concentration's payload carries, or null when it's gone
+    private async Task<Threa.Dal.Dto.ExtendedAction?> ActionAsync(string? payload)
     {
         if (payload == null || !int.TryParse(payload, out var actionId))
             return null;
         try
         {
-            return (await _extendedActions.GetAsync(actionId)).Name;
+            return await _extendedActions.GetAsync(actionId);
         }
         catch (Threa.Dal.NotFoundException)
         {

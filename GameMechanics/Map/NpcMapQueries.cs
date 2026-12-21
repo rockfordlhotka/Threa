@@ -86,6 +86,13 @@ public sealed record NpcSurroundings
     /// </summary>
     public IReadOnlyList<NpcSeenLight> Lights { get; init; } = [];
 
+    /// <summary>
+    /// The traps on the map the NPC knows of (<see cref="NpcHazard"/>, <see cref="MapHazards"/>), nearest
+    /// first, at most 20: an NPC is the GM's and knows what is hidden, so it is told where they are and
+    /// <c>move</c> steps round the ones that would fire on it. Regions on a layer out of play are not here.
+    /// </summary>
+    public IReadOnlyList<NpcHazard> Hazards { get; init; } = [];
+
     /// <summary>Its movement this round (in combat).</summary>
     public NpcMovementLeft? Movement { get; init; }
 
@@ -170,6 +177,28 @@ public sealed record NpcSeenLight(double X, double Y, double Meters, int Bearing
 public sealed record NpcVisibleDoor(string Id, string Kind, string State, double X, double Y, double Meters, int Bearing, string Compass);
 
 /// <summary>
+/// A hazard the NPC knows of (<see cref="MapHazards"/>): a region on the scene with a trigger that could
+/// still fire on its own - a trap (a disarmed or a spent one is not). <c>X</c>/<c>Y</c> are its middle in squares; <c>Meters</c> is how far its nearest point is
+/// from the NPC's token, edge to edge (0 when it stands in it); <c>Bearing</c>/<c>Compass</c> the way to it;
+/// <c>Inside</c> whether the NPC's token middle is in it. <c>FiresOn</c>: whose tokens its own triggers fire
+/// on (Anyone, PcsOnly or NpcsOnly; Anyone when they differ). <c>HurtsNpcs</c>: it fires on an NPC, so
+/// <c>move</c> steps round it unless told to walk through (<c>throughTraps</c>). <c>Notes</c>: the GM's notes
+/// on the region, null when it has none.
+/// </summary>
+public sealed record NpcHazard(
+    Guid Id,
+    string Name,
+    double X,
+    double Y,
+    double Meters,
+    int Bearing,
+    string Compass,
+    bool Inside,
+    string FiresOn,
+    bool HurtsNpcs,
+    string? Notes);
+
+/// <summary>
 /// An NPC's movement this round (design/BATTLE_MAP.md "Built (stage 8)"): moved, the round's limit
 /// (the sprint taken, difficult terrain crossed), what's left; <c>NextSprint</c> (Sprint or FullRound)
 /// and the limit it would give (<c>SprintLimitMeters</c>), with why it can't be taken now (<c>SprintRefusal</c>).
@@ -211,6 +240,10 @@ public sealed record NpcMoveRequest
     /// <summary>Optional: the way it faces once it has moved, degrees clockwise from north (stage 13;
     /// null: it keeps facing as it does, a move doesn't turn it).</summary>
     public double? Facing { get; init; }
+
+    /// <summary>Walk through the traps that would fire on it (<see cref="MapHazards"/>): false (the default),
+    /// the way is planned round them and a way that only goes through one is refused.</summary>
+    public bool ThroughTraps { get; init; }
 }
 
 /// <summary>
@@ -457,6 +490,28 @@ public sealed class NpcMapQueries
                 return new NpcSeenLight(Round(l.Position.X / mps), Round(l.Position.Y / mps), Round(self.Center.DistanceTo(l.Position)), bearing, Compass(bearing));
             }).OrderBy(l => l.Meters).ToList();
 
+        // The lair's traps: an NPC is the GM's and knows what is hidden (MapSearch.NpcsDontSearch), so it is
+        // told where they are and move steps round the ones that would fire on it
+        var hazards = MapHazards.InPlay(ctx.Scene.Document)
+            .Select(region =>
+            {
+                var (mx, my) = RegionTriggers.Middle(region);
+                var middle = new MapPoint(mx * mps, my * mps);
+                var bearing = Bearing(self.Center, middle);
+                return new NpcHazard(
+                    region.Id,
+                    region.Name is { Length: > 0 } name ? name : "A trap",
+                    Round(mx), Round(my), Round(MapHazards.DistanceTo(self, region, mps)),
+                    bearing, Compass(bearing),
+                    RegionTriggers.Inside(ctx.Scene.Document, region, me.X, me.Y),
+                    MapHazards.FiresOn(region).ToString(),
+                    MapHazards.HurtsNpcs(region),
+                    region.Notes is { Length: > 0 } notes ? notes : null);
+            })
+            .OrderBy(h => h.Meters).ThenBy(h => h.Name)
+            .Take(20)
+            .ToList();
+
         NpcMovementLeft? movement = null;
         if (ctx.Table.IsInCombat)
         {
@@ -496,6 +551,7 @@ public sealed class NpcMapQueries
             LastSeen = markers.OrderBy(m => m.SecondsAgo).ThenBy(m => m.Meters).ToList(),
             Doors = doors.OrderBy(d => d.Meters).ToList(),
             Lights = lights,
+            Hazards = hazards,
             Movement = movement,
             LightHere = rules?.LightAt(me).ToString(),
             SeesInHere = rules?.SeesIn.ToString()
@@ -808,11 +864,53 @@ public sealed class NpcMapQueries
         if (request.MaxMeters is <= 0)
             return new NpcMovePlan { Refusal = "The distance to move must be more than 0 m." };
 
-        var search = MapPathfinding.Search(self.Center, goal, ctx.Walls, mps, ctx.Width, ctx.Height);
+        // The lair's traps (get_surroundings' Hazards): it steps round the ones that would fire on it, unless
+        // told to walk through. Never round one it stands in (an outline through its own position would wall
+        // it in, so a token on the trap's edge counts as in) or one an exact-point goal is in (it has to go
+        // there); a toward goal's point is the target's own middle and the NPC stops within reach, so its
+        // traps keep blocking and it stops at an edge square within reach - if no way is left, the refusal
+        // below says so. One that fires only on PCs is the NPCs' side's trap, safe for them.
+        var traps = request.ThroughTraps
+            ? []
+            : MapHazards.InPlay(ctx.Scene.Document)
+                .Where(r => MapHazards.HurtsNpcs(r)
+                    && !RegionTriggers.InsideOrEdge(ctx.Scene.Document, r, me.X, me.Y)
+                    && (goal.Accept != null
+                        || !RegionTriggers.Inside(ctx.Scene.Document, r, goal.Point.X / mps, goal.Point.Y / mps)))
+                .ToList();
+        // Their outlines block movement the way walls do (a trap is not seen, so it blocks no sight)
+        var pathWalls = traps.Count == 0
+            ? ctx.Walls
+            : [.. ctx.Walls, .. traps.SelectMany(t => MapHazards.Outline(t, mps))];
+
+        var search = MapPathfinding.Search(self.Center, goal, pathWalls, mps, ctx.Width, ctx.Height);
         if (search.Path is not { } path)
         {
+            // The search gave up (the map is too big for it to look round): "no way" isn't certain, and the
+            // traps may not be what's in the way - check this before the trap-specific answer below
             if (search.GaveUp)
                 return new NpcMovePlan { Refusal = $"The way there is too long to work out: move {npcName} closer first (in steps)." };
+            // Through the traps: is there a way at all? Then the traps are what's in the way, and saying so
+            // is better than "walls are in the way"
+            var through = traps.Count > 0
+                ? MapPathfinding.FindPath(self.Center, goal, ctx.Walls, mps, ctx.Width, ctx.Height)
+                : null;
+            if (through != null)
+            {
+                var crossed = RegionTriggers.Crossings(ctx.Scene.Document, ToSquares(through, mps))
+                    .Select(c => c.Region)
+                    .Where(traps.Contains)
+                    .Select(r => r.Name is { Length: > 0 } name ? name : "a trap")
+                    .Distinct()
+                    .ToList();
+                if (crossed.Count == 0)
+                    crossed.Add("a trap"); // the way round is blocked by a trap's outline it only grazes
+                return new NpcMovePlan
+                {
+                    Refusal = $"{npcName} can't get {destination} without setting off " +
+                              $"{string.Join(" and ", crossed)}; throughTraps: true walks through them anyway."
+                };
+            }
             // Would it get there with the doors it sees open? Then a closed door is in the way (a door
             // it doesn't see, a secret one above all, stays shut: the answer mustn't give it away)
             var eye = (await SightAsync(ctx, npcId))?.Eye;
@@ -893,11 +991,11 @@ public sealed class NpcMapQueries
         IReadOnlyList<MapPoint> way = path;
         var stopsShort = allowed.Budget < wanted - MapMovement.ToleranceMeters;
         if (stopsShort)
-            way = MapPathfinding.Cut(path, allowed.Budget, ctx.Walls, mps, ctx.Width, ctx.Height, Free);
+            way = MapPathfinding.Cut(path, allowed.Budget, pathWalls, mps, ctx.Width, ctx.Height, Free);
         else if (!Free(path[^1]))
         {
             // The spot it heads for is taken (where it last saw someone): the nearest free square short of it
-            way = MapPathfinding.Cut(path, wanted - mps / 2, ctx.Walls, mps, ctx.Width, ctx.Height, Free);
+            way = MapPathfinding.Cut(path, wanted - mps / 2, pathWalls, mps, ctx.Width, ctx.Height, Free);
             stopsShort = true;
         }
         var (meters, difficultPart) = MapMovement.Measure(ctx.Scene.Document, ToSquares(way, mps));
@@ -907,7 +1005,7 @@ public sealed class NpcMapQueries
             var easier = Allow(difficult: false);
             if (easier.Budget > allowed.Budget + MapMovement.ToleranceMeters)
             {
-                var longer = MapPathfinding.Cut(path, easier.Budget, ctx.Walls, mps, ctx.Width, ctx.Height, Free);
+                var longer = MapPathfinding.Cut(path, easier.Budget, pathWalls, mps, ctx.Width, ctx.Height, Free);
                 var measured = MapMovement.Measure(ctx.Scene.Document, ToSquares(longer, mps));
                 if (!measured.Difficult && measured.Meters > meters + MapMovement.ToleranceMeters)
                 {

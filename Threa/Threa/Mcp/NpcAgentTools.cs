@@ -26,7 +26,9 @@ public sealed class NpcAgentTools(NpcAgentView view, GameMechanics.Messaging.IAc
                  "the current and next phase around the primary phase P (\"P-2\", \"P\", \"P+1\") and who acts in which phase. " +
                  "ExtendedActions: the extended actions running at the table (design/POWERS.md \"Built (stage 8a)\": " +
                  "id, name, kind, participants, the step TV now, the risk track with how much a failed step adds, " +
-                 "and whose step the GM has called for) - take_step works them, join_extended_action joins them.")]
+                 "LeaderId (whose to complete) and whose step the GM has called for) - take_step works them, " +
+                 "join_extended_action joins them, leave_extended_action leaves one and complete_extended_action " +
+                 "finishes one its NPC leads.")]
     public Task<AgentTableState> GetTableStateAsync() => view.GetTableStateAsync(TableId);
 
     [McpServerTool(Name = "get_npc", Title = "Get NPC",

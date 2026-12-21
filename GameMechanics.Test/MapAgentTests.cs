@@ -1352,6 +1352,199 @@ public class MapAgentTests : TestBase
         Assert.AreEqual("Rejected", (await treat).Outcome);
     }
 
+    // ----- hazards: the lair's traps (get_surroundings' Hazards, move stepping round them) -----
+
+    /// <summary>Adds a region to a scene's document (points in squares), as the GM's map editor does.</summary>
+    private async Task<int> WithRegionAsync(int sceneId, MapRegionDto region)
+    {
+        var scene = await SceneDal.GetSceneAsync(sceneId);
+        scene.Document.Regions.Add(region);
+        await SceneDal.SaveSceneDocumentAsync(scene);
+        return sceneId;
+    }
+
+    private static MapRegionDto Region(string name, double x0, double y0, double x1, double y1,
+        params MapRegionTriggerDto[] triggers) => new()
+    {
+        Id = Guid.NewGuid(), Name = name, Shape = MapRegionShape.Rectangle,
+        Points = [new() { X = x0, Y = y0 }, new() { X = x1, Y = y1 }], Triggers = triggers.ToList()
+    };
+
+    private static MapRegionTriggerDto Trigger(MapTriggerWhen when, MapTriggerWho who = MapTriggerWho.Anyone) =>
+        new() { Id = Guid.NewGuid(), When = when, Who = who };
+
+    private NpcMapQueries Maps => Services!.GetRequiredService<NpcMapQueries>();
+
+    [TestMethod]
+    public async Task GetSurroundings_Hazards_ListsTheTrapsAndNotARegionOnlyTheGMFires()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 12.5, 12.5));
+        // A pressure plate on the way, and a region the GM fires by hand only
+        await WithRegionAsync(sceneId, Region("Pressure plate", 4, 0, 6, 3, Trigger(MapTriggerWhen.TokenEnters)));
+        await WithRegionAsync(sceneId, Region("The vault", 10, 10, 14, 14, Trigger(MapTriggerWhen.Manual)));
+
+        var s = await Actions.GetSurroundingsAsync(w.TableId, w.Goblin);
+
+        Assert.IsTrue(s.OnMap);
+        var hazard = s.Hazards.Single();
+        Assert.AreEqual("Pressure plate", hazard.Name);
+        Assert.AreEqual((5, 1.5), (hazard.X, hazard.Y), "its middle, in squares");
+        Assert.AreEqual("Anyone", hazard.FiresOn);
+        Assert.IsTrue(hazard.HurtsNpcs, "it fires on an NPC");
+        Assert.IsFalse(hazard.Inside, "the NPC stands clear of it");
+        Assert.AreEqual(90, hazard.Bearing);
+        Assert.AreEqual("E", hazard.Compass);
+        Assert.IsGreaterThan(0.0, hazard.Meters, "edge to edge from the NPC's token");
+        Assert.IsNull(hazard.Notes, "the GM wrote no notes on it");
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_Hazards_FiresOnAndNotesAsTheGmSetThem()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
+        var scene = await SceneDal.GetSceneAsync(sceneId);
+        var region = Region("Pit", 1, 1, 2, 2, Trigger(MapTriggerWhen.TokenEndsRoundInside, MapTriggerWho.NpcsOnly));
+        region.Notes = "A pit under the tile";
+        await WithRegionAsync(sceneId, region);
+
+        var s = await Maps.GetSurroundingsAsync(w.TableId, w.Goblin, "Goblin");
+
+        var hazard = s.Hazards.Single();
+        Assert.IsTrue(hazard.Inside, "the NPC stands in it");
+        Assert.AreEqual(0.0, hazard.Meters, 1e-9, "0 when it stands inside");
+        Assert.AreEqual("NpcsOnly", hazard.FiresOn);
+        Assert.IsTrue(hazard.HurtsNpcs);
+        Assert.AreEqual("A pit under the tile", hazard.Notes);
+    }
+
+    [TestMethod]
+    public async Task GetSurroundings_Hazards_ADisarmedOrSpentTrapIsNotAHazard()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
+        // A plate the GM has disarmed and a once-only one that has fired: neither could fire again, so
+        // neither is a hazard (the checks RegionTriggers.Fires makes)
+        var disarmed = Region("Disarmed plate", 4, 0, 6, 3, Trigger(MapTriggerWhen.TokenEnters));
+        disarmed.Triggers[0].Armed = false;
+        var spent = Region("Spent plate", 8, 0, 10, 3, Trigger(MapTriggerWhen.TokenEnters));
+        spent.Triggers[0].OnceOnly = true;
+        spent.Triggers[0].Fired = true;
+        await WithRegionAsync(sceneId, disarmed);
+        await WithRegionAsync(sceneId, spent);
+        await WithRegionAsync(sceneId, Region("Pressure plate", 12, 0, 14, 3, Trigger(MapTriggerWhen.TokenEnters)));
+
+        var s = await Maps.GetSurroundingsAsync(w.TableId, w.Goblin, "Goblin");
+
+        var hazard = s.Hazards.Single();
+        Assert.AreEqual("Pressure plate", hazard.Name, "Only the trap that could still fire is listed");
+    }
+
+    [TestMethod]
+    public async Task Move_PastATrapThatFiresOnNpcs_GoesRoundIt()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 8.5, 1.5));
+        // A pressure plate right across the straight way to Alia
+        await WithRegionAsync(sceneId, Region("Pressure plate", 4, 0, 6, 3, Trigger(MapTriggerWhen.TokenEnters)));
+
+        var plan = await Maps.PlanMoveAsync(w.TableId, w.Goblin, "Goblin",
+            new NpcMoveRequest { TowardCharacterId = w.Alia }, _ => null);
+
+        Assert.IsNull(plan.Refusal, plan.Refusal);
+        Assert.IsTrue(plan.AroundWalls, "the way goes round the plate");
+        var result = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia });
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual(7.5, token.X, 0.05, "within reach of Alia");
+    }
+
+    [TestMethod]
+    public async Task Move_TheOnlyWayIsThroughATrap_RefusedSaysSo_ThroughTrapsGoesThrough()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId,
+            [Wall(0, 0, 20, 0), Wall(0, 3, 20, 3)], (w.Goblin, 1.5, 1.5), (w.Alia, 10.5, 1.5));
+        // The corridor's only crossing is a plate that fires on whoever enters
+        await WithRegionAsync(sceneId, Region("Pressure plate", 4, 0, 6, 3, Trigger(MapTriggerWhen.TokenEnters)));
+
+        var plan = await Maps.PlanMoveAsync(w.TableId, w.Goblin, "Goblin",
+            new NpcMoveRequest { TowardCharacterId = w.Alia }, _ => null);
+
+        Assert.IsNotNull(plan.Refusal);
+        StringAssert.Contains(plan.Refusal, "Pressure plate");
+        StringAssert.Contains(plan.Refusal, "throughTraps: true");
+
+        var through = await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia, ThroughTraps = true });
+        Assert.AreEqual("Done", through.Outcome, through.Message);
+        Assert.AreEqual(9.5, (await TokenOfAsync(sceneId, w.Goblin)).X, 0.05);
+    }
+
+    [TestMethod]
+    public async Task Move_ATrapThatFiresOnlyOnPcs_IsWalkedOver()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId,
+            [Wall(0, 0, 20, 0), Wall(0, 3, 20, 3)], (w.Goblin, 1.5, 1.5), (w.Alia, 10.5, 1.5));
+        // The PCs' side's trap: safe for the NPCs, and a place to lure them over
+        await WithRegionAsync(sceneId, Region("Pressure plate", 4, 0, 6, 3,
+            Trigger(MapTriggerWhen.TokenEnters, MapTriggerWho.PcsOnly)));
+
+        var plan = await Maps.PlanMoveAsync(w.TableId, w.Goblin, "Goblin",
+            new NpcMoveRequest { TowardCharacterId = w.Alia }, _ => null);
+
+        Assert.IsNull(plan.Refusal, plan.Refusal);
+        Assert.IsFalse(plan.AroundWalls, "straight over it: it is safe for them");
+        Assert.AreEqual("Done", (await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia })).Outcome);
+    }
+
+    [TestMethod]
+    public async Task Move_ADisarmedOrSpentTrapOnTheWay_IsNotSteppedRound()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 12.5, 1.5));
+        // Plates right across the straight way, one disarmed and one spent: neither could fire, so
+        // neither is a hazard and the way is not planned round them
+        var disarmed = Region("Disarmed plate", 4, 0, 6, 3, Trigger(MapTriggerWhen.TokenEnters));
+        disarmed.Triggers[0].Armed = false;
+        var spent = Region("Spent plate", 7, 0, 9, 3, Trigger(MapTriggerWhen.TokenEnters));
+        spent.Triggers[0].OnceOnly = true;
+        spent.Triggers[0].Fired = true;
+        await WithRegionAsync(sceneId, disarmed);
+        await WithRegionAsync(sceneId, spent);
+
+        var plan = await Maps.PlanMoveAsync(w.TableId, w.Goblin, "Goblin",
+            new NpcMoveRequest { TowardCharacterId = w.Alia }, _ => null);
+
+        Assert.IsNull(plan.Refusal, plan.Refusal);
+        Assert.IsFalse(plan.AroundWalls, "A trap that can't fire is not in the way: it walks straight over");
+    }
+
+    [TestMethod]
+    public async Task Move_TowardATargetStandingInATrap_StopsAtItsEdgeNotAcrossIt()
+    {
+        var w = await SetupAsync(combat: false);
+        // Alia stands in the pit; the Goblin's way to her keeps the pit's outline in the way (review
+        // finding 4: the goal exclusion read a toward goal's point - her own middle - as a place the NPC
+        // had to go, and walked it across the pit)
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 5.5, 1.5));
+        var pit = Region("Pit", 4, 0, 6, 3, Trigger(MapTriggerWhen.TokenEnters));
+        await WithRegionAsync(sceneId, pit);
+
+        var plan = await Maps.PlanMoveAsync(w.TableId, w.Goblin, "Goblin",
+            new NpcMoveRequest { TowardCharacterId = w.Alia }, _ => null);
+
+        Assert.IsNull(plan.Refusal, plan.Refusal);
+        Assert.IsTrue(plan.EndsInReach, "it stops within reach of Alia");
+        var doc = (await SceneDal.GetSceneAsync(sceneId)).Document;
+        Assert.IsTrue(plan.Path.All(p => !RegionTriggers.Inside(doc, pit, p.X, p.Y)), "the way never enters the pit");
+
+        Assert.AreEqual("Done", (await MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia })).Outcome);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.IsFalse(RegionTriggers.Inside(doc, pit, token.X, token.Y), "it stands at the pit's edge, not across it");
+    }
+
     // ----- MapPathfinding -----
 
     private static readonly IReadOnlyList<MapWall> NoWalls = [];
