@@ -295,10 +295,13 @@ public class DalHardeningTests : TestBase
                 '{{""isRangedWeapon"":true,""rangedSkill"":""archery"",""ammoType"":""{ammoType}"",""capacity"":1,""reloadType"":""SingleRound""{settings}}}'))";
         await ExecuteAsync($@"
             DELETE FROM SchemaVersion WHERE Version >= 35;
-            INSERT OR IGNORE INTO Skills (Id, Name, Json) VALUES ('polearms', 'Polearms', '{{""Id"":""polearms"",""Name"":""Polearms""}}');
+            INSERT OR IGNORE INTO Skills (Id, Name, Json) VALUES ('polearms', 'Polearms', '{{""Id"":""polearms"",""Name"":""Polearms""}}'),
+                ('rifle', 'Rifle', '{{""Id"":""rifle"",""Name"":""Rifle"",""Category"":1,""Trained"":5,""Untrained"":6,""PrimaryAttribute"":""DEX"",""IsSpecialized"":true}}');
             INSERT INTO ItemTemplates (Id, Json) VALUES
                 {Weapon(701, "Long bow", "Arrow", @",""acceptsLooseAmmo"":false")},
                 {Weapon(702, "Heavy crossbow", "Heavy bolt")},
+                (711, json_object('Name', 'Shotgun', 'ItemType', 1, 'CustomProperties',
+                    '{{""isRangedWeapon"":true,""rangedSkill"":""shotgun"",""ammoType"":""12 gauge"",""reloadType"":""SingleRound""}}')),
                 {Weapon(703, "Pistol 9mm", "9mm")},
                 {Weapon(704, "Slingshot", "Stone")},
                 {Weapon(705, "Spear", "", @",""isThrown"":true", "staff")},
@@ -322,7 +325,7 @@ public class DalHardeningTests : TestBase
         Assert.AreEqual("polearms", first.Single(t => t.Id == 705).RelatedSkill);
         Assert.AreEqual("hand-to-hand", first.Single(t => t.Id == 701).RelatedSkill);
 
-        var added = first.Where(t => t.Id > 710).ToList();
+        var added = first.Where(t => t.Id > 711).ToList();
         CollectionAssert.AreEquivalent(new[] { "Arrow", "Heavy crossbow bolt" }, added.Select(t => t.Name).ToArray(),
             "only for the stored weapons, and not where the GM has a round of the type");
         var arrow = added.Single(t => t.Name == "Arrow");
@@ -332,10 +335,16 @@ public class DalHardeningTests : TestBase
         Assert.IsTrue(new AmmoCompatibilityValidator().CanLoadLooseAmmoIntoWeapon(round, bow).IsValid);
         Assert.AreEqual(0, round.DamageModifier);
 
+        var shotgun = await Services!.GetRequiredService<ISkillDal>().GetSkillAsync("shotgun");
+        Assert.AreEqual("Shotgun", shotgun!.Name);
+        Assert.AreEqual((SkillCategory.Combat, 5, 6, "DEX", true),
+            (shotgun.Category, shotgun.Trained, shotgun.Untrained, shotgun.PrimaryAttribute, shotgun.IsSpecialized), "as Rifle");
+
         // Run again: nothing more
         await ExecuteAsync("DELETE FROM SchemaVersion WHERE Version >= 35;");
         await RestartAsync();
         Assert.AreEqual(first.Count, (await dal.GetAllTemplatesAsync()).Count);
+        Assert.AreEqual(1L, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Name = 'Shotgun'"));
 
         // A database instance checks its schema once: open the file again, as an app restart would
         async Task RestartAsync()

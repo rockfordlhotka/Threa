@@ -18,11 +18,7 @@ public class ItemDataFileTests
     // The files have no quoted cells in the columns' way: a plain split reads them
     private static List<Dictionary<string, string>> Read(string file)
     {
-        var folder = new DirectoryInfo(AppContext.BaseDirectory);
-        while (folder != null && !File.Exists(Path.Combine(folder.FullName, "Threa.sln")))
-            folder = folder.Parent;
-        Assert.IsNotNull(folder, "the repository's root");
-        var lines = File.ReadAllLines(Path.Combine(folder.FullName, "data", file)).Where(l => l.Length > 0).ToList();
+        var lines = Lines(file);
         var head = lines[0].Split(',');
         return [.. lines.Skip(1).Select(l => l.Split(',')).Select(cells =>
         {
@@ -30,6 +26,18 @@ public class ItemDataFileTests
             return head.Zip(cells).ToDictionary(p => p.First, p => p.Second);
         })];
     }
+
+    private static List<string> Lines(string file)
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder != null && !File.Exists(Path.Combine(folder.FullName, "Threa.sln")))
+            folder = folder.Parent;
+        Assert.IsNotNull(folder, "the repository's root");
+        return [.. File.ReadAllLines(Path.Combine(folder.FullName, "data", file)).Where(l => l.Length > 0)];
+    }
+
+    // Only the ids: skills.csv has names with commas in quotes
+    private static List<string> SkillIds() => [.. Lines("skills.csv").Skip(1).Select(l => l.Split(',')[0])];
 
     [TestMethod]
     public void RangedWeapons_CanBeLoadedWithAmmoInTheFiles()
@@ -52,6 +60,20 @@ public class ItemDataFileTests
             Assert.IsTrue(rounds.Contains(container["AmmoType"]), $"{container["Name"]}: no {container["AmmoType"]} ammunition");
             Assert.AreEqual(container["AmmoType"], container["AllowedAmmoTypes"], container["Name"]);
         }
+    }
+
+    [TestMethod]
+    [DataRow("Shotgun 12 gauge")]
+    [DataRow("Rifle 5mm")]
+    [DataRow("Long bow")]
+    [DataRow("Spear")]
+    [DataRow("Javelin")]
+    public void RangedWeapons_UseSkillsInTheFiles(string name)
+    {
+        var skills = SkillIds();
+        var weapon = Read("ranged-weapons.csv").Single(w => w["Name"] == name);
+        CollectionAssert.Contains(skills, weapon["Skill"]);
+        CollectionAssert.Contains(skills, weapon["MeleeSkill"]);
     }
 
     [TestMethod]

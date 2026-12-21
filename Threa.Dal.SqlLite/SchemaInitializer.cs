@@ -59,7 +59,7 @@ internal static class SchemaInitializer
         new(32, "Powers: the starter spells (the reviewed set, seeded per school)", AddStarterSpells),
         new(33, "Retire the old magic tables (powers stage 13)", RetireOldMagicTables, RetireOldMagicTables),
         new(34, "The color's damage type (powers stage 10c, decision 51): the five core schools' defaults", AddSchoolDamageTypes),
-        new(35, "Bows, crossbows, slings and other weapons loaded by hand take loose rounds; arrows, bolts and stones for them", WireLooseAmmo),
+        new(35, "Bows, crossbows, slings and other weapons loaded by hand take loose rounds; arrows, bolts and stones for them; the Shotgun skill", WireLooseAmmo),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -1080,6 +1080,7 @@ internal static class SchemaInitializer
     // - A weapon loaded a round at a time takes loose rounds, unless a magazine of its ammo type exists (the 9mm pistol,
     //   which is loaded from its magazine). A quiver, clip or speedloader isn't one: rounds are taken out of it.
     // - The ammunition a stored weapon takes is added when no template of that type is stored (the GM's own is kept).
+    // - The shotgun is shot with "shotgun", which wasn't a skill: it becomes one, as Rifle is (Rocky 2026-12-21).
     // - Deleted (inactive) templates don't count: the game doesn't show them.
     //   It adds no damage of its own: a bow's damage is the bow's, a gun's is its round's.
     // - The spear's and javelin's melee skill was "staff", which isn't a skill: it is polearms, as the Staff's.
@@ -1114,12 +1115,14 @@ internal static class SchemaInitializer
         }
 
         var takenTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usesShotgun = false;
         foreach (var (id, json, settings) in templates)
         {
             if (settings == null || !Flag(settings, "isRangedWeapon") || Flag(settings, "isThrown")
                 || Text(settings, "ammoType") is not { Length: > 0 } type)
                 continue;
             takenTypes.Add(type);
+            usesShotgun |= string.Equals(Text(settings, "rangedSkill"), "shotgun", StringComparison.OrdinalIgnoreCase);
             if (Flag(settings, "acceptsLooseAmmo") || magazineTypes.Contains(type)
                 || !string.Equals(Text(settings, "reloadType"), "SingleRound", StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -1133,6 +1136,12 @@ internal static class SchemaInitializer
         AddRound("Light crossbow bolt", "Bolt for a light crossbow", "Light bolt", "Piercing", 0.08m, 0.03m, 3);
         AddRound("Heavy crossbow bolt", "Bolt for a heavy crossbow", "Heavy bolt", "Piercing", 0.08m, 0.03m, 3);
         AddRound("Sling stone", "Smooth stone for a slingshot", "Stone", "Bashing", 0.1m, 0.01m, 0);
+
+        if (usesShotgun)
+            Execute(connection, transaction, @"
+                INSERT INTO Skills (Id, Name, Json)
+                SELECT 'shotgun', 'Shotgun', json_set(Json, '$.Id', 'shotgun', '$.Name', 'Shotgun') FROM Skills
+                 WHERE Id = 'rifle' AND NOT EXISTS (SELECT 1 FROM Skills WHERE Id = 'shotgun' OR Name = 'shotgun' COLLATE NOCASE)");
 
         if (Count("SELECT COUNT(*) FROM Skills WHERE Id = 'staff' OR Name = 'staff' COLLATE NOCASE") == 0
             && Count("SELECT COUNT(*) FROM Skills WHERE Id = 'polearms'") > 0)
