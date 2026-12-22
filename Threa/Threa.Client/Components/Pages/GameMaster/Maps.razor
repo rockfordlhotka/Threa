@@ -41,12 +41,13 @@
         </form>
         <div class="d-flex gap-2 align-items-center mt-2">
             <label class="form-label mb-0 text-nowrap" for="import-map">Or import a map file</label>
-            <InputFile id="import-map" class="form-control form-control-sm" style="max-width: 24rem;"
-                       accept=".dd2vtt,.uvtt,.df2vtt" OnChange="ImportAsync" disabled="@busy" data-testid="import-map" />
+            <InputFile id="import-map" class="form-control form-control-sm" style="max-width: 24rem;" multiple
+                       accept=".dd2vtt,.uvtt,.df2vtt,.json,.png,.jpg,.jpeg,.webp" OnChange="ImportAsync" disabled="@busy" data-testid="import-map" />
         </div>
         <div class="form-text">
             Universal VTT (.dd2vtt from Inkarnate, Dungeondraft or Dungeon Alchemist; .uvtt; .df2vtt): the image,
             grid, walls, doors and lights. Name it with the box above, or it takes the file's name.
+            A Foundry VTT scene (right-click the scene, Export Data) is chosen together with its image file.
         </div>
    </div>
 </div>
@@ -174,22 +175,41 @@ else
         }
     }
 
-    // A Universal VTT file becomes a new map; then its setup page opens to check the grid
+    // A map file becomes a new map; then its setup page opens to check the grid. A Foundry scene
+    // is chosen together with its image file (it names its image by path and does not carry it).
     private async Task ImportAsync(InputFileChangeEventArgs e)
     {
-        var file = e.File;
         errorMessage = null;
-        if (file.Size > UniversalVtt.MaxFileBytes)
+        var files = e.GetMultipleFiles(Math.Max(1, e.FileCount));
+        var choice = MapImportFiles.Choose(files.Select(f => f.Name).ToList());
+        if (!choice.Success)
+        {
+            errorMessage = choice.Error;
+            return;
+        }
+        var mapFile = files[choice.MapFileIndex];
+        if (mapFile.Size > UniversalVtt.MaxFileBytes)
         {
             errorMessage = MapImportService.TooLargeMessage;
+            return;
+        }
+        var imageFile = choice.ImageFileIndex is { } imageIndex ? files[imageIndex] : null;
+        if (imageFile != null && imageFile.Size > MapImageService.MaxBytes)
+        {
+            errorMessage = MapImageService.TooLargeMessage;
             return;
         }
         busy = true;
         try
         {
-            var name = string.IsNullOrWhiteSpace(newName) ? System.IO.Path.GetFileNameWithoutExtension(file.Name) : newName.Trim();
-            await using var stream = file.OpenReadStream(UniversalVtt.MaxFileBytes);
-            var result = await importService.ImportAsync(stream, null, name);
+            // A Foundry scene takes the name box, else the scene's name, else the file's name;
+            // a Universal VTT file takes the name box, else the file's name
+            var boxName = string.IsNullOrWhiteSpace(newName) ? null : newName.Trim();
+            var fileName = System.IO.Path.GetFileNameWithoutExtension(mapFile.Name);
+            await using var stream = mapFile.OpenReadStream(UniversalVtt.MaxFileBytes);
+            var result = choice.IsFoundryScene
+                ? await importService.ImportFoundryAsync(stream, imageFile == null ? null : () => imageFile.OpenReadStream(MapImageService.MaxBytes), null, boxName, fileName)
+                : await importService.ImportAsync(stream, null, boxName ?? fileName);
             if (result.MapId is { } id)
             {
                 newName = string.Empty;

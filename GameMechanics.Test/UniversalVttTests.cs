@@ -233,6 +233,50 @@ public class UniversalVttTests : TestBase
     }
 
     [TestMethod]
+    public async Task ApplyTo_ReImport_ReplacesImportedRegionsAndKeepsTheRest()
+    {
+        // A Foundry scene put regions on the map; a Universal VTT file replaces the image and the
+        // grid, so the imported regions go too and the ones drawn in Threa stay
+        var file = await UniversalVtt.ParseAsync(StreamOf(File()));
+        var doc = MapEdit.NewDocument();
+        UniversalVtt.ApplyTo(doc, file, 7, 400, 300, merged: false);
+        var imported = new MapRegionDto { Id = Guid.NewGuid(), Name = "Mud", Shape = MapRegionShape.Circle, Points = { new() { X = 1, Y = 1 } }, Radius = 2, Imported = true };
+        var mine = new MapRegionDto { Id = Guid.NewGuid(), Name = "GM's pit", Shape = MapRegionShape.Circle, Points = { new() { X = 3, Y = 3 } }, Radius = 1 };
+        doc.Regions.Add(imported);
+        doc.Regions.Add(mine);
+        // A trigger naming a region that is simply gone (not one that was removed) is left alone
+        var unknownRegionId = Guid.NewGuid();
+        mine.Triggers.Add(new MapRegionTriggerDto { MoveToRegionId = unknownRegionId });
+        mine.Triggers.Add(new MapRegionTriggerDto { MoveToRegionId = imported.Id });
+        imported.Triggers.Add(new MapRegionTriggerDto { MoveToRegionId = mine.Id });
+
+        var summary = UniversalVtt.ApplyTo(doc, file, 8, 400, 300, merged: true);
+
+        Assert.AreEqual(1, doc.Regions.Count);
+        Assert.IsTrue(doc.Regions.Contains(mine));
+        Assert.IsFalse(doc.Regions.Contains(imported));
+        Assert.AreEqual(1, summary.ReplacedRegions);
+        Assert.AreEqual(unknownRegionId, mine.Triggers[0].MoveToRegionId, "a trigger naming a region that is simply gone is left alone");
+        Assert.IsNull(mine.Triggers[1].MoveToRegionId, "a trigger naming the removed imported region is cleared");
+        StringAssert.Contains(summary.Describe(), "Replaced 8 imported walls and 1 imported light and 1 imported region; what was added in Threa is kept.");
+
+        Assert.AreEqual(0, doc.Regions.Count(r => r.Imported));
+    }
+
+    [TestMethod]
+    public async Task ApplyTo_MergedWithoutRegions_SaysOnlyWallsAndLights()
+    {
+        var file = await UniversalVtt.ParseAsync(StreamOf(File()));
+        var doc = MapEdit.NewDocument();
+        UniversalVtt.ApplyTo(doc, file, 7, 400, 300, merged: false);
+
+        var summary = UniversalVtt.ApplyTo(doc, file, 8, 400, 300, merged: true);
+
+        Assert.AreEqual(0, summary.ReplacedRegions);
+        StringAssert.Contains(summary.Describe(), "Replaced 8 imported walls and 1 imported light; what was added in Threa is kept.");
+    }
+
+    [TestMethod]
     public async Task ApplyTo_NoGeometry_SaysToDrawWalls()
     {
         var file = await UniversalVtt.ParseAsync(StreamOf(File(withGeometry: false)));
