@@ -184,9 +184,6 @@ public static class UniversalVtt
             walls += AddPolyline(document, wallLayer!, file.Origin, line, isObject: false);
         foreach (var line in file.ObjectWalls)
             objects += AddPolyline(document, wallLayer!, file.Origin, line, isObject: true);
-        // Each wall once, in the order they were imported: the lines before the portals
-        foreach (var wall in document.Walls.Where(w => w.Imported).ToList())
-            MapImporting.KeepGmSettings(wall, previous);
         foreach (var portal in file.Portals)
         {
             var wall = Wall(wallLayer!, file.Origin, portal.A, portal.B);
@@ -205,8 +202,10 @@ public static class UniversalVtt
                 wall.Light = MapWallRestriction.None;
                 windows++;
             }
-            document.Walls.Add(MapImporting.KeepGmSettings(wall, previous));
+            document.Walls.Add(wall);
         }
+        // The lines and the portals together, so a door over a wall finds the door it was
+        MapImporting.KeepGmSettings(document.Walls.Where(w => w.Imported).ToList(), previous);
 
         var lightLayer = file.Lights.Count > 0 ? Layer(document, MapLayerKind.Lights, "Lights", visibleToPlayers: false, orderIfNew: MaxOrder(document) + 1) : null;
         foreach (var light in file.Lights)

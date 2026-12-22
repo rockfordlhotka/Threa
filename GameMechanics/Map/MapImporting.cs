@@ -113,47 +113,67 @@ internal static class MapImporting
     /// <summary>
     /// Takes the imported walls off the document for a re-import and keeps them by their ends, so
     /// a wall the file brings again finds what the GM set on the one it replaces. Several between the
-    /// same ends (real scenes have them) are matched in the order they were imported.
+    /// same ends (real scenes have them) stay in the order they were imported.
     /// </summary>
-    internal static Dictionary<(long, long, long, long), Queue<MapWallDto>> RemoveImportedWalls(MapDocumentDto document, out int replaced)
+    internal static Dictionary<(long, long, long, long), List<MapWallDto>> RemoveImportedWalls(MapDocumentDto document, out int replaced)
     {
-        var previous = new Dictionary<(long, long, long, long), Queue<MapWallDto>>();
+        var previous = new Dictionary<(long, long, long, long), List<MapWallDto>>();
         foreach (var old in document.Walls.Where(w => w.Imported))
         {
             var key = EndsKey(old.A, old.B);
-            if (!previous.TryGetValue(key, out var queue))
-                previous[key] = queue = new Queue<MapWallDto>();
-            queue.Enqueue(old);
+            if (!previous.TryGetValue(key, out var same))
+                previous[key] = same = [];
+            same.Add(old);
         }
         replaced = document.Walls.RemoveAll(w => w.Imported);
         return previous;
     }
 
     /// <summary>
-    /// Copies the GM's settings from the imported wall that had these ends before (once): its id
-    /// and what the GM set on it (door kind and state, Move/Sight/Light, direction, cover, notice
-    /// TV) and that it is an object wall. The ends come from the old wall too:
-    /// <see cref="MapWallDto.Direction"/> is relative to the order of the ends and the file may have
-    /// them the other way round.
+    /// Copies the GM's settings to the walls the file brings (all of them at once), each from one
+    /// imported wall that had the same ends before: its id and what the GM set on it (door kind and
+    /// state, Move/Sight/Light, direction, cover, notice TV) and that it is an object wall. The ends
+    /// come from the old wall too: <see cref="MapWallDto.Direction"/> is relative to the order of the
+    /// ends and the file may have them the other way round.
+    /// Between the same ends a wall first finds an old one of its own kind (a door or not, an object
+    /// or not), so a door drawn over a wall stays the door when the GM deleted that wall; what is left
+    /// is then matched in order, for a wall the GM made a door.
     /// </summary>
-    internal static MapWallDto KeepGmSettings(MapWallDto wall, Dictionary<(long, long, long, long), Queue<MapWallDto>> previous)
+    internal static void KeepGmSettings(IReadOnlyList<MapWallDto> walls, Dictionary<(long, long, long, long), List<MapWallDto>> previous)
     {
-        if (!previous.TryGetValue(EndsKey(wall.A, wall.B), out var matches) || !matches.TryDequeue(out var old))
-            return wall;
-        wall.Id = old.Id;
-        wall.A = new MapPointDto { X = old.A.X, Y = old.A.Y };
-        wall.B = new MapPointDto { X = old.B.X, Y = old.B.Y };
-        wall.Move = old.Move;
-        wall.Sight = old.Sight;
-        wall.Light = old.Light;
-        wall.Direction = old.Direction;
-        wall.Door = old.Door;
-        wall.DoorState = old.DoorState;
-        wall.Cover = old.Cover;
-        wall.NoticeTV = old.NoticeTV;
-        // Whether it is an object wall stays too: cover only counts on one
-        wall.IsObject = old.IsObject;
-        return wall;
+        var unmatched = new List<MapWallDto>();
+        foreach (var wall in walls)
+        {
+            if (!TakeOld(wall, old => (old.Door == MapDoorKind.None) == (wall.Door == MapDoorKind.None) && old.IsObject == wall.IsObject))
+                unmatched.Add(wall);
+        }
+        foreach (var wall in unmatched)
+            TakeOld(wall, _ => true);
+
+        bool TakeOld(MapWallDto wall, Predicate<MapWallDto> matches)
+        {
+            if (!previous.TryGetValue(EndsKey(wall.A, wall.B), out var candidates))
+                return false;
+            var index = candidates.FindIndex(matches);
+            if (index < 0)
+                return false;
+            var old = candidates[index];
+            candidates.RemoveAt(index);
+            wall.Id = old.Id;
+            wall.A = new MapPointDto { X = old.A.X, Y = old.A.Y };
+            wall.B = new MapPointDto { X = old.B.X, Y = old.B.Y };
+            wall.Move = old.Move;
+            wall.Sight = old.Sight;
+            wall.Light = old.Light;
+            wall.Direction = old.Direction;
+            wall.Door = old.Door;
+            wall.DoorState = old.DoorState;
+            wall.Cover = old.Cover;
+            wall.NoticeTV = old.NoticeTV;
+            // Whether it is an object wall stays too: cover only counts on one
+            wall.IsObject = old.IsObject;
+            return true;
+        }
     }
 
     /// <summary>

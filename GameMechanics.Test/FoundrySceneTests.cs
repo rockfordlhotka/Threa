@@ -190,7 +190,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ParseAsync_InvalidSurrogateNumberStringsAreMissing()
+    public async Task ParseAsync_InvalidSurrogateNumberStrings_AreMissing()
     {
         // A lone surrogate makes JsonElement.GetString throw; every read goes through one safe read
         // that counts such a value as missing
@@ -349,7 +349,7 @@ public class FoundrySceneTests : TestBase
     [DataRow("ft.", 5, 1.5)]
     [DataRow(" parsec ", 5, 1.5)]
     [DataRow("ft", 0.01, 1.5)]
-    public async Task MetersPerSquare_FromUnits(string units, double distance, double expected)
+    public async Task ApplyTo_GridUnits_SetMetersPerSquare(string units, double distance, double expected)
     {
         var scene = Parse(Scene(overrides: new { grid = new { type = 1, size = 100, distance, units } }));
         var doc = Apply(scene);
@@ -375,7 +375,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Walls_MoveSightLightMapToThreaRestrictions()
+    public async Task ApplyTo_WallMoveSightLight_MapToThreaRestrictions()
     {
         var doc = WallsDoc("""
             {"c":[0,0,100,0],"move":0,"sight":10,"light":20},
@@ -399,14 +399,14 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Walls_ZeroLengthAreLeftOut()
+    public async Task ApplyTo_ZeroLengthWalls_AreLeftOut()
     {
         var doc = WallsDoc("""{"c":[100,100,100,100],"move":1},{"c":[200,200,300,200]}""");
         Assert.AreEqual(1, doc.Walls.Count);
     }
 
     [TestMethod]
-    public async Task Walls_MissingKeysDefaultToSolid()
+    public async Task ApplyTo_WallMissingKeys_DefaultToSolid()
     {
         var doc = WallsDoc("""{"c":[0,0,100,0]}""");
         var wall = doc.Walls.Single();
@@ -418,7 +418,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Walls_DirectionsAndDoors()
+    public async Task ApplyTo_WallDirectionsAndDoors_MapToThreaKinds()
     {
         var doc = WallsDoc("""
             {"c":[0,0,100,0],"dir":1},
@@ -439,7 +439,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Walls_WindowKeepsTheFilesLightRestriction()
+    public async Task ApplyTo_Window_KeepsTheFilesLightRestriction()
     {
         var doc = WallsDoc("""
             {"c":[0,0,100,0],"move":1,"sight":0,"light":20},
@@ -453,7 +453,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Walls_DirectionOutsideZeroToTwoIsBoth()
+    public async Task ApplyTo_WallDirectionOutsideZeroToTwo_IsBoth()
     {
         var doc = WallsDoc("""
             {"c":[0,0,100,0],"dir":5},
@@ -465,7 +465,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Walls_SoundOnlyAndProximityAreCountedAndLeftOut()
+    public async Task ApplyTo_SoundOnlyAndProximityWalls_AreCounted()
     {
         var scene = Parse("""
             {"width":1000,"height":1000,"grid":{"size":100},
@@ -492,7 +492,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Lights_RadiiAreInSquaresOfTheGridDistance()
+    public async Task ApplyTo_LightRadii_AreInSquaresOfTheGridDistance()
     {
         var doc = LightsDoc("""{"x":1000,"y":1450,"config":{"dim":10,"bright":5}}""");
         var light = doc.Lights.Single();
@@ -503,7 +503,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Lights_DimIsNeverSmallerThanBright()
+    public async Task ApplyTo_LightDim_IsNeverSmallerThanBright()
     {
         var doc = LightsDoc("""{"x":0,"y":0,"config":{"dim":3,"bright":6}}""");
         var light = doc.Lights.Single();
@@ -512,7 +512,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Lights_NegativeAndZeroRadiusAreLeftOut()
+    public async Task ApplyTo_LightsWithNegativeOrZeroRadius_AreLeftOut()
     {
         var scene = Parse("""
             {"width":1000,"height":1000,"grid":{"size":100,"distance":5},
@@ -529,7 +529,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Lights_ConeAngleRotationAndColour()
+    public async Task ApplyTo_LightConeAndColor_MapToThrea()
     {
         var doc = LightsDoc("""
             {"x":0,"y":0,"rotation":90,"config":{"dim":10,"angle":90,"color":"ff0000"}},
@@ -549,7 +549,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Lights_HiddenWallsAndAnimation()
+    public async Task ApplyTo_LightHiddenWallsAndAnimation_SetOnBlockedAndFlicker()
     {
         var doc = LightsDoc("""
             {"x":0,"y":0,"hidden":true,"walls":false,"config":{"dim":10}},
@@ -575,7 +575,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Regions_RectanglesCirclesEllipsesAndPolygons()
+    public async Task ApplyTo_RegionShapes_MapToThreaShapes()
     {
         var doc = RegionsDoc("""
             {"name":"Mud","shapes":[{"type":"rectangle","x":100,"y":200,"width":500,"height":300}]},
@@ -612,7 +612,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Regions_RectangleAnchorsAndRotation()
+    public async Task ApplyTo_RegionRectangleAnchorAndRotation_PlaceTheCorners()
     {
         var doc = RegionsDoc("""
             {"name":"Anchored","shapes":[{"type":"rectangle","x":350,"y":350,"anchorX":0.5,"anchorY":0.5,"width":500,"height":300}]},
@@ -634,7 +634,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Regions_HolesAndUnknownKindsAreLeftOutAndCounted()
+    public async Task ApplyTo_RegionHolesAndUnknownKinds_AreLeftOutAndCounted()
     {
         var scene = Parse("""
             {"width":1000,"height":1000,"grid":{"size":100},
@@ -658,29 +658,37 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Regions_PastTheMap_KeepTheFilesShape()
+    public async Task ApplyTo_RegionsPastTheMap_AreCutOffAtItsEdge()
     {
-        // The map is 10 × 10 squares (1000 px at a 100 px grid, no padding). MapRegionChanges.Add
-        // clamps points onto the map, which would move a circle whose middle is off it and bend a
-        // polygon along its edge; an imported circle and polygon keep the file's shape instead
+        // The map is 10 × 10 squares (1000 px at a 100 px grid, no padding)
         var doc = RegionsDoc("""
             {"name":"HalfOff","shapes":[{"type":"circle","x":-50,"y":500,"radius":200}]},
+            {"name":"MiddleOn","shapes":[{"type":"circle","x":50,"y":500,"radius":200}]},
             {"name":"Corner","shapes":[{"type":"polygon","points":[-200,-100,300,-100,300,200,-200,200]}]},
+            {"name":"Slope","shapes":[{"type":"polygon","points":[-200,300,200,300,200,700]}]},
             {"name":"Far","shapes":[{"type":"circle","x":5000,"y":5000,"radius":100}]},
             {"name":"Nowhere","shapes":[{"type":"polygon","points":[3000,3000,3500,3000,3500,3500]}]}
             """);
 
-        Assert.AreEqual(2, doc.Regions.Count, "the two shapes that never reach the map are left out");
+        Assert.AreEqual(4, doc.Regions.Count, "the two shapes that never reach the map are left out");
         var halfOff = doc.Regions.Single(r => r.Name == "HalfOff");
-        Assert.AreEqual(-0.5, halfOff.Points[0].X, 1e-6, "the circle's middle stays off the map, not clamped onto it");
-        Assert.AreEqual(5, halfOff.Points[0].Y, 1e-6);
-        Assert.AreEqual(2, halfOff.Radius, 1e-6);
+        Assert.AreEqual(MapRegionShape.Polygon, halfOff.Shape, "a circle whose middle is off the map is cut into a polygon");
+        Assert.AreEqual(1.5, halfOff.Points.Max(p => p.X), 1e-6);
+        var middleOn = doc.Regions.Single(r => r.Name == "MiddleOn");
+        Assert.AreEqual(MapRegionShape.Circle, middleOn.Shape);
+        Assert.AreEqual(2, middleOn.Radius, 1e-6);
         var corner = doc.Regions.Single(r => r.Name == "Corner");
-        Assert.AreEqual(4, corner.Points.Count);
-        Assert.AreEqual(-2, corner.Points[0].X, 1e-6, "the polygon's corners are the file's, not the map's edge");
-        Assert.AreEqual(-1, corner.Points[0].Y, 1e-6);
-        Assert.AreEqual(3, corner.Points[2].X, 1e-6);
-        Assert.AreEqual(2, corner.Points[2].Y, 1e-6);
+        CollectionAssert.AreEquivalent(new[] { (0d, 0d), (3d, 0d), (3d, 2d), (0d, 2d) }, corner.Points.Select(p => (p.X, p.Y)).ToList());
+        // The sloping side runs from (-2, 3) to (2, 7) and is cut where it crosses the edge, not bent
+        var slope = doc.Regions.Single(r => r.Name == "Slope");
+        CollectionAssert.AreEquivalent(new[] { (0d, 3d), (2d, 3d), (2d, 7d), (0d, 5d) }, slope.Points.Select(p => (p.X, p.Y)).ToList());
+
+        foreach (var region in doc.Regions)
+        {
+            var (x, y) = RegionTriggers.Middle(region);
+            Assert.IsTrue(x is >= 0 and <= 10 && y is >= 0 and <= 10, $"{region.Name}'s middle is off the map: ({x}, {y})");
+            Assert.IsTrue(RegionTriggers.Inside(doc, region, x, y), $"{region.Name}'s middle is outside it");
+        }
 
         var far = Parse("""
             {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],
@@ -691,7 +699,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Regions_RectanglesStayClamped()
+    public async Task ApplyTo_RegionRectanglePastTheMap_IsClamped()
     {
         var doc = RegionsDoc("""
             {"name":"Edge","shapes":[{"type":"rectangle","x":-200,"y":-100,"width":500,"height":300}]}
@@ -705,26 +713,26 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Regions_PolygonClosingPointIsDroppedAndAReImportMatches()
+    public async Task ApplyTo_RegionPolygonClosingPoint_IsDroppedAndAReImportMatches()
     {
         var scene = Parse("""
             {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],
-             "regions":[{"name":"Field","shapes":[{"type":"polygon","points":[-100,-100,300,-100,300,200,-100,-100]}]}]}
+             "regions":[{"name":"Field","shapes":[{"type":"polygon","points":[100,100,300,100,300,200,100,100]}]}]}
             """);
         var doc = Apply(scene, width: 1000, height: 1000);
 
         var field = doc.Regions.Single();
         Assert.AreEqual(3, field.Points.Count, "the repeated closing point is dropped, as MapRegionChanges.Add drops it");
-        Assert.AreEqual(-1, field.Points[0].X, 1e-6);
-        Assert.AreEqual(-1, field.Points[0].Y, 1e-6);
+        var id = field.Id;
 
         var summary = FoundryScene.ApplyTo(doc, scene, 7, 1000, 1000, true, merged: true);
-        Assert.AreEqual(1, doc.Regions.Count, "the re-import finds the region it replaces by its unclamped shape");
+        Assert.AreEqual(1, doc.Regions.Count, "the re-import finds the region it replaces by its shape");
+        Assert.AreEqual(id, doc.Regions.Single().Id);
         Assert.AreEqual(1, summary.ReplacedRegions);
     }
 
     [TestMethod]
-    public async Task Regions_MultipleShapesAreNamedAndUnnamedKeepRegionN()
+    public async Task ApplyTo_RegionWithSeveralShapes_NumbersTheNames()
     {
         var doc = RegionsDoc("""
             {"name":"Mud","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100},{"type":"circle","x":500,"y":500,"radius":50}]},
@@ -737,7 +745,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Regions_EllipseRadiiAndRotation()
+    public async Task ApplyTo_RegionEllipse_IsAPolygonTurnedAboutItsCenter()
     {
         var doc = RegionsDoc("""
             {"name":"Flat","shapes":[{"type":"ellipse","x":500,"y":500,"radiusX":300,"radiusY":150}]},
@@ -759,18 +767,18 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Regions_LongNameNumberedFitsByCuttingTheBase()
+    public async Task ApplyTo_RegionLongName_IsCutToTheLimit()
     {
         var longName = new string('L', 90);
         var doc = RegionsDoc($"{{\"name\":\"{longName}\",\"shapes\":[{{\"type\":\"rectangle\",\"x\":0,\"y\":0,\"width\":100,\"height\":100}},{{\"type\":\"circle\",\"x\":500,\"y\":500,\"radius\":50}}]}}");
 
-        Assert.AreEqual(longName, doc.Regions[0].Name, "the first shape keeps the whole name");
+        Assert.AreEqual(longName[..MapRegionChanges.MaxNameLength], doc.Regions[0].Name);
         Assert.AreEqual($"{longName[..(MapRegionChanges.MaxNameLength - " (2)".Length)]} (2)", doc.Regions[1].Name);
         Assert.AreEqual(MapRegionChanges.MaxNameLength, doc.Regions[1].Name.Length, "the number fits by cutting the base name");
     }
 
     [TestMethod]
-    public async Task Regions_UnnamedShapesEachGetTheirOwnRegionN()
+    public async Task ApplyTo_UnnamedRegionShapes_EachGetTheirOwnRegionN()
     {
         var doc = RegionsDoc("""
             {"shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100},
@@ -786,7 +794,7 @@ public class FoundrySceneTests : TestBase
     // ----- Re-import: what the GM set stays -----
 
     [TestMethod]
-    public async Task ReImport_WallsKeepIdAndGmSettings()
+    public async Task ApplyTo_ReImportedWalls_KeepIdAndGmSettings()
     {
         var scene = Parse(Scene());
         var doc = Apply(scene);
@@ -812,7 +820,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ReImport_LightsKeepIdPositionNameConeOnFlickerAndLayer()
+    public async Task ApplyTo_ReImportedLights_KeepIdPositionNameConeOnFlickerAndLayer()
     {
         var scene = Parse(Scene());
         var doc = Apply(scene);
@@ -843,7 +851,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ReImport_ObjectWallKeepsThatItIsAnObject()
+    public async Task ApplyTo_ReImportedObjectWall_StaysAnObject()
     {
         // Cover only counts on an object wall, so a re-import must not turn the GM's crate back into
         // an ordinary wall
@@ -864,7 +872,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ReImport_TriggersStopNamingLightsAndRegionsTheFileNoLongerHas()
+    public async Task ApplyTo_ReImportWithoutALightOrRegion_ClearsTriggersNamingThem()
     {
         var doc = Apply(Parse(Scene()));
         var light = doc.Lights.Single();
@@ -885,7 +893,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ReImport_RegionsKeepIdAndGmSettingsWhenTheFileBringsThemBack()
+    public async Task ApplyTo_ReImportedRegions_KeepIdAndGmSettings()
     {
         var scene = Parse(Scene());
         var doc = Apply(scene);
@@ -910,7 +918,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ReImport_SecretDoorKeepsItsNoticeTVAndEnds()
+    public async Task ApplyTo_ReImportedSecretDoor_KeepsItsNoticeTVAndEnds()
     {
         var scene = Parse(Scene());
         var doc = Apply(scene);
@@ -932,7 +940,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public void ReImport_WallsBetweenTheSameEnds_EachKeepTheirOwnSettings()
+    public void ApplyTo_ReImportedWallsBetweenTheSameEnds_EachKeepTheirOwnSettings()
     {
         // Real scenes have walls drawn twice, sometimes a door over a wall
         var scene = Parse(Scene(overrides: new
@@ -956,7 +964,50 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ReImport_KeptRegionTriggerSurvivesGoneLightCleanup()
+    public void ApplyTo_ReImportedDoorOverADeletedWall_StaysTheDoor()
+    {
+        // The GM deletes the plain wall under a door and makes the door secret; the plain wall the
+        // file brings back must not take the door's place
+        var scene = Parse(Scene(overrides: new
+        {
+            walls = new object[]
+            {
+                new { c = new[] { 900, 3700, 4500, 3700 }, move = 20, sight = 20, light = 20, dir = 0, door = 0, ds = 0 },
+                new { c = new[] { 900, 3700, 4500, 3700 }, move = 20, sight = 20, light = 20, dir = 0, door = 1, ds = 0 }
+            }
+        }));
+        var doc = Apply(scene);
+        var door = doc.Walls.Single(w => w.Door == MapDoorKind.Door);
+        door.Door = MapDoorKind.Secret;
+        doc.Walls.RemoveAll(w => w.Door == MapDoorKind.None);
+
+        FoundryScene.ApplyTo(doc, scene, 7, 7200, 5800, true, merged: true);
+
+        Assert.AreEqual(2, doc.Walls.Count);
+        Assert.AreEqual(door.Id, doc.Walls.Single(w => w.Door == MapDoorKind.Secret).Id);
+        Assert.AreEqual(0, doc.Walls.Count(w => w.Door == MapDoorKind.Door), "no ordinary door players would see");
+    }
+
+    [TestMethod]
+    public void ApplyTo_ReImport_KeepsTheAmbientLight()
+    {
+        var scene = Parse(Scene(overrides: new { environment = new { darknessLevel = 0, globalLight = new { enabled = false } } }));
+        var doc = MapEdit.NewDocument();
+        doc.AmbientLight = 0.4;
+        var first = FoundryScene.ApplyTo(doc, scene, 0, 0, 0, hasImage: false, merged: true);
+        Assert.AreEqual(1, doc.AmbientLight, 1e-6, "a first import takes the scene's");
+        StringAssert.Contains(first.Describe(), "lower the ambient light");
+        doc.AmbientLight = 0.1;
+
+        var again = FoundryScene.ApplyTo(doc, scene, 7, 7200, 5800, true, merged: true).Describe();
+
+        Assert.AreEqual(0.1, doc.AmbientLight, 1e-6);
+        StringAssert.Contains(again, "Kept the map's ambient light.");
+        Assert.IsFalse(again.Contains("lower the ambient light"), again);
+    }
+
+    [TestMethod]
+    public async Task ApplyTo_ReImportedRegionTrigger_SurvivesGoneLightCleanup()
     {
         var scene = Parse(Scene());
         var doc = Apply(scene);
@@ -974,7 +1025,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ReImport_ThreaDrawnThingsAreLeftAlone()
+    public async Task ApplyTo_ReImport_LeavesThreaDrawnThingsAlone()
     {
         var scene = Parse(Scene());
         var doc = Apply(scene);
@@ -991,7 +1042,7 @@ public class FoundrySceneTests : TestBase
     // ----- The summary text -----
 
     [TestMethod]
-    public async Task Summary_NewImportWithImage_ListsWhatCameIn()
+    public async Task Describe_NewImportWithImage_ListsWhatCameIn()
     {
         var scene = Parse(Scene());
         var summary = FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 7, 7200, 5800, true, false);
@@ -1004,7 +1055,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Summary_Reimport_SaysWhatWasReplaced()
+    public async Task Describe_Reimport_SaysWhatWasReplaced()
     {
         var scene = Parse(Scene());
         var doc = Apply(scene);
@@ -1016,7 +1067,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Summary_NoImage_AsksForTheUpload()
+    public async Task Describe_NoImage_AsksForTheUpload()
     {
         var scene = Parse(Scene());
         var text = FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 0, 0, 0, hasImage: false, merged: false).Describe();
@@ -1029,7 +1080,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Summary_LevelsHexShapeLightAndLeftOuts()
+    public async Task Describe_LevelsHexLightAndLeftOuts_AreTold()
     {
         var scene = Parse("""
             {"name":"Tower","width":2000,"height":2000,"grid":{"type":2,"size":100,"distance":5,"units":"ft"},
@@ -1047,7 +1098,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Summary_LevelWithoutAName_SaysOneOfNLevels()
+    public async Task Describe_LevelWithoutAName_SaysOneOfNLevels()
     {
         var scene = Parse("""
             {"width":2000,"height":2000,"grid":{"size":100},"initialLevel":"l2",
@@ -1060,7 +1111,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Summary_ProximityWallsArePlural()
+    public async Task Describe_ProximityWalls_ArePlural()
     {
         var scene = Parse("""
             {"width":1000,"height":1000,"grid":{"size":100},
@@ -1073,7 +1124,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Summary_ImageOfADifferentShape_Warns()
+    public async Task Describe_ImageOfADifferentShape_Warns()
     {
         var scene = Parse(Scene());
         var text = FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 7, 7200, 3600, true, false).Describe();
@@ -1081,7 +1132,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Summary_ImageShapeIsComparedRelatively()
+    public async Task Describe_ImageShape_IsComparedRelatively()
     {
         var scene = Parse(Scene());
         // 7200x5800 is exactly twice the 3600x2900 scene: the same shape, more pixels
@@ -1096,7 +1147,20 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task Summary_NoWalls_SaysToDrawThem()
+    public void Describe_BakedLighting_SaysTheLightsAreNotDrawn()
+    {
+        var doc = MapEdit.NewDocument();
+        doc.BakedLighting = true;
+
+        var text = FoundryScene.ApplyTo(doc, Parse(Scene()), 7, 7200, 5800, true, merged: true).Describe();
+
+        StringAssert.Contains(text, "its lights aren't drawn");
+        Assert.IsTrue(doc.BakedLighting);
+        Assert.IsFalse(FoundryScene.ApplyTo(MapEdit.NewDocument(), Parse(Scene()), 7, 7200, 5800, true, false).Describe().Contains("aren't drawn"));
+    }
+
+    [TestMethod]
+    public async Task Describe_NoWalls_SaysToDrawThem()
     {
         var scene = Parse(Scene(overrides: new { walls = Array.Empty<object>() }));
         StringAssert.Contains(FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 7, 7200, 5800, true, false).Describe(),
@@ -1177,10 +1241,13 @@ public class FoundrySceneTests : TestBase
         var after = (await MapDal.GetMapAsync(first.MapId.Value)).Document.Images.Single();
         Assert.AreEqual(before.ImageId, after.ImageId, "the map's own image is the scene's image");
         Assert.AreEqual(before.Width, after.Width);
+        var text = again.Summary!.Describe();
+        StringAssert.Contains(text, "Imported the grid, ");
+        StringAssert.Contains(text, "Kept the map's image: if it isn't this scene's, import the .json again together with ground floor.webp.");
     }
 
     [TestMethod]
-    public async Task ImportFoundryAsync_FallbackNameIsUsedWhenTheSceneHasNone()
+    public async Task ImportFoundryAsync_SceneWithoutAName_UsesTheFallbackName()
     {
         Init();
         SignIn(Gm, Roles.GameMaster);
@@ -1192,7 +1259,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ImportFoundryAsync_NameBoxWinsElseSceneNameElseFile()
+    public async Task ImportFoundryAsync_Name_IsTheBoxElseTheScenesElseTheFiles()
     {
         Init();
         SignIn(Gm, Roles.GameMaster);
@@ -1211,7 +1278,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ImportFoundryAsync_GlobalLightObjectWithoutEnabledIsUnknown()
+    public async Task ImportFoundryAsync_GlobalLightWithoutEnabled_IsUnknown()
     {
         Init();
         SignIn(Gm, Roles.GameMaster);
@@ -1231,7 +1298,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ImportFoundryAsync_v9GridAsANumericString()
+    public async Task ImportFoundryAsync_V9GridAsANumericString_IsRead()
     {
         Init();
         SignIn(Gm, Roles.GameMaster);
@@ -1248,7 +1315,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ImportFoundryAsync_InvalidSurrogateStringIsMissing()
+    public async Task ImportFoundryAsync_InvalidSurrogateString_IsMissing()
     {
         Init();
         SignIn(Gm, Roles.GameMaster);
@@ -1264,7 +1331,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ImportFoundryAsync_BackgroundIsTheFirstImageOnTheFirstBackgroundLayer()
+    public async Task ImportFoundryAsync_Background_IsTheFirstImageOnTheFirstBackgroundLayer()
     {
         Init();
         SignIn(Gm, Roles.GameMaster);

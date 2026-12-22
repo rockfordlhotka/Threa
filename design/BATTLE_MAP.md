@@ -169,15 +169,16 @@ image file. Decisions:
 - Regions: each shape that isn't a hole becomes one region named from the Foundry region's name
   ("Name", "Name (2)", ...); a rectangle turns about its anchor (v14) or its center, an ellipse
   with different radii is a 32-corner polygon; a shape the map refuses is left out and counted. A
-  shape that reaches past the map's edge keeps its shape there (an imported circle and polygon are
-  not clamped onto the map, and one that never reaches it at all is left out and counted); a
-  rectangle is clamped. A re-import replaces imported regions and keeps what the GM set on the one it
+  shape that crosses the map's edge is cut off there (a circle whose middle is off the map becomes a
+  polygon, so every region's middle is on the map), and one that never reaches the map is left out
+  and counted. A re-import replaces imported regions and keeps what the GM set on the one it
   replaces, as for walls and lights.
 - Meters per square come from the scene's distance and units for a new map (ft ×0.3, m ×1, yd
   ×0.9, mi ×1500, km ×1000; a result outside 0.1..1000 keeps the default); an existing map keeps
-  its own. Ambient light is 1 - darkness.
+  its own. Ambient light is 1 - darkness; a re-import keeps the map's. "Lighting is painted into the
+  image" is left as it is, and the import message says so when it hides the lights.
 - Left out and reported: Foundry behaviors, tokens, tiles, drawings, notes and sounds; a scene's
-  global light being off is reported when the darkness is below 0.5.
+  global light being off is reported while the map's ambient light is above 0.5.
 
 ### Not formats
 

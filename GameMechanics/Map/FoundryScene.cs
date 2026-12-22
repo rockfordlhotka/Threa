@@ -433,9 +433,10 @@ public sealed class FoundryScene
     /// <param name="imageWidthPixels">The image's width in pixels (0 with no image).</param>
     /// <param name="imageHeightPixels">The image's height in pixels (0 with no image).</param>
     /// <param name="hasImage">Whether the map has an image for the scene (the one given or its own background).</param>
-    /// <param name="merged">Whether this replaces what an earlier import of the same file put on the map.</param>
+    /// <param name="merged">Whether this goes into a map that exists, replacing what an earlier import put on it.</param>
+    /// <param name="keptImage">Whether the image is the map's own background, because none was given with the scene.</param>
     public static FoundryImportSummary ApplyTo(
-        MapDocumentDto document, FoundryScene scene, int imageId, int imageWidthPixels, int imageHeightPixels, bool hasImage, bool merged)
+        MapDocumentDto document, FoundryScene scene, int imageId, int imageWidthPixels, int imageHeightPixels, bool hasImage, bool merged, bool keptImage = false)
     {
         var size = scene.GridSize;
         // Foundry pads by multiplying with the inverse of the grid size, not by dividing: for a
@@ -469,7 +470,12 @@ public sealed class FoundryScene
                 ? document.Grid.MetersPerSquare
                 : MetersPerSquareOf(scene)
         };
-        document.AmbientLight = Math.Round(1 - scene.Darkness, 3);
+        // A re-import keeps the map's ambient light: the summary tells the GM to lower it when the
+        // scene's global light was off, and importing again (for the image) must not undo that
+        var sceneAmbient = Math.Round(1 - scene.Darkness, 3);
+        var reImport = merged && (document.Walls.Any(w => w.Imported) || document.Lights.Any(l => l.Imported) || document.Regions.Any(r => r.Imported));
+        if (!reImport)
+            document.AmbientLight = sceneAmbient;
 
         if (hasImage)
             MapImporting.PlaceBackground(document, imageId, -offsetX / size, -offsetY / size, scene.Width / size, scene.Height / size);
@@ -518,8 +524,9 @@ public sealed class FoundryScene
             {
                 walls++;
             }
-            document.Walls.Add(MapImporting.KeepGmSettings(added, previousWalls));
+            document.Walls.Add(added);
         }
+        MapImporting.KeepGmSettings(document.Walls.Where(w => w.Imported).ToList(), previousWalls);
 
         var lightLayer = scene.Lights.Count > 0
             ? MapImporting.Layer(document, MapLayerKind.Lights, "Lights", visibleToPlayers: false, orderIfNew: MapImporting.MaxOrder(document) + 1)
@@ -563,11 +570,13 @@ public sealed class FoundryScene
             ImageShapeDiffers: hasImage && imageHeightPixels > 0 && scene.Height > 0
                 && Math.Abs((double)imageWidthPixels / imageHeightPixels / (scene.Width / scene.Height) - 1) > 0.01,
             ProximityWalls: scene.ProximityWalls,
-            GlobalLightOff: scene.GlobalLight == false && scene.Darkness < 0.5,
+            GlobalLightOff: scene.GlobalLight == false && document.AmbientLight > 0.5,
             SoundOnlyWalls: scene.SoundOnlyWalls, DarknessSources: scene.DarknessSources,
             RegionShapes: scene.RegionShapes + refusedRegions, RegionBehaviors: scene.RegionBehaviorCount,
             Tokens: scene.TokenCount, Tiles: scene.TileCount, Drawings: scene.DrawingCount,
-            Notes: scene.NoteCount, Sounds: scene.SoundCount);
+            Notes: scene.NoteCount, Sounds: scene.SoundCount,
+            KeptImage: hasImage && keptImage, KeptAmbientLight: Math.Abs(document.AmbientLight - sceneAmbient) > 0.001,
+            BakedLighting: document.BakedLighting);
     }
 
     // A Foundry restriction: 0 none, 10 limited, anything else normal (30 and 40 are proximity walls)
@@ -632,24 +641,31 @@ public sealed class FoundryScene
             foreach (var shape in region.Shapes)
             {
                 index++;
-                // An unnamed region keeps the "Region N" name MapRegionChanges.Add gives it; a
-                // numbered name fits MaxNameLength by cutting the base name, not the number
+                // An unnamed region keeps the "Region N" name MapRegionChanges.Add gives it; a name
+                // fits MaxNameLength by cutting the base name, not the number
                 var name = baseName.Length == 0
                     ? string.Empty
-                    : index == 1
-                        ? baseName
-                        : $"{baseName[..Math.Min(baseName.Length, MapRegionChanges.MaxNameLength - $" ({index})".Length)]} ({index})";
+                    : Numbered(baseName, index == 1 ? string.Empty : $" ({index})");
                 var kind = ShapeOf(shape);
                 var points = PointsOf(shape, sceneX, sceneY, offsetX, offsetY, size);
                 var radius = RadiusOf(shape, size);
-                // A shape that never touches the map is left out and counted: MapRegionChanges.Add
-                // clamps its points onto the map, which would keep a circle whose whole middle is off
-                // the map and bend a polygon along the map's edge
+                // A shape that never touches the map is left out and counted, and one that crosses the
+                // map's edge is cut off there: MapRegionChanges.Add would move its corners onto the map
+                // instead, bending it. Every region's middle has to be on the map (a trigger moves tokens
+                // there, an NPC agent is told of a trap there), so a circle whose middle is off it comes
+                // in as a polygon, cut the same way
                 if (!ReachesMap(kind, points, radius, document))
                 {
                     refused++;
                     continue;
                 }
+                if (kind == MapRegionShape.Circle && !OnMap(points[0], points[1], document))
+                {
+                    points = CirclePoints(points[0], points[1], radius);
+                    kind = MapRegionShape.Polygon;
+                }
+                if (kind == MapRegionShape.Polygon)
+                    points = ClipToMap(points, document);
                 MapRegionDto? placed;
                 try
                 {
@@ -660,10 +676,9 @@ public sealed class FoundryScene
                     refused++;
                     continue;
                 }
-                // The file's shape, not the clamped one: an imported circle and polygon keep their
-                // points (and a circle's radius) as the scene has them, to a thousandth of a square.
-                // This happens before the ShapeKey lookup below, so a re-import matches the region
-                // again. A rectangle stays clamped: the map draws one by its two corners on the map
+                // To a thousandth of a square, and a circle's radius as the scene has it. This happens
+                // before the ShapeKey lookup below, so a re-import matches the region again. A rectangle
+                // is cut off by the clamping itself
                 if (kind != MapRegionShape.Rectangle)
                 {
                     placed.Points = FilePoints(kind, points);
@@ -714,7 +729,60 @@ public sealed class FoundryScene
         return minX <= width && maxX >= 0 && minY <= height && maxY >= 0;
     }
 
-    // The file's points to a thousandth of a square, a polygon's repeated closing point dropped as
+    // A name with its number, cut to fit the map's limit
+    private static string Numbered(string name, string number) =>
+        name[..Math.Min(name.Length, MapRegionChanges.MaxNameLength - number.Length)] + number;
+
+    private static bool OnMap(double x, double y, MapDocumentDto document) =>
+        x >= 0 && y >= 0 && x <= document.Grid.WidthSquares && y <= document.Grid.HeightSquares;
+
+    // A circle as a 32-corner polygon, in squares
+    private static List<double> CirclePoints(double x, double y, double radius)
+    {
+        var points = new List<double>(64);
+        for (int i = 0; i < 32; i++)
+        {
+            var angle = i * 2 * Math.PI / 32;
+            points.Add(x + radius * Math.Cos(angle));
+            points.Add(y + radius * Math.Sin(angle));
+        }
+        return points;
+    }
+
+    // The part of a polygon on the map (Sutherland-Hodgman, one map edge after the other); a polygon
+    // wholly on the map comes back as it is
+    private static IReadOnlyList<double> ClipToMap(IReadOnlyList<double> points, MapDocumentDto document)
+    {
+        var corners = new List<(double X, double Y)>();
+        for (int i = 0; i + 1 < points.Count; i += 2)
+            corners.Add((points[i], points[i + 1]));
+        if (corners.All(c => OnMap(c.X, c.Y, document)))
+            return points;
+
+        double width = document.Grid.WidthSquares, height = document.Grid.HeightSquares;
+        // How far inside each edge a corner is (negative: outside)
+        foreach (var inside in new Func<(double X, double Y), double>[] { c => c.X, c => width - c.X, c => c.Y, c => height - c.Y })
+        {
+            var cut = new List<(double X, double Y)>();
+            for (int i = 0; i < corners.Count; i++)
+            {
+                var from = corners[(i + corners.Count - 1) % corners.Count];
+                var to = corners[i];
+                double a = inside(from), b = inside(to);
+                if (a >= 0 != b >= 0)
+                {
+                    var t = a / (a - b);
+                    cut.Add((from.X + (to.X - from.X) * t, from.Y + (to.Y - from.Y) * t));
+                }
+                if (b >= 0)
+                    cut.Add(to);
+            }
+            corners = cut;
+        }
+        return corners.SelectMany(c => new[] { c.X, c.Y }).ToList();
+    }
+
+    // The points to a thousandth of a square, a polygon's repeated closing point dropped as
     // MapRegionChanges.Add drops it
     private static List<MapPointDto> FilePoints(MapRegionShape kind, IReadOnlyList<double> points)
     {
@@ -816,7 +884,8 @@ public sealed record FoundryImportSummary(
     bool HasImage, string? ImageName, string? LevelName, int LevelCount, bool Hex, bool ImageShapeDiffers,
     int ProximityWalls, bool GlobalLightOff,
     int SoundOnlyWalls, int DarknessSources, int RegionShapes, int RegionBehaviors,
-    int Tokens, int Tiles, int Drawings, int Notes, int Sounds) : IMapImportSummary
+    int Tokens, int Tiles, int Drawings, int Notes, int Sounds,
+    bool KeptImage = false, bool KeptAmbientLight = false, bool BakedLighting = false) : IMapImportSummary
 {
     /// <summary>The summary as the map pages show it.</summary>
     public string Describe()
@@ -833,7 +902,7 @@ public sealed record FoundryImportSummary(
         if (Regions > 0)
             parts.Add($"{Regions} region{(Regions == 1 ? "" : "s")}");
 
-        var text = "Imported the " + (HasImage ? "image, " : string.Empty) + "grid"
+        var text = "Imported the " + (HasImage && !KeptImage ? "image, " : string.Empty) + "grid"
             + (parts.Count > 0 ? ", " + JoinWithAnd(parts) : string.Empty) + ".";
 
         if (Merged)
@@ -855,6 +924,8 @@ public sealed record FoundryImportSummary(
             text += ImageName != null
                 ? $" The file doesn't hold its image: import the .json again together with {ImageName}."
                 : " The file doesn't hold its image: import the .json again together with its image.";
+        else if (KeptImage)
+            text += $" Kept the map's image: if it isn't this scene's, import the .json again together with {ImageName ?? "its image"}.";
 
         if (LevelCount > 1)
             text += string.IsNullOrEmpty(LevelName)
@@ -873,6 +944,13 @@ public sealed record FoundryImportSummary(
 
         if (GlobalLightOff)
             text += " The scene's global light was off: lower the ambient light if places without a light should be dark.";
+
+        if (KeptAmbientLight)
+            text += " Kept the map's ambient light.";
+
+        // Set by an earlier import or the GM, so it is told, not changed
+        if (BakedLighting && Lights > 0)
+            text += " The map is set to have its lighting painted into the image, so its lights aren't drawn: change that on the setup page if this image has none.";
 
         var leftOut = new List<string>();
         if (DarknessSources > 0)

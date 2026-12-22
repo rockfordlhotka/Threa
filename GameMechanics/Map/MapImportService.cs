@@ -168,7 +168,7 @@ public class MapImportService
         return await _unitOfWork.RunAsync(async () =>
         {
             var map = await LoadOrCreateAsync(playerId, intoMapId, name);
-            var summary = FoundryScene.ApplyTo(map.Document, parsed, imageId, imageWidth, imageHeight, hasImage, merged: intoMapId != null);
+            var summary = FoundryScene.ApplyTo(map.Document, parsed, imageId, imageWidth, imageHeight, hasImage, merged: intoMapId != null, keptImage: openImage == null);
             await _maps.SaveMapAsync(map);
             return new MapImportResult(map.Id, null, summary);
         });
