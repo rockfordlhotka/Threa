@@ -98,7 +98,7 @@ At the end of each round, the following occur in order:
    - Apply half of each pending pool (FAT and VIT)
    - Round up to ensure pools eventually reach zero
    - When FAT drops to 0 or below: excess FAT damage (including what is still pending) plus 2 goes to VIT; FAT damage while FAT is already 0 has no effect
-   - Cascades VIT overflow to wounds
+   - VIT stops at 0 when the damage kills - no overflow wounds are added (GAME_RULES_SPECIFICATION.md "Death and the chronicle")
 
 4. **Action Point Recovery**
    - Recover FAT / 4 AP (minimum 1)
