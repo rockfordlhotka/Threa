@@ -1235,29 +1235,127 @@ internal static class SchemaInitializer
                    Json = json_set(Json, '$.Name', 'Reading (don''t speak)')
              WHERE Id = 'reading-don-t-speak'");
 
-        var kept = Count(connection, transaction, $"SELECT COUNT(*) FROM Skills WHERE Id = '{KeptGeneralCompId}'") > 0;
-        var duplicate = Count(connection, transaction, $"SELECT COUNT(*) FROM Skills WHERE Id = '{DuplicateGeneralCompId}'") > 0;
+        // Skill ids match case-insensitively (as the import and the repoint pass below do), so the
+        // existence checks and the delete match each id case-insensitively too. `General comp` and
+        // `general-comp` differ by space vs hyphen, not only case, so neither ever matches the other
+        var kept = Count(connection, transaction, $"SELECT COUNT(*) FROM Skills WHERE Id COLLATE NOCASE = '{KeptGeneralCompId}'") > 0;
+        var duplicate = Count(connection, transaction, $"SELECT COUNT(*) FROM Skills WHERE Id COLLATE NOCASE = '{DuplicateGeneralCompId}'") > 0;
         if (!duplicate)
             return;
         if (!kept)
         {
             // Only the duplicate is stored (the kept one was removed at some point): it becomes the
-            // kept skill, id and all, so nothing referencing it is orphaned
+            // kept skill, id and canonical definition - Category Knowledge, ActionType Knowledge,
+            // DefaultTV 8, as the kept General comp and the fixed data/skills.csv row have - so
+            // nothing referencing it is orphaned and its settings are the kept skill's
             Execute(connection, transaction, $@"
                 UPDATE Skills
                    SET Id = '{KeptGeneralCompId}',
-                       Json = json_set(Json, '$.Id', '{KeptGeneralCompId}')
-                 WHERE Id = '{DuplicateGeneralCompId}'");
+                       Json = json_set(Json,
+                           '$.Id', '{KeptGeneralCompId}',
+                           '$.Category', {(int)SkillCategory.Knowledge},
+                           '$.ActionType', {(int)ActionType.Knowledge},
+                           '$.DefaultTV', 8)
+                 WHERE Id COLLATE NOCASE = '{DuplicateGeneralCompId}'");
+            RepointGeneralCompReferences(connection, transaction);
+            MergeGeneralCompCharacterSkills(connection, transaction);
             return;
         }
 
         // Repoint every stored reference to general-comp (any casing: skill ids match
         // case-insensitively) to the kept id first, so nothing is orphaned when the duplicate goes
+        RepointGeneralCompReferences(connection, transaction);
+
+        // A character that held both skills now has two General comp entries: merge them into one
+        MergeGeneralCompCharacterSkills(connection, transaction);
+
+        Execute(connection, transaction, $"DELETE FROM Skills WHERE Id COLLATE NOCASE = '{DuplicateGeneralCompId}'");
+    }
+
+    // Every stored reference to general-comp (any casing) repoints to the kept id, so nothing is
+    // orphaned when the duplicate is deleted or renamed: character skills, item templates' related
+    // skill and skill bonuses, items' enchantments, skill definitions' opposed skills, extended actions
+    private static void RepointGeneralCompReferences(SqliteConnection connection, SqliteTransaction transaction)
+    {
         foreach (var table in new[] { "Characters", "ItemTemplates", "CharacterItems", "Skills", "ExtendedActions" })
             RepointSkillReferences(connection, transaction, table);
-
-        Execute(connection, transaction, $"DELETE FROM Skills WHERE Id = '{DuplicateGeneralCompId}'");
     }
+
+    // A character that held both the kept General comp and the duplicate general-comp ends up with
+    // two General comp entries once the references are repointed: merge them into one - the higher
+    // level, the larger XP - so the character has a single General comp
+    private static void MergeGeneralCompCharacterSkills(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var rows = new List<(object Key, string Json)>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT Id, Json FROM Characters WHERE Json LIKE '%General comp%' OR Json LIKE '%general-comp%'";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+                rows.Add((reader.GetValue(0), reader.GetString(1)));
+        }
+        foreach (var (key, json) in rows)
+        {
+            if (JsonNode.Parse(json) is not { } node || node is not JsonObject root || root["Skills"] is not JsonArray skills)
+                continue;
+            if (!MergeGeneralCompEntries(skills))
+                continue;
+            using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE Characters SET Json = @Json WHERE Id = @Id";
+            update.Parameters.AddWithValue("@Json", node.ToJsonString());
+            update.Parameters.AddWithValue("@Id", key);
+            update.ExecuteNonQuery();
+        }
+    }
+
+    // Merges a character's General comp / general-comp skill entries into one: the higher level, the
+    // larger XP. True when anything was merged
+    private static bool MergeGeneralCompEntries(JsonArray skills)
+    {
+        var generalComp = new List<int>();
+        for (var i = 0; i < skills.Count; i++)
+        {
+            if (skills[i] is JsonObject obj
+                && obj["Id"] is JsonValue idValue
+                && idValue.TryGetValue<string>(out var id)
+                && (string.Equals(id, KeptGeneralCompId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(id, DuplicateGeneralCompId, StringComparison.OrdinalIgnoreCase)))
+                generalComp.Add(i);
+        }
+        if (generalComp.Count < 2)
+            return false;
+
+        // The entry to keep: the higher level (a tie broken by the larger XPBanked)
+        var keptIndex = generalComp[0];
+        foreach (var index in generalComp.Skip(1))
+        {
+            var kept = (JsonObject)skills[keptIndex]!;
+            var candidate = (JsonObject)skills[index]!;
+            if (SkillInt(candidate, "Level") > SkillInt(kept, "Level")
+                || (SkillInt(candidate, "Level") == SkillInt(kept, "Level")
+                    && SkillInt(candidate, "XPBanked") > SkillInt(kept, "XPBanked")))
+                keptIndex = index;
+        }
+
+        var keeper = (JsonObject)skills[keptIndex]!;
+        foreach (var index in generalComp.Where(i => i != keptIndex))
+        {
+            var other = (JsonObject)skills[index]!;
+            // Keep the larger of each - the higher level and the larger XP - so no progress is lost
+            keeper["Level"] = JsonValue.Create(Math.Max(SkillInt(keeper, "Level"), SkillInt(other, "Level")));
+            keeper["XPBanked"] = JsonValue.Create(Math.Max(SkillInt(keeper, "XPBanked"), SkillInt(other, "XPBanked")));
+            keeper["XPSpent"] = JsonValue.Create(Math.Max(SkillInt(keeper, "XPSpent"), SkillInt(other, "XPSpent")));
+        }
+        // Drop the merged-away entries, highest index first so the indices stay valid
+        foreach (var index in generalComp.Where(i => i != keptIndex).OrderByDescending(i => i))
+            skills.RemoveAt(index);
+        return true;
+    }
+
+    private static int SkillInt(JsonObject skill, string property) =>
+        skill[property] is JsonValue value && value.TryGetValue<int>(out var n) ? n : 0;
 
     // Replaces every string equal to general-comp (any casing) with the kept skill's id, in a table's
     // JSON column: character skills, item templates' related skill and skill bonuses, items'

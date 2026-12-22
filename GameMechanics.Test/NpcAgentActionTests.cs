@@ -473,6 +473,55 @@ public class NpcAgentActionTests : TestBase
         Assert.AreEqual(10, brigand.FatValue);
     }
 
+    /// <summary>
+    /// Finding 5: a wait that reads an attack result and is then dropped (its cursor never used) must
+    /// not lose the result. The next wait with the OLD cursor still reports it; the wait with the
+    /// dropped wait's (new) cursor shows it was delivered, so it isn't repeated.
+    /// </summary>
+    [TestMethod]
+    public async Task Attack_ResultReadByADroppedWait_StillReportedToTheOldCursor_NotToTheNew()
+    {
+        var s = await SetupAsync();
+        var noPhysicality = new AttackChoices { UsePhysicality = false };
+
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, "Arming sword", noPhysicality);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.IsTrue(s.Queue.Approve(proposal.Id));
+        var interaction = await WaitForAttackAsync(s, s.Brigand);
+        var attackResult = await attack;
+        Assert.AreEqual("Done", attackResult.Outcome, attackResult.Message);
+
+        // The target defends passively: the exchange resolves (the scripted dice make the attack hit)
+        var guard = await FetchAsync(s.Guard);
+        var defenseOptions = await DefenseOptions.ForCharacterAsync(guard,
+            Services!.GetRequiredService<ICharacterItemDal>(), Services!.GetRequiredService<ISkillDal>());
+        int passiveTV = defenseOptions.DodgeAS - 1;
+        _dice.Queue4dFPlusResults(2 + passiveTV - interaction.AttackerData.SkillAS).QueueDiceRolls(10, 6);
+        var defense = defenseOptions.Build(new DefenseChoices { DefenseType = DefenseType.Passive });
+        await s.Combat.AttachDefenderEquipmentAsync(guard, defense);
+        await s.Targeting.UpdateDefenderDataAsync(interaction.InteractionId, defense, isConfirmed: true);
+
+        var watcher = Services!.GetRequiredService<NpcTurnWatcher>();
+
+        // A wait reads the result, then is dropped: its cursor is never used again
+        var first = await watcher.WaitAsync(s.TableId, null, TimeSpan.FromSeconds(10), CancellationToken.None);
+        var resolvedFirst = first.Needs.First(n => n.Kind == "AttackResolved");
+        Assert.IsTrue(resolvedFirst.IsNew);
+        Assert.AreEqual(interaction.InteractionId, resolvedFirst.InteractionId);
+
+        // The next wait with the OLD cursor (the dropped wait started from null) still reports it:
+        // reading it didn't deliver it, so the tracker still holds it
+        var old = await watcher.WaitAsync(s.TableId, null, TimeSpan.FromSeconds(10), CancellationToken.None);
+        var resolvedOld = old.Needs.FirstOrDefault(n => n.Kind == "AttackResolved");
+        Assert.IsNotNull(resolvedOld,
+            "the dropped wait's cursor was never used, so the old cursor still sees the result as new: " + old.Status);
+
+        // With the dropped wait's cursor it was delivered: not repeated (and now forgotten)
+        var again = await watcher.WaitAsync(s.TableId, first.Cursor, TimeSpan.FromMilliseconds(300), CancellationToken.None);
+        Assert.IsFalse(again.Needs.Any(n => n.Kind == "AttackResolved"),
+            "the new cursor shows the result was delivered, so it isn't repeated: " + again.Status);
+    }
+
     [TestMethod]
     public async Task Attack_UnknownWeapon_RefusedWithTheWeaponList()
     {
@@ -1541,24 +1590,25 @@ public class NpcAgentActionTests : TestBase
     }
 
     [TestMethod]
-    public async Task Reload_OutOfCombat_ACharacterThatCannotActStillLoads()
+    public async Task Reload_OutOfCombat_ACharacterThatCannotActIsRefused()
     {
         var s = await SetupAsync(inCombat: false);
         var (weapon, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
-        // Out at FAT 0: in combat the reload would be refused ("can't act"); out of combat it's free
+        // Out at FAT 0 the character can't act ("has no FAT left"). The can't-act check applies in and
+        // out of combat (finding 2), so the free out-of-combat reload is refused too - only the
+        // AP/FAT payment check is skipped out of combat, not the character's ability to act
         var brigand = await FetchAsync(s.Brigand);
         brigand.Fatigue.Value = 0;
         brigand = await brigand.SaveAsync();
 
-        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
-        var proposal = await WaitForProposalAsync(s);
-        StringAssert.Contains(proposal.Summary, "free out of combat");
-        s.Queue.Approve(proposal.Id);
-        var result = await reload;
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat));
 
-        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(ex.Message, "can't reload");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count, "the GM never sees a proposal");
         var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
-        Assert.AreEqual(15, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo);
+        Assert.AreEqual(3, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo,
+            "nothing was loaded");
     }
 
     [TestMethod]
@@ -2076,6 +2126,61 @@ public class NpcAgentActionTests : TestBase
         Assert.AreEqual("Rejected", result.Outcome, result.Message);
         SignIn(1, "Administrator");
         Assert.IsFalse((await FetchAsync(s.Brigand)).VisibleToPlayers, "still hidden");
+    }
+
+    /// <summary>
+    /// Finding 7: the reveal's description says a dead NPC is refused, so it is - at once (a dead NPC
+    /// cannot step out of hiding), not queued for the GM.
+    /// </summary>
+    [TestMethod]
+    public async Task Reveal_DeadNpc_RefusedAtOnce()
+    {
+        var s = await SetupAsync();
+        SignIn(1, "Administrator");
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.VisibleToPlayers = false;
+        brigand.DiedAtGameTime = 1;
+        brigand = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.RevealAsync(s.TableId, s.Brigand));
+
+        StringAssert.Contains(ex.Message, "dead");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count, "the GM never sees it");
+    }
+
+    /// <summary>
+    /// Finding 7: the NPC dies while the proposal waits - on approval the fresh state decides again,
+    /// so a dead NPC is refused then too (the result says so), not revealed.
+    /// </summary>
+    [TestMethod]
+    public async Task Reveal_NpcDiesWhileProposalWaits_FailedOnApproval()
+    {
+        var s = await SetupAsync();
+        SignIn(1, "Administrator");
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.VisibleToPlayers = false;
+        brigand = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        var reveal = s.Actions.RevealAsync(s.TableId, s.Brigand);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Reveal, proposal.Kind);
+
+        // The GM kills the Brigand while the proposal waits
+        SignIn(1, "Administrator");
+        brigand = await FetchAsync(s.Brigand);
+        brigand.DiedAtGameTime = 1;
+        brigand = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+        s.Queue.Approve(proposal.Id);
+        var result = await reveal;
+
+        Assert.AreEqual("Failed", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "dead");
+        SignIn(1, "Administrator");
+        Assert.IsFalse((await FetchAsync(s.Brigand)).VisibleToPlayers, "a dead NPC is not revealed");
     }
 
     #endregion

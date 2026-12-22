@@ -251,18 +251,25 @@ public class WeaponReloadService
 
     /// <summary>
     /// Why the character can't reload <paramref name="weapon"/> from <paramref name="source"/> now,
-    /// or null. <paramref name="cost"/> is the action's; in combat the source's retrieval AP is
-    /// added and the character must be able to act and pay. Out of combat loading costs nothing
-    /// (Rocky 2026-12-22): only what fits and what the weapon takes still says no.
+    /// or null. The character must be able to act - dead or passed out can't reload, in or out of
+    /// combat. <paramref name="cost"/> is the action's; in combat the source's retrieval AP is added
+    /// and the character must pay. Out of combat loading costs nothing (Rocky 2026-12-22) and breaks
+    /// nothing: what fits, what the weapon takes, and a concentration already running (a reload that
+    /// takes concentration can't end it) still say no.
     /// </summary>
     public static string? ReloadRefusal(CharacterEdit character, RangedWeaponInfo weapon, AmmoSourceInfo source, ActionCost cost, bool inCombat)
     {
-        if (inCombat && character.CannotActReason is { } cannotAct)
+        if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't reload.";
         if (!CompatibleSources(weapon, [source]).Any())
             return $"{source.Name} doesn't fit {weapon.Name} (or is empty).";
-        if (PlanReload(weapon, source).Rounds <= 0)
+        var plan = PlanReload(weapon, source);
+        if (plan.Rounds <= 0)
             return $"{weapon.Name} is already full.";
+        // Out of combat a reload that takes concentration can't end one already running (the
+        // character's mana gathering etc.): starting it would be refused, so say so instead
+        if (!inCombat && plan.NeedsConcentration && character.GetConcentrationEffect() is { } concentrating)
+            return $"{character.Name} is already concentrating on {concentrating.Name} and can't start reloading {weapon.Name} out of combat.";
         if (inCombat)
         {
             var full = ReloadCost(cost, source);
@@ -311,7 +318,8 @@ public class WeaponReloadService
                     isLooseAmmo: true, ammoType: source.AmmoType, weaponName: weapon.Name));
             effect.Description = $"Loading {plan.Rounds} rounds ({plan.ConcentrationRounds} round(s) remaining)";
             effect.Source = "Combat";
-            character.Effects.AddEffect(effect);
+            if (!character.Effects.AddEffect(effect))
+                throw new InvalidOperationException($"{character.Name} is already concentrating and can't start reloading {weapon.Name}.");
             return new ReloadOutcome(
                 $"{character.Name} begins reloading {weapon.Name} with {plan.Rounds} rounds from {from} ({plan.ConcentrationRounds} round(s))",
                 true, plan.Rounds, newAmmo, broke, sourceLeft);
@@ -346,17 +354,22 @@ public class WeaponReloadService
 
     /// <summary>
     /// Why the character can't unload <paramref name="rounds"/> from <paramref name="weapon"/> now,
-    /// or null. In combat the character must be able to act and pay; out of combat unloading costs
-    /// nothing (Rocky 2026-12-22).
+    /// or null. The character must be able to act - dead or passed out can't unload, in or out of
+    /// combat. In combat the character must pay; out of combat unloading costs nothing (Rocky
+    /// 2026-12-22) and breaks nothing: an unload that takes concentration can't end one already
+    /// running.
     /// </summary>
     public static string? UnloadRefusal(CharacterEdit character, RangedWeaponInfo weapon, int? rounds, ActionCost cost, bool inCombat)
     {
-        if (inCombat && character.CannotActReason is { } cannotAct)
+        if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't unload.";
         if (weapon.LoadedAmmo <= 0)
             return $"{weapon.Name} is empty.";
         if (rounds is < 1)
             return "Unload at least one round.";
+        // Out of combat an unload that takes concentration can't end one already running
+        if (!inCombat && PlanUnload(weapon, rounds).NeedsConcentration && character.GetConcentrationEffect() is { } concentrating)
+            return $"{character.Name} is already concentrating on {concentrating.Name} and can't start unloading {weapon.Name} out of combat.";
         if (inCombat && !character.ActionPoints.CanPay(cost))
             return CombatService.CannotPay(character, cost);
         return null;
@@ -406,7 +419,8 @@ public class WeaponReloadService
                     ammoType: UnloadedAmmoType(weapon)));
             effect.Description = $"Unloading {plan.Rounds} rounds ({plan.ConcentrationRounds} round(s) remaining)";
             effect.Source = "Combat";
-            character.Effects.AddEffect(effect);
+            if (!character.Effects.AddEffect(effect))
+                throw new InvalidOperationException($"{character.Name} is already concentrating and can't start unloading {weapon.Name}.");
             return new ReloadOutcome(
                 $"{character.Name} begins unloading {plan.Rounds} rounds from {weapon.Name} ({plan.ConcentrationRounds} round(s))",
                 true, plan.Rounds, remaining, broke);

@@ -427,6 +427,104 @@ public class DalHardeningTests : TestBase
             "SELECT COUNT(*) FROM Characters WHERE Id = 500 AND json_extract(Json, '$.Skills[0].Id') = 'General comp'"));
     }
 
+    // Migration 36, finding 3: when only the duplicate general-comp is stored (the kept General comp
+    // was removed at some point), it becomes the kept skill - id, canonical definition (Category
+    // Knowledge, ActionType Knowledge, DefaultTV 8) and its references repointed, not left pointing at
+    // general-comp. `General comp` and `general-comp` differ by space vs hyphen, so the kept check
+    // never matches the hyphenated one (it really is absent here, and the duplicate is promoted)
+    [TestMethod]
+    public async Task EnsureSchema_OnlyDuplicateGeneralCompStored_PromotesItWithTheKeptDefinitionAndRepoints()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 36;
+            INSERT INTO Skills (Id, Name, Json) VALUES
+                ('general-comp', 'General comp', '{""Id"":""general-comp"",""Name"":""General comp"",""Category"":99,""ActionType"":0,""DefaultTV"":6}');
+            INSERT INTO Characters (Id, PlayerId, Json) VALUES
+                (500, 1, '{""Id"":500,""Name"":""Hero"",""Skills"":[{""Id"":""general-comp"",""Name"":""General comp"",""Level"":2}]}');
+            INSERT INTO ItemTemplates (Id, Json) VALUES
+                (900, '{""Id"":900,""Name"":""Badge"",""RelatedSkill"":""general-comp""}');");
+
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        // The duplicate became the kept skill: its id and canonical definition
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Skills WHERE Id = 'General comp' AND json_extract(Json, '$.Id') = 'General comp'" +
+            " AND json_extract(Json, '$.Category') = 5 AND json_extract(Json, '$.ActionType') = 7 AND json_extract(Json, '$.DefaultTV') = 8"));
+        Assert.AreEqual(0L, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Id = 'general-comp'"));
+        // Finding 3: the references are repointed too, not left pointing at general-comp
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Characters WHERE Id = 500 AND json_extract(Json, '$.Skills[0].Id') = 'General comp'"));
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM ItemTemplates WHERE Id = 900 AND json_extract(Json, '$.RelatedSkill') = 'General comp'"));
+    }
+
+    // Migration 36, finding 4: a character that held BOTH skills would end up with two General comp
+    // entries once the references are repointed. They are merged into one - the higher level, the
+    // larger XP - so no progress is lost
+    [TestMethod]
+    public async Task EnsureSchema_CharacterWithBothGeneralCompSkills_TheyMergeIntoOne()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 36;
+            INSERT INTO Skills (Id, Name, Json) VALUES
+                ('General comp', 'General comp', '{""Id"":""General comp"",""Name"":""General comp"",""Category"":5,""ActionType"":7,""DefaultTV"":8}'),
+                ('general-comp', 'General comp', '{""Id"":""general-comp"",""Name"":""General comp"",""Category"":99,""ActionType"":0,""DefaultTV"":6}');
+            INSERT INTO Characters (Id, PlayerId, Json) VALUES
+                (500, 1, '{""Id"":500,""Name"":""Hero"",""Skills"":[{""Id"":""general-comp"",""Name"":""General comp"",""Level"":5,""XPBanked"":5},{""Id"":""General comp"",""Name"":""General comp"",""Level"":2,""XPBanked"":40}]}');");
+
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        // One entry only: the higher level (5) and the larger XP (40, from the lower-level entry)
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Characters WHERE Id = 500 AND json_array_length(Json, '$.Skills') = 1"));
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Characters WHERE Id = 500 AND json_extract(Json, '$.Skills[0].Id') = 'General comp'" +
+            " AND json_extract(Json, '$.Skills[0].Level') = 5 AND json_extract(Json, '$.Skills[0].XPBanked') = 40"));
+    }
+
+    // Migration 36, finding 8: the existence checks and the delete match each skill id
+    // case-insensitively (as the comment and the repoint pass do), so a duplicate stored in another
+    // casing is still found and removed - while `General comp` (space) is never matched for
+    // `general-comp` (hyphen) or the other way round
+    [TestMethod]
+    public async Task EnsureSchema_DuplicateGeneralCompInAnotherCase_StillRemovedAndRepointed()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        await ExecuteAsync(@"
+            DELETE FROM SchemaVersion WHERE Version >= 36;
+            INSERT INTO Skills (Id, Name, Json) VALUES
+                ('General comp', 'General comp', '{""Id"":""General comp"",""Name"":""General comp"",""Category"":5,""ActionType"":7,""DefaultTV"":8}'),
+                ('GENERAL-COMP', 'General comp', '{""Id"":""GENERAL-COMP"",""Name"":""General comp"",""Category"":99,""ActionType"":0,""DefaultTV"":6}');
+            INSERT INTO Characters (Id, PlayerId, Json) VALUES
+                (500, 1, '{""Id"":500,""Name"":""Hero"",""Skills"":[{""Id"":""GENERAL-COMP"",""Name"":""General comp"",""Level"":2}]}');");
+
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        // The upper-case duplicate is removed (case-insensitive check and delete); the kept one stays
+        Assert.AreEqual(0L, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Id = 'GENERAL-COMP'"));
+        Assert.AreEqual(1L, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Id = 'General comp'"));
+        // Its reference is repointed whatever its casing
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Characters WHERE Id = 500 AND json_extract(Json, '$.Skills[0].Id') = 'General comp'"));
+    }
+
     // Migration 6 (Rocky 2026-12-03): the medical skills move into the Medical category with
     // treatment times, on the definitions and on the characters' copies
     [TestMethod]

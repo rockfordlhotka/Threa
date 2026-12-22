@@ -600,17 +600,19 @@ public class NpcTurnWatcher
 
     /// <summary>
     /// The exchanges the agent's own NPCs started that have finished since the last wait (finding 1:
-    /// an attack or a power attack whose tool returned at lock-in): one need each, reported once.
-    /// Resolved: <c>AttackResolved</c>, carrying the result the waiting tool used to return
+    /// an attack or a power attack whose tool returned at lock-in): one need each. Resolved:
+    /// <c>AttackResolved</c>, carrying the result the waiting tool used to return
     /// (<see cref="AgentTurnNeed.Exchange"/>). Called off: <c>AttackCancelled</c> (its cost refunded).
-    /// The tracker holds each until reported; a reported one is dropped, so the cursor makes each
-    /// result reported once however old the cursor the agent waits with. An attacker gone from the
-    /// table (or run by the GM now) has no agent to tell: its exchange is dropped.
+    /// The tracker holds each result until a later wait's cursor shows it was delivered (its key in
+    /// the cursor's seen set), then drops it - so a wait that reads the result and is dropped (its
+    /// cursor never used), a concurrent wait or a peek doesn't lose it, however old the cursor the
+    /// agent waits with. An attacker gone from the table (or run by the GM now) has no agent to tell:
+    /// its exchange is dropped.
     /// </summary>
     private List<Item> AttackResultItems(Guid tableId, TableCharacterList characters, IReadOnlySet<string> seen)
     {
         var items = new List<Item>();
-        var reported = new List<Guid>();
+        var delivered = new List<Guid>();
         foreach (var tracked in _exchangeTracker.Finished(tableId))
         {
             var interaction = tracked.Interaction;
@@ -647,11 +649,14 @@ public class NpcTurnWatcher
                 continue; // neither finished: it stays tracked
             }
             items.Add(item);
-            if (IsNew(item, seen))
-                reported.Add(interaction.InteractionId);
+            // Keep the result until a later wait's cursor shows it was delivered (its key in the
+            // cursor's seen set), then forget it: a wait that reads it and is dropped (its cursor
+            // never used), a concurrent wait or a peek doesn't lose it. Retention still bounds it
+            if (seen.Contains(key))
+                delivered.Add(interaction.InteractionId);
         }
-        if (reported.Count > 0)
-            _exchangeTracker.Forget([.. reported]);
+        if (delivered.Count > 0)
+            _exchangeTracker.Forget([.. delivered]);
         return items;
     }
 

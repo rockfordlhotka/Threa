@@ -1442,12 +1442,14 @@ public class NpcAgentActions
     /// the fresh state decides again (the GM may have revealed it while the proposal waited: that is
     /// done, the result says so).
     /// </summary>
-    /// <exception cref="AgentActionException">The NPC is already visible to the players.</exception>
+    /// <exception cref="AgentActionException">The NPC is already visible to the players, or is dead.</exception>
     /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
     public async Task<AgentActionResult> RevealAsync(Guid tableId, int npcId, CancellationToken cancellationToken = default)
     {
         await RequireActiveTableAsync(tableId);
         var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
+        if (npc.IsDead)
+            throw new AgentActionException($"{npc.Name} is dead: a dead NPC can't step out of hiding.");
         if (npc.VisibleToPlayers)
             throw new AgentActionException($"{npc.Name} is already visible to the players.");
         var summary = $"{npc.Name} steps out of hiding: propose making {npc.Name} visible to the players";
@@ -1469,6 +1471,8 @@ public class NpcAgentActions
             // The table may have moved on since the proposal: check again with fresh state
             await RequireActiveTableAsync(tableId);
             var (fresh, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
+            if (fresh.IsDead)
+                throw new AgentActionException($"{fresh.Name} is dead now.");
             if (fresh.VisibleToPlayers)
                 return AgentActionResult.From(AgentActionOutcome.Done,
                     $"{fresh.Name} is already visible to the players.", proposal.Id);

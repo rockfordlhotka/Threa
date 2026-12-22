@@ -206,8 +206,9 @@ public partial class TabPlayInventory
     /// In combat, pays for the action (1 AP + 1 FAT or 2 AP, from the dialog) and starts its
     /// concentration, asking first to end one already running; out of combat it costs nothing
     /// (Rocky 2026-12-22, <see cref="WeaponReloadService.CostFor"/> is the one rule) and breaks
-    /// nothing. Either way the owner saves the character, and the time system moves the rounds when
-    /// the concentration completes.
+    /// nothing - a concentration already running is not ended, so the action is refused while one
+    /// runs. Either way the owner saves the character, and the time system moves the rounds when the
+    /// concentration completes.
     /// </summary>
     private async Task StartAmmoConcentrationAsync(int apCost, int fatCost, string doing, string breakReason,
         Func<string> behaviorState, string effectName, string description, string started)
@@ -223,13 +224,21 @@ public partial class TabPlayInventory
         }
 
         // In combat the reload/unload is an action: it ends a concentration already running (ask
-        // first). Out of combat it's free and breaks nothing
+        // first)
         if (InCombat && Character.GetConcentrationEffect() is { } concentration
             && ConcentrationState.FromJson(concentration.BehaviorState) is { } state)
         {
             if (!await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentration.Name) || Character == null)
                 return;
             ConcentrationBehavior.BreakConcentration(Character, breakReason);
+        }
+        // Out of combat it's free and breaks nothing: a concentration already running (the player's
+        // mana gathering etc.) isn't ended, so a reload/unload that takes concentration would be
+        // refused - say so instead of claiming it began
+        if (!InCombat && Character?.GetConcentrationEffect() is { } running)
+        {
+            errorMessage = $"{Character.Name} is already concentrating on {running.Name} and can't start {doing} out of combat.";
+            return;
         }
 
         // The time system's concentration does the rest (no duration of its own)
@@ -243,10 +252,15 @@ public partial class TabPlayInventory
         effect.Description = description;
 
         if (Character == null) return;
-        // Paid once the effect exists, so a failure above costs nothing; out of combat nothing is paid
+        // The effect must actually take (only one concentration runs at a time); paid once it's on,
+        // so a refusal costs nothing; out of combat nothing is paid
+        if (!Character.Effects.AddEffect(effect))
+        {
+            errorMessage = $"{Character.Name} is already concentrating and can't start {doing}.";
+            return;
+        }
         if (InCombat)
             CombatService.PayAction(Character, cost);
-        Character.Effects.AddEffect(effect);
         await NotifyCharacterChanged();
 
         successMessage = InCombat
