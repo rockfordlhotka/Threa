@@ -347,11 +347,7 @@ public class MapEdit : BusinessBase<MapEdit>
     };
 
     /// <summary>The background image's placement: the first image on the first Background layer.</summary>
-    private static MapImagePlacementDto? BackgroundOf(MapDocumentDto doc)
-    {
-        var layer = doc.Layers.Where(l => l.Kind == MapLayerKind.Background).OrderBy(l => l.Order).FirstOrDefault();
-        return layer == null ? null : doc.Images.FirstOrDefault(i => i.LayerId == layer.Id);
-    }
+    private static MapImagePlacementDto? BackgroundOf(MapDocumentDto doc) => MapImporting.BackgroundOf(doc);
 
     private void ApplyTo(MapDto map)
     {

@@ -1,0 +1,881 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Threa.Dal.Dto;
+
+namespace GameMechanics.Map;
+
+/// <summary>A Foundry VTT scene that can't be read; the message is for the user.</summary>
+public sealed class FoundrySceneFormatException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>A wall in a Foundry scene, in scene pixels and Foundry's own numbers
+/// (<c>move</c>/<c>sight</c>/<c>light</c> 0/10/20+, <c>dir</c> 0-2, <c>door</c> 0-2, <c>ds</c> 0-2).</summary>
+public sealed record FoundryWall(double X0, double Y0, double X1, double Y1, int Move, int Sight, int Light, int Direction, int Door, int DoorState);
+
+/// <summary>A light in a Foundry scene. <see cref="Dim"/> and <see cref="Bright"/> are in the
+/// scene's distance units (squares once divided by the grid distance); <see cref="Rotation"/> is
+/// Foundry's (0 points down).</summary>
+public sealed record FoundryLight(double X, double Y, double Rotation, double Dim, double Bright, double Angle, string? Color, bool BlockedByWalls, bool On, bool Flicker);
+
+/// <summary>A region shape in a Foundry scene, in scene pixels. <see cref="Kind"/> is Foundry's
+/// shape name (rectangle, circle, ellipse, polygon; anything else is left out).</summary>
+public sealed record FoundryRegionShape(string Kind, double X, double Y, double Width, double Height, double Radius, double RadiusY, double Rotation, double AnchorX, double AnchorY, bool HasAnchor, IReadOnlyList<double> Points, bool Hole);
+
+/// <summary>A region in a Foundry scene: its name and its shapes (its behaviors are not imported).</summary>
+public sealed record FoundryRegion(string Name, IReadOnlyList<FoundryRegionShape> Shapes);
+
+/// <summary>What a Foundry VTT scene export (right-click the scene, Export Data) holds. Parsed,
+/// immutable, plain data; <see cref="ApplyTo"/> puts it on a map's document.</summary>
+public sealed class FoundryScene
+{
+    public const string NotASceneMessage = "That isn't a Foundry VTT scene (right-click the scene in Foundry and choose Export Data).";
+
+    public string Name { get; private init; } = string.Empty;
+
+    /// <summary>0 gridless, 1 square, 2..5 hex.</summary>
+    public int GridType { get; private init; }
+    public double GridSize { get; private init; }
+    public double GridDistance { get; private init; }
+    public string GridUnits { get; private init; } = "ft";
+
+    /// <summary>Foundry's padding around the scene, clamped to 0..0.5 (0.25 when missing).</summary>
+    public double Padding { get; private init; }
+
+    /// <summary>The scene's shift (v9/v14 <c>shiftX</c>/<c>shiftY</c>, v10-v13
+    /// <c>background.offsetX</c>/<c>offsetY</c>), the same sign in every version.</summary>
+    public double ShiftX { get; private init; }
+    public double ShiftY { get; private init; }
+
+    public double Width { get; private init; }
+    public double Height { get; private init; }
+
+    /// <summary>The scene's levels (v14), empty when it has none.</summary>
+    public IReadOnlyList<FoundryLevel> Levels { get; private init; } = [];
+
+    /// <summary>The level the import reads (the one named by <c>initialLevel</c>, else the first).</summary>
+    public FoundryLevel Level { get; private init; } = new();
+
+    /// <summary>The image's file name (after the last <c>/</c>, without a query string,
+    /// URL-decoded), for the messages; null when the scene names no image.</summary>
+    public string? ImageName { get; private init; }
+
+    /// <summary>0 dark .. 1 daylight (<c>environment.darknessLevel</c>, else <c>darkness</c>; default 0, clamped 0..1).</summary>
+    public double Darkness { get; private init; }
+
+    /// <summary>Whether the scene's global light is known to be off (null when the scene doesn't say).</summary>
+    public bool? GlobalLight { get; private init; }
+
+    public IReadOnlyList<FoundryWall> Walls { get; private init; } = [];
+    public IReadOnlyList<FoundryLight> Lights { get; private init; } = [];
+    public IReadOnlyList<FoundryRegion> Regions { get; private init; } = [];
+
+    /// <summary>Walls, lights and regions whose non-empty <c>levels</c> leaves the imported level out.</summary>
+    public int LevelFilteredWalls { get; private init; }
+    public int LevelFilteredLights { get; private init; }
+    public int LevelFilteredRegions { get; private init; }
+
+    /// <summary>The lengths of the scene's <c>tokens</c>, <c>tiles</c>, <c>drawings</c>, <c>notes</c>
+    /// and <c>sounds</c> arrays (all left out; the summary reports them).</summary>
+    public int TokenCount { get; private init; }
+    public int TileCount { get; private init; }
+    public int DrawingCount { get; private init; }
+    public int NoteCount { get; private init; }
+    public int SoundCount { get; private init; }
+
+    /// <summary>The behaviors of the imported regions (left out; the summary counts them).</summary>
+    public int RegionBehaviorCount { get; private init; }
+
+    /// <summary>Walls that restrict nothing (sound only) and lights that are darkness sources.</summary>
+    public int SoundOnlyWalls { get; private init; }
+    public int DarknessSources { get; private init; }
+
+    /// <summary>Region shapes that aren't holes and not a rectangle, circle, ellipse or polygon.</summary>
+    public int RegionShapes { get; private init; }
+
+    /// <summary>Proximity walls (sight 30 or 40), which come in as solid.</summary>
+    public int ProximityWalls { get; private init; }
+
+    /// <summary>Reads a Foundry VTT scene export. Unknown keys are ignored and every property may
+    /// be missing, null or of the wrong kind (a malformed wall, light or shape is left out). Throws
+    /// <see cref="FoundrySceneFormatException"/> when the file isn't a scene.</summary>
+    public static async Task<FoundryScene> ParseAsync(Stream stream, CancellationToken cancellationToken = default)
+    {
+        JsonDocument document;
+        try
+        {
+            document = await JsonDocument.ParseAsync(stream, new JsonDocumentOptions { AllowTrailingCommas = true }, cancellationToken);
+        }
+        catch (JsonException ex)
+        {
+            throw new FoundrySceneFormatException(NotASceneMessage, ex);
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("walls", out var walls) || walls.ValueKind != JsonValueKind.Array
+                || MapImporting.Number(root, "width") is not { } width || width <= 0
+                || MapImporting.Number(root, "height") is not { } height || height <= 0)
+                throw new FoundrySceneFormatException(NotASceneMessage);
+
+            // The grid: v10+ has a grid object; v9 has the size as the grid and flat grid* keys
+            int gridType = 1;
+            double gridSize = 0, gridDistance = 5;
+            var gridUnits = "ft";
+            if (root.TryGetProperty("grid", out var grid) && grid.ValueKind == JsonValueKind.Object)
+            {
+                gridType = (int)(MapImporting.Number(grid, "type") ?? 1);
+                gridSize = MapImporting.Number(grid, "size") ?? 0;
+                gridDistance = MapImporting.Number(grid, "distance") ?? 5;
+                gridUnits = StringOf(grid, "units") ?? "ft";
+            }
+            else if (MapImporting.Number(grid) is { } gridNumber)
+            {
+                gridSize = gridNumber;
+                gridType = (int)(MapImporting.Number(root, "gridType") ?? 1);
+                gridDistance = MapImporting.Number(root, "gridDistance") ?? 5;
+                gridUnits = StringOf(root, "gridUnits") ?? "ft";
+            }
+            if (gridSize <= 0)
+                throw new FoundrySceneFormatException("The scene has no grid size.");
+
+            var padding = Math.Clamp(MapImporting.Number(root, "padding") ?? 0.25, 0, 0.5);
+
+            // The shift: shiftX/shiftY (v9 and v14) when present as numbers, else background.offsetX/offsetY
+            var background = root.TryGetProperty("background", out var backgroundElement) && backgroundElement.ValueKind == JsonValueKind.Object
+                ? backgroundElement
+                : default;
+            double shiftX = 0, shiftY = 0;
+            if (MapImporting.Number(root, "shiftX") is { } sx)
+                shiftX = sx;
+            else if (MapImporting.Number(background, "offsetX") is { } ox)
+                shiftX = ox;
+            if (MapImporting.Number(root, "shiftY") is { } sy)
+                shiftY = sy;
+            else if (MapImporting.Number(background, "offsetY") is { } oy)
+                shiftY = oy;
+
+            // Levels (v14): the imported level is the one initialLevel names, else the first
+            var levels = new List<FoundryLevel>();
+            if (root.TryGetProperty("levels", out var levelsElement) && levelsElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var levelElement in levelsElement.EnumerateArray())
+                {
+                    if (levelElement.ValueKind != JsonValueKind.Object)
+                        continue;
+                    var src = levelElement.TryGetProperty("background", out var levelBackground) && levelBackground.ValueKind == JsonValueKind.Object
+                        ? StringOf(levelBackground, "src")
+                        : null;
+                    levels.Add(new FoundryLevel(StringOf(levelElement, "_id"), StringOf(levelElement, "name"), src));
+                }
+            }
+            var initial = StringOf(root, "initialLevel");
+            var level = levels.FirstOrDefault(l => l.Id == initial && l.Id != null) ?? levels.FirstOrDefault() ?? new FoundryLevel();
+
+            // The image path: the imported level's background.src, else background.src (v10-v13), else img (v9)
+            var imagePath = level.BackgroundSrc ?? StringOf(background, "src") ?? StringOf(root, "img");
+
+            // Darkness and the global light
+            var darkness = 0.0;
+            if (root.TryGetProperty("environment", out var environment) && environment.ValueKind == JsonValueKind.Object
+                && MapImporting.Number(environment, "darknessLevel") is { } envDark)
+                darkness = envDark;
+            else if (MapImporting.Number(root, "darkness") is { } dark)
+                darkness = dark;
+            darkness = Math.Clamp(darkness, 0, 1);
+
+            bool? globalLight = null;
+            if (root.TryGetProperty("environment", out environment) && environment.ValueKind == JsonValueKind.Object
+                && environment.TryGetProperty("globalLight", out var global) && global.ValueKind == JsonValueKind.Object)
+            {
+                // v12's environment.globalLight.enabled is a boolean; an object without it says nothing
+                globalLight = global.TryGetProperty("enabled", out var enabled) && enabled.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? enabled.ValueKind == JsonValueKind.True
+                    : null;
+            }
+            else if (root.TryGetProperty("globalLight", out global) && global.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                globalLight = global.ValueKind == JsonValueKind.True;
+
+            // Walls, lights and regions, with the level filter and the counts of what is left out
+            var parsedWalls = new List<FoundryWall>();
+            var parsedLights = new List<FoundryLight>();
+            var parsedRegions = new List<FoundryRegion>();
+            int filteredWalls = 0, filteredLights = 0, filteredRegions = 0;
+            int soundOnly = 0, darknessSources = 0, otherShapes = 0, proximity = 0, behaviors = 0;
+            var levelId = level.Id;
+            var multiLevel = levels.Count > 1;
+
+            foreach (var wall in walls.EnumerateArray())
+            {
+                if (wall.ValueKind != JsonValueKind.Object || !wall.TryGetProperty("c", out var c) || c.ValueKind != JsonValueKind.Array)
+                    continue;
+                var ends = c.EnumerateArray().Select(e => MapImporting.Number(e)).Where(n => n != null).Select(n => n!.Value).ToList();
+                if (ends.Count < 4 || (ends[0] == ends[2] && ends[1] == ends[3]))
+                    continue;
+                if (multiLevel && !OnLevel(wall, levelId))
+                {
+                    filteredWalls++;
+                    continue;
+                }
+                var move = (int)(MapImporting.Number(wall, "move") ?? 1);
+                var sight = (int)(MapImporting.Number(wall, "sight") ?? 20);
+                var light = (int)(MapImporting.Number(wall, "light") ?? 20);
+                if (move == 0 && sight == 0 && light == 0)
+                {
+                    soundOnly++;
+                    continue;
+                }
+                if (sight is 30 or 40 && (int)(MapImporting.Number(wall, "door") ?? 0) == 0)
+                    proximity++;
+                var dir = (int)(MapImporting.Number(wall, "dir") ?? 0);
+                parsedWalls.Add(new FoundryWall(ends[0], ends[1], ends[2], ends[3], move, sight, light,
+                    dir is 1 or 2 ? dir : 0, (int)(MapImporting.Number(wall, "door") ?? 0),
+                    (int)(MapImporting.Number(wall, "ds") ?? 0)));
+            }
+
+            if (root.TryGetProperty("lights", out var lights) && lights.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var light in lights.EnumerateArray())
+                {
+                    if (light.ValueKind != JsonValueKind.Object || MapImporting.Number(light, "x") is not { } x
+                        || MapImporting.Number(light, "y") is not { } y)
+                        continue;
+                    if (multiLevel && !OnLevel(light, levelId))
+                    {
+                        filteredLights++;
+                        continue;
+                    }
+                    var config = light.TryGetProperty("config", out var cfg) && cfg.ValueKind == JsonValueKind.Object ? cfg : light;
+                    var dim = MapImporting.Number(config, "dim") ?? 0;
+                    var bright = MapImporting.Number(config, "bright") ?? 0;
+                    var angle = MapImporting.Number(config, "angle") ?? 0;
+                    var color = StringOf(config, "color") ?? StringOf(config, "tintColor");
+                    var negative = config.ValueKind == JsonValueKind.Object
+                        && config.TryGetProperty("negative", out var neg) && neg.ValueKind == JsonValueKind.True;
+                    var luminosity = MapImporting.Number(config, "luminosity") ?? 0;
+                    if (negative || luminosity < 0)
+                    {
+                        darknessSources++;
+                        continue;
+                    }
+                    var perSquare = gridDistance > 0 ? gridDistance : 1;
+                    dim /= perSquare;
+                    bright /= perSquare;
+                    var dimRadius = Math.Max(dim, bright);
+                    if (dimRadius <= 0)
+                        continue;
+                    var animation = config.TryGetProperty("animation", out var anim) && anim.ValueKind == JsonValueKind.Object
+                        ? StringOf(anim, "type")
+                        : null;
+                    parsedLights.Add(new FoundryLight(x, y, MapImporting.Number(light, "rotation") ?? 0, dimRadius, bright,
+                        angle, color,
+                        !(light.TryGetProperty("walls", out var wallsFlag) && wallsFlag.ValueKind == JsonValueKind.False),
+                        !(light.TryGetProperty("hidden", out var hidden) && hidden.ValueKind == JsonValueKind.True),
+                        animation is "torch" or "flame"));
+                }
+            }
+
+            if (root.TryGetProperty("regions", out var regions) && regions.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var region in regions.EnumerateArray())
+                {
+                    if (region.ValueKind != JsonValueKind.Object)
+                        continue;
+                    if (multiLevel && !OnLevel(region, levelId))
+                    {
+                        filteredRegions++;
+                        continue;
+                    }
+                    var shapes = new List<FoundryRegionShape>();
+                    if (region.TryGetProperty("shapes", out var shapeList) && shapeList.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var shape in shapeList.EnumerateArray())
+                        {
+                            if (shape.ValueKind != JsonValueKind.Object)
+                                continue;
+                            var kind = StringOf(shape, "type") ?? string.Empty;
+                            switch (kind)
+                            {
+                                case "rectangle":
+                                case "circle":
+                                case "ellipse":
+                                case "polygon":
+                                    break;
+                                default:
+                                    otherShapes++;
+                                    continue;
+                            }
+                            // A hole is left out and counted like any other shape left out
+                            if (shape.TryGetProperty("hole", out var hole) && hole.ValueKind == JsonValueKind.True)
+                            {
+                                otherShapes++;
+                                continue;
+                            }
+                            var hasAnchor = kind == "rectangle" && MapImporting.Number(shape, "anchorX") is { } ax
+                                && MapImporting.Number(shape, "anchorY") is { } ay;
+                            // An ellipse's radii are radiusX and radiusY; a circle's is radius
+                            var radius = kind == "ellipse"
+                                ? MapImporting.Number(shape, "radiusX") ?? 0
+                                : MapImporting.Number(shape, "radius") ?? 0;
+                            shapes.Add(new FoundryRegionShape(kind,
+                                MapImporting.Number(shape, "x") ?? 0, MapImporting.Number(shape, "y") ?? 0,
+                                MapImporting.Number(shape, "width") ?? 0, MapImporting.Number(shape, "height") ?? 0,
+                                radius, MapImporting.Number(shape, "radiusY") ?? 0,
+                                MapImporting.Number(shape, "rotation") ?? 0,
+                                hasAnchor ? MapImporting.Number(shape, "anchorX")!.Value : 0,
+                                hasAnchor ? MapImporting.Number(shape, "anchorY")!.Value : 0,
+                                hasAnchor,
+                                PointsOf(shape), false));
+                        }
+                    }
+                    if (region.TryGetProperty("behaviors", out var behaviorList) && behaviorList.ValueKind == JsonValueKind.Array)
+                        behaviors += behaviorList.EnumerateArray().Count();
+                    parsedRegions.Add(new FoundryRegion(StringOf(region, "name") ?? string.Empty, shapes));
+                }
+            }
+
+            return new FoundryScene
+            {
+                Name = StringOf(root, "name") ?? string.Empty,
+                GridType = gridType,
+                GridSize = gridSize,
+                GridDistance = gridDistance,
+                GridUnits = gridUnits,
+                Padding = padding,
+                ShiftX = shiftX,
+                ShiftY = shiftY,
+                Width = width,
+                Height = height,
+                Levels = levels,
+                Level = level,
+                ImageName = ImageFileName(imagePath),
+                Darkness = darkness,
+                GlobalLight = globalLight,
+                Walls = parsedWalls,
+                Lights = parsedLights,
+                Regions = parsedRegions,
+                LevelFilteredWalls = filteredWalls,
+                LevelFilteredLights = filteredLights,
+                LevelFilteredRegions = filteredRegions,
+                TokenCount = ArrayCount(root, "tokens"),
+                TileCount = ArrayCount(root, "tiles"),
+                DrawingCount = ArrayCount(root, "drawings"),
+                NoteCount = ArrayCount(root, "notes"),
+                SoundCount = ArrayCount(root, "sounds"),
+                RegionBehaviorCount = behaviors,
+                SoundOnlyWalls = soundOnly,
+                DarknessSources = darknessSources,
+                RegionShapes = otherShapes,
+                ProximityWalls = proximity
+            };
+        }
+    }
+
+    private static string? StringOf(JsonElement parent, string name) =>
+        parent.ValueKind == JsonValueKind.Object ? StringOfObject(parent, name) : null;
+
+    private static string? StringOfObject(JsonElement parent, string name)
+    {
+        if (parent.ValueKind != JsonValueKind.Object || !parent.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
+            return null;
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            // A string with an invalid surrogate counts as missing, never thrown
+            return null;
+        }
+    }
+
+    private static int ArrayCount(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array
+            ? value.EnumerateArray().Count()
+            : 0;
+
+    // A wall, light or region is on every level when its levels array is empty or missing
+    private static bool OnLevel(JsonElement element, string? levelId)
+    {
+        if (!element.TryGetProperty("levels", out var levels) || levels.ValueKind != JsonValueKind.Array)
+            return true;
+        var ids = levels.EnumerateArray().Where(l => l.ValueKind == JsonValueKind.String).Select(l => l.GetString()).ToList();
+        return ids.Count == 0 || (levelId != null && ids.Contains(levelId));
+    }
+
+    private static IReadOnlyList<double> PointsOf(JsonElement shape)
+    {
+        if (!shape.TryGetProperty("points", out var points) || points.ValueKind != JsonValueKind.Array)
+            return [];
+        return points.EnumerateArray().Select(e => MapImporting.Number(e)).Where(n => n != null).Select(n => n!.Value).ToList();
+    }
+
+    // The file name of an image path (after the last '/', without a query string, URL-decoded)
+    private static string? ImageFileName(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return null;
+        var name = path;
+        var query = name.IndexOf('?');
+        if (query >= 0)
+            name = name[..query];
+        var slash = name.LastIndexOf('/');
+        if (slash >= 0)
+            name = name[(slash + 1)..];
+        try
+        {
+            name = Uri.UnescapeDataString(name);
+        }
+        catch (Exception)
+        {
+            // A path that isn't validly escaped stays as it is
+        }
+        return name.Length == 0 ? null : name;
+    }
+
+    /// <summary>
+    /// Puts what <paramref name="scene"/> holds on <paramref name="document"/>: the grid from the
+    /// scene, the stored image <paramref name="imageId"/> as the background (placed at the scene's
+    /// shift and padding), its walls, doors, lights and regions (marked imported), and its ambient
+    /// light. Merging into a map that already has imported walls, lights and regions replaces them;
+    /// what was added in Threa is kept. The grid's meters per square is kept when importing into a
+    /// map, and taken from the scene's distance units for a new one.
+    /// </summary>
+    /// <param name="imageId">The stored image, or 0 when the scene has no image.</param>
+    /// <param name="imageWidthPixels">The image's width in pixels (0 with no image).</param>
+    /// <param name="imageHeightPixels">The image's height in pixels (0 with no image).</param>
+    /// <param name="hasImage">Whether the map has an image for the scene (the one given or its own background).</param>
+    /// <param name="merged">Whether this replaces what an earlier import of the same file put on the map.</param>
+    public static FoundryImportSummary ApplyTo(
+        MapDocumentDto document, FoundryScene scene, int imageId, int imageWidthPixels, int imageHeightPixels, bool hasImage, bool merged)
+    {
+        var size = scene.GridSize;
+        var padX = Math.Ceiling(scene.Padding * scene.Width / size) * size;
+        var padY = Math.Ceiling(scene.Padding * scene.Height / size) * size;
+        var sceneX = padX - scene.ShiftX;
+        var sceneY = padY - scene.ShiftY;
+
+        // Threa's map starts on a grid corner: the first grid line inside the image, or the corner
+        // just outside it when that is at most half a square away
+        var offsetX = Origin(scene.ShiftX, size);
+        var offsetY = Origin(scene.ShiftY, size);
+        if (scene.GridType == 0)
+            offsetX = offsetY = 0;
+
+        var scale = hasImage && imageWidthPixels > 0 ? (double)imageWidthPixels / scene.Width : 1;
+        var pixelsPerSquare = size * scale;
+
+        document.Grid = new MapGridDto
+        {
+            Kind = scene.GridType == 1 ? MapGridKind.Square : MapGridKind.None,
+            WidthSquares = Squares((scene.Width - offsetX) / size),
+            HeightSquares = Squares((scene.Height - offsetY) / size),
+            PixelsPerSquare = pixelsPerSquare,
+            OffsetX = offsetX * scale,
+            OffsetY = offsetY * scale,
+            MetersPerSquare = document.Grid?.MetersPerSquare is > 0 && merged
+                ? document.Grid.MetersPerSquare
+                : MetersPerSquareOf(scene)
+        };
+        document.AmbientLight = Math.Round(1 - scene.Darkness, 3);
+
+        if (hasImage)
+            MapImporting.PlaceBackground(document, imageId, -offsetX / size, -offsetY / size, scene.Width / size, scene.Height / size);
+
+        // A re-import keeps what the GM set on the imported walls, lights and regions the file brings back
+        var previousWalls = MapImporting.RemoveImportedWalls(document, out var replacedWalls);
+        var previousLights = MapImporting.RemoveImportedLights(document, out var replacedLightIds, out var replacedLights);
+        var previousRegions = RemoveImportedRegions(document, out var replacedRegions);
+
+        var wallLayer = scene.Walls.Count > 0
+            ? MapImporting.Layer(document, MapLayerKind.Walls, "Walls", visibleToPlayers: false, orderIfNew: MapImporting.MaxOrder(document) + 1)
+            : null;
+        var walls = 0;
+        var doors = 0;
+        var secretDoors = 0;
+        var windows = 0;
+        foreach (var wall in scene.Walls)
+        {
+            var added = new MapWallDto
+            {
+                Id = Guid.NewGuid(),
+                LayerId = wallLayer!.Id,
+                A = new MapPointDto { X = (wall.X0 - sceneX - offsetX) / size, Y = (wall.Y0 - sceneY - offsetY) / size },
+                B = new MapPointDto { X = (wall.X1 - sceneX - offsetX) / size, Y = (wall.Y1 - sceneY - offsetY) / size },
+                Move = wall.Move == 0 ? MapWallRestriction.None : MapWallRestriction.Normal,
+                Sight = Restriction(wall.Sight),
+                Light = Restriction(wall.Light),
+                Direction = (MapWallDirection)wall.Direction,
+                Imported = true
+            };
+            if (wall.Door is 1 or 2)
+            {
+                added.Door = wall.Door == 2 ? MapDoorKind.Secret : MapDoorKind.Door;
+                added.DoorState = wall.DoorState switch { 1 => MapDoorState.Open, 2 => MapDoorState.Locked, _ => MapDoorState.Closed };
+                doors++;
+                if (wall.Door == 2)
+                    secretDoors++;
+            }
+            else if (wall.Move != 0 && wall.Sight == 0)
+            {
+                // A window: it blocks movement, not sight; its light restriction stays what the file says
+                added.Sight = MapWallRestriction.None;
+                windows++;
+            }
+            else
+            {
+                walls++;
+            }
+            document.Walls.Add(MapImporting.KeepGmSettings(added, previousWalls));
+        }
+
+        var lightLayer = scene.Lights.Count > 0
+            ? MapImporting.Layer(document, MapLayerKind.Lights, "Lights", visibleToPlayers: false, orderIfNew: MapImporting.MaxOrder(document) + 1)
+            : null;
+        foreach (var light in scene.Lights)
+        {
+            var angle = light.Angle > 0 && light.Angle < 360 ? light.Angle : 360;
+            var added = new MapLightDto
+            {
+                Id = Guid.NewGuid(),
+                LayerId = lightLayer!.Id,
+                Position = new MapPointDto { X = (light.X - sceneX - offsetX) / size, Y = (light.Y - sceneY - offsetY) / size },
+                BrightRadius = light.Bright,
+                DimRadius = light.Dim,
+                Color = HexColor(light.Color) ?? "#FFFFFF",
+                Angle = angle,
+                // Foundry's 0 points down and Threa's up, both clockwise
+                Rotation = angle < 360 ? (light.Rotation + 180) % 360 : 0,
+                BlockedByWalls = light.BlockedByWalls,
+                On = light.On,
+                Flicker = light.Flicker,
+                Imported = true
+            };
+            added.ImportedAt = new MapPointDto { X = added.Position.X, Y = added.Position.Y };
+            MapImporting.KeepGmSettings(added, previousLights, document);
+            document.Lights.Add(added);
+        }
+        var (regions, refusedRegions) = AddRegions(document, scene, sceneX, sceneY, offsetX, offsetY, size, previousRegions);
+
+        // After the kept imported regions are back on the document, so a trigger of one can still name a light that is gone
+        MapImporting.ClearTriggersForGoneLights(document, replacedLightIds);
+
+        return new FoundryImportSummary(
+            Walls: walls, Doors: doors, SecretDoors: secretDoors, Windows: windows,
+            Lights: document.Lights.Count(l => l.Imported), Regions: regions,
+            Merged: merged, ReplacedWalls: replacedWalls, ReplacedLights: replacedLights, ReplacedRegions: replacedRegions,
+            HasImage: hasImage, ImageName: scene.ImageName,
+            LevelName: scene.Level.Name, LevelCount: scene.Levels.Count,
+            Hex: scene.GridType is >= 2 and <= 5,
+            ImageShapeDiffers: hasImage && imageHeightPixels > 0 && scene.Height > 0
+                && Math.Abs((double)imageWidthPixels / imageHeightPixels / (scene.Width / scene.Height) - 1) > 0.01,
+            ProximityWalls: scene.ProximityWalls,
+            GlobalLightOff: scene.GlobalLight == false && scene.Darkness < 0.5,
+            SoundOnlyWalls: scene.SoundOnlyWalls, DarknessSources: scene.DarknessSources,
+            RegionShapes: scene.RegionShapes + refusedRegions, RegionBehaviors: scene.RegionBehaviorCount,
+            Tokens: scene.TokenCount, Tiles: scene.TileCount, Drawings: scene.DrawingCount,
+            Notes: scene.NoteCount, Sounds: scene.SoundCount);
+    }
+
+    // A Foundry restriction: 0 none, 10 limited, anything else normal (30 and 40 are proximity walls)
+    private static MapWallRestriction Restriction(int value) =>
+        value == 0 ? MapWallRestriction.None : value == 10 ? MapWallRestriction.Limited : MapWallRestriction.Normal;
+
+    // The first grid line inside the image (a multiple of size from the image's left edge), or the
+    // corner just outside it when that is at most half a square away
+    private static double Origin(double shift, double size)
+    {
+        var r = shift % size;
+        if (r < 0)
+            r += size;
+        if (r > size / 2)
+            r -= size;
+        return r;
+    }
+
+    private static int Squares(double squares) => Math.Clamp((int)Math.Ceiling(Math.Round(squares, 3)), 1, MapEdit.MaxSquares);
+
+    // Meters per square from the scene's distance units (a new map's only; an existing map keeps its own)
+    private static double MetersPerSquareOf(FoundryScene scene)
+    {
+        var units = scene.GridUnits.Trim().TrimEnd('.').ToLowerInvariant();
+        var meters = units switch
+        {
+            "ft" or "feet" or "foot" or "'" => 0.3,
+            "m" or "meter" or "meters" or "metre" or "metres" => 1,
+            "yd" or "yard" or "yards" => 0.9,
+            "mi" or "mile" or "miles" => 1500,
+            "km" => 1000,
+            _ => 0
+        };
+        var perSquare = scene.GridDistance * meters;
+        return perSquare is >= 0.1 and <= 1000 ? perSquare : new MapGridDto().MetersPerSquare;
+    }
+
+    private static string? HexColor(string? color)
+    {
+        if (color == null)
+            return null;
+        var hex = color.Trim();
+        if (hex.StartsWith('#'))
+            hex = hex[1..];
+        return hex.Length == 6 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _)
+            ? "#" + hex.ToUpperInvariant()
+            : null;
+    }
+
+    // Takes the imported regions off the document for a re-import, kept by their shape (kind, points
+    // and radius to a thousandth), so a region the file brings again finds what the GM set on the
+    // one it replaces.
+    private static Dictionary<string, Queue<MapRegionDto>> RemoveImportedRegions(MapDocumentDto document, out int replaced)
+    {
+        var previous = new Dictionary<string, Queue<MapRegionDto>>();
+        foreach (var old in document.Regions.Where(r => r.Imported))
+        {
+            var key = MapImporting.ShapeKey(old);
+            if (!previous.TryGetValue(key, out var queue))
+                previous[key] = queue = new Queue<MapRegionDto>();
+            queue.Enqueue(old);
+        }
+        replaced = document.Regions.RemoveAll(r => r.Imported);
+        return previous;
+    }
+
+    // The Foundry regions on the document after the grid is set, each shape one region named from
+    // the Foundry region's name; a shape the map refuses (no area, too many regions) is left out
+    private static (int Added, int Refused) AddRegions(MapDocumentDto document, FoundryScene scene, double sceneX, double sceneY, double offsetX, double offsetY, double size,
+        Dictionary<string, Queue<MapRegionDto>> previous)
+    {
+        var added = 0;
+        var refused = 0;
+        foreach (var region in scene.Regions)
+        {
+            var baseName = region.Name.Trim();
+            var index = 0;
+            foreach (var shape in region.Shapes)
+            {
+                index++;
+                // An unnamed region keeps the "Region N" name MapRegionChanges.Add gives it; a
+                // numbered name fits MaxNameLength by cutting the base name, not the number
+                var name = baseName.Length == 0
+                    ? string.Empty
+                    : index == 1
+                        ? baseName
+                        : $"{baseName[..Math.Min(baseName.Length, MapRegionChanges.MaxNameLength - $" ({index})".Length)]} ({index})";
+                MapRegionDto? placed;
+                try
+                {
+                    placed = MapRegionChanges.Add(document, ShapeOf(shape), PointsOf(shape, sceneX, sceneY, offsetX, offsetY, size), RadiusOf(shape, size));
+                }
+                catch (InvalidOperationException)
+                {
+                    refused++;
+                    continue;
+                }
+                placed.Imported = true;
+                if (name.Length > 0)
+                    placed.Name = name;
+                if (previous.TryGetValue(MapImporting.ShapeKey(placed), out var matches) && matches.TryDequeue(out var old))
+                {
+                    placed.Id = old.Id;
+                    placed.LayerId = old.LayerId;
+                    placed.Name = old.Name;
+                    placed.Notes = old.Notes;
+                    placed.Terrain = old.Terrain;
+                    placed.Darkness = old.Darkness;
+                    placed.NoticeTV = old.NoticeTV;
+                    placed.Triggers = old.Triggers;
+                    placed.Power = old.Power;
+                }
+                added++;
+            }
+        }
+        // Triggers elsewhere stop naming the imported regions the file no longer has
+        foreach (var trigger in document.Regions.SelectMany(r => r.Triggers).Where(t => t.MoveToRegionId is { } id && !document.Regions.Any(r => r.Id == id)))
+            trigger.MoveToRegionId = null;
+        return (added, refused);
+    }
+
+    private static MapRegionShape ShapeOf(FoundryRegionShape shape) =>
+        shape.Kind switch
+        {
+            "circle" => MapRegionShape.Circle,
+            "ellipse" => Math.Abs(shape.Radius - shape.RadiusY) < 1e-9 ? MapRegionShape.Circle : MapRegionShape.Polygon,
+            "polygon" => MapRegionShape.Polygon,
+            _ => shape.Rotation == 0 ? MapRegionShape.Rectangle : MapRegionShape.Polygon
+        };
+
+    private static IReadOnlyList<double> PointsOf(FoundryRegionShape shape, double sceneX, double sceneY, double offsetX, double offsetY, double size)
+    {
+        double X(double x) => (x - sceneX - offsetX) / size;
+        double Y(double y) => (y - sceneY - offsetY) / size;
+        switch (shape.Kind)
+        {
+            case "circle":
+                return [X(shape.X), Y(shape.Y)];
+            case "ellipse":
+                return Math.Abs(shape.Radius - shape.RadiusY) < 1e-9
+                    ? [X(shape.X), Y(shape.Y)]
+                    : EllipsePoints(shape, X, Y);
+            case "polygon":
+                var points = new List<double>(shape.Points.Count);
+                for (int i = 0; i + 1 < shape.Points.Count; i += 2)
+                {
+                    points.Add(X(shape.Points[i]));
+                    points.Add(Y(shape.Points[i + 1]));
+                }
+                return points;
+            default:
+                // A rectangle: with anchors (v14) the unrotated top-left is x - anchorX * width,
+                // y - anchorY * height and it turns about (x, y); without anchors the top-left is
+                // (x, y) and it turns about its center. Rotation 0 gives two opposite corners.
+                var left = shape.HasAnchor ? shape.X - shape.AnchorX * shape.Width : shape.X;
+                var top = shape.HasAnchor ? shape.Y - shape.AnchorY * shape.Height : shape.Y;
+                if (shape.Rotation == 0)
+                    return [X(left), Y(top), X(left + shape.Width), Y(top + shape.Height)];
+                var radians = shape.Rotation * Math.PI / 180;
+                var cos = Math.Cos(radians);
+                var sin = Math.Sin(radians);
+                var pivotX = shape.HasAnchor ? shape.X : left + shape.Width / 2;
+                var pivotY = shape.HasAnchor ? shape.Y : top + shape.Height / 2;
+                var corners = new List<double>();
+                foreach (var (cx, cy) in new[] { (left, top), (left + shape.Width, top), (left + shape.Width, top + shape.Height), (left, top + shape.Height) })
+                {
+                    var dx = cx - pivotX;
+                    var dy = cy - pivotY;
+                    corners.Add(X(pivotX + dx * cos - dy * sin));
+                    corners.Add(Y(pivotY + dx * sin + dy * cos));
+                }
+                return corners;
+        }
+    }
+
+    // An ellipse with different radii as a 32-corner polygon (degrees, clockwise with y down),
+    // turned about its center by its rotation
+    private static List<double> EllipsePoints(FoundryRegionShape shape, Func<double, double> X, Func<double, double> Y)
+    {
+        var points = new List<double>(64);
+        var radians = shape.Rotation * Math.PI / 180;
+        var cos = Math.Cos(radians);
+        var sin = Math.Sin(radians);
+        for (int i = 0; i < 32; i++)
+        {
+            var angle = i * 2 * Math.PI / 32;
+            var dx = shape.Radius * Math.Cos(angle);
+            var dy = shape.RadiusY * Math.Sin(angle);
+            points.Add(X(shape.X + dx * cos - dy * sin));
+            points.Add(Y(shape.Y + dx * sin + dy * cos));
+        }
+        return points;
+    }
+
+    private static double RadiusOf(FoundryRegionShape shape, double size) =>
+        shape.Kind == "circle" ? shape.Radius / size
+            : shape.Kind == "ellipse" && Math.Abs(shape.Radius - shape.RadiusY) < 1e-9 ? shape.Radius / size
+            : 0;
+}
+
+/// <summary>A level of a Foundry VTT scene (v14).</summary>
+public sealed record FoundryLevel(string? Id = null, string? Name = null, string? BackgroundSrc = null);
+
+/// <summary>What an import of a Foundry VTT scene put on the map.</summary>
+public sealed record FoundryImportSummary(
+    int Walls, int Doors, int SecretDoors, int Windows, int Lights, int Regions,
+    bool Merged, int ReplacedWalls, int ReplacedLights, int ReplacedRegions,
+    bool HasImage, string? ImageName, string? LevelName, int LevelCount, bool Hex, bool ImageShapeDiffers,
+    int ProximityWalls, bool GlobalLightOff,
+    int SoundOnlyWalls, int DarknessSources, int RegionShapes, int RegionBehaviors,
+    int Tokens, int Tiles, int Drawings, int Notes, int Sounds) : IMapImportSummary
+{
+    /// <summary>The summary as the map pages show it.</summary>
+    public string Describe()
+    {
+        var parts = new List<string>();
+        if (Walls > 0)
+            parts.Add($"{Walls} wall{(Walls == 1 ? "" : "s")}");
+        if (Doors > 0)
+            parts.Add($"{Doors} door{(Doors == 1 ? "" : "s")}{(SecretDoors > 0 ? $" ({SecretDoors} secret)" : string.Empty)}");
+        if (Windows > 0)
+            parts.Add($"{Windows} window{(Windows == 1 ? "" : "s")}");
+        if (Lights > 0)
+            parts.Add($"{Lights} light{(Lights == 1 ? "" : "s")}");
+        if (Regions > 0)
+            parts.Add($"{Regions} region{(Regions == 1 ? "" : "s")}");
+
+        var text = "Imported the " + (HasImage ? "image, " : string.Empty) + "grid"
+            + (parts.Count > 0 ? ", " + JoinWithAnd(parts) : string.Empty) + ".";
+
+        if (Merged)
+        {
+            var replaced = new List<string>();
+            if (ReplacedWalls > 0)
+                replaced.Add($"{ReplacedWalls} imported wall{(ReplacedWalls == 1 ? "" : "s")}");
+            if (ReplacedLights > 0)
+                replaced.Add($"{ReplacedLights} imported light{(ReplacedLights == 1 ? "" : "s")}");
+            if (ReplacedRegions > 0)
+                replaced.Add($"{ReplacedRegions} imported region{(ReplacedRegions == 1 ? "" : "s")}");
+            if (replaced.Count > 0)
+                text += $" Replaced {JoinWithAnd(replaced)}; what was added in Threa is kept.";
+        }
+
+        if (!HasImage)
+            text += ImageName != null
+                ? $" Upload its image ({ImageName}) on the map's setup page."
+                : " Upload its image on the map's setup page.";
+
+        if (LevelCount > 1)
+            text += string.IsNullOrEmpty(LevelName)
+                ? $" Imported 1 of {LevelCount} levels; what is only on the others was left out."
+                : $" Imported the level \"{LevelName}\" of {LevelCount}; what is only on the others was left out.";
+
+        if (Hex)
+            text += " Threa has no hex grid: the map has none.";
+
+        if (ImageShapeDiffers)
+            text += " The image isn't the scene's shape: check that the walls line up.";
+
+        if (ProximityWalls > 0)
+            text += $" {ProximityWalls} wall{(ProximityWalls == 1 ? "" : "s")} that {(ProximityWalls == 1 ? "is" : "are")} seen through from close by came in as solid.";
+
+        if (GlobalLightOff)
+            text += " The scene's global light was off: lower the ambient light if places without a light should be dark.";
+
+        var leftOut = new List<string>();
+        if (DarknessSources > 0)
+            leftOut.Add($"{DarknessSources} darkness source{(DarknessSources == 1 ? "" : "s")}");
+        if (SoundOnlyWalls > 0)
+            leftOut.Add($"{SoundOnlyWalls} sound-only wall{(SoundOnlyWalls == 1 ? "" : "s")}");
+        if (RegionShapes > 0)
+            leftOut.Add($"{RegionShapes} region shape{(RegionShapes == 1 ? "" : "s")}");
+        if (Tokens > 0)
+            leftOut.Add($"{Tokens} token{(Tokens == 1 ? "" : "s")}");
+        if (Tiles > 0)
+            leftOut.Add($"{Tiles} tile{(Tiles == 1 ? "" : "s")}");
+        if (Drawings > 0)
+            leftOut.Add($"{Drawings} drawing{(Drawings == 1 ? "" : "s")}");
+        if (Notes > 0)
+            leftOut.Add($"{Notes} note{(Notes == 1 ? "" : "s")}");
+        if (Sounds > 0)
+            leftOut.Add($"{Sounds} sound{(Sounds == 1 ? "" : "s")}");
+        if (RegionBehaviors > 0)
+            leftOut.Add($"{RegionBehaviors} region behavior{(RegionBehaviors == 1 ? "" : "s")}");
+        if (leftOut.Count > 0)
+            text += " Left out: " + JoinWithAnd(leftOut) + ".";
+
+        if (Walls + Doors + Windows == 0)
+            text += " The file has no walls: draw them in Threa.";
+
+        return text;
+    }
+
+    /// <summary>"A, B and C", as the design's example sentences read.</summary>
+    private static string JoinWithAnd(List<string> parts) =>
+        parts.Count == 1 ? parts[0]
+            : string.Join(", ", parts[..^1]) + " and " + parts[^1];
+}

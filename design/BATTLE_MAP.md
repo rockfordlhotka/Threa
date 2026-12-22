@@ -101,7 +101,7 @@ imports one into that map. Decisions:
   edits win over the file's for that wall.
 - `line_of_sight` → walls (Normal for everything); `objects_line_of_sight` → object walls (Normal for
   everything, no cover: the GM changes them in the editor); a closed portal → a closed door; an
-  open portal → a window (Move Normal, Sight and Light None). Walls go on a Walls layer and lights on
+  open portal → a window (Move Normal, Sight None; Light stays what the file says). Walls go on a Walls layer and lights on
   a Lights layer, made when the file has any.
 - A light's one `range` becomes dim out to the range and bright out to half of it; its color loses
   the alpha (`#RRGGBB`); `shadows: false` → not blocked by walls. `intensity` is ignored.
@@ -127,10 +127,49 @@ model follows it where Universal VTT is silent:
   v14). Threa's regions and triggers use the same vocabulary.
 
 A scene is exported from Foundry's UI (right-click, Export Data); Dungeon Alchemist also writes
-this JSON. It references its image by path (`background.src`; to be confirmed on a real export),
-so the GM uploads the image alongside it. Only geometry, doors, lights and region shapes are
-imported; Foundry behaviors, tokens and module data are ignored (reported in an import summary).
-Foundry v14 is current; its `levels` are ignored.
+this JSON. It references its image by path (the imported level's `background.src`, else
+`background.src` in v10-v13, else `img` in v9) and does not carry it, so the GM picks the `.json`
+and the image file together. Only geometry, doors, lights and region shapes are imported; Foundry
+behaviors, tokens and module data are ignored (reported in an import summary).
+Foundry v14 is current; only ONE of its `levels` is imported: the one `initialLevel` names, else
+the first. What is on every level (a wall, light or region whose `levels` is empty or missing) comes
+in; what is only on the other levels is left out and reported in the import summary.
+
+**Built (Foundry import):** `FoundryScene.ParseAsync` reads a scene export (v9 to v14; trailing
+commas allowed; unknown keys ignored; a property that is missing, null or of the wrong kind is left
+out, never thrown) and `FoundryScene.ApplyTo` puts it on a map's document;
+`MapImportService.ImportFoundryAsync` uploads the image the GM picks with the file and saves in one
+unit of work. The GM's Maps page and a map's setup page import a scene chosen together with its
+image file. Decisions:
+
+- Everything in the file is scene pixels on a canvas with `padding` (default 0.25, clamped 0..0.5)
+  around the scene: `padX = ceil(padding × width / size) × size`, `sceneX = padX - shiftX`. Threa's
+  map starts on the first grid line inside the image, or the corner just outside it when that is at
+  most half a square away (`OX = shift mod size`, made negative when past half a square); the image
+  is placed at (-OX / size, -OY / size) at the scene's size in squares.
+- The shift's sign is the same in every version: `shiftX`/`shiftY` (v9 and v14), else
+  `background.offsetX`/`offsetY` (v10-v13), else 0.
+- The image may have another resolution than the scene: the grid scales with it
+  (`PixelsPerSquare = size × imageWidth / width`).
+- Walls: move 0 blocks nothing; sight and light 0 is none, 10 limited, 20 and the proximity 30/40
+  solid (the proximity ones are counted as "seen through from close by"); a wall that restricts
+  nothing is sound-only and left out; a wall with movement but no sight is a window: it blocks
+  movement but not sight, and its light restriction stays what the file says. Door
+  kind and state come across; zero-length walls are left out.
+- Lights: radii are in the scene's distance units (squares = value / grid distance); dim is never
+  smaller than bright; a negative light or one with luminosity below 0 is a darkness source, left
+  out and counted; a cone's rotation turns Foundry's down-pointing 0 into Threa's up-pointing one;
+  torch and flame animations flicker; a hidden light is off.
+- Regions: each shape that isn't a hole becomes one region named from the Foundry region's name
+  ("Name", "Name (2)", ...); a rectangle turns about its anchor (v14) or its center, an ellipse
+  with different radii is a 32-corner polygon; a shape the map refuses is left out and counted. A
+  re-import replaces imported regions and keeps what the GM set on the one it replaces, as for
+  walls and lights.
+- Meters per square come from the scene's distance and units for a new map (ft ×0.3, m ×1, yd
+  ×0.9, mi ×1500, km ×1000; a result outside 0.1..1000 keeps the default); an existing map keeps
+  its own. Ambient light is 1 - darkness.
+- Left out and reported: Foundry behaviors, tokens, tiles, drawings, notes and sounds; a scene's
+  global light being off is reported when the darkness is below 0.5.
 
 ### Not formats
 
@@ -448,7 +487,7 @@ model types (`MapPoint`, `MapFootprint`, `MapWall`, `MapLight`, `MapRegion`, sha
 
 - A ray stops at the first `Normal` wall, or at the second `Limited` one; two pieces of one wall
   that meet where the ray crosses count once. Movement treats `Limited` as `Normal`.
-- An open door restricts nothing (a window is a wall whose `Sight` and `Light` are `None`).
+- An open door restricts nothing (a window is a wall whose `Sight` is `None` and whose `Light` stays what the file says).
 - A one-way wall's sides are seen looking from `A` to `B` on the map (Y down); `Left` restricts
   only what comes from its left.
 - A point standing on a wall isn't hidden by it; a ray through a wall's end is stopped (corners
@@ -3029,7 +3068,7 @@ One PR each; each leaves the app working.
     dragging from the roster, the per-scene "players see the whole map".
 24. **Triggers** (built; "Built (stage 24)"): stairs to another scene, damage, door and layer changes in the table's log.
 25. **Effects** (built; "Built (stage 25)"): default effects by weapon type, effect templates naming a map effect.
-26. **Later**: Foundry scene import, Universal VTT export, hex grids, spell locations on regions,
+26. **Later**: Universal VTT export, hex grids, spell locations on regions,
     per-player image cropping, a dropped lit torch as an object token, batteries as ammunition, remote
     viewing (clairvoyance, scrying sensors, drone cameras: seeing from somewhere else; Rocky 2026-12-07: not
     far sight).

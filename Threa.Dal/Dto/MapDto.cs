@@ -320,6 +320,10 @@ public class MapRegionDto
     /// triggers).
     /// </summary>
     public MapRegionPowerDto? Power { get; set; }
+
+    /// <summary>Came from a map file (a Foundry VTT scene's regions): a re-import replaces it;
+    /// regions drawn in Threa are kept.</summary>
+    public bool Imported { get; set; }
 }
 
 /// <summary>What a region drawn by a power on a place came from (design/POWERS.md "Built (stage 7)").</summary>

@@ -44,7 +44,7 @@ public sealed class UniversalVttFormatException(string message, Exception? inner
 
 /// <summary>What an import put on the map.</summary>
 public sealed record UniversalVttImportSummary(
-    int Walls, int ObjectWalls, int Doors, int Windows, int Lights, bool Merged, int ReplacedWalls, int ReplacedLights)
+    int Walls, int ObjectWalls, int Doors, int Windows, int Lights, bool Merged, int ReplacedWalls, int ReplacedLights) : IMapImportSummary
 {
     /// <summary>The summary as the map pages show it.</summary>
     public string Describe()
@@ -159,39 +159,15 @@ public static class UniversalVtt
             document.AmbientLight = level;
 
         // The background: the image at the origin, its size in squares
-        var backgroundLayer = Layer(document, MapLayerKind.Background, "Background", visibleToPlayers: true, orderIfNew: MinOrder(document) - 1);
-        var background = document.Images.FirstOrDefault(i => i.LayerId == backgroundLayer.Id);
-        if (background == null)
-        {
-            background = new MapImagePlacementDto { Id = Guid.NewGuid(), LayerId = backgroundLayer.Id };
-            document.Images.Add(background);
-        }
-        background.ImageId = imageId;
-        background.X = 0;
-        background.Y = 0;
-        background.Width = imageWidthPixels / ppg;
-        background.Height = imageHeightPixels / ppg;
-        background.Rotation = 0;
+        MapImporting.PlaceBackground(document, imageId, 0, 0, imageWidthPixels / ppg, imageHeightPixels / ppg);
 
         // A re-imported wall where an imported one was keeps what the GM set on it (a door made
         // secret or locked, cover on an object, a one-way wall) and its id
-        var previous = new Dictionary<(long, long, long, long), MapWallDto>();
-        foreach (var old in document.Walls.Where(w => w.Imported))
-            previous.TryAdd(EndsKey(old.A, old.B), old);
-        var replacedWalls = document.Walls.RemoveAll(w => w.Imported);
+        var previous = MapImporting.RemoveImportedWalls(document, out var replacedWalls);
         // A re-imported light where the file put an imported one before (stage 12) keeps its id (a trigger
         // names it) and what the GM set on it: where it is now (moved), name, cone, on/off, flicker, layer
         // (several at one place are matched in the order they were imported)
-        var previousLights = new Dictionary<(long, long), Queue<MapLightDto>>();
-        foreach (var old in document.Lights.Where(l => l.Imported))
-        {
-            var key = PointKey(old.ImportedAt ?? old.Position);
-            if (!previousLights.TryGetValue(key, out var queue))
-                previousLights[key] = queue = new Queue<MapLightDto>();
-            queue.Enqueue(old);
-        }
-        var replacedLightIds = document.Lights.Where(l => l.Imported).Select(l => l.Id).ToHashSet();
-        var replacedLights = document.Lights.RemoveAll(l => l.Imported);
+        var previousLights = MapImporting.RemoveImportedLights(document, out var replacedLightIds, out var replacedLights);
 
         var hasGeometry = file.Walls.Count + file.ObjectWalls.Count + file.Portals.Count > 0;
         var wallLayer = hasGeometry ? Layer(document, MapLayerKind.Walls, "Walls", visibleToPlayers: false, orderIfNew: MaxOrder(document) + 1) : null;
@@ -200,6 +176,9 @@ public static class UniversalVtt
             walls += AddPolyline(document, wallLayer!, file.Origin, line, isObject: false);
         foreach (var line in file.ObjectWalls)
             objects += AddPolyline(document, wallLayer!, file.Origin, line, isObject: true);
+        // Each wall once, in the order they were imported: the lines before the portals
+        foreach (var wall in document.Walls.Where(w => w.Imported).ToList())
+            MapImporting.KeepGmSettings(wall, previous);
         foreach (var portal in file.Portals)
         {
             var wall = Wall(wallLayer!, file.Origin, portal.A, portal.B);
@@ -218,10 +197,8 @@ public static class UniversalVtt
                 wall.Light = MapWallRestriction.None;
                 windows++;
             }
-            document.Walls.Add(KeepGmSettings(wall, previous));
+            document.Walls.Add(MapImporting.KeepGmSettings(wall, previous));
         }
-        foreach (var wall in document.Walls.Where(w => w.Imported).ToList())
-            KeepGmSettings(wall, previous);
 
         var lightLayer = file.Lights.Count > 0 ? Layer(document, MapLayerKind.Lights, "Lights", visibleToPlayers: false, orderIfNew: MaxOrder(document) + 1) : null;
         foreach (var light in file.Lights)
@@ -241,24 +218,11 @@ public static class UniversalVtt
                 Imported = true
             };
             added.ImportedAt = new MapPointDto { X = added.Position.X, Y = added.Position.Y };
-            if (previousLights.TryGetValue(PointKey(added.Position), out var matches) && matches.TryDequeue(out var old))
-            {
-                added.Id = old.Id;
-                added.Position = new MapPointDto { X = old.Position.X, Y = old.Position.Y };
-                added.Name = old.Name;
-                added.Angle = old.Angle;
-                added.Rotation = old.Rotation;
-                added.On = old.On;
-                added.Flicker = old.Flicker;
-                if (document.Layers.Any(l => l.Id == old.LayerId))
-                    added.LayerId = old.LayerId;
-            }
+            MapImporting.KeepGmSettings(added, previousLights, document);
             document.Lights.Add(added);
         }
         // Region triggers stop naming the imported lights the file no longer has (as deleting one does)
-        replacedLightIds.ExceptWith(document.Lights.Select(l => l.Id));
-        foreach (var trigger in document.Regions.SelectMany(r => r.Triggers).Where(t => t.LightId is { } id && replacedLightIds.Contains(id)))
-            trigger.LightId = null;
+        MapImporting.ClearTriggersForGoneLights(document, replacedLightIds);
 
         return new UniversalVttImportSummary(walls, objects, doors, windows, document.Lights.Count(l => l.Imported),
             merged, replacedWalls, replacedLights);
@@ -290,49 +254,13 @@ public static class UniversalVtt
         return ((int)(argb >> 24) & 0xFF, (int)(argb >> 16) & 0xFF, (int)(argb >> 8) & 0xFF, (int)argb & 0xFF);
     }
 
-    // The same two ends either way round, to a thousandth of a square
-    private static (long, long, long, long) EndsKey(MapPointDto a, MapPointDto b)
-    {
-        var p = (X: (long)Math.Round(a.X * 1000), Y: (long)Math.Round(a.Y * 1000));
-        var q = (X: (long)Math.Round(b.X * 1000), Y: (long)Math.Round(b.Y * 1000));
-        return p.X < q.X || (p.X == q.X && p.Y <= q.Y) ? (p.X, p.Y, q.X, q.Y) : (q.X, q.Y, p.X, p.Y);
-    }
-
-    // A point to a thousandth of a square
-    private static (long, long) PointKey(MapPointDto p) => ((long)Math.Round(p.X * 1000), (long)Math.Round(p.Y * 1000));
-
-    // Copies the GM's settings from the imported wall that had these ends before (once)
-    private static MapWallDto KeepGmSettings(MapWallDto wall, Dictionary<(long, long, long, long), MapWallDto> previous)
-    {
-        var key = EndsKey(wall.A, wall.B);
-        if (!previous.Remove(key, out var old))
-            return wall;
-        wall.Id = old.Id;
-        wall.Move = old.Move;
-        wall.Sight = old.Sight;
-        wall.Light = old.Light;
-        wall.Direction = old.Direction;
-        wall.Door = old.Door;
-        wall.DoorState = old.DoorState;
-        wall.Cover = old.Cover;
-        return wall;
-    }
-
     private static int Squares(double size) => Math.Clamp((int)Math.Ceiling(Math.Round(size, 3)), 1, MapEdit.MaxSquares);
 
-    private static int MinOrder(MapDocumentDto document) => document.Layers.Count == 0 ? 0 : document.Layers.Min(l => l.Order);
-    internal static int MaxOrder(MapDocumentDto document) => document.Layers.Count == 0 ? 0 : document.Layers.Max(l => l.Order);
+    internal static int MaxOrder(MapDocumentDto document) => MapImporting.MaxOrder(document);
 
     // The first layer of a kind, added if the map has none
-    internal static MapLayerDto Layer(MapDocumentDto document, MapLayerKind kind, string name, bool visibleToPlayers, int orderIfNew)
-    {
-        var layer = document.Layers.Where(l => l.Kind == kind).OrderBy(l => l.Order).FirstOrDefault();
-        if (layer != null)
-            return layer;
-        layer = new MapLayerDto { Id = Guid.NewGuid(), Name = name, Kind = kind, VisibleToPlayers = visibleToPlayers, Order = orderIfNew };
-        document.Layers.Add(layer);
-        return layer;
-    }
+    internal static MapLayerDto Layer(MapDocumentDto document, MapLayerKind kind, string name, bool visibleToPlayers, int orderIfNew) =>
+        MapImporting.Layer(document, kind, name, visibleToPlayers, orderIfNew);
 
     private static int AddPolyline(MapDocumentDto document, MapLayerDto layer, UvttPoint origin, IReadOnlyList<UvttPoint> line, bool isObject)
     {
@@ -457,15 +385,5 @@ public static class UniversalVtt
             ? new UvttPoint(x, y)
             : null;
 
-    private static double? Number(JsonElement parent, string name)
-    {
-        if (!parent.TryGetProperty(name, out var value))
-            return null;
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var d) && double.IsFinite(d))
-            return d;
-        if (value.ValueKind == JsonValueKind.String
-            && double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var s) && double.IsFinite(s))
-            return s;
-        return null;
-    }
+    private static double? Number(JsonElement parent, string name) => MapImporting.Number(parent, name);
 }
