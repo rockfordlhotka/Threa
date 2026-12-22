@@ -1,6 +1,12 @@
 using Csla;
+using GameMechanics.Reference;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Threa.Dal;
+using Threa.Dal.Dto;
 
 namespace GameMechanics.Test;
 
@@ -178,5 +184,90 @@ public class ActionPointsAboveMaxTests : TestBase
         var fetched = await Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(c.Id);
 
         Assert.AreEqual(above, fetched.ActionPoints.Available, "Loading (and its rules) doesn't cap AP at Max");
+    }
+}
+
+/// <summary>
+/// A new character and a spawned NPC start at full AP when no AP is saved yet (Rocky
+/// 2026-12-22; ACTION_POINTS.md "Starting Action Points"): ActionPoints Create sets Available =
+/// Max, and NpcSpawner copies the template's ActionPointMax into the spawn's Available.
+/// </summary>
+[TestClass]
+public class StartingActionPointsTests : TestBase
+{
+    protected override void ConfigureAdditionalServices(IServiceCollection services) => services.AddGameMechanics();
+
+    [TestMethod]
+    public async Task Create_NewCharacter_StartsAtFullAP()
+    {
+        var provider = InitServices();
+        var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var character = dp.Create(42);
+        character.Name = "New recruit";
+
+        Assert.IsTrue(character.ActionPoints.Max >= 1, "Max AP is at least 1");
+        Assert.AreEqual(character.ActionPoints.Max, character.ActionPoints.Available,
+            "A new character starts at full AP");
+        Assert.AreEqual(0, character.ActionPoints.Spent);
+        Assert.AreEqual(0, character.ActionPoints.ActionsTakenThisRound);
+
+        character = await character.SaveAsync();
+        var loaded = await dp.FetchAsync(character.Id);
+        Assert.AreEqual(loaded.ActionPoints.Max, loaded.ActionPoints.Available,
+            "Still full when loaded back: no AP was saved before it");
+    }
+
+    [TestMethod]
+    public async Task NpcSpawner_SpawnedNpc_StartsAtFullAP()
+    {
+        var provider = InitServices();
+        var dp = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var dal = provider.GetRequiredService<ICharacterDal>();
+        var tables = provider.GetRequiredService<ITableDal>();
+
+        // A template with skill levels enough for Max AP above the minimum (as the tests set the
+        // pools on the saved rows: max AP = total skill levels / 20)
+        var source = dp.Create(42);
+        source.Name = "Bandit";
+        source.IsNpc = true;
+        await source.Skills.AddSkillAsync("Swords",
+            provider.GetRequiredService<IDataPortal<SkillList>>(),
+            provider.GetRequiredService<IChildDataPortal<SkillEdit>>());
+        source = await source.SaveAsync();
+        var stored = await dal.GetCharacterAsync(source.Id);
+        stored.Skills.First(s => s.Name == "Swords").Level += 200;
+        stored.ActionPointMax = 10;
+        await dal.SaveCharacterAsync(stored);
+
+        var creatorPortal = provider.GetRequiredService<IDataPortal<NpcTemplateCreator>>();
+        var creator = creatorPortal.Create();
+        creator.SourceCharacterId = source.Id;
+        creator.TemplateName = "Bandit Template";
+        creator = await creatorPortal.ExecuteAsync(creator);
+        Assert.IsTrue(creator.Success, creator.ErrorMessage);
+
+        var table = await tables.SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(), Name = "Ambush", GameMasterId = 42, CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy
+        });
+
+        var spawnerPortal = provider.GetRequiredService<IDataPortal<NpcSpawner>>();
+        var spawner = spawnerPortal.Create();
+        spawner.TemplateId = creator.CreatedTemplateId;
+        spawner.TableId = table.Id;
+        spawner.Name = "Bandit 1";
+        spawner = await spawnerPortal.ExecuteAsync(spawner);
+        Assert.IsTrue(spawner.Success, spawner.ErrorMessage);
+
+        var spawned = await dal.GetCharacterAsync(spawner.SpawnedCharacterId);
+        Assert.AreEqual(10, spawned.ActionPointMax, "The template's Max AP is copied");
+        Assert.AreEqual(10, spawned.ActionPointAvailable, "A spawned NPC starts at max AP");
+        Assert.AreEqual(0, spawned.ActionPointSpent);
+        Assert.AreEqual(0, spawned.ActionsTakenThisRound);
+
+        var loaded = await dp.FetchAsync(spawner.SpawnedCharacterId);
+        Assert.AreEqual(loaded.ActionPoints.Max, loaded.ActionPoints.Available,
+            "The NPC is at full AP when played");
     }
 }

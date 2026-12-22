@@ -28,10 +28,25 @@ Max AP = TotalSkillLevels / 20 (minimum 1)
 
 ## Starting Action Points
 
-At the beginning of combat or any action-based encounter:
+**A new character starts at full AP** (Rocky, 2026-12-22): Available = Max AP, nothing spent or
+locked. An NPC spawned from a template starts the same way — the template's Max AP is copied and
+Available starts at it.
 
-- Characters start with **AP = Max AP**
-- All AP is considered "Available" for use
+**Combat refills AP to Max** (Rocky, 2026-12-22), for every character at the table, players and
+NPCs alike:
+
+- **When combat starts** (`TableTimeService.StartCombatAsync`): every character's AP refills to
+  Max, and the round state is cleared (ActionsTakenThisRound, Spent, Locked).
+- **When combat ends** (`TableTimeService.EndCombatAsync`): every character's AP refills to Max,
+  and the round state is cleared the same way.
+
+Refill means `Available = max(Available, Max)`: a character holding **more** than Max (from
+recovery, rest, or anything that grants AP) keeps the surplus — the refill never takes AP away.
+Locked AP comes back with the round-state clear, so it refills too. Both happen inside the one
+shared unit of work that clears the round state (`TimeAdvancementService.ClearRoundStateAsync`),
+so the rule lives in one place.
+
+Out of combat there is no refill: AP comes back through end-of-round recovery and rest only.
 
 ---
 

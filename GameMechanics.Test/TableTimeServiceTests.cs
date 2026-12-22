@@ -81,6 +81,38 @@ public class TableTimeServiceTests : TestBase
         return character.Id;
     }
 
+    /// <summary>A character at the table with a Max AP above the minimum and the given AP held
+    /// (the pools set on the saved row, as the tests that need Max above 1 do).</summary>
+    private async Task<int> AddCharacterWithAPAsync(Guid tableId, string name, int maxAP, int available, bool isNpc = false)
+    {
+        var dp = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var character = dp.Create(42);
+        character.Name = name;
+        character.IsNpc = isNpc;
+        character = await character.SaveAsync();
+
+        var dal = Services!.GetRequiredService<ICharacterDal>();
+        var dto = await dal.GetCharacterAsync(character.Id);
+        // Max AP is recomputed from the total skill levels (total / 20) when the character is
+        // loaded, so bring the levels to exactly 20 × maxAP and keep the stored Max consistent
+        var target = 20 * maxAP;
+        var total = dto.Skills.Sum(s => s.Level);
+        if (total < target)
+            dto.Skills[0].Level += target - total;
+        dto.ActionPointMax = maxAP;
+        dto.ActionPointAvailable = available;
+        await dal.SaveCharacterAsync(dto);
+
+        await Services!.GetRequiredService<ITableDal>().AddCharacterToTableAsync(new TableCharacter
+        {
+            TableId = tableId,
+            CharacterId = character.Id,
+            PlayerId = 42,
+            JoinedAt = DateTime.UtcNow
+        });
+        return character.Id;
+    }
+
     private Task<CharacterEdit> FetchCharacterAsync(int id) =>
         Services!.GetRequiredService<IDataPortal<CharacterEdit>>().FetchAsync(id);
 
@@ -189,6 +221,96 @@ public class TableTimeServiceTests : TestBase
         Assert.AreEqual(0, after.ActionPoints.Spent);
         Assert.IsTrue(after.ActionPoints.CanRest);
         Assert.AreEqual(2, after.ActionPoints.Available, "What was paid stays paid");
+    }
+
+    [TestMethod]
+    public async Task StartCombat_EveryoneAtTheTable_APRefilledToMax()
+    {
+        var (service, tableId) = await SetupAsync(currentRound: 3, inCombat: false);
+        // A player and an NPC, both below their Max (the NPC spent its AP out of combat)
+        int player = await AddCharacterWithAPAsync(tableId, "Fighter", maxAP: 4, available: 1);
+        int brigand = await AddCharacterWithAPAsync(tableId, "Brigand", maxAP: 3, available: 0, isNpc: true);
+        var fighter = await FetchCharacterAsync(player);
+        fighter.ActionPoints.ActionsTakenThisRound = 1; // the round's state is cleared too
+        fighter = await fighter.SaveAsync();
+
+        var result = await service.StartCombatAsync(tableId);
+
+        Assert.IsTrue(result.Changed, result.Error);
+        var after = await FetchCharacterAsync(player);
+        Assert.AreEqual(4, after.ActionPoints.Available, "Combat's start refills AP to Max");
+        Assert.AreEqual(0, after.ActionPoints.ActionsTakenThisRound);
+        var npc = await FetchCharacterAsync(brigand);
+        Assert.AreEqual(3, npc.ActionPoints.Available, "NPCs at the table refill too");
+    }
+
+    [TestMethod]
+    public async Task StartCombat_AboveMax_KeepsTheSurplus()
+    {
+        var (service, tableId) = await SetupAsync(currentRound: 3, inCombat: false);
+        // A character holding more than its Max (AP set by the GM, say) keeps the surplus
+        int id = await AddCharacterWithAPAsync(tableId, "Holder", maxAP: 4, available: 6);
+
+        var result = await service.StartCombatAsync(tableId);
+
+        Assert.IsTrue(result.Changed, result.Error);
+        var after = await FetchCharacterAsync(id);
+        Assert.AreEqual(6, after.ActionPoints.Available, "Refill means max(Available, Max): the surplus stays");
+    }
+
+    [TestMethod]
+    public async Task StartCombat_RestingAPLocked_ComesBackAndRefills()
+    {
+        var (service, tableId) = await SetupAsync(currentRound: 3, inCombat: false);
+        // Mid-rest when combat starts: 2 AP spent on the rest, 3 locked, Max 5
+        int id = await AddCharacterWithAPAsync(tableId, "Rested", maxAP: 5, available: 0);
+        var character = await FetchCharacterAsync(id);
+        character.ActionPoints.Spent = 2;
+        character.ActionPoints.Locked = 3;
+        character = await character.SaveAsync();
+
+        var result = await service.StartCombatAsync(tableId);
+
+        Assert.IsTrue(result.Changed, result.Error);
+        var after = await FetchCharacterAsync(id);
+        Assert.AreEqual(0, after.ActionPoints.Locked);
+        Assert.AreEqual(5, after.ActionPoints.Available, "The locked AP comes back and the refill fills to Max");
+    }
+
+    [TestMethod]
+    public async Task EndCombat_EveryoneAtTheTable_APRefilledToMax()
+    {
+        var (service, tableId) = await SetupAsync(currentRound: 3, inCombat: true);
+        // A player and an NPC, both below their Max after the fight
+        int player = await AddCharacterWithAPAsync(tableId, "Fighter", maxAP: 4, available: 1);
+        int brigand = await AddCharacterWithAPAsync(tableId, "Brigand", maxAP: 3, available: 2, isNpc: true);
+        var fighter = await FetchCharacterAsync(player);
+        fighter.ActionPoints.ActionsTakenThisRound = 2;
+        fighter.ActionPoints.Spent = 2;
+        fighter = await fighter.SaveAsync();
+
+        var result = await service.EndCombatAsync(tableId);
+
+        Assert.IsTrue(result.Changed, result.Error);
+        var after = await FetchCharacterAsync(player);
+        Assert.AreEqual(4, after.ActionPoints.Available, "Combat's end refills AP to Max");
+        Assert.AreEqual(0, after.ActionPoints.ActionsTakenThisRound);
+        Assert.AreEqual(0, after.ActionPoints.Spent);
+        var npc = await FetchCharacterAsync(brigand);
+        Assert.AreEqual(3, npc.ActionPoints.Available, "NPCs at the table refill too");
+    }
+
+    [TestMethod]
+    public async Task EndCombat_AboveMax_KeepsTheSurplus()
+    {
+        var (service, tableId) = await SetupAsync(currentRound: 3, inCombat: true);
+        int id = await AddCharacterWithAPAsync(tableId, "Holder", maxAP: 4, available: 7);
+
+        var result = await service.EndCombatAsync(tableId);
+
+        Assert.IsTrue(result.Changed, result.Error);
+        var after = await FetchCharacterAsync(id);
+        Assert.AreEqual(7, after.ActionPoints.Available, "Refill means max(Available, Max): the surplus stays");
     }
 
     #endregion

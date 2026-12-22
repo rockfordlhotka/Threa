@@ -339,3 +339,40 @@ public sealed class PlayerOrTableGameMasterRule : AuthorizationRuleAsync
             context.HasPermission = Criterion.IsTypeLevel(context) && CharacterAccessRule.IsSignedIn(user);
     }
 }
+/// <summary>
+/// Revealing or hiding an NPC: the GM's command (<see cref="GamePlay.NpcVisibilitySetter"/>, criteria:
+/// table id at 0, character id at 1, visibility at 2). The table's game master or an administrator;
+/// or the table's NPC agent making an NPC at its own table visible to the players (finding 5: the
+/// agent's approved `reveal` proposal) - never hiding one (only the GM may hide), and never another
+/// table's NPC.
+/// </summary>
+public sealed class NpcRevealRule : AuthorizationRuleAsync
+{
+    public NpcRevealRule(AuthorizationActions action) : base(action)
+    {
+        CacheResult = false;
+    }
+
+    protected override async Task ExecuteAsync(IAuthorizationContext context, CancellationToken ct)
+    {
+        var user = context.ApplicationContext.User;
+        if (Criterion.TryGet<Guid>(context, 0, out var tableId)
+            && Criterion.TryGet<int>(context, 1, out var characterId)
+            && Criterion.TryGet<bool>(context, 2, out var visible))
+        {
+            // The GM's table (administrators included by AccessChecks' rule)
+            if (await AccessChecks.IsTableGameMasterAsync(context.ApplicationContext, tableId))
+            {
+                context.HasPermission = true;
+                return;
+            }
+            // Finding 5: the table's NPC agent may step one of its own NPCs out of hiding, never
+            // hide it, and never touch another table's NPC
+            context.HasPermission = visible
+                && ThreaPrincipal.AgentTableId(user) == tableId
+                && await AccessChecks.CanAccessCharacterAsync(context.ApplicationContext, characterId, write: true);
+            return;
+        }
+        context.HasPermission = Criterion.IsTypeLevel(context) && CharacterAccessRule.IsSignedIn(user);
+    }
+}

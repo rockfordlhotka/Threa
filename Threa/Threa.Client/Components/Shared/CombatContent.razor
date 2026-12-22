@@ -161,6 +161,7 @@
     {
         <ReloadMode Character="Character"
                     Table="Table"
+                    InCombat="InCombat"
                     AvailableWeapons="rangedWeapons"
                     AvailableMagazines="availableAmmoSources"
                     OnCancel="ReturnToDefault"
@@ -170,6 +171,7 @@
     {
         <UnloadMode Character="Character"
                     Table="Table"
+                    InCombat="InCombat"
                     AvailableWeapons="rangedWeapons"
                     OnCancel="ReturnToDefault"
                     OnUnloadComplete="OnUnloadComplete" />
@@ -280,6 +282,11 @@
 
     [Parameter]
     public GameMechanics.GamePlay.TableEdit? Table { get; set; }
+
+    /// <summary>Whether the character is in combat (its table's, or local play's): the Reload and
+    /// Unload screens are actions and paid in combat, free out of combat (Rocky 2026-12-22).</summary>
+    [Parameter]
+    public bool InCombat { get; set; } = true;
 
     [Parameter]
     public EventCallback OnCharacterChanged { get; set; }

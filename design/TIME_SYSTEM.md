@@ -299,8 +299,12 @@ A table's game time is `StartTimeSeconds + CurrentRound × 3`. All GM time contr
 `TableTimeService` (`GameMechanics/Time/TableTimeService.cs`), which the GM page and headless
 callers share:
 
-- **Start combat** restarts the round counter at 1 **without moving the clock**.
-- **End combat** leaves the round counter and the clock where they are.
+- **Start combat** restarts the round counter at 1 **without moving the clock**, clears every
+  character's round state, and refills everyone's AP to Max (`Available = max(Available, Max)`,
+  so a surplus above Max stays) — Rocky, 2026-12-22.
+- **End combat** leaves the round counter and the clock where they are, and refills everyone's
+  AP to Max the same way (round state cleared as well). Both refills run inside the one shared
+  round-state clear (`TimeAdvancementService.ClearRoundStateAsync`).
 - **Advance rounds** runs end-of-round processing on every character at the table, once per round.
 - **Advance time / set time** processes the time that passed in the largest unit that divides it
   evenly (2 hours = 2 × EndOfHour, 90 minutes = 9 × EndOfTurn), otherwise in whole minutes;

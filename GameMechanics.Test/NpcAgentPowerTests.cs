@@ -272,7 +272,7 @@ public class NpcAgentPowerTests : TestBase
         var cast = s.Actions.ActivatePowerAsync(s.TableId, s.Brigand, new NpcAgentActions.AgentPowerCast
         {
             Skill = "bolt", TargetId = s.Guard
-        });
+        }, waitForResult: true);
         var proposal = await WaitForProposalAsync(s);
         Assert.AreEqual(ProposalKind.Power, proposal.Kind);
         StringAssert.Contains(proposal.Summary, "Brigand casts Bolt at Guard");

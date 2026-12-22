@@ -451,5 +451,98 @@ public class NpcAgentTests : TestBase
         Assert.AreEqual(0, (await view.GetPendingAttacksAsync(tableId)).Count);
     }
 
+    // Finding 3: the attack result's wound count and the table state's must say what they count and
+    // agree: the wound effect at a location carries how many wounds it holds, so the roster counts
+    // the locations carrying wounds and the wounds themselves
+    [TestMethod]
+    public async Task GetTableStateAsync_Wounds_CountLocationsAndWoundsApart()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var dp = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var effects = Services!.GetRequiredService<IChildDataPortal<EffectRecord>>();
+
+        var woundedId = await AddCharacterAsync(tableId, "Wounded", isNpc: false);
+        var pc = await dp.FetchAsync(woundedId);
+        // Two serious wounds on the LeftArm (one wound record) and one on the Torso
+        GameMechanics.Effects.Behaviors.WoundBehavior.TakeWound(pc, "LeftArm", effects);
+        GameMechanics.Effects.Behaviors.WoundBehavior.TakeWound(pc, "LeftArm", effects);
+        GameMechanics.Effects.Behaviors.WoundBehavior.TakeWound(pc, "Torso", effects);
+        pc.Fatigue.Value = 10;
+        pc.Vitality.Value = 10;
+        _ = await pc.SaveAsync();
+
+        var state = await Services!.GetRequiredService<NpcAgentView>().GetTableStateAsync(tableId);
+        var wounded = state.PlayerCharacters.Single(p => p.Id == woundedId);
+        Assert.AreEqual(2, wounded.WoundedLocations, "the two body locations carrying wounds");
+        Assert.AreEqual(3, wounded.TotalWounds, "the three wounds themselves, the two on the LeftArm together");
+
+        var seen = await Services!.GetRequiredService<NpcAgentView>().ObservePlayerCharacterAsync(tableId, woundedId);
+        Assert.AreEqual(2, seen.WoundedLocations);
+        Assert.AreEqual(3, seen.TotalWounds);
+    }
+
+    // Finding 4: get_table_state and observe_character say whether a PC (or NPC) is dead, passed out
+    // or unable to act - what anyone at the table could see, never the exact pools
+    [TestMethod]
+    public async Task GetTableStateAsync_DeadPassedOutUnableToAct_SaysSo()
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var dp = Services!.GetRequiredService<IDataPortal<CharacterEdit>>();
+
+        var downId = await AddCharacterAsync(tableId, "Down", isNpc: false);
+        var down = await dp.FetchAsync(downId);
+        down.IsPassedOut = true;
+        down.Fatigue.Value = 10;
+        down.Vitality.Value = 10;
+        _ = await down.SaveAsync();
+
+        var deadId = await AddCharacterAsync(tableId, "Dead", isNpc: false);
+        var dead = await dp.FetchAsync(deadId);
+        dead.DiedAtGameTime = 1;
+        _ = await dead.SaveAsync();
+
+        var hurtId = await AddCharacterAsync(tableId, "Hurt", isNpc: false);
+        var hurt = await dp.FetchAsync(hurtId);
+        hurt.Fatigue.Value = 10;
+        hurt.Vitality.Value = 1; // too badly hurt to act
+        _ = await hurt.SaveAsync();
+
+        var npcId = await AddCharacterAsync(tableId, "Bandit", isNpc: true);
+        var npc = await dp.FetchAsync(npcId);
+        npc.IsPassedOut = true;
+        _ = await npc.SaveAsync();
+
+        var state = await Services!.GetRequiredService<NpcAgentView>().GetTableStateAsync(tableId);
+
+        var downPc = state.PlayerCharacters.Single(p => p.Id == downId);
+        Assert.IsTrue(downPc.IsPassedOut, "passed out");
+        Assert.IsFalse(downPc.IsDead);
+        Assert.IsFalse(downPc.CanAct, "passed out: can't act");
+
+        var deadPc = state.PlayerCharacters.Single(p => p.Id == deadId);
+        Assert.IsTrue(deadPc.IsDead, "dead");
+        Assert.IsFalse(deadPc.CanAct);
+
+        var hurtPc = state.PlayerCharacters.Single(p => p.Id == hurtId);
+        Assert.IsFalse(hurtPc.IsDead);
+        Assert.IsFalse(hurtPc.IsPassedOut);
+        Assert.IsFalse(hurtPc.CanAct, "too badly hurt to act");
+
+        var bandit = state.Npcs.Single();
+        Assert.IsTrue(bandit.IsPassedOut, "an NPC's passed-out state is in get_table_state too");
+        Assert.IsFalse(bandit.IsDead);
+
+        // observe_character carries the same condition
+        var seen = await Services!.GetRequiredService<NpcAgentView>().ObservePlayerCharacterAsync(tableId, downId);
+        Assert.IsTrue(seen.IsPassedOut);
+        Assert.IsFalse(seen.IsDead);
+        Assert.IsFalse(seen.CanAct);
+        var seenDead = await Services!.GetRequiredService<NpcAgentView>().ObservePlayerCharacterAsync(tableId, deadId);
+        Assert.IsTrue(seenDead.IsDead);
+        Assert.IsFalse(seenDead.CanAct);
+    }
+
     #endregion
 }

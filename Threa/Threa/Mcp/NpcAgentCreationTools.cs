@@ -76,6 +76,7 @@ public sealed class NpcAgentCreationTools(NpcGenerator generator)
                  " and spawns the requested number of NPCs from each onto the table, hidden (as the GM's own spawner does), each with its own name and, by default, a small variation." +
                  " Tiers cap the attributes' base values and the skill levels (Minion 11/3, Regular 13/4, Veteran 14/5, Elite 14/6, Boss 15/8; attribute floor 1, skill floor 0)." +
                  " Gear: only existing (non-virtual) item templates from get_npc_catalog - never names an item the catalog doesn't have; unknown species, skills or items are refused by name." +
+                 " Weapons spawn unloaded (a bow starts with no arrow in it), unless the character loaded it ahead of time: load it out of combat before the fight - it's free there." +
                  " Powers only when the request asks for them: magic/power skills that exist in the skill catalog." +
                  " Call get_npc_catalog first (overview, then items/skills for the setting). 1-6 archetypes, 1-30 NPCs between them." +
                  ArchetypeShape +

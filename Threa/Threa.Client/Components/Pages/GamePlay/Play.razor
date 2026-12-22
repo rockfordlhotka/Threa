@@ -116,6 +116,7 @@ else
             <TabCombat @ref="tabCombatRef"
                         Character="character"
                         Table="table"
+                        InCombat="@(table?.IsInCombat ?? localIsInCombat)"
                         OnCharacterChanged="SaveCharacterAsync"
                         AvailableTargets="@GetAvailableTargets()"
                         OnInitiateTargeting="HandleInitiateTargeting"

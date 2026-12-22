@@ -63,10 +63,11 @@ public class NpcAgentActionTests : TestBase
         ITargetingInteractionManager Targeting, CombatService Combat);
 
     /// <summary>
-    /// An active table in combat with a Brigand NPC (Swords, an arming sword in hand) and a Guard
-    /// player character, both with 6 AP and 10 FAT.
+    /// An active table - in combat unless <paramref name="inCombat"/> says otherwise - with a
+    /// Brigand NPC (Swords, an arming sword in hand) and a Guard player character, both with 6 AP
+    /// and 10 FAT.
     /// </summary>
-    private async Task<Scenario> SetupAsync()
+    private async Task<Scenario> SetupAsync(bool inCombat = true)
     {
         _dice = new DeterministicDiceRoller();
         var provider = InitServices();
@@ -74,7 +75,7 @@ public class NpcAgentActionTests : TestBase
         var table = await tableDal.SaveTableAsync(new GameTable
         {
             Id = Guid.NewGuid(), Name = "Ambush", GameMasterId = 42, CreatedAt = DateTime.UtcNow,
-            Theme = GameSettings.Fantasy, Status = TableStatus.Active, CurrentRound = 1, IsInCombat = true,
+            Theme = GameSettings.Fantasy, Status = TableStatus.Active, CurrentRound = 1, IsInCombat = inCombat,
             StartTimeSeconds = 1_000_000
         });
 
@@ -162,7 +163,7 @@ public class NpcAgentActionTests : TestBase
         var s = await SetupAsync();
         var noPhysicality = new AttackChoices { UsePhysicality = false };
 
-        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, "Arming sword", noPhysicality);
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, "Arming sword", noPhysicality, waitForResult: true);
         var proposal = await WaitForProposalAsync(s);
         StringAssert.Contains(proposal.Summary, "Brigand attacks Guard with Arming sword");
         Assert.IsNull(s.Targeting.GetActiveInteractionForAttacker(s.Brigand), "Nothing happens before the GM approves");
@@ -229,7 +230,7 @@ public class NpcAgentActionTests : TestBase
         var s = await SetupAsync();
         using var cts = new CancellationTokenSource();
 
-        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null, cts.Token);
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null, cts.Token, waitForResult: true);
         s.Queue.Approve((await WaitForProposalAsync(s)).Id);
         var interaction = await WaitForAttackAsync(s, s.Brigand);
         cts.Cancel();
@@ -257,7 +258,7 @@ public class NpcAgentActionTests : TestBase
         brigand = await brigand.SaveAsync();
         SignInAsAgent(s.TableId);
 
-        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null);
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null, waitForResult: true);
         s.Queue.Approve((await WaitForProposalAsync(s)).Id);
         var interaction = await WaitForAttackAsync(s, s.Brigand);
         await s.Targeting.CancelAsync(interaction.InteractionId, "The Guard ran off");
@@ -284,7 +285,8 @@ public class NpcAgentActionTests : TestBase
         var s = await SetupAsync();
         s.Actions.ExchangeTimeout = TimeSpan.FromMilliseconds(300);
 
-        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, new AttackChoices { UsePhysicality = false });
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, new AttackChoices { UsePhysicality = false },
+            waitForResult: true);
         s.Queue.Approve((await WaitForProposalAsync(s)).Id);
         var interaction = await WaitForAttackAsync(s, s.Brigand);
 
@@ -349,7 +351,7 @@ public class NpcAgentActionTests : TestBase
         var s = await SetupAsync();
         s.Actions.ExchangeTimeout = TimeSpan.FromMilliseconds(300);
 
-        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null);
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null, waitForResult: true);
         s.Queue.Approve((await WaitForProposalAsync(s)).Id);
         var interaction = await WaitForAttackAsync(s, s.Brigand);
         var result = await attack;
@@ -360,6 +362,117 @@ public class NpcAgentActionTests : TestBase
         Assert.AreEqual(6, brigand.ActionPoints.Available, "Refunded");
         Assert.AreEqual(10, brigand.Fatigue.Value);
     }
+
+    /// <summary>
+    /// Waits (bounded) for the exchange's detached settling to land: the stored character once the
+    /// predicate holds. Nothing waits for an attack's exchange any more (finding 1): the settling
+    /// runs apart from the calls, and a test reads its result from the stored character.
+    /// </summary>
+    private async Task<Character> WaitForStoredAsync(int characterId, Func<Character, bool> landed)
+    {
+        var dal = Services!.GetRequiredService<ICharacterDal>();
+        Character character;
+        for (var i = 0; i < 100; i++)
+        {
+            character = await dal.GetCharacterAsync(characterId);
+            if (landed(character))
+                return character;
+            await Task.Delay(50);
+        }
+        return await dal.GetCharacterAsync(characterId);
+    }
+
+    /// <summary>
+    /// Finding 1: a plain attack call must not hold the agent's round for the exchange. The call
+    /// returns at lock-in (paid, confirmed) with the exchange's id; the result arrives through
+    /// wait_for_npc_turn once, as an AttackResolved need carrying the exchange - and the attacker's
+    /// aftermath is applied by the exchange's own settling, exactly once, though no call waits for it.
+    /// </summary>
+    [TestMethod]
+    public async Task Attack_NoWait_ReturnsAtLockIn_TheWatcherReportsTheResultOnce()
+    {
+        var s = await SetupAsync();
+        var noPhysicality = new AttackChoices { UsePhysicality = false };
+
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, "Arming sword", noPhysicality);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.IsTrue(s.Queue.Approve(proposal.Id));
+        var interaction = await WaitForAttackAsync(s, s.Brigand);
+
+        var result = await attack;
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.IsNull(result.Exchange, "the call returns at lock-in: the result comes through wait_for_npc_turn");
+        Assert.AreEqual(interaction.InteractionId, result.InteractionId);
+        StringAssert.Contains(result.Message, "locked in");
+        StringAssert.Contains(result.Message, "wait_for_npc_turn reports the result");
+
+        // The target defends passively: the exchange resolves on the server's side
+        var guard = await FetchAsync(s.Guard);
+        var defenseOptions = await DefenseOptions.ForCharacterAsync(guard,
+            Services!.GetRequiredService<ICharacterItemDal>(), Services!.GetRequiredService<ISkillDal>());
+        int passiveTV = defenseOptions.DodgeAS - 1;
+        _dice.Queue4dFPlusResults(2 + passiveTV - interaction.AttackerData.SkillAS).QueueDiceRolls(10, 6);
+        var defense = defenseOptions.Build(new DefenseChoices { DefenseType = DefenseType.Passive });
+        await s.Combat.AttachDefenderEquipmentAsync(guard, defense);
+        await s.Targeting.UpdateDefenderDataAsync(interaction.InteractionId, defense, isConfirmed: true);
+
+        // The watcher reports the result once, carrying the exchange the tool used to return
+        var watcher = Services!.GetRequiredService<NpcTurnWatcher>();
+        var turn = await watcher.WaitAsync(s.TableId, null, TimeSpan.FromSeconds(10), CancellationToken.None);
+        var resolved = turn.Needs.First(n => n.Kind == "AttackResolved");
+        Assert.IsTrue(resolved.NpcIds.Contains(s.Brigand), "the result is the attacking NPC's");
+        Assert.AreEqual(interaction.InteractionId, resolved.InteractionId);
+        Assert.IsNotNull(resolved.Exchange, "the need carries the resolved exchange");
+        Assert.IsTrue(resolved.Exchange!.IsHit, "the scripted dice should make the attack hit");
+        Assert.AreEqual(interaction.InteractionId, resolved.Exchange.InteractionId);
+
+        // The attacker's aftermath - applied by the exchange's own settling, though no call waits for
+        // it - lands exactly once: 1 AP + 1 FAT for the attack, and no more
+        var brigand = await WaitForStoredAsync(s.Brigand, c => c.ActionPointAvailable == 5 && c.FatValue == 9);
+        Assert.AreEqual(5, brigand.ActionPointAvailable, "Attack: 1 AP + 1 FAT, once");
+        Assert.AreEqual(9, brigand.FatValue);
+        await Task.Delay(300);
+        brigand = await Services!.GetRequiredService<ICharacterDal>().GetCharacterAsync(s.Brigand);
+        Assert.AreEqual(5, brigand.ActionPointAvailable, "the aftermath is applied exactly once");
+        Assert.AreEqual(9, brigand.FatValue);
+
+        // Reported once: the next wait doesn't report it again, however old its cursor
+        var again = await watcher.WaitAsync(s.TableId, turn.Cursor, TimeSpan.FromMilliseconds(300), CancellationToken.None);
+        Assert.AreEqual("TimedOut", again.Status);
+        Assert.IsFalse(again.Needs.Any(n => n.Kind is "AttackResolved" or "AttackCancelled"),
+            "the result is reported once");
+    }
+
+    /// <summary>
+    /// Finding 1: a called-off exchange is reported too - as an AttackCancelled need, its cost
+    /// refunded (the exchange's own settling gives it back, though no call waits for it).
+    /// </summary>
+    [TestMethod]
+    public async Task Attack_NoWait_CancelledTheWatcherReportsItAndRefunds()
+    {
+        var s = await SetupAsync();
+
+        var attack = s.Actions.AttackAsync(s.TableId, s.Brigand, s.Guard, null, null);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.IsTrue(s.Queue.Approve(proposal.Id));
+        var interaction = await WaitForAttackAsync(s, s.Brigand);
+        var result = await attack;
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        Assert.AreEqual(interaction.InteractionId, result.InteractionId);
+
+        // The target (or the GM) calls it off: the watcher reports it, the cost comes back
+        await s.Targeting.CancelAsync(interaction.InteractionId, "The Guard ran off");
+        var turn = await Services!.GetRequiredService<NpcTurnWatcher>()
+            .WaitAsync(s.TableId, null, TimeSpan.FromSeconds(10), CancellationToken.None);
+        var cancelled = turn.Needs.First(n => n.Kind == "AttackCancelled");
+        Assert.AreEqual(interaction.InteractionId, cancelled.InteractionId);
+        StringAssert.Contains(cancelled.Message, "called off");
+
+        var brigand = await WaitForStoredAsync(s.Brigand, c => c.ActionPointAvailable == 6 && c.FatValue == 10);
+        Assert.AreEqual(6, brigand.ActionPointAvailable, "Refunded");
+        Assert.AreEqual(10, brigand.FatValue);
+    }
+
     [TestMethod]
     public async Task Attack_UnknownWeapon_RefusedWithTheWeaponList()
     {
@@ -1352,7 +1465,7 @@ public class NpcAgentActionTests : TestBase
             new WeaponAmmoState { LoadedAmmo = 14, LoadedAmmoType = "9mm" });
         await itemDal.UpdateItemAsync(stored);
 
-        var outcome = await service.ReloadAsync(npc, gun, mag, ActionCost.For(ActionCostType.OneAPOneFat));
+        var outcome = await service.ReloadAsync(npc, gun, mag, ActionCost.For(ActionCostType.OneAPOneFat), inCombat: true);
 
         Assert.AreEqual(1, outcome.Rounds, "Planned from the stored 14, not the screen's 3");
         Assert.AreEqual(14, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon)).CustomProperties).LoadedAmmo,
@@ -1381,6 +1494,158 @@ public class NpcAgentActionTests : TestBase
 
         Assert.AreEqual("Done", result.Outcome, result.Message);
         Assert.AreEqual("Unloading Revolver", (await FetchAsync(s.Brigand)).GetConcentrationEffect()?.Name);
+    }
+
+    [TestMethod]
+    public async Task Reload_OutOfCombat_FreeProposalAndCostsNothing()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var (weapon, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Reload, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "reloads Pistol with 12 round(s) from 9mm magazine");
+        StringAssert.Contains(proposal.Summary, "free out of combat");
+        s.Queue.Approve(proposal.Id);
+        var result = await reload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        Assert.AreEqual(15, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo);
+        Assert.AreEqual(3, AmmoContainerState.FromJson((await itemDal.GetItemAsync(magazine))!.CustomProperties).LoadedAmmo);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(6, brigand.ActionPoints.Available, "Out of combat, reloading costs no AP");
+        Assert.AreEqual(10, brigand.Fatigue.Value, "Out of combat, reloading costs no FAT");
+        Assert.AreEqual(0, brigand.ActionPoints.ActionsTakenThisRound);
+    }
+
+    [TestMethod]
+    public async Task Reload_OutOfCombat_StowedSourceCostsNoRetrievalAP()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var (weapon, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+        await StowAsync(s, magazine, ("Backpack", 2));
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "free out of combat");
+        s.Queue.Approve(proposal.Id);
+        var result = await reload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        Assert.AreEqual(15, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo);
+        Assert.AreEqual(6, (await FetchAsync(s.Brigand)).ActionPoints.Available,
+            "Out of combat the reload costs nothing, the AP to get the magazine out included");
+    }
+
+    [TestMethod]
+    public async Task Reload_OutOfCombat_ACharacterThatCannotActStillLoads()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var (weapon, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+        // Out at FAT 0: in combat the reload would be refused ("can't act"); out of combat it's free
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.Fatigue.Value = 0;
+        brigand = await brigand.SaveAsync();
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, null, null, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "free out of combat");
+        s.Queue.Approve(proposal.Id);
+        var result = await reload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        Assert.AreEqual(15, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo);
+    }
+
+    [TestMethod]
+    public async Task Unload_OutOfCombat_FreeProposalAndCostsNothing()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var (weapon, _, loose) = await ArmBrigandAsync(s, revolver: true, loaded: 4, magazineRounds: 0, looseRounds: 10);
+
+        var unload = s.Actions.UnloadAsync(s.TableId, s.Brigand, null, 1, ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Unload, proposal.Kind);
+        StringAssert.Contains(proposal.Summary, "unloads 1 round(s) from Revolver");
+        StringAssert.Contains(proposal.Summary, "free out of combat");
+        s.Queue.Approve(proposal.Id);
+        var result = await unload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        Assert.AreEqual(3, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo);
+        Assert.AreEqual(11, (await itemDal.GetItemAsync(loose!.Value))!.StackSize);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(6, brigand.ActionPoints.Available, "Out of combat, unloading costs no AP");
+        Assert.AreEqual(10, brigand.Fatigue.Value, "Out of combat, unloading costs no FAT");
+    }
+
+    [TestMethod]
+    public async Task Reload_OutOfCombat_LooseRoundsCompleteWithoutAP()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var (weapon, _, loose) = await ArmBrigandAsync(s, revolver: true, loaded: 1, magazineRounds: 0, looseRounds: 20);
+
+        var reload = s.Actions.ReloadAsync(s.TableId, s.Brigand, "revolver", "9mm rounds", ActionCostType.OneAPOneFat);
+        var proposal = await WaitForProposalAsync(s);
+        StringAssert.Contains(proposal.Summary, "free out of combat");
+        StringAssert.Contains(proposal.Summary, "2 round(s) of concentration");
+        s.Queue.Approve(proposal.Id);
+        var result = await reload;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var brigand = await FetchAsync(s.Brigand);
+        Assert.AreEqual(6, brigand.ActionPoints.Available, "No AP paid to start the load");
+        Assert.AreEqual(10, brigand.Fatigue.Value, "No FAT paid to start the load");
+        Assert.AreEqual("Reloading Revolver", brigand.GetConcentrationEffect()?.Name);
+        var itemDal = Services!.GetRequiredService<ICharacterItemDal>();
+        Assert.AreEqual(1, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo,
+            "The rounds move when the concentration completes");
+
+        // The load still takes the game time it takes (3 rounds per game round), and completes
+        // without AP: the rounds move, and no action was taken for them
+        SignIn(42, GameMechanics.Player.Roles.Administrator, GameMechanics.Player.Roles.GameMaster);
+        var time = Services!.GetRequiredService<GameMechanics.Time.TableTimeService>();
+        var advanced = await time.AdvanceRoundsAsync(s.TableId, 2);
+        Assert.IsNotNull(advanced.Advancement);
+        Assert.AreEqual(0, advanced.Advancement!.Errors.Count, string.Join("; ", advanced.Advancement.Errors));
+
+        Assert.AreEqual(6, WeaponAmmoState.FromJson((await itemDal.GetItemAsync(weapon))!.CustomProperties).LoadedAmmo,
+            "The 5 remaining rounds loaded over the 2 rounds");
+        Assert.AreEqual(15, (await itemDal.GetItemAsync(loose!.Value))!.StackSize);
+        var after = await FetchAsync(s.Brigand);
+        Assert.AreEqual(0, after.ActionPoints.ActionsTakenThisRound, "The load cost no action");
+        Assert.AreEqual(0, after.ActionPoints.Spent);
+        Assert.IsNull(after.GetConcentrationEffect(), "The load completed");
+    }
+
+    // The Play page's reload and unload, out of combat: the same service the screens run, with the
+    // table's combat state (Rocky 2026-12-22: loading and unloading cost nothing out of combat)
+    [TestMethod]
+    public async Task WeaponReloadService_OutOfCombat_ReloadAndUnloadCostNothing()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var (_, magazine, _) = await ArmBrigandAsync(s, revolver: false, loaded: 3, magazineRounds: 15, looseRounds: 0);
+        var (npc, gun, mag, service) = await LoadPlayPageAmmoAsync(s, magazine);
+
+        var outcome = await service.ReloadAsync(npc, gun, mag, ActionCost.For(ActionCostType.OneAPOneFat), inCombat: false);
+        await service.MoveAmmoAsync(npc, outcome);
+
+        Assert.AreEqual(15, gun.LoadedAmmo);
+        Assert.AreEqual(6, npc.ActionPoints.Available, "Out of combat, reloading costs no AP");
+        Assert.AreEqual(10, npc.Fatigue.Value, "Out of combat, reloading costs no FAT");
+        Assert.IsNull(outcome.ConcentrationNote, "It ended no concentration: it isn't an action");
+
+        var unloaded = await service.UnloadAsync(npc, gun, 1, ActionCost.For(ActionCostType.OneAPOneFat), inCombat: false);
+        await service.MoveAmmoAsync(npc, unloaded);
+
+        Assert.AreEqual(14, gun.LoadedAmmo);
+        Assert.AreEqual(6, npc.ActionPoints.Available, "Out of combat, unloading costs no AP");
+        Assert.AreEqual(10, npc.Fatigue.Value, "Out of combat, unloading costs no FAT");
     }
 
     #endregion
@@ -1681,6 +1946,9 @@ public class NpcAgentActionTests : TestBase
         Assert.AreEqual("Done", result.Outcome, result.Message);
         var line = log.GetRecent(s.TableId).Single(m => m.Category == ActivityCategory.Speech);
         Assert.IsTrue(line.GmOnly, "a hidden NPC is heard only by the GM");
+        // Finding 5: the result says so, and points at reveal
+        StringAssert.Contains(result.Message, "Heard by the GM only: Brigand is hidden");
+        StringAssert.Contains(result.Message, "propose reveal first");
     }
 
     [TestMethod]
@@ -1744,6 +2012,70 @@ public class NpcAgentActionTests : TestBase
         s.Queue.Reject(proposal.Id);
         var result = await first;
         Assert.AreEqual("Rejected", result.Outcome);
+    }
+
+    #endregion
+
+    #region Reveal
+
+    /// <summary>
+    /// Finding 5: a spawned NPC is hidden until the GM reveals it, and the agent can ask - its
+    /// approved `reveal` proposal runs the GM's own reveal command (NpcVisibilitySetter).
+    /// </summary>
+    [TestMethod]
+    public async Task Reveal_HiddenNpc_GmApproves_MadeVisibleToThePlayers()
+    {
+        var s = await SetupAsync();
+        // The GM hides the Brigand from the players, as a spawn is hidden until revealed
+        SignIn(1, "Administrator");
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.VisibleToPlayers = false;
+        brigand = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        var reveal = s.Actions.RevealAsync(s.TableId, s.Brigand);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.AreEqual(ProposalKind.Reveal, proposal.Kind);
+        Assert.AreEqual("Brigand steps out of hiding: propose making Brigand visible to the players", proposal.Summary);
+        s.Queue.Approve(proposal.Id);
+        var result = await reveal;
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        StringAssert.Contains(result.Message, "visible to the players");
+        SignIn(1, "Administrator");
+        Assert.IsTrue((await FetchAsync(s.Brigand)).VisibleToPlayers, "the GM's reveal command ran");
+    }
+
+    [TestMethod]
+    public async Task Reveal_VisibleNpc_RefusedAtOnce()
+    {
+        var s = await SetupAsync();
+
+        var ex = await Assert.ThrowsExactlyAsync<AgentActionException>(
+            () => s.Actions.RevealAsync(s.TableId, s.Brigand));
+
+        StringAssert.Contains(ex.Message, "already visible");
+        Assert.AreEqual(0, s.Queue.GetPending(s.TableId).Count, "nothing queued for the GM");
+    }
+
+    [TestMethod]
+    public async Task Reveal_GmRejects_TheNpcStaysHidden()
+    {
+        var s = await SetupAsync();
+        SignIn(1, "Administrator");
+        var brigand = await FetchAsync(s.Brigand);
+        brigand.VisibleToPlayers = false;
+        brigand = await brigand.SaveAsync();
+        SignInAsAgent(s.TableId);
+
+        var reveal = s.Actions.RevealAsync(s.TableId, s.Brigand);
+        var proposal = await WaitForProposalAsync(s);
+        Assert.IsTrue(s.Queue.Reject(proposal.Id));
+        var result = await reveal;
+
+        Assert.AreEqual("Rejected", result.Outcome, result.Message);
+        SignIn(1, "Administrator");
+        Assert.IsFalse((await FetchAsync(s.Brigand)).VisibleToPlayers, "still hidden");
     }
 
     #endregion

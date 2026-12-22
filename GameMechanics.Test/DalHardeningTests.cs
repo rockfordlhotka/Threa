@@ -357,6 +357,76 @@ public class DalHardeningTests : TestBase
         }
     }
 
+    // Migration 36 (finding 7, data/skills.csv): the garbled reading skill's name repaired, and the
+    // duplicate general-comp skill removed - every stored reference to it repointed to General comp
+    // first, so nothing is orphaned
+    [TestMethod]
+    public async Task EnsureSchema_DuplicateGeneralComp_RepointsReferencesAndRemovesTheDuplicate()
+    {
+        InitServices(seedData: false);
+        Db.EnsureSchema();
+        // The live database's case: the garbled name (a cp1252 apostrophe stored as U+FFFD), the kept
+        // General comp and the duplicate general-comp, and a reference to the duplicate (in various
+        // casings) everywhere a skill id can sit
+        var garbled = "Reading (don\uFFFDt speak)";
+        await ExecuteAsync($@"
+            DELETE FROM SchemaVersion WHERE Version >= 36;
+            INSERT INTO Skills (Id, Name, Json) VALUES
+                ('reading-don-t-speak', '{garbled}', '{{""Id"":""reading-don-t-speak"",""Name"":""{garbled}"",""Category"":5}}'),
+                ('General comp', 'General comp', '{{""Id"":""General comp"",""Name"":""General comp"",""Category"":5,""ActionType"":7,""DefaultTV"":8}}'),
+                ('general-comp', 'General comp', '{{""Id"":""general-comp"",""Name"":""General comp"",""Category"":99,""ActionType"":0,""DefaultTV"":6,""TertiaryAttribute"":""ITT""}}'),
+                ('spotter', 'Spotter', '{{""Id"":""spotter"",""Name"":""Spotter"",""OpposedSkillId"":""general-comp""}}');
+            INSERT INTO Characters (Id, PlayerId, Json) VALUES
+                (500, 1, '{{""Id"":500,""Name"":""Hero"",""Skills"":[{{""Id"":""general-comp"",""Name"":""General comp"",""Level"":2}},{{""Id"":""Swords"",""Name"":""Swords"",""Level"":3}}]}}');
+            INSERT INTO ItemTemplates (Id, Json) VALUES
+                (900, '{{""Id"":900,""Name"":""Badge"",""RelatedSkill"":""general-comp"",""SkillBonuses"":[{{""SkillName"":""General-Comp"",""BonusType"":0,""BonusValue"":1}}]}}');
+            INSERT INTO CharacterItems (Id, OwnerCharacterId, Json) VALUES
+                ('i1', 500, '{{""Id"":""i1"",""ItemTemplateId"":900,""Enchantment"":{{""SkillId"":""GENERAL-COMP""}}}}');
+            INSERT INTO ExtendedActions (Id, TableId, Status, Json) VALUES
+                (700, 't', 0, '{{""Id"":700,""TableId"":""t"",""SkillId"":""general-comp""}}');");
+
+        SqliteConnection.ClearAllPools();
+        var services = new ServiceCollection();
+        services.AddTestSqlite(DbPath!);
+        await using (var restarted = services.BuildServiceProvider())
+            restarted.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        // The name repaired: an ASCII apostrophe, on the row and in the JSON
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Skills WHERE Id = 'reading-don-t-speak' AND Name = 'Reading (don''t speak)' AND json_extract(Json, '$.Name') = 'Reading (don''t speak)'"));
+        // The duplicate removed, the kept one's own settings untouched
+        Assert.AreEqual(0L, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Id = 'general-comp'"));
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Skills WHERE Id = 'General comp' AND json_extract(Json, '$.ActionType') = 7 AND json_extract(Json, '$.DefaultTV') = 8"));
+        // Every reference repointed to the kept id, whatever its casing
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Characters WHERE Id = 500 AND json_extract(Json, '$.Skills[0].Id') = 'General comp' AND json_extract(Json, '$.Skills[1].Id') = 'Swords'"));
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM ItemTemplates WHERE Id = 900 AND json_extract(Json, '$.RelatedSkill') = 'General comp' AND json_extract(Json, '$.SkillBonuses[0].SkillName') = 'General comp'"));
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM CharacterItems WHERE Id = 'i1' AND json_extract(Json, '$.Enchantment.SkillId') = 'General comp'"));
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Skills WHERE Id = 'spotter' AND json_extract(Json, '$.OpposedSkillId') = 'General comp'"));
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM ExtendedActions WHERE Id = 700 AND json_extract(Json, '$.SkillId') = 'General comp'"));
+
+        // Run again: nothing more
+        await ExecuteAsync("DELETE FROM SchemaVersion WHERE Version >= 36;");
+        SqliteConnection.ClearAllPools();
+        var again = new ServiceCollection();
+        again.AddTestSqlite(DbPath!);
+        await using (var restartedAgain = again.BuildServiceProvider())
+            restartedAgain.GetRequiredService<SqliteDatabase>().EnsureSchema();
+
+        Assert.AreEqual(0L, await CountAsync("SELECT COUNT(*) FROM Skills WHERE Id = 'general-comp'"));
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Skills WHERE Id = 'General comp' AND json_extract(Json, '$.ActionType') = 7 AND json_extract(Json, '$.DefaultTV') = 8"));
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Skills WHERE Id = 'reading-don-t-speak' AND Name = 'Reading (don''t speak)'"));
+        Assert.AreEqual(1L, await CountAsync(
+            "SELECT COUNT(*) FROM Characters WHERE Id = 500 AND json_extract(Json, '$.Skills[0].Id') = 'General comp'"));
+    }
+
     // Migration 6 (Rocky 2026-12-03): the medical skills move into the Medical category with
     // treatment times, on the definitions and on the characters' copies
     [TestMethod]

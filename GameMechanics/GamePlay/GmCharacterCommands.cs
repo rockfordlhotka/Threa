@@ -543,7 +543,9 @@ public class NpcVisibilitySetter : CommandBase<NpcVisibilitySetter>
     [Csla.ObjectAuthorizationRules]
     public static void AddObjectAuthorizationRules(Csla.Rules.IAddObjectAuthorizationRulesContext context)
     {
-        Csla.Rules.BusinessRules.AddRule(typeof(NpcVisibilitySetter), new GameMechanics.Security.TableAccessRule(Csla.Rules.AuthorizationActions.EditObject, GameMechanics.Security.TableAccess.GameMaster, criteriaIndex: 0));
+        // The table's GM (or an administrator), and - finding 5 - the table's NPC agent revealing one
+        // of its own NPCs after an approved `reveal` proposal (never hiding one: only the GM may)
+        Csla.Rules.BusinessRules.AddRule(typeof(NpcVisibilitySetter), new GameMechanics.Security.NpcRevealRule(Csla.Rules.AuthorizationActions.EditObject));
     }
 
     /// <summary>Makes NPC <paramref name="characterId"/> visible to the players, or hides it.</summary>

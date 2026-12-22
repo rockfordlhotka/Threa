@@ -417,6 +417,11 @@ one is checked at level 0 on its attribute, e.g. Bearing at SOC - 5.
 
 Combat uses a skill-based resolution system built on the 4dF+ dice mechanic. All combat actions consume Fatigue (FAT), creating a natural pacing mechanism where characters tire from extended fighting.
 
+**AP refills when combat starts and when it ends** (Rocky, 2026-12-22): every character at the
+table, players and NPCs alike, refills to Max AP (`Available = max(Available, Max)` — a surplus
+above Max is kept), and the round state is cleared. A new character (and an NPC spawned from a
+template) also starts at full AP. See [ACTION_POINTS.md](ACTION_POINTS.md#starting-action-points).
+
 #### Rounds and Timing
 
 A round is 3 seconds. Everything in a round happens **simultaneously**: there is no initiative order. Instead, each round is a timeline of **phases** around the **primary phase** (P):
@@ -526,6 +531,12 @@ Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre a
 
 - Ammunition is consumed on each shot
 - Different ammunition types may provide bonuses or special effects
+- **Loading and unloading cost nothing out of combat** (Rocky, 2026-12-22): no AP, no FAT, no
+  container retrieval AP, and no concentration broken — as equipping and drawing already are
+  outside combat. In combat, reloading and unloading are actions (1 AP + 1 FAT, or 2 AP), on top
+  of the retrieval AP of a stowed source, and loose rounds load over time under concentration
+- **Weapons spawn unloaded**: a bow or firearm starts with no round in it, unless the character
+  loaded it ahead of time (free out of combat)
 
 **Thrown Weapons**: Daggers, darts, and other thrown items use the same melee weapon skill.
 

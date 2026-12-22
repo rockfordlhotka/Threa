@@ -12,6 +12,7 @@
 <CombatContent @ref="combatContentRef"
                Character="Character"
                Table="Table"
+               InCombat="InCombat"
                AvailableTargets="AvailableTargets"
                ActivityEntries="ActivityEntries"
                GetActivityCssClass="GetActivityCssClass"
@@ -26,6 +27,11 @@
 
     [Parameter]
     public TableEdit? Table { get; set; }
+
+    /// <summary>Whether the character is in combat (its table's, or local play's), as
+    /// <see cref="CombatContent.InCombat"/>.</summary>
+    [Parameter]
+    public bool InCombat { get; set; } = true;
 
     [Parameter]
     public EventCallback OnCharacterChanged { get; set; }

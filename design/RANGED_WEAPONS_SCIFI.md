@@ -116,7 +116,11 @@ When Loaded Ammo reaches 0, the weapon cannot fire until reloaded.
 
 ### Reload is an Action
 
-**Key Principle**: Reloading always requires an action. There are no "free" reloads.
+**Key Principle**: In combat, reloading is an action — there are no "free" reloads. **Out of
+combat, loading and unloading cost nothing** (Rocky, 2026-12-22): no AP, no FAT, no container
+retrieval AP, no concentration broken, next to equipping and drawing being free out of combat
+(see [EQUIPMENT_SYSTEM.md](EQUIPMENT_SYSTEM.md#changing-equipment-in-combat)). The costs below are
+the in-combat ones; `WeaponReloadService.CostFor(inCombat, …)` is the one place the check lives.
 
 | Weapon Type | Reload Action | Result |
 |-------------|---------------|--------|
@@ -141,7 +145,7 @@ When Loaded Ammo reaches 0, the weapon cannot fire until reloaded.
 
 A magazine or loose rounds in a container can be used for a reload. Getting them out costs the
 container's **retrieval AP** (set on the container's item template; 0 by default), added to the
-reload's cost. A magazine belt or bandolier is within reach (0); a bag or backpack costs more
+reload's cost — in combat only; out of combat the whole reload, retrieval AP included, is free. A magazine belt or bandolier is within reach (0); a bag or backpack costs more
 (e.g. 1 AP). Containers inside containers add up: a magazine in a pouch (1) in a backpack (1)
 costs 2 AP extra. An NPC agent that doesn't name its ammo takes the magazine within easiest reach.
 

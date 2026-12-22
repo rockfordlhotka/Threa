@@ -13,8 +13,10 @@ which the agent does at once and the GM watches.
 | Control | Agents **propose**; the GM **approves or rejects** each NPC action. No editing a proposal: with buy-back timing in play there's no simple edit UI. **Except `move`, `turn` and `set_posture`** on the battle map: done at once (Rocky 2026-12-07: "an agent should be able to move an npc it controls"); the GM sees them on the map, gets a notice of each move, and moves or turns the token back by hand |
 | Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). RockBot is the client, so use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
 | Turn order | The round timeline, see [Round Phases](TIME_SYSTEM.md#round-phases): phases around a primary phase P. Every character has a regular action at P (or held later, free); in phase 0 everyone declares at once how far they buy back for an extra earlier action (n phases = n × (1 AP + 1 FAT), at P−n); actions after the regular one go in later phases for 1 AP + 1 FAT extra. An NPC's buy-back is a proposal like any other action |
-| Player characters | Agents see what can be **observed**: appearance (height, weight, skin, hair, description, portrait), visible wounds, worn or held gear. Not the sheet, not implants |
+| Player characters | Agents see what can be **observed**: appearance (height, weight, skin, hair, description, portrait), visible wounds (wounded locations and the wounds themselves apart), the condition anyone at the table could see (dead / passed out / unable to act), worn or held gear. Not the sheet, not implants, not exact FAT/VIT |
 | Powers | Stage 7: the NPC agent casts, counters, gathers and works extended actions **through the same services a player uses**, as proposals the GM approves (no second casting path). The agent acts for the GM on visibility, and a refusal that stops a proposal comes back at once, before anything is queued **(default)** |
+| Combat results | Stage 13: `attack` and a power attack **return at lock-in** - they no longer hold the agent's tool call until the round ends; the exchange's result arrives through `wait_for_npc_turn` (`AttackResolved` / `AttackCancelled`). `waitForResult: true` keeps the old wait for task-mode clients |
+| Hidden NPCs | Stage 13: the agent can propose **`reveal`** (GM-approved) to bring one of its NPCs out of hiding; a hidden NPC's `say` is told to the agent as GM-only until then |
 
 ## Endpoint
 
@@ -150,7 +152,10 @@ Every NPC action is a proposal the GM approves or rejects. Nothing happens until
   - **attack**: the NPC pays, confirms, the target defends (a player on the Play page, the GM,
     or an agent's `defend` for an NPC), and the result comes back. The attacker's aftermath (ammo,
     a poor Physicality check's AV penalty) is applied. Cancelling before the exchange resolves,
-    or nobody answering within `ExchangeTimeout`, calls it off and refunds the cost.
+    or nobody answering within `ExchangeTimeout`, calls it off and refunds the cost. Since stage 13
+    the tool **returns at lock-in** (it no longer holds the agent's round until the exchange
+    resolves): the result arrives through `wait_for_npc_turn` (`AttackResolved`/`AttackCancelled`),
+    or at once with `waitForResult: true` (the old wait, for task-mode clients).
   - **defend**: the NPC pays for an active defense, locks it in, and when the attacker has
     confirmed, the exchange resolves and the hit is applied to the NPC (as the GM's "accept
     damage" does). An approved defense goes ahead even if the agent stops waiting; if the
@@ -672,3 +677,60 @@ proposes the whole thing at once. The decisions Rocky made:
   attacks on it, roll calls, power offers, Sighted, side changes); `get_table_state` carries the
   flag on each NPC row (false for player characters). The spawner copies it from the template and
   the save-as-template from the NPC.
+
+### 13. What a real agent ran into in a combat test (done)
+
+A real LLM agent (Claude Code, plain tool calls only - no MCP Tasks extension) ran an 8-round
+ambush. Five findings, five fixes:
+
+- **Attacks no longer hold the agent's round.** `AttackAsync` (and a power attack's exchange in
+  `ActivatePowerAsync`) used to wait after lock-in until the exchange resolved - the defender's
+  lock-in or the GM ending the round - so as a plain call the agent's five round-2 attacks ran one
+  per round across rounds 2-6, and an archer shot a PC who had died meanwhile. Now, once the GM
+  approves and the attack is locked in (paid, confirmed) the tool returns at once with outcome
+  `Done`, the exchange's `InteractionId` and a "locked in; it resolves when the target defends or
+  the round ends - wait_for_npc_turn reports the result" message. The result arrives later through
+  `wait_for_npc_turn` as a new need kind: **`AttackResolved`** carrying the same
+  `AgentExchangeResult` the tool used to return (`IsHit`, `SuccessValue`, `FatigueDamage`,
+  `VitalityDamage`, `WoundsDealt`, `MapChanges`), or **`AttackCancelled`** when it is called off
+  (refunded). Nothing is lost when no tool call waits: the exchange's own resolution applies the
+  hit and the attacker's aftermath exactly once (they were already exchange-driven and idempotent),
+  and the new `NpcExchangeTracker` (singleton, in memory - `TargetingInteractionManager` keeps
+  finished interactions for only 5 minutes, `ExchangePayments` for 12 hours, so the tracker keeps
+  its own 12-hour list) remembers which locked-in exchanges to report; `NpcTurnWatcher` subscribes
+  to its `Changed` event, turns finished exchanges into needs (key `attackresult:{id:N}` so each
+  resolves once) and forgets them when reported. A boolean `waitForResult` argument (default
+  `false`) on `attack` and `activate_power` keeps the old behaviour - the call waits for the
+  exchange and carries its result in `Exchange` - for clients that run tools as tasks; the tool
+  descriptions and `SKILL.md` say so.
+- **Wounds: locations and wounds apart.** An exchange result said "4 wounds" while
+  `get_table_state` showed `woundCount 1`: both were right but counted different things - the
+  exchange counts the wounds the hit dealt (a wound effect on one body location can carry several
+  wounds), while the table state counted wound records, one per location. No wounds were lost. The
+  agent-facing fields now say which they count: the exchange result's `Wounds` is renamed
+  **`WoundsDealt`**, and `get_table_state`/`get_npc`/`observe_character` carry **`WoundedLocations`**
+  (locations carrying wounds) and **`TotalWounds`** (the wounds themselves, from each location's
+  wound effect).
+- **Condition on the table.** `AgentPlayerCharacter` had only Id, Name, Species, WoundCount; the
+  agent couldn't tell a dead PC from a wounded one (the archer shot a corpse). It (and
+  `observe_character`'s view, and the NPC rows) now carry `IsDead`, `IsPassedOut` and `CanAct`
+  (`CharacterEdit.CannotActReasonFor`), the condition anyone at the table could see - never exact
+  FAT/VIT or other players' secrets.
+- **`reveal`: the agent can bring an NPC out of hiding.** Spawned NPCs are hidden until the GM
+  reveals them, so the leader's spoken demand went to the GM only. New GM-approved proposal
+  (`ProposalKind.Reveal`, `NpcAgentActions.RevealAsync`): on approval it runs the GM's own reveal
+  (`NpcVisibilitySetter` - the token comes back on the players' maps too), authorised by the new
+  `NpcRevealRule` (the table's GM/admin, or the table's NPC agent revealing - never hiding - one of
+  its own NPCs). Refused at once when the NPC is already visible, dead or gone; on approval the
+  state is checked again (the GM may have revealed it while the proposal waited: that is done).
+  `say` from a hidden NPC now says so in its result ("heard by the GM only: <npc> is hidden;
+  propose reveal first if the players should hear it"). GM proposals panel label: "Reveal".
+- **Catalog data.** `data/skills.csv` held a cp1252 apostrophe (0x92) in the reading skill's name -
+  an import stored "Reading (don\uFFFDt speak)" (U+FFFD) - and a second "General comp" (id
+  `general-comp`, category Other) beside the live one (`General comp`, category Knowledge,
+  ActionType 7, DefaultTV 8; a 2026-11-30 cleanup deleted it once and an import brought it back).
+  The CSV is now plain ASCII with one `General comp` row carrying the kept definition, and
+  **migration 36** repairs stored databases: the name (row and JSON) and, repointing every stored
+  reference to `general-comp` first - character skills, item templates' `RelatedSkill`/skill
+  bonuses, character items, opposed skills, extended actions (whatever casing) - it removes the
+  duplicate. Idempotent; a no-op where neither exists. See `Threa.Dal.SqlLite/MIGRATIONS.md`.

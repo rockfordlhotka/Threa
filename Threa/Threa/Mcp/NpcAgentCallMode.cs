@@ -16,7 +16,8 @@ namespace Threa.Mcp;
 /// <see cref="NpcAgentTurnTools.WaitForNpcTurn"/> waits for the table, so they run as Tasks
 /// extension tasks when the client opts in (<see cref="McpTaskExecutionMode.Optional"/>); the
 /// read tools always answer at once. As a plain call an action waits just as long, holding the
-/// HTTP request open.
+/// HTTP request open - except <c>attack</c> and <c>activate_power</c>, which return at lock-in by
+/// default (finding 1) and report the exchange's result through <c>wait_for_npc_turn</c>.
 /// </para>
 /// <para>
 /// A question goes through <c>ElicitAsync</c> inside a task (the Tasks extension routes it
@@ -32,14 +33,18 @@ internal static class NpcAgentCallMode
 {
     /// <summary>The tools that run as tasks when the client opts in: the actions the GM approves,
     /// the batch of new NPCs the GM approves (<c>create_npcs</c>), and waiting for the NPCs' turn
-    /// (not <c>move</c> or <c>turn</c>: done at once). A client that declares the Tasks
-    /// extension and calls a synchronous tool gets the plain result (<c>resultType: complete</c>), not an error:
-    /// the server decides which calls become tasks (checked with SDK 2.2.0).</summary>
+    /// (not <c>move</c> or <c>turn</c>: done at once). An attack (<c>attack</c>) and a power attack
+    /// (<c>activate_power</c>) still wait for the GM's approval as a task; as a plain call they no
+    /// longer wait for the exchange either (finding 1: they return at lock-in, and
+    /// <c>wait_for_npc_turn</c> reports the result - unless <c>waitForResult</c> is true). A client
+    /// that declares the Tasks extension and calls a synchronous tool gets the plain result
+    /// (<c>resultType: complete</c>), not an error: the server decides which calls become tasks
+    /// (checked with SDK 2.2.0).</summary>
     public static readonly IReadOnlySet<string> TaskTools = new HashSet<string>(StringComparer.Ordinal)
     {
         NpcAgentActionTools.Attack, NpcAgentActionTools.Defend,
         NpcAgentActionTools.BuyBackTime, NpcAgentActionTools.ActInNextPhase, NpcAgentActionTools.SetStance,
-        NpcAgentActionTools.SetDisposition, NpcAgentActionTools.Say,
+        NpcAgentActionTools.SetDisposition, NpcAgentActionTools.Reveal, NpcAgentActionTools.Say,
         NpcAgentActionTools.UseSkill, NpcAgentActionTools.TakeAction,
         NpcAgentActionTools.Rest, NpcAgentActionTools.Reload, NpcAgentActionTools.Unload,
         NpcAgentActionTools.Treat, NpcAgentActionTools.Equip, NpcAgentActionTools.Unequip,

@@ -60,6 +60,7 @@ internal static class SchemaInitializer
         new(33, "Retire the old magic tables (powers stage 13)", RetireOldMagicTables, RetireOldMagicTables),
         new(34, "The color's damage type (powers stage 10c, decision 51): the five core schools' defaults", AddSchoolDamageTypes),
         new(35, "Bows, crossbows, slings and other weapons loaded by hand take loose rounds; arrows, bolts and stones for them; the Shotgun skill", WireLooseAmmo),
+        new(36, "Skills: the garbled reading skill's name repaired; the duplicate general-comp skill removed, its references repointed to General comp", FixSkillData),
     ];
 
     /// <summary>The schema version this code expects.</summary>
@@ -1206,6 +1207,134 @@ internal static class SchemaInitializer
             update.Parameters.AddWithValue("@Id", id);
             update.ExecuteNonQuery();
         }
+    }
+
+    // The kept "General comp" skill's id and the duplicate's (finding 7, data/skills.csv): skill ids
+    // match case-insensitively on import, and the kept one is the characters'
+    private const string KeptGeneralCompId = "General comp";
+    private const string DuplicateGeneralCompId = "general-comp";
+
+    // Finding 7 (data/skills.csv, checked on a copy of the live database): the reading-don-t-speak
+    // skill's name holds a cp1252 apostrophe stored as U+FFFD ("Reading (don�t speak)"), and a
+    // second "General comp" skill (id general-comp, Category Other, ActionType None, DefaultTV 6, from
+    // the CSV's row) sits beside the one characters use (id General comp, Category Knowledge,
+    // ActionType Knowledge, DefaultTV 8). The CSV is fixed to match - one row, the kept skill's id and
+    // category, an ASCII apostrophe - and this makes stored databases match it: the name repaired, and
+    // general-comp removed - everything referencing it (character skills, item templates' related skill
+    // and skill bonuses, items' enchantments, skill definitions' opposed skills, the tables' extended
+    // actions) repointed to General comp first, so nothing is orphaned. A 2026-11-30 cleanup deleted
+    // general-comp once and an import brought it back; the fixed CSV no longer does. Idempotent, and a
+    // no-op on a new database where neither skill exists.
+    private static void FixSkillData(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        // The garbled name: an ASCII apostrophe, as the fixed data/skills.csv has it. Setting it again
+        // changes nothing, and a database without the row is untouched
+        Execute(connection, transaction, @"
+            UPDATE Skills
+               SET Name = 'Reading (don''t speak)',
+                   Json = json_set(Json, '$.Name', 'Reading (don''t speak)')
+             WHERE Id = 'reading-don-t-speak'");
+
+        var kept = Count(connection, transaction, $"SELECT COUNT(*) FROM Skills WHERE Id = '{KeptGeneralCompId}'") > 0;
+        var duplicate = Count(connection, transaction, $"SELECT COUNT(*) FROM Skills WHERE Id = '{DuplicateGeneralCompId}'") > 0;
+        if (!duplicate)
+            return;
+        if (!kept)
+        {
+            // Only the duplicate is stored (the kept one was removed at some point): it becomes the
+            // kept skill, id and all, so nothing referencing it is orphaned
+            Execute(connection, transaction, $@"
+                UPDATE Skills
+                   SET Id = '{KeptGeneralCompId}',
+                       Json = json_set(Json, '$.Id', '{KeptGeneralCompId}')
+                 WHERE Id = '{DuplicateGeneralCompId}'");
+            return;
+        }
+
+        // Repoint every stored reference to general-comp (any casing: skill ids match
+        // case-insensitively) to the kept id first, so nothing is orphaned when the duplicate goes
+        foreach (var table in new[] { "Characters", "ItemTemplates", "CharacterItems", "Skills", "ExtendedActions" })
+            RepointSkillReferences(connection, transaction, table);
+
+        Execute(connection, transaction, $"DELETE FROM Skills WHERE Id = '{DuplicateGeneralCompId}'");
+    }
+
+    // Replaces every string equal to general-comp (any casing) with the kept skill's id, in a table's
+    // JSON column: character skills, item templates' related skill and skill bonuses, items'
+    // enchantments, skill definitions' opposed skills, extended actions. LIKE is case-insensitive for
+    // ASCII, so the WHERE finds every casing; a row whose JSON doesn't parse is left alone (it cannot
+    // be rewritten safely), and the duplicate's own Skills row is rewritten too - harmless, it is
+    // deleted right after.
+    private static void RepointSkillReferences(SqliteConnection connection, SqliteTransaction transaction, string table)
+    {
+        var rows = new List<(object Key, string Json)>();
+        using (var read = connection.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = $"SELECT Id, Json FROM {table} WHERE Json LIKE '%{DuplicateGeneralCompId}%'";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+                rows.Add((reader.GetValue(0), reader.GetString(1)));
+        }
+        foreach (var (key, json) in rows)
+        {
+            if (JsonNode.Parse(json) is not { } node || !RepointSkillIdsIn(node))
+                continue;
+            using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = $"UPDATE {table} SET Json = @Json WHERE Id = @Id";
+            update.Parameters.AddWithValue("@Json", node.ToJsonString());
+            update.Parameters.AddWithValue("@Id", key);
+            update.ExecuteNonQuery();
+        }
+    }
+
+    // Replaces every string equal to general-comp (any casing) with the kept skill's id, in place;
+    // true when anything changed
+    private static bool RepointSkillIdsIn(JsonNode? node)
+    {
+        var changed = false;
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var property in obj.ToList())
+                {
+                    if (IsDuplicateGeneralComp(property.Value))
+                    {
+                        obj[property.Key] = KeptGeneralCompId;
+                        changed = true;
+                    }
+                    else if (RepointSkillIdsIn(property.Value))
+                        changed = true;
+                }
+                break;
+            case JsonArray array:
+                for (var i = 0; i < array.Count; i++)
+                {
+                    if (IsDuplicateGeneralComp(array[i]))
+                    {
+                        array[i] = KeptGeneralCompId;
+                        changed = true;
+                    }
+                    else if (RepointSkillIdsIn(array[i]))
+                        changed = true;
+                }
+                break;
+        }
+        return changed;
+    }
+
+    private static bool IsDuplicateGeneralComp(JsonNode? node) =>
+        node is JsonValue value
+        && value.TryGetValue<string>(out var text)
+        && string.Equals(text, DuplicateGeneralCompId, StringComparison.OrdinalIgnoreCase);
+
+    private static long Count(SqliteConnection connection, SqliteTransaction transaction, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        return Convert.ToInt64(command.ExecuteScalar());
     }
 
     // Stage 10 (design/POWERS.md "Starter spells"; design/STARTER_SPELLS.md): the reviewed starter set, seeded
