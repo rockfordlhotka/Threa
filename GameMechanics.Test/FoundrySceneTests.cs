@@ -190,6 +190,26 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
+    public async Task ParseAsync_InvalidSurrogateNumberStringsAreMissing()
+    {
+        // A lone surrogate makes JsonElement.GetString throw; every read goes through one safe read
+        // that counts such a value as missing
+        var scene = Parse("""
+            {"width":1000,"height":1000,"padding":"\ud800","grid":{"size":100,"distance":"\ud800","units":"\ud800"},
+             "walls":[],
+             "lights":[{"x":10,"y":10,"config":{"dim":5,"color":"\ud800"}}],
+             "regions":[{"name":"\ud800","shapes":[{"type":"\ud800","x":0,"y":0,"width":100,"height":100}]}]}
+            """);
+
+        Assert.AreEqual(0.25, scene.Padding, "the invalid surrogate counts as missing, never thrown");
+        Assert.AreEqual(5, scene.GridDistance);
+        Assert.AreEqual("ft", scene.GridUnits);
+        Assert.AreEqual(1, scene.Lights.Count);
+        Assert.IsNull(scene.Lights[0].Color);
+        Assert.AreEqual(1, scene.Regions.Count, "an unknown kind is left out, not thrown for");
+    }
+
+    [TestMethod]
     public async Task ParseAsync_TrailingCommas_AreAllowed()
     {
         var scene = Parse("{\"width\":1000,\"height\":1000,\"grid\":{\"size\":100},\"walls\":[],\"lights\":[],}");
@@ -256,6 +276,25 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
+    public async Task ApplyTo_Padding_IsFoundrysOwnArithmetic()
+    {
+        // Foundry pads by multiplying with the inverse of the grid size, not by dividing: at width
+        // 4200, size 150 and padding 0.25 that is 1050 * (1 / 150) = 7.000000000000001, so it pads
+        // 8 squares (1200 px). Dividing would give exactly 7 and put everything half a square off
+        var scene = Parse("""
+            {"width":4200,"height":4200,"padding":0.25,"grid":{"size":150},
+             "walls":[{"c":[0,0,4200,0]}]}
+            """);
+        var doc = Apply(scene, width: 4200, height: 4200);
+
+        var wall = doc.Walls.Single();
+        Assert.AreEqual(-8, wall.A.X, 1e-6, "the scene's own origin is 8 squares in from the image's left edge");
+        Assert.AreEqual(-8, wall.A.Y, 1e-6, "and 8 squares down from its top, the same on the height");
+        Assert.AreEqual(20, wall.B.X, 1e-6);
+        Assert.AreEqual(28, doc.Grid.WidthSquares);
+    }
+
+    [TestMethod]
     public async Task ApplyTo_ImageAtTwiceTheResolution_ScalesTheGrid()
     {
         var doc = Apply(Parse(Scene()), imageId: 7, width: 7200, height: 5800);
@@ -290,7 +329,7 @@ public class FoundrySceneTests : TestBase
 
         Assert.AreEqual(MapGridKind.None, doc.Grid.Kind);
         StringAssert.Contains(FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 7, 7200, 5800, true, false).Describe(),
-            "Threa has no hex grid: the map has none.");
+            "Threa has no hex grid: the map has none. Check that the walls line up with the image.");
     }
 
     [TestMethod]
@@ -619,6 +658,72 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
+    public async Task Regions_PastTheMap_KeepTheFilesShape()
+    {
+        // The map is 10 × 10 squares (1000 px at a 100 px grid, no padding). MapRegionChanges.Add
+        // clamps points onto the map, which would move a circle whose middle is off it and bend a
+        // polygon along its edge; an imported circle and polygon keep the file's shape instead
+        var doc = RegionsDoc("""
+            {"name":"HalfOff","shapes":[{"type":"circle","x":-50,"y":500,"radius":200}]},
+            {"name":"Corner","shapes":[{"type":"polygon","points":[-200,-100,300,-100,300,200,-200,200]}]},
+            {"name":"Far","shapes":[{"type":"circle","x":5000,"y":5000,"radius":100}]},
+            {"name":"Nowhere","shapes":[{"type":"polygon","points":[3000,3000,3500,3000,3500,3500]}]}
+            """);
+
+        Assert.AreEqual(2, doc.Regions.Count, "the two shapes that never reach the map are left out");
+        var halfOff = doc.Regions.Single(r => r.Name == "HalfOff");
+        Assert.AreEqual(-0.5, halfOff.Points[0].X, 1e-6, "the circle's middle stays off the map, not clamped onto it");
+        Assert.AreEqual(5, halfOff.Points[0].Y, 1e-6);
+        Assert.AreEqual(2, halfOff.Radius, 1e-6);
+        var corner = doc.Regions.Single(r => r.Name == "Corner");
+        Assert.AreEqual(4, corner.Points.Count);
+        Assert.AreEqual(-2, corner.Points[0].X, 1e-6, "the polygon's corners are the file's, not the map's edge");
+        Assert.AreEqual(-1, corner.Points[0].Y, 1e-6);
+        Assert.AreEqual(3, corner.Points[2].X, 1e-6);
+        Assert.AreEqual(2, corner.Points[2].Y, 1e-6);
+
+        var far = Parse("""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],
+             "regions":[{"name":"Far","shapes":[{"type":"circle","x":5000,"y":5000,"radius":100}]}]}
+            """);
+        var text = FoundryScene.ApplyTo(MapEdit.NewDocument(), far, 7, 1000, 1000, true, false).Describe();
+        StringAssert.Contains(text, "1 region shape", "a circle that never reaches the map counts as left out");
+    }
+
+    [TestMethod]
+    public async Task Regions_RectanglesStayClamped()
+    {
+        var doc = RegionsDoc("""
+            {"name":"Edge","shapes":[{"type":"rectangle","x":-200,"y":-100,"width":500,"height":300}]}
+            """);
+
+        var edge = doc.Regions.Single();
+        Assert.AreEqual(0, edge.Points[0].X, 1e-6, "a rectangle keeps MapRegionChanges.Add's clamping");
+        Assert.AreEqual(0, edge.Points[0].Y, 1e-6);
+        Assert.AreEqual(3, edge.Points[1].X, 1e-6);
+        Assert.AreEqual(2, edge.Points[1].Y, 1e-6);
+    }
+
+    [TestMethod]
+    public async Task Regions_PolygonClosingPointIsDroppedAndAReImportMatches()
+    {
+        var scene = Parse("""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],
+             "regions":[{"name":"Field","shapes":[{"type":"polygon","points":[-100,-100,300,-100,300,200,-100,-100]}]}]}
+            """);
+        var doc = Apply(scene, width: 1000, height: 1000);
+
+        var field = doc.Regions.Single();
+        Assert.AreEqual(3, field.Points.Count, "the repeated closing point is dropped, as MapRegionChanges.Add drops it");
+        Assert.AreEqual(-1, field.Points[0].X, 1e-6);
+        Assert.AreEqual(-1, field.Points[0].Y, 1e-6);
+
+        var summary = FoundryScene.ApplyTo(doc, scene, 7, 1000, 1000, true, merged: true);
+        Assert.AreEqual(1, doc.Regions.Count, "the re-import finds the region it replaces by its unclamped shape");
+        Assert.AreEqual(1, summary.ReplacedRegions);
+    }
+
+    [TestMethod]
     public async Task Regions_MultipleShapesAreNamedAndUnnamedKeepRegionN()
     {
         var doc = RegionsDoc("""
@@ -735,6 +840,27 @@ public class FoundrySceneTests : TestBase
         Assert.AreEqual(10, kept.Rotation, 1e-6);
         Assert.AreEqual(gmLayer.Id, kept.LayerId);
         Assert.AreEqual(1, summary.ReplacedLights);
+    }
+
+    [TestMethod]
+    public async Task ReImport_ObjectWallKeepsThatItIsAnObject()
+    {
+        // Cover only counts on an object wall, so a re-import must not turn the GM's crate back into
+        // an ordinary wall
+        var scene = Parse(Scene(overrides: new
+        {
+            walls = new object[] { new { c = new[] { 900, 3700, 4500, 3700 }, move = 1, sight = 0, light = 20 } }
+        }));
+        var doc = Apply(scene);
+        var wall = doc.Walls.Single();
+        wall.IsObject = true;
+        wall.Cover = MapWallCover.Half;
+
+        FoundryScene.ApplyTo(doc, scene, 7, 7200, 5800, true, merged: true);
+
+        var kept = doc.Walls.Single();
+        Assert.IsTrue(kept.IsObject);
+        Assert.AreEqual(MapWallCover.Half, kept.Cover);
     }
 
     [TestMethod]
@@ -895,11 +1021,11 @@ public class FoundrySceneTests : TestBase
         var scene = Parse(Scene());
         var text = FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 0, 0, 0, hasImage: false, merged: false).Describe();
         StringAssert.Contains(text, "Imported the grid, 1 wall, 1 light and 1 region.");
-        StringAssert.Contains(text, "Upload its image (ground floor.webp) on the map's setup page.");
+        StringAssert.Contains(text, "The file doesn't hold its image: import the .json again together with ground floor.webp.");
 
         var unnamed = Parse(Scene(overrides: new { background = (object?)null }));
         StringAssert.Contains(FoundryScene.ApplyTo(MapEdit.NewDocument(), unnamed, 0, 0, 0, false, false).Describe(),
-            "Upload its image on the map's setup page.");
+            "The file doesn't hold its image: import the .json again together with its image.");
     }
 
     [TestMethod]
@@ -914,7 +1040,7 @@ public class FoundrySceneTests : TestBase
             """);
         var text = FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 7, 1000, 1000, true, false).Describe();
 
-        StringAssert.Contains(text, "Threa has no hex grid: the map has none.");
+        StringAssert.Contains(text, "Threa has no hex grid: the map has none. Check that the walls line up with the image.");
         StringAssert.Contains(text, "Imported the level \"Upper\" of 2; what is only on the others was left out.");
         StringAssert.Contains(text, "The scene's global light was off: lower the ambient light if places without a light should be dark.");
         StringAssert.Contains(text, "Left out: 3 tokens, 1 tile, 2 drawings, 1 note and 2 sounds.");
@@ -1034,7 +1160,7 @@ public class FoundrySceneTests : TestBase
         Assert.IsTrue(result.Success, result.Error);
         var stored = await MapDal.GetMapAsync(result.MapId!.Value);
         Assert.AreEqual(0, stored.Document.Images.Count);
-        StringAssert.Contains(result.Summary!.Describe(), "Upload its image (ground floor.webp) on the map's setup page.");
+        StringAssert.Contains(result.Summary!.Describe(), "The file doesn't hold its image: import the .json again together with ground floor.webp.");
     }
 
     [TestMethod]

@@ -60,8 +60,8 @@ Reading it, as the existing importers do:
 - `image` is base64 PNG or WebP (sometimes JPEG: sniff the bytes).
 - Don't gate on `format` (0.2 and later are in use; the spec names no current value). Ignore
   unknown keys (tools add their own).
-- A closed portal is a door; an open one is treated as a window (blocks movement, not sight).
-  No importer uses `freestanding`.
+- A closed portal is a door; an open one is treated as a window (blocks movement, not sight or
+  light: the file has no light setting for a portal). No importer uses `freestanding`.
 - Every section but the image and `resolution` may be missing or empty. **Inkarnate** (Rocky's
   main map tool) added `.dd2vtt` export on 2026-11-27 (Base, Creator and Studio plans) with "your
   map image and wall data"; its announcement says nothing of doors or lights. A real export
@@ -95,14 +95,14 @@ imports one into that map. Decisions:
 - The map origin is taken off every point, so the image's top-left is the grid's corner (offset 0)
   and the background is placed at (0, 0) at the image's own size over `pixels_per_grid`.
 - Walls and lights from a file are marked `Imported`. Importing into a map replaces the image, the
-  grid and the imported walls, doors and lights; walls drawn in Threa, regions, notes, layers and the
-  meters per square are kept. A re-imported wall with the same two ends as an imported one keeps its
+  grid and the imported walls, doors, lights and regions; walls drawn in Threa, regions not marked
+  `Imported` (a Foundry scene's are), notes, layers and the meters per square are kept. A re-imported wall with the same two ends as an imported one keeps its
   id and what the GM set on it (door kind and state, Move/Sight/Light, direction, cover): the GM's
   edits win over the file's for that wall.
 - `line_of_sight` → walls (Normal for everything); `objects_line_of_sight` → object walls (Normal for
   everything, no cover: the GM changes them in the editor); a closed portal → a closed door; an
-  open portal → a window (Move Normal, Sight None; Light stays what the file says). Walls go on a Walls layer and lights on
-  a Lights layer, made when the file has any.
+  open portal → a window (Move Normal, Sight None, Light None: the file has no light setting for a
+  portal). Walls go on a Walls layer and lights on a Lights layer, made when the file has any.
 - A light's one `range` becomes dim out to the range and bright out to half of it; its color loses
   the alpha (`#RRGGBB`); `shadows: false` → not blocked by walls. `intensity` is ignored.
 - `ambient_light` (AARRGGBB) → ambient level = the color's luminance × its alpha (`ffffffff` is 1).
@@ -143,10 +143,14 @@ unit of work. The GM's Maps page and a map's setup page import a scene chosen to
 image file. Decisions:
 
 - Everything in the file is scene pixels on a canvas with `padding` (default 0.25, clamped 0..0.5)
-  around the scene: `padX = ceil(padding × width / size) × size`, `sceneX = padX - shiftX`. Threa's
-  map starts on the first grid line inside the image, or the corner just outside it when that is at
-  most half a square away (`OX = shift mod size`, made negative when past half a square); the image
-  is placed at (-OX / size, -OY / size) at the scene's size in squares.
+  around the scene: `padX = ceil(padding × width × (1 / size)) × size`, `sceneX = padX - shiftX`, and
+  the same for the height. Foundry multiplies by the inverse of the grid size instead of dividing and
+  the two differ by one square in floating point (width 4200 at size 150 and padding 0.25 pads
+  1200 px, eight squares, not 1050); the import does it Foundry's way. Hex scenes are padded
+  differently in newer Foundry versions and that is not confirmed. Threa's map starts on the first
+  grid line inside the image, or the corner just outside it when that is at most half a square away
+  (`OX = shift mod size`, made negative when past half a square); the image is placed at
+  (-OX / size, -OY / size) at the scene's size in squares.
 - The shift's sign is the same in every version: `shiftX`/`shiftY` (v9 and v14), else
   `background.offsetX`/`offsetY` (v10-v13), else 0.
 - The image may have another resolution than the scene: the grid scales with it
@@ -159,12 +163,16 @@ image file. Decisions:
 - Lights: radii are in the scene's distance units (squares = value / grid distance); dim is never
   smaller than bright; a negative light or one with luminosity below 0 is a darkness source, left
   out and counted; a cone's rotation turns Foundry's down-pointing 0 into Threa's up-pointing one;
-  torch and flame animations flicker; a hidden light is off.
+  torch and flame animations flicker; a hidden light is off. A re-import keeps on a light its id,
+  name, place, cone, on/off, flicker and layer, but its radii, its color and whether walls block it
+  come from the file again (as with Universal VTT).
 - Regions: each shape that isn't a hole becomes one region named from the Foundry region's name
   ("Name", "Name (2)", ...); a rectangle turns about its anchor (v14) or its center, an ellipse
   with different radii is a 32-corner polygon; a shape the map refuses is left out and counted. A
-  re-import replaces imported regions and keeps what the GM set on the one it replaces, as for
-  walls and lights.
+  shape that reaches past the map's edge keeps its shape there (an imported circle and polygon are
+  not clamped onto the map, and one that never reaches it at all is left out and counted); a
+  rectangle is clamped. A re-import replaces imported regions and keeps what the GM set on the one it
+  replaces, as for walls and lights.
 - Meters per square come from the scene's distance and units for a new map (ft ×0.3, m ×1, yd
   ×0.9, mi ×1500, km ×1000; a result outside 0.1..1000 keeps the default); an existing map keeps
   its own. Ambient light is 1 - darkness.
@@ -487,7 +495,7 @@ model types (`MapPoint`, `MapFootprint`, `MapWall`, `MapLight`, `MapRegion`, sha
 
 - A ray stops at the first `Normal` wall, or at the second `Limited` one; two pieces of one wall
   that meet where the ray crosses count once. Movement treats `Limited` as `Normal`.
-- An open door restricts nothing (a window is a wall whose `Sight` is `None` and whose `Light` stays what the file says).
+- An open door restricts nothing (a window is a wall whose `Sight` and `Light` are `None`).
 - A one-way wall's sides are seen looking from `A` to `B` on the map (Y down); `Left` restricts
   only what comes from its left.
 - A point standing on a wall isn't hidden by it; a ray through a wall's end is stopped (corners

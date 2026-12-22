@@ -15,11 +15,36 @@ namespace GameMechanics.Map;
 /// </summary>
 internal static class MapImporting
 {
+    /// <summary>
+    /// A JSON value read as a string: null when it is missing, of another kind or holds an invalid
+    /// surrogate. <c>GetString()</c> throws for a lone surrogate (a file may hold <c>"\ud800"</c>),
+    /// so every read goes through here and such a value counts as missing, never as an error.
+    /// </summary>
+    internal static string? Text(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String)
+            return null;
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The property <paramref name="name"/> of <paramref name="parent"/> as a string
+    /// (see <see cref="Text"/>), or null when it is missing or of another kind.</summary>
+    internal static string? String(JsonElement parent, string name) =>
+        parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value) ? Text(value) : null;
+
     /// <summary>A JSON value read as a number (number or numeric string, finite).</summary>
     internal static double? Number(JsonElement value) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var d) && double.IsFinite(d) ? d
             : value.ValueKind == JsonValueKind.String
-              && double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var s) && double.IsFinite(s) ? s
+              && Text(value) is { } text
+              && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var s) && double.IsFinite(s) ? s
             : null;
 
     /// <summary>
@@ -107,8 +132,9 @@ internal static class MapImporting
     /// <summary>
     /// Copies the GM's settings from the imported wall that had these ends before (once): its id
     /// and what the GM set on it (door kind and state, Move/Sight/Light, direction, cover, notice
-    /// TV). The ends come from the old wall too: <see cref="MapWallDto.Direction"/> is relative to
-    /// the order of the ends and the file may have them the other way round.
+    /// TV) and that it is an object wall. The ends come from the old wall too:
+    /// <see cref="MapWallDto.Direction"/> is relative to the order of the ends and the file may have
+    /// them the other way round.
     /// </summary>
     internal static MapWallDto KeepGmSettings(MapWallDto wall, Dictionary<(long, long, long, long), Queue<MapWallDto>> previous)
     {
@@ -125,6 +151,8 @@ internal static class MapImporting
         wall.DoorState = old.DoorState;
         wall.Cover = old.Cover;
         wall.NoticeTV = old.NoticeTV;
+        // Whether it is an object wall stays too: cover only counts on one
+        wall.IsObject = old.IsObject;
         return wall;
     }
 
@@ -179,6 +207,38 @@ internal static class MapImporting
         replacedLightIds.ExceptWith(document.Lights.Select(l => l.Id));
         foreach (var trigger in document.Regions.SelectMany(r => r.Triggers).Where(t => t.LightId is { } id && replacedLightIds.Contains(id)))
             trigger.LightId = null;
+    }
+
+    /// <summary>
+    /// Takes the imported regions off the document for a re-import, kept by their shape (kind, points
+    /// and radius to a thousandth), so a region the file brings again finds what the GM set on the one
+    /// it replaces. Also returns their ids, for the trigger cleanup.
+    /// </summary>
+    internal static Dictionary<string, Queue<MapRegionDto>> RemoveImportedRegions(MapDocumentDto document, out HashSet<Guid> replacedRegionIds, out int replaced)
+    {
+        var previous = new Dictionary<string, Queue<MapRegionDto>>();
+        foreach (var old in document.Regions.Where(r => r.Imported))
+        {
+            var key = ShapeKey(old);
+            if (!previous.TryGetValue(key, out var queue))
+                previous[key] = queue = new Queue<MapRegionDto>();
+            queue.Enqueue(old);
+        }
+        replacedRegionIds = document.Regions.Where(r => r.Imported).Select(r => r.Id).ToHashSet();
+        replaced = document.Regions.RemoveAll(r => r.Imported);
+        return previous;
+    }
+
+    /// <summary>
+    /// Region triggers stop naming the imported regions the file no longer has (as deleting one
+    /// does): <paramref name="replacedRegionIds"/> are the ids taken off before and the document's
+    /// current regions kept, so a trigger naming some other unknown id is left alone.
+    /// </summary>
+    internal static void ClearTriggersForGoneRegions(MapDocumentDto document, HashSet<Guid> replacedRegionIds)
+    {
+        replacedRegionIds.ExceptWith(document.Regions.Select(r => r.Id));
+        foreach (var trigger in document.Regions.SelectMany(r => r.Triggers).Where(t => t.MoveToRegionId is { } id && replacedRegionIds.Contains(id)))
+            trigger.MoveToRegionId = null;
     }
 
     // A region's shape to a thousandth: its kind, its points and its radius, for matching an

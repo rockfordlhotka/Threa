@@ -455,6 +455,50 @@ public class MapStorageTests : TestBase
     }
 
     [TestMethod]
+    public async Task SaveAsync_ImportedBackgroundPlacementIsKeptWhileTheGridIsUnchanged()
+    {
+        // An import places the image at the scene's own size in squares, which is not exactly the
+        // image's shape when the two differ; saving the map must not undo that
+        Init();
+        SignInAsGm();
+        var upload = await ImageService.UploadAsync(new MemoryStream(MapImageHeaderTests.Png(3600, 2900)));
+        var map = await NewMapAsync("Foundry scene");
+        map.PixelsPerSquare = 100;
+        map.SetBackgroundImage(upload.Image!.Id, 3600, 2900);
+        map = await map.SaveAsync();
+
+        var stored = await MapDal.GetMapAsync(map.Id);
+        var placement = stored.Document.Images.Single();
+        placement.X = 0.5;
+        placement.Y = 1.25;
+        placement.Width = 36;
+        placement.Height = 28.4;
+        placement.Rotation = 90;
+        await MapDal.SaveMapAsync(stored);
+
+        var fetched = await MapPortal.FetchAsync(map.Id);
+        fetched.Name = "Renamed";
+        fetched = await fetched.SaveAsync();
+
+        var after = (await MapDal.GetMapAsync(fetched.Id)).Document.Images.Single();
+        Assert.AreEqual(0.5, after.X);
+        Assert.AreEqual(1.25, after.Y);
+        Assert.AreEqual(36, after.Width);
+        Assert.AreEqual(28.4, after.Height);
+        Assert.AreEqual(90, after.Rotation);
+
+        // Changing the image or the grid recomputes it
+        fetched.PixelsPerSquare = 200;
+        fetched = await fetched.SaveAsync();
+        var rescaled = (await MapDal.GetMapAsync(fetched.Id)).Document.Images.Single();
+        Assert.AreEqual(0, rescaled.X);
+        Assert.AreEqual(0, rescaled.Y);
+        Assert.AreEqual(18, rescaled.Width);
+        Assert.AreEqual(14.5, rescaled.Height);
+        Assert.AreEqual(0, rescaled.Rotation);
+    }
+
+    [TestMethod]
     public async Task SaveAsync_ClearBackground_RemovesThePlacement()
     {
         Init();

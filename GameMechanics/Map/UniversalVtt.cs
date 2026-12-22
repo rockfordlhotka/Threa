@@ -44,7 +44,7 @@ public sealed class UniversalVttFormatException(string message, Exception? inner
 
 /// <summary>What an import put on the map.</summary>
 public sealed record UniversalVttImportSummary(
-    int Walls, int ObjectWalls, int Doors, int Windows, int Lights, bool Merged, int ReplacedWalls, int ReplacedLights) : IMapImportSummary
+    int Walls, int ObjectWalls, int Doors, int Windows, int Lights, bool Merged, int ReplacedWalls, int ReplacedLights, int ReplacedRegions = 0) : IMapImportSummary
 {
     /// <summary>The summary as the map pages show it.</summary>
     public string Describe()
@@ -59,7 +59,12 @@ public sealed record UniversalVttImportSummary(
         };
         var text = "Imported the image, grid, " + string.Join(", ", parts) + ".";
         if (Merged)
-            text += $" Replaced {ReplacedWalls} imported wall{(ReplacedWalls == 1 ? "" : "s")} and {ReplacedLights} imported light{(ReplacedLights == 1 ? "" : "s")}; what was added in Threa is kept.";
+        {
+            text += $" Replaced {ReplacedWalls} imported wall{(ReplacedWalls == 1 ? "" : "s")} and {ReplacedLights} imported light{(ReplacedLights == 1 ? "" : "s")}";
+            if (ReplacedRegions > 0)
+                text += $" and {ReplacedRegions} imported region{(ReplacedRegions == 1 ? "" : "s")}";
+            text += "; what was added in Threa is kept.";
+        }
         if (Walls + ObjectWalls + Doors + Windows == 0)
             text += " The file has no walls: draw them in Threa.";
         return text;
@@ -136,8 +141,8 @@ public static class UniversalVtt
     /// Puts what <paramref name="file"/> holds on <paramref name="document"/>: the grid from the
     /// file, the stored image <paramref name="imageId"/> as the background, its walls, doors and
     /// lights (marked imported), and its ambient light. Merging into a map that already has
-    /// imported walls and lights replaces them; walls, lights, regions, notes and layers added in
-    /// Threa are kept. The grid's meters per square is kept.
+    /// imported walls, lights and regions replaces them; walls, lights, notes and layers added in
+    /// Threa and regions not marked imported are kept. The grid's meters per square is kept.
     /// </summary>
     public static UniversalVttImportSummary ApplyTo(
         MapDocumentDto document, UniversalVttMap file, int imageId, int imageWidthPixels, int imageHeightPixels, bool merged)
@@ -168,6 +173,9 @@ public static class UniversalVtt
         // names it) and what the GM set on it: where it is now (moved), name, cone, on/off, flicker, layer
         // (several at one place are matched in the order they were imported)
         var previousLights = MapImporting.RemoveImportedLights(document, out var replacedLightIds, out var replacedLights);
+        // The image and the grid are replaced, so the imported regions a Foundry scene put on this map
+        // go too; the ones drawn in Threa stay
+        MapImporting.RemoveImportedRegions(document, out var replacedRegionIds, out var replacedRegions);
 
         var hasGeometry = file.Walls.Count + file.ObjectWalls.Count + file.Portals.Count > 0;
         var wallLayer = hasGeometry ? Layer(document, MapLayerKind.Walls, "Walls", visibleToPlayers: false, orderIfNew: MaxOrder(document) + 1) : null;
@@ -221,11 +229,13 @@ public static class UniversalVtt
             MapImporting.KeepGmSettings(added, previousLights, document);
             document.Lights.Add(added);
         }
-        // Region triggers stop naming the imported lights the file no longer has (as deleting one does)
+        // Region triggers stop naming the imported lights and regions the file no longer has (as
+        // deleting one does)
         MapImporting.ClearTriggersForGoneLights(document, replacedLightIds);
+        MapImporting.ClearTriggersForGoneRegions(document, replacedRegionIds);
 
         return new UniversalVttImportSummary(walls, objects, doors, windows, document.Lights.Count(l => l.Imported),
-            merged, replacedWalls, replacedLights);
+            merged, replacedWalls, replacedLights, replacedRegions);
     }
 
     /// <summary>

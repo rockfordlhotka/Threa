@@ -349,10 +349,27 @@ public class MapEdit : BusinessBase<MapEdit>
     /// <summary>The background image's placement: the first image on the first Background layer.</summary>
     private static MapImagePlacementDto? BackgroundOf(MapDocumentDto doc) => MapImporting.BackgroundOf(doc);
 
+    /// <summary>The stored document's background placement with the image and the grid it was placed
+    /// for; null when the map has no background.</summary>
+    private static StoredPlacement? StoredPlacementOf(MapDocumentDto doc)
+    {
+        var background = BackgroundOf(doc);
+        return background == null
+            ? null
+            : new StoredPlacement(background.ImageId, doc.Grid.PixelsPerSquare, doc.Grid.OffsetX, doc.Grid.OffsetY,
+                background.X, background.Y, background.Width, background.Height, background.Rotation);
+    }
+
+    private sealed record StoredPlacement(int ImageId, double PixelsPerSquare, double OffsetX, double OffsetY,
+        double X, double Y, double Width, double Height, double Rotation);
+
     private void ApplyTo(MapDto map)
     {
         map.Name = (Name ?? string.Empty).Trim();
         var doc = map.Document;
+        // Read before the grid is replaced: the background placement the stored document holds and
+        // the image and grid it was placed for
+        var stored = StoredPlacementOf(doc);
         doc.Grid = new MapGridDto
         {
             Kind = GridKind,
@@ -385,12 +402,20 @@ public class MapEdit : BusinessBase<MapEdit>
             background = new MapImagePlacementDto { Id = Guid.NewGuid(), LayerId = layer.Id };
             doc.Images.Add(background);
         }
+        // An import places the image at the scene's own size in squares, which is not exactly the
+        // image's shape when the two differ; when nothing about the image or the grid changed since
+        // the stored document, that placement stays as it is instead of being recomputed here
+        var recomputed = stored == null
+            || stored.ImageId != imageId
+            || stored.PixelsPerSquare != PixelsPerSquare
+            || stored.OffsetX != OffsetX
+            || stored.OffsetY != OffsetY;
         var (x, y, width, height) = BackgroundPlacement;
         background.ImageId = imageId;
-        background.X = x;
-        background.Y = y;
-        background.Width = width;
-        background.Height = height;
-        background.Rotation = 0;
+        background.X = recomputed ? x : stored!.X;
+        background.Y = recomputed ? y : stored!.Y;
+        background.Width = recomputed ? width : stored!.Width;
+        background.Height = recomputed ? height : stored!.Height;
+        background.Rotation = recomputed ? 0 : stored!.Rotation;
     }
 }

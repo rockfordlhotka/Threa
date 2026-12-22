@@ -133,14 +133,14 @@ public sealed class FoundryScene
                 gridType = (int)(MapImporting.Number(grid, "type") ?? 1);
                 gridSize = MapImporting.Number(grid, "size") ?? 0;
                 gridDistance = MapImporting.Number(grid, "distance") ?? 5;
-                gridUnits = StringOf(grid, "units") ?? "ft";
+                gridUnits = MapImporting.String(grid, "units") ?? "ft";
             }
             else if (MapImporting.Number(grid) is { } gridNumber)
             {
                 gridSize = gridNumber;
                 gridType = (int)(MapImporting.Number(root, "gridType") ?? 1);
                 gridDistance = MapImporting.Number(root, "gridDistance") ?? 5;
-                gridUnits = StringOf(root, "gridUnits") ?? "ft";
+                gridUnits = MapImporting.String(root, "gridUnits") ?? "ft";
             }
             if (gridSize <= 0)
                 throw new FoundrySceneFormatException("The scene has no grid size.");
@@ -170,16 +170,16 @@ public sealed class FoundryScene
                     if (levelElement.ValueKind != JsonValueKind.Object)
                         continue;
                     var src = levelElement.TryGetProperty("background", out var levelBackground) && levelBackground.ValueKind == JsonValueKind.Object
-                        ? StringOf(levelBackground, "src")
+                        ? MapImporting.String(levelBackground, "src")
                         : null;
-                    levels.Add(new FoundryLevel(StringOf(levelElement, "_id"), StringOf(levelElement, "name"), src));
+                    levels.Add(new FoundryLevel(MapImporting.String(levelElement, "_id"), MapImporting.String(levelElement, "name"), src));
                 }
             }
-            var initial = StringOf(root, "initialLevel");
+            var initial = MapImporting.String(root, "initialLevel");
             var level = levels.FirstOrDefault(l => l.Id == initial && l.Id != null) ?? levels.FirstOrDefault() ?? new FoundryLevel();
 
             // The image path: the imported level's background.src, else background.src (v10-v13), else img (v9)
-            var imagePath = level.BackgroundSrc ?? StringOf(background, "src") ?? StringOf(root, "img");
+            var imagePath = level.BackgroundSrc ?? MapImporting.String(background, "src") ?? MapImporting.String(root, "img");
 
             // Darkness and the global light
             var darkness = 0.0;
@@ -255,7 +255,7 @@ public sealed class FoundryScene
                     var dim = MapImporting.Number(config, "dim") ?? 0;
                     var bright = MapImporting.Number(config, "bright") ?? 0;
                     var angle = MapImporting.Number(config, "angle") ?? 0;
-                    var color = StringOf(config, "color") ?? StringOf(config, "tintColor");
+                    var color = MapImporting.String(config, "color") ?? MapImporting.String(config, "tintColor");
                     var negative = config.ValueKind == JsonValueKind.Object
                         && config.TryGetProperty("negative", out var neg) && neg.ValueKind == JsonValueKind.True;
                     var luminosity = MapImporting.Number(config, "luminosity") ?? 0;
@@ -271,7 +271,7 @@ public sealed class FoundryScene
                     if (dimRadius <= 0)
                         continue;
                     var animation = config.TryGetProperty("animation", out var anim) && anim.ValueKind == JsonValueKind.Object
-                        ? StringOf(anim, "type")
+                        ? MapImporting.String(anim, "type")
                         : null;
                     parsedLights.Add(new FoundryLight(x, y, MapImporting.Number(light, "rotation") ?? 0, dimRadius, bright,
                         angle, color,
@@ -299,7 +299,7 @@ public sealed class FoundryScene
                         {
                             if (shape.ValueKind != JsonValueKind.Object)
                                 continue;
-                            var kind = StringOf(shape, "type") ?? string.Empty;
+                            var kind = MapImporting.String(shape, "type") ?? string.Empty;
                             switch (kind)
                             {
                                 case "rectangle":
@@ -336,13 +336,13 @@ public sealed class FoundryScene
                     }
                     if (region.TryGetProperty("behaviors", out var behaviorList) && behaviorList.ValueKind == JsonValueKind.Array)
                         behaviors += behaviorList.EnumerateArray().Count();
-                    parsedRegions.Add(new FoundryRegion(StringOf(region, "name") ?? string.Empty, shapes));
+                    parsedRegions.Add(new FoundryRegion(MapImporting.String(region, "name") ?? string.Empty, shapes));
                 }
             }
 
             return new FoundryScene
             {
-                Name = StringOf(root, "name") ?? string.Empty,
+                Name = MapImporting.String(root, "name") ?? string.Empty,
                 GridType = gridType,
                 GridSize = gridSize,
                 GridDistance = gridDistance,
@@ -377,24 +377,6 @@ public sealed class FoundryScene
         }
     }
 
-    private static string? StringOf(JsonElement parent, string name) =>
-        parent.ValueKind == JsonValueKind.Object ? StringOfObject(parent, name) : null;
-
-    private static string? StringOfObject(JsonElement parent, string name)
-    {
-        if (parent.ValueKind != JsonValueKind.Object || !parent.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
-            return null;
-        try
-        {
-            return value.GetString();
-        }
-        catch (InvalidOperationException)
-        {
-            // A string with an invalid surrogate counts as missing, never thrown
-            return null;
-        }
-    }
-
     private static int ArrayCount(JsonElement parent, string name) =>
         parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array
             ? value.EnumerateArray().Count()
@@ -405,7 +387,7 @@ public sealed class FoundryScene
     {
         if (!element.TryGetProperty("levels", out var levels) || levels.ValueKind != JsonValueKind.Array)
             return true;
-        var ids = levels.EnumerateArray().Where(l => l.ValueKind == JsonValueKind.String).Select(l => l.GetString()).ToList();
+        var ids = levels.EnumerateArray().Select(MapImporting.Text).Where(id => id != null).Select(id => id!).ToList();
         return ids.Count == 0 || (levelId != null && ids.Contains(levelId));
     }
 
@@ -456,8 +438,12 @@ public sealed class FoundryScene
         MapDocumentDto document, FoundryScene scene, int imageId, int imageWidthPixels, int imageHeightPixels, bool hasImage, bool merged)
     {
         var size = scene.GridSize;
-        var padX = Math.Ceiling(scene.Padding * scene.Width / size) * size;
-        var padY = Math.Ceiling(scene.Padding * scene.Height / size) * size;
+        // Foundry pads by multiplying with the inverse of the grid size, not by dividing: for a
+        // width of 4200 at size 150 and padding 0.25, 1050 / 150 is exactly 7 while
+        // 1050 * (1 / 150) is 7.000000000000001, so Foundry pads 8 squares (1200 px). Dividing here
+        // would put every wall, light and region half a square off on such a scene
+        var padX = Math.Ceiling(scene.Padding * scene.Width * (1 / size)) * size;
+        var padY = Math.Ceiling(scene.Padding * scene.Height * (1 / size)) * size;
         var sceneX = padX - scene.ShiftX;
         var sceneY = padY - scene.ShiftY;
 
@@ -491,7 +477,7 @@ public sealed class FoundryScene
         // A re-import keeps what the GM set on the imported walls, lights and regions the file brings back
         var previousWalls = MapImporting.RemoveImportedWalls(document, out var replacedWalls);
         var previousLights = MapImporting.RemoveImportedLights(document, out var replacedLightIds, out var replacedLights);
-        var previousRegions = RemoveImportedRegions(document, out var replacedRegions);
+        var previousRegions = MapImporting.RemoveImportedRegions(document, out var replacedRegionIds, out var replacedRegions);
 
         var wallLayer = scene.Walls.Count > 0
             ? MapImporting.Layer(document, MapLayerKind.Walls, "Walls", visibleToPlayers: false, orderIfNew: MapImporting.MaxOrder(document) + 1)
@@ -565,6 +551,7 @@ public sealed class FoundryScene
 
         // After the kept imported regions are back on the document, so a trigger of one can still name a light that is gone
         MapImporting.ClearTriggersForGoneLights(document, replacedLightIds);
+        MapImporting.ClearTriggersForGoneRegions(document, replacedRegionIds);
 
         return new FoundryImportSummary(
             Walls: walls, Doors: doors, SecretDoors: secretDoors, Windows: windows,
@@ -630,25 +617,9 @@ public sealed class FoundryScene
             : null;
     }
 
-    // Takes the imported regions off the document for a re-import, kept by their shape (kind, points
-    // and radius to a thousandth), so a region the file brings again finds what the GM set on the
-    // one it replaces.
-    private static Dictionary<string, Queue<MapRegionDto>> RemoveImportedRegions(MapDocumentDto document, out int replaced)
-    {
-        var previous = new Dictionary<string, Queue<MapRegionDto>>();
-        foreach (var old in document.Regions.Where(r => r.Imported))
-        {
-            var key = MapImporting.ShapeKey(old);
-            if (!previous.TryGetValue(key, out var queue))
-                previous[key] = queue = new Queue<MapRegionDto>();
-            queue.Enqueue(old);
-        }
-        replaced = document.Regions.RemoveAll(r => r.Imported);
-        return previous;
-    }
-
     // The Foundry regions on the document after the grid is set, each shape one region named from
-    // the Foundry region's name; a shape the map refuses (no area, too many regions) is left out
+    // the Foundry region's name; a shape the map refuses (no area, too many regions), one that never
+    // reaches the map and a hole are left out and counted
     private static (int Added, int Refused) AddRegions(MapDocumentDto document, FoundryScene scene, double sceneX, double sceneY, double offsetX, double offsetY, double size,
         Dictionary<string, Queue<MapRegionDto>> previous)
     {
@@ -668,15 +639,36 @@ public sealed class FoundryScene
                     : index == 1
                         ? baseName
                         : $"{baseName[..Math.Min(baseName.Length, MapRegionChanges.MaxNameLength - $" ({index})".Length)]} ({index})";
+                var kind = ShapeOf(shape);
+                var points = PointsOf(shape, sceneX, sceneY, offsetX, offsetY, size);
+                var radius = RadiusOf(shape, size);
+                // A shape that never touches the map is left out and counted: MapRegionChanges.Add
+                // clamps its points onto the map, which would keep a circle whose whole middle is off
+                // the map and bend a polygon along the map's edge
+                if (!ReachesMap(kind, points, radius, document))
+                {
+                    refused++;
+                    continue;
+                }
                 MapRegionDto? placed;
                 try
                 {
-                    placed = MapRegionChanges.Add(document, ShapeOf(shape), PointsOf(shape, sceneX, sceneY, offsetX, offsetY, size), RadiusOf(shape, size));
+                    placed = MapRegionChanges.Add(document, kind, points, radius);
                 }
                 catch (InvalidOperationException)
                 {
                     refused++;
                     continue;
+                }
+                // The file's shape, not the clamped one: an imported circle and polygon keep their
+                // points (and a circle's radius) as the scene has them, to a thousandth of a square.
+                // This happens before the ShapeKey lookup below, so a re-import matches the region
+                // again. A rectangle stays clamped: the map draws one by its two corners on the map
+                if (kind != MapRegionShape.Rectangle)
+                {
+                    placed.Points = FilePoints(kind, points);
+                    if (kind == MapRegionShape.Circle)
+                        placed.Radius = Math.Round(radius, 3);
                 }
                 placed.Imported = true;
                 if (name.Length > 0)
@@ -696,10 +688,43 @@ public sealed class FoundryScene
                 added++;
             }
         }
-        // Triggers elsewhere stop naming the imported regions the file no longer has
-        foreach (var trigger in document.Regions.SelectMany(r => r.Triggers).Where(t => t.MoveToRegionId is { } id && !document.Regions.Any(r => r.Id == id)))
-            trigger.MoveToRegionId = null;
         return (added, refused);
+    }
+
+    // Whether a shape touches the map at all: a circle's distance from its middle to the map's
+    // rectangle under its radius, any other shape's bounding box over the map's rectangle
+    private static bool ReachesMap(MapRegionShape kind, IReadOnlyList<double> points, double radius, MapDocumentDto document)
+    {
+        var width = Math.Max(document.Grid.WidthSquares, 0);
+        var height = Math.Max(document.Grid.HeightSquares, 0);
+        if (kind == MapRegionShape.Circle)
+        {
+            var dx = Math.Max(0, Math.Max(-points[0], points[0] - width));
+            var dy = Math.Max(0, Math.Max(-points[1], points[1] - height));
+            return Math.Sqrt(dx * dx + dy * dy) < radius;
+        }
+        double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
+        for (int i = 0; i + 1 < points.Count; i += 2)
+        {
+            minX = Math.Min(minX, points[i]);
+            maxX = Math.Max(maxX, points[i]);
+            minY = Math.Min(minY, points[i + 1]);
+            maxY = Math.Max(maxY, points[i + 1]);
+        }
+        return minX <= width && maxX >= 0 && minY <= height && maxY >= 0;
+    }
+
+    // The file's points to a thousandth of a square, a polygon's repeated closing point dropped as
+    // MapRegionChanges.Add drops it
+    private static List<MapPointDto> FilePoints(MapRegionShape kind, IReadOnlyList<double> points)
+    {
+        var corners = new List<MapPointDto>();
+        for (int i = 0; i + 1 < points.Count; i += 2)
+            corners.Add(new MapPointDto { X = Math.Round(points[i], 3), Y = Math.Round(points[i + 1], 3) });
+        if (kind == MapRegionShape.Polygon && corners.Count > 3
+            && Math.Abs(corners[0].X - corners[^1].X) < 1e-6 && Math.Abs(corners[0].Y - corners[^1].Y) < 1e-6)
+            corners.RemoveAt(corners.Count - 1);
+        return corners;
     }
 
     private static MapRegionShape ShapeOf(FoundryRegionShape shape) =>
@@ -824,10 +849,12 @@ public sealed record FoundryImportSummary(
                 text += $" Replaced {JoinWithAnd(replaced)}; what was added in Threa is kept.";
         }
 
+        // The setup page's image upload does not rescale the grid, so it is not the way back: the
+        // scene has to come again with its image file
         if (!HasImage)
             text += ImageName != null
-                ? $" Upload its image ({ImageName}) on the map's setup page."
-                : " Upload its image on the map's setup page.";
+                ? $" The file doesn't hold its image: import the .json again together with {ImageName}."
+                : " The file doesn't hold its image: import the .json again together with its image.";
 
         if (LevelCount > 1)
             text += string.IsNullOrEmpty(LevelName)
@@ -835,7 +862,8 @@ public sealed record FoundryImportSummary(
                 : $" Imported the level \"{LevelName}\" of {LevelCount}; what is only on the others was left out.";
 
         if (Hex)
-            text += " Threa has no hex grid: the map has none.";
+            // Foundry pads a hex scene differently in newer versions, so only the walls are checked
+            text += " Threa has no hex grid: the map has none. Check that the walls line up with the image.";
 
         if (ImageShapeDiffers)
             text += " The image isn't the scene's shape: check that the walls line up.";
