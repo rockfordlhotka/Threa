@@ -993,7 +993,6 @@ public class FoundrySceneTests : TestBase
     {
         var scene = Parse(Scene(overrides: new { environment = new { darknessLevel = 0, globalLight = new { enabled = false } } }));
         var doc = MapEdit.NewDocument();
-        doc.AmbientLight = 0.4;
         var first = FoundryScene.ApplyTo(doc, scene, 0, 0, 0, hasImage: false, merged: true);
         Assert.AreEqual(1, doc.AmbientLight, 1e-6, "a first import takes the scene's");
         StringAssert.Contains(first.Describe(), "lower the ambient light");
@@ -1144,6 +1143,51 @@ public class FoundrySceneTests : TestBase
         // beyond that the image is a different shape
         text = FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 7, 7200, 5700, true, false).Describe();
         StringAssert.Contains(text, "The image isn't the scene's shape");
+    }
+
+    [TestMethod]
+    public void ApplyTo_IntoAMapWithItsOwnAmbientLight_KeepsIt()
+    {
+        // No walls, lights or regions, so nothing else tells a second import from a first
+        var scene = Parse(Scene(overrides: new { walls = Array.Empty<object>(), lights = Array.Empty<object>(), regions = Array.Empty<object>() }));
+        var doc = MapEdit.NewDocument();
+        doc.AmbientLight = 0.1;
+
+        FoundryScene.ApplyTo(doc, scene, 7, 7200, 5800, true, merged: true);
+
+        Assert.AreEqual(0.1, doc.AmbientLight, 1e-6);
+    }
+
+    [TestMethod]
+    public void Describe_WallTurnedIntoADoorInTheFile_SaysTheMapsSettingsWereKept()
+    {
+        var doc = Apply(Parse(Scene()));
+        var changed = Parse(Scene(overrides: new { walls = new object[] { new { c = new[] { 900, 3700, 4500, 3700 }, move = 20, sight = 20, light = 20, door = 1 } } }));
+
+        var summary = FoundryScene.ApplyTo(doc, changed, 7, 7200, 5800, true, merged: true);
+
+        Assert.AreEqual(1, summary.Walls, "counted as it is on the map");
+        Assert.AreEqual(0, summary.Doors);
+        StringAssert.Contains(summary.Describe(), "1 wall kept the settings it has in Threa, which aren't the file's.");
+        var same = FoundryScene.ApplyTo(doc, Parse(Scene()), 7, 7200, 5800, true, merged: true);
+        Assert.AreEqual(0, same.KeptWalls);
+    }
+
+    [TestMethod]
+    public void Describe_SceneTooLargeOrWithoutAUsableScale_SaysSo()
+    {
+        var scene = Parse("""{"width":60000,"height":1000,"padding":0,"grid":{"size":50,"distance":1,"units":"league"},"walls":[]}""");
+        var doc = MapEdit.NewDocument();
+
+        var text = FoundryScene.ApplyTo(doc, scene, 7, 60000, 1000, true, false).Describe();
+
+        Assert.AreEqual(MapEdit.MaxSquares, doc.Grid.WidthSquares);
+        StringAssert.Contains(text, $"it was cut to {MapEdit.MaxSquares} squares a side.");
+        StringAssert.Contains(text, "The scene's scale (1 league a square) can't be used");
+        var usual = Usual(Parse(Scene()));
+        Assert.IsFalse(usual.Contains("cut to") || usual.Contains("can't be used"), usual);
+
+        static string Usual(FoundryScene s) => FoundryScene.ApplyTo(MapEdit.NewDocument(), s, 7, 7200, 5800, true, false).Describe();
     }
 
     [TestMethod]

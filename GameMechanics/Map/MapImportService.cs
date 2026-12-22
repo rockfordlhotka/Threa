@@ -141,23 +141,6 @@ public class MapImportService
                 return MapImportResult.Refused("The scene's image: " + (upload.Error ?? "could not be stored."));
             image = uploaded;
         }
-        else if (intoMapId is { } mapId)
-        {
-            // The map's own background stays and counts as the scene's image
-            var existing = await _maps.GetMapAsync(mapId);
-            var background = MapImporting.BackgroundOf(existing.Document);
-            if (background != null && background.ImageId != 0)
-            {
-                var info = await _images.GetInfoAsync(background.ImageId);
-                if (info != null)
-                    image = info;
-            }
-        }
-
-        var hasImage = image != null;
-        var imageId = image?.Id ?? 0;
-        var imageWidth = image?.Width ?? 0;
-        var imageHeight = image?.Height ?? 0;
 
         // The name box, else the scene's name, else the file's name; a blank (the scene names
         // nothing with "") counts as missing
@@ -168,7 +151,11 @@ public class MapImportService
         return await _unitOfWork.RunAsync(async () =>
         {
             var map = await LoadOrCreateAsync(playerId, intoMapId, name);
-            var summary = FoundryScene.ApplyTo(map.Document, parsed, imageId, imageWidth, imageHeight, hasImage, merged: intoMapId != null, keptImage: openImage == null);
+            // With no image given, the map's own background stays and counts as the scene's image (read
+            // from the map that is saved, so one saved meanwhile isn't undone)
+            if (image == null && MapImporting.BackgroundOf(map.Document) is { ImageId: not 0 } background)
+                image = await _images.GetInfoAsync(background.ImageId);
+            var summary = FoundryScene.ApplyTo(map.Document, parsed, image?.Id ?? 0, image?.Width ?? 0, image?.Height ?? 0, hasImage: image != null, merged: intoMapId != null, keptImage: openImage == null);
             await _maps.SaveMapAsync(map);
             return new MapImportResult(map.Id, null, summary);
         });

@@ -175,8 +175,11 @@ image file. Decisions:
   replaces, as for walls and lights.
 - Meters per square come from the scene's distance and units for a new map (ft ×0.3, m ×1, yd
   ×0.9, mi ×1500, km ×1000; a result outside 0.1..1000 keeps the default); an existing map keeps
-  its own. Ambient light is 1 - darkness; a re-import keeps the map's. "Lighting is painted into the
+  its own. Ambient light is 1 - darkness; a re-import keeps the map's, and so does an
+  import into a map where the GM set one. "Lighting is painted into the
   image" is left as it is, and the import message says so when it hides the lights.
+- As with Universal VTT, a wall that was imported before keeps its settings from Threa even where the
+  file has changed; the import message counts those.
 - Left out and reported: Foundry behaviors, tokens, tiles, drawings, notes and sounds; a scene's
   global light being off is reported while the map's ambient light is above 0.5.
 

@@ -458,22 +458,27 @@ public sealed class FoundryScene
         var scale = hasImage && imageWidthPixels > 0 ? (double)imageWidthPixels / scene.Width : 1;
         var pixelsPerSquare = size * scale;
 
+        var squaresWide = Math.Round((scene.Width - offsetX) / size, 3);
+        var squaresHigh = Math.Round((scene.Height - offsetY) / size, 3);
+        var scaleFromScene = MetersPerSquareOf(scene);
         document.Grid = new MapGridDto
         {
             Kind = scene.GridType == 1 ? MapGridKind.Square : MapGridKind.None,
-            WidthSquares = Squares((scene.Width - offsetX) / size),
-            HeightSquares = Squares((scene.Height - offsetY) / size),
+            WidthSquares = Squares(squaresWide),
+            HeightSquares = Squares(squaresHigh),
             PixelsPerSquare = pixelsPerSquare,
             OffsetX = offsetX * scale,
             OffsetY = offsetY * scale,
             MetersPerSquare = document.Grid?.MetersPerSquare is > 0 && merged
                 ? document.Grid.MetersPerSquare
-                : MetersPerSquareOf(scene)
+                : scaleFromScene ?? new MapGridDto().MetersPerSquare
         };
-        // A re-import keeps the map's ambient light: the summary tells the GM to lower it when the
-        // scene's global light was off, and importing again (for the image) must not undo that
+        // A re-import keeps the map's ambient light, and so does an import into a map where the GM set
+        // one: the summary tells the GM to lower it when the scene's global light was off, and
+        // importing again (for the image) must not undo that
         var sceneAmbient = Math.Round(1 - scene.Darkness, 3);
-        var reImport = merged && (document.Walls.Any(w => w.Imported) || document.Lights.Any(l => l.Imported) || document.Regions.Any(r => r.Imported));
+        var reImport = merged && (document.Walls.Any(w => w.Imported) || document.Lights.Any(l => l.Imported) || document.Regions.Any(r => r.Imported)
+            || document.AmbientLight != new MapDocumentDto().AmbientLight);
         if (!reImport)
             document.AmbientLight = sceneAmbient;
 
@@ -488,10 +493,6 @@ public sealed class FoundryScene
         var wallLayer = scene.Walls.Count > 0
             ? MapImporting.Layer(document, MapLayerKind.Walls, "Walls", visibleToPlayers: false, orderIfNew: MapImporting.MaxOrder(document) + 1)
             : null;
-        var walls = 0;
-        var doors = 0;
-        var secretDoors = 0;
-        var windows = 0;
         foreach (var wall in scene.Walls)
         {
             var added = new MapWallDto
@@ -510,23 +511,21 @@ public sealed class FoundryScene
             {
                 added.Door = wall.Door == 2 ? MapDoorKind.Secret : MapDoorKind.Door;
                 added.DoorState = wall.DoorState switch { 1 => MapDoorState.Open, 2 => MapDoorState.Locked, _ => MapDoorState.Closed };
-                doors++;
-                if (wall.Door == 2)
-                    secretDoors++;
             }
             else if (wall.Move != 0 && wall.Sight == 0)
             {
                 // A window: it blocks movement, not sight; its light restriction stays what the file says
                 added.Sight = MapWallRestriction.None;
-                windows++;
-            }
-            else
-            {
-                walls++;
             }
             document.Walls.Add(added);
         }
-        MapImporting.KeepGmSettings(document.Walls.Where(w => w.Imported).ToList(), previousWalls);
+        var imported = document.Walls.Where(w => w.Imported).ToList();
+        var keptWalls = MapImporting.KeepGmSettings(imported, previousWalls);
+        // Counted as they are on the map now, with what the GM set on them
+        var doors = imported.Count(w => w.Door != MapDoorKind.None);
+        var secretDoors = imported.Count(w => w.Door == MapDoorKind.Secret);
+        var windows = imported.Count(w => w.Door == MapDoorKind.None && w.Move != MapWallRestriction.None && w.Sight == MapWallRestriction.None);
+        var walls = imported.Count - doors - windows;
 
         var lightLayer = scene.Lights.Count > 0
             ? MapImporting.Layer(document, MapLayerKind.Lights, "Lights", visibleToPlayers: false, orderIfNew: MapImporting.MaxOrder(document) + 1)
@@ -576,7 +575,9 @@ public sealed class FoundryScene
             Tokens: scene.TokenCount, Tiles: scene.TileCount, Drawings: scene.DrawingCount,
             Notes: scene.NoteCount, Sounds: scene.SoundCount,
             KeptImage: hasImage && keptImage, KeptAmbientLight: Math.Abs(document.AmbientLight - sceneAmbient) > 0.001,
-            BakedLighting: document.BakedLighting);
+            BakedLighting: document.BakedLighting, KeptWalls: keptWalls,
+            Cut: squaresWide > MapEdit.MaxSquares || squaresHigh > MapEdit.MaxSquares,
+            UnusedScale: !merged && scaleFromScene == null ? $"{scene.GridDistance.ToString(CultureInfo.InvariantCulture)} {scene.GridUnits.Trim()}".Trim() : null);
     }
 
     // A Foundry restriction: 0 none, 10 limited, anything else normal (30 and 40 are proximity walls)
@@ -595,10 +596,11 @@ public sealed class FoundryScene
         return r;
     }
 
-    private static int Squares(double squares) => Math.Clamp((int)Math.Ceiling(Math.Round(squares, 3)), 1, MapEdit.MaxSquares);
+    private static int Squares(double squares) => Math.Clamp((int)Math.Ceiling(squares), 1, MapEdit.MaxSquares);
 
-    // Meters per square from the scene's distance units (a new map's only; an existing map keeps its own)
-    private static double MetersPerSquareOf(FoundryScene scene)
+    // Meters per square from the scene's distance units (a new map's only; an existing map keeps its
+    // own), or null for unknown units and a scale the map can't have
+    private static double? MetersPerSquareOf(FoundryScene scene)
     {
         var units = scene.GridUnits.Trim().TrimEnd('.').ToLowerInvariant();
         var meters = units switch
@@ -611,7 +613,7 @@ public sealed class FoundryScene
             _ => 0
         };
         var perSquare = scene.GridDistance * meters;
-        return perSquare is >= 0.1 and <= 1000 ? perSquare : new MapGridDto().MetersPerSquare;
+        return perSquare is >= 0.1 and <= 1000 ? perSquare : null;
     }
 
     private static string? HexColor(string? color)
@@ -885,7 +887,8 @@ public sealed record FoundryImportSummary(
     int ProximityWalls, bool GlobalLightOff,
     int SoundOnlyWalls, int DarknessSources, int RegionShapes, int RegionBehaviors,
     int Tokens, int Tiles, int Drawings, int Notes, int Sounds,
-    bool KeptImage = false, bool KeptAmbientLight = false, bool BakedLighting = false) : IMapImportSummary
+    bool KeptImage = false, bool KeptAmbientLight = false, bool BakedLighting = false,
+    int KeptWalls = 0, bool Cut = false, string? UnusedScale = null) : IMapImportSummary
 {
     /// <summary>The summary as the map pages show it.</summary>
     public string Describe()
@@ -918,6 +921,9 @@ public sealed record FoundryImportSummary(
                 text += $" Replaced {JoinWithAnd(replaced)}; what was added in Threa is kept.";
         }
 
+        if (KeptWalls > 0)
+            text += $" {KeptWalls} wall{(KeptWalls == 1 ? "" : "s")} kept the settings {(KeptWalls == 1 ? "it has" : "they have")} in Threa, which aren't the file's.";
+
         // The setup page's image upload does not rescale the grid, so it is not the way back: the
         // scene has to come again with its image file
         if (!HasImage)
@@ -938,6 +944,12 @@ public sealed record FoundryImportSummary(
 
         if (ImageShapeDiffers)
             text += " The image isn't the scene's shape: check that the walls line up.";
+
+        if (Cut)
+            text += $" The scene is larger than a map can be: it was cut to {MapEdit.MaxSquares} squares a side.";
+
+        if (UnusedScale != null)
+            text += $" The scene's scale ({UnusedScale} a square) can't be used: set the meters per square on the setup page.";
 
         if (ProximityWalls > 0)
             text += $" {ProximityWalls} wall{(ProximityWalls == 1 ? "" : "s")} that {(ProximityWalls == 1 ? "is" : "are")} seen through from close by came in as solid.";

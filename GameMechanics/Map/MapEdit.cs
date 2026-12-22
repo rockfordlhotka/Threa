@@ -186,7 +186,17 @@ public class MapEdit : BusinessBase<MapEdit>
         BackgroundPixelWidth = pixelWidth;
         BackgroundPixelHeight = pixelHeight;
         BackgroundImageId = imageId;
+        PlaceImage = true;
         FitGridToImage();
+    }
+
+    // Whether an image was set since the map was last saved: it is then placed again even when it is the
+    // stored one (the same file uploaded again has the same id)
+    public static readonly PropertyInfo<bool> PlaceImageProperty = RegisterProperty<bool>(nameof(PlaceImage));
+    private bool PlaceImage
+    {
+        get => ReadProperty(PlaceImageProperty);
+        set => SetProperty(PlaceImageProperty, value);
     }
 
     /// <summary>Takes the background image off the map.</summary>
@@ -403,9 +413,10 @@ public class MapEdit : BusinessBase<MapEdit>
             doc.Images.Add(background);
         }
         // An import places the image at the scene's own size in squares, which is not exactly the
-        // image's shape when the two differ; when nothing about the image or the grid changed since
+        // image's shape when the two differ; when no image was set and nothing about the grid changed since
         // the stored document, that placement stays as it is instead of being recomputed here
         var recomputed = stored == null
+            || PlaceImage
             || stored.ImageId != imageId
             || stored.PixelsPerSquare != PixelsPerSquare
             || stored.OffsetX != OffsetX
@@ -417,5 +428,6 @@ public class MapEdit : BusinessBase<MapEdit>
         background.Width = recomputed ? width : stored!.Width;
         background.Height = recomputed ? height : stored!.Height;
         background.Rotation = recomputed ? 0 : stored!.Rotation;
+        LoadProperty(PlaceImageProperty, false);
     }
 }

@@ -137,11 +137,13 @@ internal static class MapImporting
     /// ends and the file may have them the other way round.
     /// Between the same ends a wall first finds an old one of its own kind (a door or not, an object
     /// or not), so a door drawn over a wall stays the door when the GM deleted that wall; what is left
-    /// is then matched in order, for a wall the GM made a door.
+    /// is then matched in order, for a wall the GM made a door. Returns how many walls kept settings that
+    /// are not the file's, whether the GM changed them here or the file changed.
     /// </summary>
-    internal static void KeepGmSettings(IReadOnlyList<MapWallDto> walls, Dictionary<(long, long, long, long), List<MapWallDto>> previous)
+    internal static int KeepGmSettings(IReadOnlyList<MapWallDto> walls, Dictionary<(long, long, long, long), List<MapWallDto>> previous)
     {
         var unmatched = new List<MapWallDto>();
+        var kept = 0;
         foreach (var wall in walls)
         {
             if (!TakeOld(wall, old => (old.Door == MapDoorKind.None) == (wall.Door == MapDoorKind.None) && old.IsObject == wall.IsObject))
@@ -149,6 +151,7 @@ internal static class MapImporting
         }
         foreach (var wall in unmatched)
             TakeOld(wall, _ => true);
+        return kept;
 
         bool TakeOld(MapWallDto wall, Predicate<MapWallDto> matches)
         {
@@ -159,6 +162,9 @@ internal static class MapImporting
                 return false;
             var old = candidates[index];
             candidates.RemoveAt(index);
+            if (wall.Move != old.Move || wall.Sight != old.Sight || wall.Light != old.Light || wall.Direction != old.Direction
+                || wall.Door != old.Door || wall.DoorState != old.DoorState)
+                kept++;
             wall.Id = old.Id;
             wall.A = new MapPointDto { X = old.A.X, Y = old.A.Y };
             wall.B = new MapPointDto { X = old.B.X, Y = old.B.Y };

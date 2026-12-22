@@ -487,7 +487,15 @@ public class MapStorageTests : TestBase
         Assert.AreEqual(28.4, after.Height);
         Assert.AreEqual(90, after.Rotation);
 
-        // Changing the image or the grid recomputes it
+        // Setting the image again places it again, even when it is the same one
+        fetched.SetBackgroundImage(upload.Image.Id, 3600, 2900);
+        fetched = await fetched.SaveAsync();
+        var again = (await MapDal.GetMapAsync(fetched.Id)).Document.Images.Single();
+        Assert.AreEqual(0, again.X);
+        Assert.AreEqual(29, again.Height);
+        Assert.IsFalse(fetched.IsDirty);
+
+        // Changing the grid recomputes it
         fetched.PixelsPerSquare = 200;
         fetched = await fetched.SaveAsync();
         var rescaled = (await MapDal.GetMapAsync(fetched.Id)).Document.Images.Single();
