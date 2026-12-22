@@ -31,7 +31,11 @@ public enum AgentActionOutcome
     Cancelled
 }
 
-/// <summary>A resolved attack, as the NPC's agent sees it.</summary>
+/// <summary>A resolved attack, as the NPC's agent sees it. <see cref="WoundsDealt"/> is the number of
+/// wounds the attack dealt, all its hit locations together (a burst can wound several locations): the
+/// defender keeps them per location, so <c>get_table_state</c>'s <c>TotalWounds</c> counts them all too
+/// and its <c>WoundedLocations</c> counts the locations carrying wounds (fewer than the wounds, when
+/// several land on one).</summary>
 public sealed record AgentExchangeResult(
     Guid InteractionId,
     string Attacker,
@@ -44,21 +48,48 @@ public sealed record AgentExchangeResult(
     string? HitLocation,
     int FatigueDamage,
     int VitalityDamage,
-    int Wounds,
+    int WoundsDealt,
     string? Summary,
-    IReadOnlyList<string>? MapChanges = null);
+    IReadOnlyList<string>? MapChanges = null)
+{
+    /// <summary>The result of a resolved exchange, as the manager resolved it.</summary>
+    internal static AgentExchangeResult From(GameMechanics.Messaging.TargetingInteraction interaction)
+    {
+        var r = interaction.Resolution!;
+        return new AgentExchangeResult(
+            interaction.InteractionId,
+            interaction.AttackerName,
+            interaction.DefenderName,
+            interaction.AttackerData.WeaponName,
+            r.IsHit,
+            r.AttackerAV,
+            r.DefenderTV,
+            r.SuccessValue,
+            r.IsHit ? r.HitLocation.ToString() : null,
+            r.FATDamage,
+            r.VITDamage,
+            r.WoundCount,
+            string.IsNullOrEmpty(r.DamageSummary) ? null : r.DamageSummary,
+            // Stage 19: what the battle map changed as it resolved (the facts taken again)
+            r.MapChanges.Count > 0 ? r.MapChanges.ToList() : null);
+    }
+}
 
-/// <summary>What an NPC agent's proposed action came to.</summary>
+/// <summary>What an NPC agent's proposed action came to. <see cref="InteractionId"/>: an exchange the
+/// action started and the call did not wait for (an attack locked in, <c>waitForResult</c> false): its
+/// result arrives later through <c>wait_for_npc_turn</c> as an <c>AttackResolved</c> (or
+/// <c>AttackCancelled</c>) need carrying it.</summary>
 public sealed record AgentActionResult(
     string Outcome,
     string Message,
     Guid? ProposalId,
     AgentExchangeResult? Exchange = null,
-    AgentCheckResult? Check = null)
+    AgentCheckResult? Check = null,
+    Guid? InteractionId = null)
 {
     internal static AgentActionResult From(AgentActionOutcome outcome, string message, Guid? proposalId,
-        AgentExchangeResult? exchange = null, AgentCheckResult? check = null) =>
-        new(outcome.ToString(), message, proposalId, exchange, check);
+        AgentExchangeResult? exchange = null, AgentCheckResult? check = null, Guid? interactionId = null) =>
+        new(outcome.ToString(), message, proposalId, exchange, check, interactionId);
 }
 
 /// <summary>
@@ -198,6 +229,8 @@ public class NpcAgentActions
     private readonly ExtendedActionService _extendedActions;
     private readonly IExtendedActionDal _extendedActionDal;
     private readonly GamePlay.NpcDispositionService _dispositions;
+    private readonly NpcExchangeTracker _exchangeTracker;
+    private readonly IDataPortal<GamePlay.NpcVisibilitySetter> _visibility;
     private readonly ILogger<NpcAgentActions>? _logger;
 
     public NpcAgentActions(
@@ -231,8 +264,12 @@ public class NpcAgentActions
         ExtendedActionService extendedActions,
         IExtendedActionDal extendedActionDal,
         GamePlay.NpcDispositionService dispositions,
+        NpcExchangeTracker exchangeTracker,
+        IDataPortal<GamePlay.NpcVisibilitySetter> visibility,
         ILogger<NpcAgentActions>? logger = null)
     {
+        _exchangeTracker = exchangeTracker;
+        _visibility = visibility;
         _prompts = prompts;
         _sceneDal = sceneDal;
         _casting = casting;
@@ -306,19 +343,30 @@ public class NpcAgentActions
 
     /// <summary>
     /// Proposes an attack by an NPC on another character at the table, waits for the GM, and on
-    /// approval makes it: the NPC pays and confirms, the target defends (a player on their Play
-    /// page, the GM or an agent for an NPC), and the result comes back. Cancelling before the
-    /// exchange resolves calls the attack off and refunds it.
+    /// approval makes it: the NPC pays and confirms, and the exchange starts.
+    /// <para>
+    /// By default (<paramref name="waitForResult"/> false) the call returns at once once the attack is
+    /// locked in (paid, confirmed), carrying the exchange's id: the exchange resolves when the target
+    /// defends or the round ends, and <see cref="NpcTurnWatcher"/> reports the result to the agent
+    /// once, through <c>wait_for_npc_turn</c>, as an <c>AttackResolved</c> (or <c>AttackCancelled</c>)
+    /// need - the attacker's aftermath is applied by the exchange's own settling when it resolves, as
+    /// it is for every attack. With <paramref name="waitForResult"/> true the old behaviour: the call
+    /// waits for the exchange and carries the result itself (for clients that run tools as tasks).
+    /// </para>
+    /// Cancelling while it waits calls the attack off and refunds it.
     /// </summary>
     /// <param name="weapon">A weapon name from <see cref="GetWeaponNamesAsync"/>; null for the
     /// NPC's first melee weapon (equipped, else unarmed).</param>
+    /// <param name="waitForResult">True: wait for the exchange and carry its result (the old
+    /// behaviour). False (the default): return at lock-in; the watcher reports the result.</param>
     /// <exception cref="AgentActionException">The attack can't be proposed.</exception>
     /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
     /// <param name="at">Firing blind (stage 16): a spot on the map (squares) to attack instead of a target it sees
     /// (where it last saw one, a noise); <paramref name="targetId"/> is then ignored. Whoever's token holds the spot
     /// is attacked at +4 TV (ranged) or +2 (melee); with nobody there the attack misses (the GM is told).</param>
     public async Task<AgentActionResult> AttackAsync(Guid tableId, int npcId, int targetId, string? weapon,
-        AttackChoices? choices, CancellationToken cancellationToken = default, Map.MapPoint? at = null)
+        AttackChoices? choices, CancellationToken cancellationToken = default, Map.MapPoint? at = null,
+        bool waitForResult = false)
     {
         var plan = await PlanAttackAsync(tableId, npcId, targetId, weapon, choices, at);
         var proposal = Submit(new NpcProposal
@@ -372,6 +420,18 @@ public class NpcAgentActions
             await _exchange.CancelAsync(interaction.InteractionId, $"{npc.Name} couldn't pay for the attack");
             return AgentActionResult.From(AgentActionOutcome.Failed,
                 $"Approved, but the attack can't be made now: {lockIn.Message}", proposal.Id);
+        }
+
+        if (!waitForResult)
+        {
+            // Finding 1 (a real agent's five attacks ran one per round): the call must not hold the
+            // round for the exchange. The attack is locked in (paid, confirmed); the watcher tracks
+            // the exchange and reports its result once through wait_for_npc_turn. The exchange's own
+            // settling applies the attacker's aftermath when it resolves, as it does for every attack
+            _exchangeTracker.Track(interaction.InteractionId);
+            return AgentActionResult.From(AgentActionOutcome.Done,
+                $"{npc.Name} attacks {plan.Target.CharacterName}: locked in; it resolves when {plan.Target.CharacterName} defends or the round ends - wait_for_npc_turn reports the result",
+                proposal.Id, interactionId: interaction.InteractionId);
         }
 
         TargetingInteraction? done;
@@ -762,10 +822,10 @@ public class NpcAgentActions
             (done.AttackerData.PowerAttack is { IsResisted: true } resisted
                 ? exchange.IsHit
                     ? $"{npc.Name} failed to resist {done.AttackerName}'s {resisted.PowerName}: it took hold" +
-                      (resisted.DealsDamage ? $" ({exchange.FatigueDamage} FAT, {exchange.VitalityDamage} VIT, {exchange.Wounds} wound(s))." : ".")
+                      (resisted.DealsDamage ? $" ({exchange.FatigueDamage} FAT, {exchange.VitalityDamage} VIT, {exchange.WoundsDealt} wound(s))." : ".")
                     : $"{npc.Name} resisted {done.AttackerName}'s {resisted.PowerName}."
                 : exchange.IsHit
-                    ? $"{done.AttackerName} hit {npc.Name}: {exchange.FatigueDamage} FAT, {exchange.VitalityDamage} VIT, {exchange.Wounds} wound(s)."
+                    ? $"{done.AttackerName} hit {npc.Name}: {exchange.FatigueDamage} FAT, {exchange.VitalityDamage} VIT, {exchange.WoundsDealt} wound(s)."
                     : $"{npc.Name} avoided {done.AttackerName}'s attack.") + MapChangesText(exchange),
             proposal.Id, exchange);
     }
@@ -1292,7 +1352,8 @@ public class NpcAgentActions
     /// Proposes a line of speech by an NPC (design/NPC_AGENT_MCP.md stage 9): the GM approves it like
     /// every other proposal, and on approval the table's log carries it (the NPC's name as its source,
     /// <see cref="ActivityCategory.Speech"/>), so the players hear it; a hidden NPC's line is the GM's
-    /// to see (<see cref="ActivityLogVisibility"/>). Not an action: no AP or FAT, no -1 AS for having
+    /// to see (<see cref="ActivityLogVisibility"/>): the result of a hidden NPC's line says so, and
+    /// points at <see cref="RevealAsync"/> (finding 5). Not an action: no AP or FAT, no -1 AS for having
     /// acted, and it doesn't break the NPC's concentration. Refused at once when the NPC is dead or
     /// passed out (it can't speak) or <paramref name="toId"/> isn't at the table; on approval the dead
     /// and passed-out check runs again with fresh state (the table may have moved on while the GM
@@ -1361,7 +1422,69 @@ public class NpcAgentActions
             Category = ActivityCategory.Speech,
             GmOnly = ActivityLogVisibility.GmOnly(speaker)
         });
-        return AgentActionResult.From(AgentActionOutcome.Done, summary, proposal.Id);
+        // Finding 5: a hidden NPC's line reaches the GM only - the result says so, and points at reveal
+        var message = ActivityLogVisibility.HiddenFromPlayers(speaker)
+            ? summary + $" Heard by the GM only: {speaker.Name} is hidden; propose reveal first if the players should hear it."
+            : summary;
+        return AgentActionResult.From(AgentActionOutcome.Done, message, proposal.Id);
+    }
+
+    #endregion
+
+    #region Reveal
+
+    /// <summary>
+    /// Proposes that a hidden NPC steps out of hiding: the GM approves it, and on approval the NPC is
+    /// made visible to the players - the same command the GM's reveal uses
+    /// (<see cref="GamePlay.NpcVisibilitySetter"/>, which also brings its token back on the players'
+    /// maps). Finding 5: a spawned NPC is hidden until the GM reveals it, and an agent could not ask.
+    /// Refused at once when the NPC is already visible (or dead or gone from the table); on approval
+    /// the fresh state decides again (the GM may have revealed it while the proposal waited: that is
+    /// done, the result says so).
+    /// </summary>
+    /// <exception cref="AgentActionException">The NPC is already visible to the players, or is dead.</exception>
+    /// <exception cref="AgentAccessException">The NPC isn't one of the table's NPCs.</exception>
+    public async Task<AgentActionResult> RevealAsync(Guid tableId, int npcId, CancellationToken cancellationToken = default)
+    {
+        await RequireActiveTableAsync(tableId);
+        var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
+        if (npc.IsDead)
+            throw new AgentActionException($"{npc.Name} is dead: a dead NPC can't step out of hiding.");
+        if (npc.VisibleToPlayers)
+            throw new AgentActionException($"{npc.Name} is already visible to the players.");
+        var summary = $"{npc.Name} steps out of hiding: propose making {npc.Name} visible to the players";
+        var proposal = Submit(new NpcProposal
+        {
+            TableId = tableId,
+            NpcId = npcId,
+            NpcName = npc.Name,
+            Kind = ProposalKind.Reveal,
+            Summary = summary
+        });
+
+        var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
+        if (decision != ProposalStatus.Approved)
+            return NotApproved(decision, proposal, cancellationToken);
+
+        try
+        {
+            // The table may have moved on since the proposal: check again with fresh state
+            await RequireActiveTableAsync(tableId);
+            var (fresh, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
+            if (fresh.IsDead)
+                throw new AgentActionException($"{fresh.Name} is dead now.");
+            if (fresh.VisibleToPlayers)
+                return AgentActionResult.From(AgentActionOutcome.Done,
+                    $"{fresh.Name} is already visible to the players.", proposal.Id);
+            // The GM's own reveal command: the flag, what players' searches found of it, and its token
+            await _visibility.ExecuteAsync(tableId, npcId, true);
+            return AgentActionResult.From(AgentActionOutcome.Done,
+                $"{fresh.Name} is visible to the players now.", proposal.Id);
+        }
+        catch (Exception ex) when (ex is AgentActionException or AgentAccessException or InvalidOperationException or Csla.Security.SecurityException)
+        {
+            return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the NPC can't be revealed now: {ex.Message}", proposal.Id);
+        }
     }
 
     #endregion
@@ -1538,10 +1661,12 @@ public class NpcAgentActions
     }
 
     /// <summary>
-    /// Proposes that an NPC reloads a ranged weapon, as a character's Reload on the Play page: an
-    /// action (1 AP + 1 FAT, or 2 AP) that ends concentration. A magazine, or a single loose round,
-    /// loads at once (in the same transaction as the NPC's payment); more loose rounds take
-    /// concentration (3 rounds per game round) and load when it completes.
+    /// Proposes that an NPC reloads a ranged weapon, as a character's Reload on the Play page: in
+    /// combat an action (1 AP + 1 FAT, or 2 AP) that ends concentration; out of combat it costs
+    /// nothing (Rocky 2026-12-22, as equipping is free out of combat) and the proposal says so. A
+    /// magazine, or a single loose round, loads at once (in the same transaction as the NPC's
+    /// payment); more loose rounds take concentration (3 rounds per game round) and load when it
+    /// completes, in or out of combat.
     /// </summary>
     /// <param name="weapon">The weapon's name; null when the NPC has one ranged weapon.</param>
     /// <param name="ammo">The magazine or loose ammo's name; null for the fullest magazine that
@@ -1552,17 +1677,19 @@ public class NpcAgentActions
     {
         await RequireActiveTableAsync(tableId);
         var cost = ActionCost.For(costType);
+        bool inCombat = await InCombatAsync(tableId);
         var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
-        var plan = await PlanReloadAsync(npc, weapon, ammo, cost);
+        var plan = await PlanReloadAsync(npc, weapon, ammo, cost, inCombat);
         var load = WeaponReloadService.PlanReload(plan.Weapon, plan.Source);
+        string takes = load.NeedsConcentration ? $", {load.ConcentrationRounds} round(s) of concentration" : "";
         var proposal = Submit(new NpcProposal
         {
             TableId = tableId,
             NpcId = npcId,
             NpcName = npc.Name,
             Kind = ProposalKind.Reload,
-            Summary = $"{npc.Name} reloads {plan.Weapon.Name} with {load.Rounds} round(s) from {plan.Source.Name} ({Describe(cost)}" +
-                      (load.NeedsConcentration ? $", {load.ConcentrationRounds} round(s) of concentration)" : ")")
+            Summary = $"{npc.Name} reloads {plan.Weapon.Name} with {load.Rounds} round(s) from {plan.Source.Name}" +
+                      (inCombat ? $" ({Describe(cost)}{takes})" : $" (free out of combat{takes})")
         });
 
         var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
@@ -1572,14 +1699,16 @@ public class NpcAgentActions
         ReloadOutcome? outcome = null;
         try
         {
-            // The table may have moved on since the proposal: check again with fresh state. The
-            // ammo moves (immediate reloads) in the same transaction as the NPC's save
+            // The table may have moved on since the proposal (combat started or ended, so the
+            // reload is paid or free now): check again with fresh state. The ammo moves
+            // (immediate reloads) in the same transaction as the NPC's save
             await RequireActiveTableAsync(tableId);
             await FetchNpcAsync(tableId, npcId, forAction: true);
+            bool stillInCombat = await InCombatAsync(tableId);
             await ChangeNpcAsync(npcId, async n =>
             {
-                var current = await PlanReloadAsync(n, plan.Weapon.ItemId.ToString(), plan.Source.ItemId.ToString(), cost);
-                outcome = await _reload.ReloadAsync(n, current.Weapon, current.Source, cost);
+                var current = await PlanReloadAsync(n, plan.Weapon.ItemId.ToString(), plan.Source.ItemId.ToString(), cost, stillInCombat);
+                outcome = await _reload.ReloadAsync(n, current.Weapon, current.Source, cost, stillInCombat);
                 await _reload.MoveAmmoAsync(n, outcome);
                 return true;
             });
@@ -1594,7 +1723,7 @@ public class NpcAgentActions
 
     private sealed record ReloadChoice(RangedWeaponInfo Weapon, AmmoSourceInfo Source);
 
-    private async Task<ReloadChoice> PlanReloadAsync(CharacterEdit npc, string? weapon, string? ammo, ActionCost cost)
+    private async Task<ReloadChoice> PlanReloadAsync(CharacterEdit npc, string? weapon, string? ammo, ActionCost cost, bool inCombat)
     {
         var (weapons, sources) = await LoadAmmoAsync(npc);
         var chosen = ChooseRangedWeapon(npc, weapons, weapon);
@@ -1622,15 +1751,16 @@ public class NpcAgentActions
                     (string.IsNullOrEmpty(chosen.AcceptedAmmoType) ? "." : $" ({chosen.AcceptedAmmoType})."));
         }
 
-        if (WeaponReloadService.ReloadRefusal(npc, chosen, source, cost) is { } refusal)
+        if (WeaponReloadService.ReloadRefusal(npc, chosen, source, cost, inCombat) is { } refusal)
             throw new AgentActionException(refusal);
         return new ReloadChoice(chosen, source);
     }
 
     /// <summary>
-    /// Proposes that an NPC unloads a ranged weapon, as a character's Unload on the Play page: an
-    /// action (1 AP + 1 FAT, or 2 AP) that ends concentration. One round comes out at once, into the
-    /// NPC's loose ammo; more take concentration (3 rounds per game round).
+    /// Proposes that an NPC unloads a ranged weapon, as a character's Unload on the Play page: in
+    /// combat an action (1 AP + 1 FAT, or 2 AP) that ends concentration; out of combat it costs
+    /// nothing (Rocky 2026-12-22) and the proposal says so. One round comes out at once, into the
+    /// NPC's loose ammo; more take concentration (3 rounds per game round), in or out of combat.
     /// </summary>
     /// <param name="weapon">The weapon's name; null when the NPC has one ranged weapon.</param>
     /// <param name="rounds">Rounds to take out; null for all of them.</param>
@@ -1640,17 +1770,19 @@ public class NpcAgentActions
     {
         await RequireActiveTableAsync(tableId);
         var cost = ActionCost.For(costType);
+        bool inCombat = await InCombatAsync(tableId);
         var (npc, _) = await FetchNpcAsync(tableId, npcId, forAction: true);
-        var chosen = await PlanUnloadAsync(npc, weapon, rounds, cost);
+        var chosen = await PlanUnloadAsync(npc, weapon, rounds, cost, inCombat);
         var unload = WeaponReloadService.PlanUnload(chosen, rounds);
+        string takes = unload.NeedsConcentration ? $", {unload.ConcentrationRounds} round(s) of concentration" : "";
         var proposal = Submit(new NpcProposal
         {
             TableId = tableId,
             NpcId = npcId,
             NpcName = npc.Name,
             Kind = ProposalKind.Unload,
-            Summary = $"{npc.Name} unloads {unload.Rounds} round(s) from {chosen.Name} ({Describe(cost)}" +
-                      (unload.NeedsConcentration ? $", {unload.ConcentrationRounds} round(s) of concentration)" : ")")
+            Summary = $"{npc.Name} unloads {unload.Rounds} round(s) from {chosen.Name}" +
+                      (inCombat ? $" ({Describe(cost)}{takes})" : $" (free out of combat{takes})")
         });
 
         var decision = await _queue.WaitForDecisionAsync(proposal, DecisionTimeout, cancellationToken);
@@ -1660,12 +1792,15 @@ public class NpcAgentActions
         ReloadOutcome? outcome = null;
         try
         {
+            // The table may have moved on since the proposal (combat started or ended, so the
+            // unload is paid or free now): check again with fresh state
             await RequireActiveTableAsync(tableId);
             await FetchNpcAsync(tableId, npcId, forAction: true);
+            bool stillInCombat = await InCombatAsync(tableId);
             await ChangeNpcAsync(npcId, async n =>
             {
-                var current = await PlanUnloadAsync(n, chosen.ItemId.ToString(), rounds, cost);
-                outcome = await _reload.UnloadAsync(n, current, rounds, cost);
+                var current = await PlanUnloadAsync(n, chosen.ItemId.ToString(), rounds, cost, stillInCombat);
+                outcome = await _reload.UnloadAsync(n, current, rounds, cost, stillInCombat);
                 await _reload.MoveAmmoAsync(n, outcome);
                 return true;
             });
@@ -1678,11 +1813,11 @@ public class NpcAgentActions
         return Logged(tableId, outcome!, proposal.Id);
     }
 
-    private async Task<RangedWeaponInfo> PlanUnloadAsync(CharacterEdit npc, string? weapon, int? rounds, ActionCost cost)
+    private async Task<RangedWeaponInfo> PlanUnloadAsync(CharacterEdit npc, string? weapon, int? rounds, ActionCost cost, bool inCombat)
     {
         var options = await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal);
         var chosen = ChooseRangedWeapon(npc, options.RangedWeapons, weapon);
-        if (await _reload.UnloadRefusalAsync(npc, chosen, rounds, cost) is { } refusal)
+        if (await _reload.UnloadRefusalAsync(npc, chosen, rounds, cost, inCombat) is { } refusal)
             throw new AgentActionException(refusal);
         return chosen;
     }
@@ -2113,7 +2248,7 @@ public class NpcAgentActions
     /// </summary>
     /// <exception cref="AgentActionException">The cast can't be proposed (the refusal says why).</exception>
     public async Task<AgentActionResult> ActivatePowerAsync(Guid tableId, int npcId, AgentPowerCast request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool waitForResult = false)
     {
         await RequireActiveTableAsync(tableId);
         var (npc, characters) = await FetchNpcAsync(tableId, npcId, forAction: true);
@@ -2171,16 +2306,35 @@ public class NpcAgentActions
         }
 
         // A power attack's exchange: the NPC's side is confirmed and paid at the cast, and the target answers it
-        // there (as a player's cast is); wait for it to resolve, as `attack` waits for its exchange. It is never
-        // called off by the agent (the cast stays spent whatever comes of it)
+        // there (as a player's cast is). As `attack` (finding 1), the call does not hold the round for it by
+        // default: the exchange is tracked and wait_for_npc_turn reports each result once; with
+        // waitForResult the call waits for it, as `attack` did. It is never called off by the agent (the
+        // cast stays spent whatever comes of it)
         if (outcome.InteractionId is not { } interactionId)
         {
-            var many = outcome.InteractionIds.Count > 0
-                ? $" ({outcome.InteractionIds.Count} exchanges started, one per target; each resolves as an attack's does.)"
-                : "";
+            var many = "";
+            if (outcome.InteractionIds.Count > 0)
+            {
+                // An area's or a chain's attacks: one exchange per target, each resolving as an attack's does
+                if (!waitForResult)
+                    foreach (var id in outcome.InteractionIds)
+                        _exchangeTracker.Track(id);
+                many = $" ({outcome.InteractionIds.Count} exchanges started, one per target; "
+                    + (waitForResult ? "each resolves as an attack's does." : "wait_for_npc_turn reports each result as it resolves.")
+                    + ")";
+            }
             var gm = outcome.GmMessage is { } note ? $" {note}" : "";
             return AgentActionResult.From(AgentActionOutcome.Done,
                 $"{outcome.Message}{many}{gm}", proposal.Id);
+        }
+
+        if (!waitForResult)
+        {
+            _exchangeTracker.Track(interactionId);
+            var targetName = _targeting.GetInteraction(interactionId)?.DefenderName ?? "its target";
+            return AgentActionResult.From(AgentActionOutcome.Done,
+                $"{npc.Name}'s {power.Name} on {targetName}: cast; it resolves when {targetName} answers or the round ends - wait_for_npc_turn reports the result",
+                proposal.Id, interactionId: interactionId);
         }
 
         var done = await WaitForExchangeAsync(interactionId, CancellationToken.None);
@@ -3388,29 +3542,11 @@ public class NpcAgentActions
         return (await _characterPortal.FetchAsync(npcId), characters);
     }
 
-    private static AgentExchangeResult ToExchange(TargetingInteraction interaction)
-    {
-        var r = interaction.Resolution!;
-        return new AgentExchangeResult(
-            interaction.InteractionId,
-            interaction.AttackerName,
-            interaction.DefenderName,
-            interaction.AttackerData.WeaponName,
-            r.IsHit,
-            r.AttackerAV,
-            r.DefenderTV,
-            r.SuccessValue,
-            r.IsHit ? r.HitLocation.ToString() : null,
-            r.FATDamage,
-            r.VITDamage,
-            r.WoundCount,
-            string.IsNullOrEmpty(r.DamageSummary) ? null : r.DamageSummary,
-            // Stage 19: what the battle map changed as it resolved (the facts taken again)
-            r.MapChanges.Count > 0 ? r.MapChanges.ToList() : null);
-    }
+    private static AgentExchangeResult ToExchange(TargetingInteraction interaction) =>
+        AgentExchangeResult.From(interaction);
 
     // Stage 19: " On the map as it resolved: Bram moved: +2 TV, now at Long range (TV 10)." ("" when nothing changed)
-    private static string MapChangesText(AgentExchangeResult exchange) =>
+    internal static string MapChangesText(AgentExchangeResult exchange) =>
         exchange.MapChanges is { Count: > 0 } changes ? $" On the map as it resolved: {string.Join(", ", changes)}." : "";
 
     // Stage 19: why an exchange was called off as it came to resolve (the map read again), for the agent; null otherwise

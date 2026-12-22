@@ -60,7 +60,14 @@
         @* Unload Cost Selection *@
         <div class="mb-3">
             <label class="form-label">Unload Cost</label>
-            @if (!CanAffordAnyCost)
+            @if (!InCombat)
+            {
+                <div class="alert alert-success py-2">
+                    <i class="bi bi-check-circle me-1"></i>
+                    Free out of combat: no AP, no FAT.
+                </div>
+            }
+            else if (!CanAffordAnyCost)
             {
                 <div class="alert alert-danger py-2">
                     <i class="bi bi-exclamation-triangle me-1"></i>
@@ -130,10 +137,12 @@
     [Parameter] public string ContainerName { get; set; } = "";
     [Parameter] public int AvailableAp { get; set; }
     [Parameter] public int AvailableFat { get; set; }
+    /// <summary>In combat the unload is an action and paid; out of combat it's free (Rocky 2026-12-22).</summary>
+    [Parameter] public bool InCombat { get; set; } = true;
 
     // Cost availability
-    private bool CanAffordOneApOneFat => AvailableAp >= 1 && AvailableFat >= 1;
-    private bool CanAffordTwoAp => AvailableAp >= 2;
+    private bool CanAffordOneApOneFat => !InCombat || (AvailableAp >= 1 && AvailableFat >= 1);
+    private bool CanAffordTwoAp => !InCombat || (AvailableAp >= 2);
     private bool CanAffordAnyCost => CanAffordOneApOneFat || CanAffordTwoAp;
     private bool CanAffordSelectedCost => useTwoApCost ? CanAffordTwoAp : CanAffordOneApOneFat;
 

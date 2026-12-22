@@ -24,7 +24,10 @@ public sealed class NpcAgentTurnTools(NpcTurnWatcher watcher)
     [Description("Waits until one of your NPCs has something to decide, then returns what it is: combat started " +
                  "or ended, the GM calling for buy-backs (answer with buy_back_time) or buy-forwards " +
                  "(act_in_next_phase), a phase in which NPCs act (P for all of them; attack now), a character " +
-                 "attacking an NPC (defend), or the GM calling for a roll from NPCs (RollCall, in or out of combat: " +
+                 "attacking an NPC (defend), an attack your own NPC made resolving or being called off (finding 1: " +
+                 "AttackResolved - the resolved exchange in the need's Exchange, as the attack tool used to return it " +
+                 "(hit or miss, SV, damage, wounds, map changes) - or AttackCancelled: it was called off, anything " +
+                 "paid for it refunded; both events, not decisions: play on), or the GM calling for a roll from NPCs (RollCall, in or out of combat: " +
                  "answer each NPC with answer_roll_call and the need's CallId), or a power cast on an NPC (PowerOffer: " +
                  "accept or resist it with answer_power_offer and the need's OfferId), or an NPC with a concentration " +
                  "of its own running (Gathering: it gathers mana; ExtendedConcentration: it works an extended action - " +

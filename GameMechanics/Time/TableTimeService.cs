@@ -131,8 +131,9 @@ public class TableTimeService
     #region Combat
 
     /// <summary>
-    /// Enters combat: the round counter restarts at 1 without moving the game clock.
-    /// Only an active (not lobby, paused or ended) table can enter combat.
+    /// Enters combat: the round counter restarts at 1 without moving the game clock, and every
+    /// character at the table's AP is refilled to Max (Rocky 2026-12-22). Only an active (not
+    /// lobby, paused or ended) table can enter combat.
     /// </summary>
     /// <param name="source">Who the activity log credits (default "GM").</param>
     public async Task<TableTimeResult> StartCombatAsync(Guid tableId, string source = GmSource)
@@ -148,7 +149,9 @@ public class TableTimeService
         _roundPhases.Reset(tableId);
 
         // Actions taken out of combat (e.g. reloading between fights) don't count against the
-        // first round: no multiple-action penalty, and the character can still rest
+        // first round: no multiple-action penalty, and the character can still rest. Every
+        // character at the table's AP is refilled to Max (Rocky 2026-12-22; a surplus above Max
+        // stays) in the same clear
         // A mana gathering under way stops: it's never done in a fight
         var cleared = await _timeAdvancement.ClearRoundStateAsync(tableId, combatStarting: true);
         if (cleared.Errors.Count > 0)
@@ -174,7 +177,8 @@ public class TableTimeService
     }
 
     /// <summary>
-    /// Leaves combat. The round counter and the clock stay where they are.
+    /// Leaves combat. The round counter and the clock stay where they are, and every character
+    /// at the table's AP is refilled to Max (Rocky 2026-12-22).
     /// </summary>
     /// <param name="source">Who the activity log credits (default "GM").</param>
     public async Task<TableTimeResult> EndCombatAsync(Guid tableId, string source = GmSource)
@@ -194,7 +198,8 @@ public class TableTimeService
         _roundPhases.Reset(tableId);
 
         // The round's AP state (saved with each character) doesn't outlive combat: rested AP
-        // comes back and the next action isn't a "multiple action"
+        // comes back, the next action isn't a "multiple action", and every character at the
+        // table's AP is refilled to Max (Rocky 2026-12-22; a surplus above Max stays)
         var cleared = await _timeAdvancement.ClearRoundStateAsync(tableId);
         if (cleared.Errors.Count > 0)
             Log(tableId, $"Round AP not reset: {string.Join("; ", cleared.Errors)}", source, ActivityCategory.Combat);

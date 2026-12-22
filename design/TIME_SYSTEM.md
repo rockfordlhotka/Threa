@@ -98,7 +98,7 @@ At the end of each round, the following occur in order:
    - Apply half of each pending pool (FAT and VIT)
    - Round up to ensure pools eventually reach zero
    - When FAT drops to 0 or below: excess FAT damage (including what is still pending) plus 2 goes to VIT; FAT damage while FAT is already 0 has no effect
-   - Cascades VIT overflow to wounds
+   - VIT stops at 0 when the damage kills - no overflow wounds are added (GAME_RULES_SPECIFICATION.md "Death and the chronicle")
 
 4. **Action Point Recovery**
    - Recover FAT / 4 AP (minimum 1)
@@ -299,8 +299,12 @@ A table's game time is `StartTimeSeconds + CurrentRound × 3`. All GM time contr
 `TableTimeService` (`GameMechanics/Time/TableTimeService.cs`), which the GM page and headless
 callers share:
 
-- **Start combat** restarts the round counter at 1 **without moving the clock**.
-- **End combat** leaves the round counter and the clock where they are.
+- **Start combat** restarts the round counter at 1 **without moving the clock**, clears every
+  character's round state, and refills everyone's AP to Max (`Available = max(Available, Max)`,
+  so a surplus above Max stays) — Rocky, 2026-12-22.
+- **End combat** leaves the round counter and the clock where they are, and refills everyone's
+  AP to Max the same way (round state cleared as well). Both refills run inside the one shared
+  round-state clear (`TimeAdvancementService.ClearRoundStateAsync`).
 - **Advance rounds** runs end-of-round processing on every character at the table, once per round.
 - **Advance time / set time** processes the time that passed in the largest unit that divides it
   evenly (2 hours = 2 × EndOfHour, 90 minutes = 9 × EndOfTurn), otherwise in whole minutes;

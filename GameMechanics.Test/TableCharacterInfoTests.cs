@@ -53,6 +53,42 @@ public class TableCharacterInfoTests : TestBase
         Assert.AreEqual("Blessed", info.EffectSummary);
     }
 
+    // Finding 3: the wound effect at a location carries how many wounds it holds (LightWounds +
+    // SeriousWounds), so the roster counts the locations carrying wounds and the wounds themselves
+    // apart - an attack's result counts the wounds, as TotalWounds does
+    [TestMethod]
+    public async Task TableCharacterList_WoundsAtLocations_CountsLocationsAndWoundsApart()
+    {
+        var provider = InitServices();
+        var table = await provider.GetRequiredService<ITableDal>().SaveTableAsync(new GameTable
+        {
+            Id = Guid.NewGuid(), Name = "Ambush", GameMasterId = 42, CreatedAt = DateTime.UtcNow,
+            Theme = GameSettings.Fantasy, Status = TableStatus.Active, CurrentRound = 1
+        });
+        var characters = provider.GetRequiredService<IDataPortal<CharacterEdit>>();
+        var effectPortal = provider.GetRequiredService<IChildDataPortal<EffectRecord>>();
+        var character = characters.Create(42);
+        character.Name = "Wounded";
+        character = await character.SaveAsync();
+        await provider.GetRequiredService<ITableDal>().AddCharacterToTableAsync(new TableCharacter
+        {
+            TableId = table.Id, CharacterId = character.Id, PlayerId = 42, JoinedAt = DateTime.UtcNow
+        });
+
+        // Two serious wounds on the LeftArm (one wound record at the location) and one on the Torso
+        character = await characters.FetchAsync(character.Id);
+        GameMechanics.Effects.Behaviors.WoundBehavior.TakeWound(character, "LeftArm", effectPortal);
+        GameMechanics.Effects.Behaviors.WoundBehavior.TakeWound(character, "LeftArm", effectPortal);
+        GameMechanics.Effects.Behaviors.WoundBehavior.TakeWound(character, "Torso", effectPortal);
+        _ = await character.SaveAsync();
+
+        var list = await provider.GetRequiredService<IDataPortal<TableCharacterList>>().FetchAsync(table.Id);
+        var info = list.Single(c => c.CharacterId == character.Id);
+
+        Assert.AreEqual(2, info.WoundCount, "the two body locations carrying wounds");
+        Assert.AreEqual(3, info.TotalWounds, "the three wounds themselves, the two on the LeftArm together");
+    }
+
     [TestMethod]
     public void TableCharacterInfo_PopulatesPendingPools_FromCharacterDto()
     {

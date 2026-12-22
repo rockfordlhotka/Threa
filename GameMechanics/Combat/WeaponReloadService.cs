@@ -42,10 +42,14 @@ public sealed record AmmoMove(RangedWeaponInfo Weapon, int Rounds, AmmoSourceInf
 /// <summary>
 /// Reloading and unloading ranged weapons, for the Play page's Reload and Unload and an NPC
 /// agent's reload and unload: the ammo a character carries, which of it fits a weapon, and the
-/// action itself (it ends concentration and is paid like any action). A magazine swap or a single
-/// round is immediate: once the payment is saved, <see cref="MoveAmmoAsync"/> moves the rounds
-/// (through <see cref="ItemManagementService"/>, which checks the caller may change the
-/// character). More loose rounds take concentration, and the time system moves the ammo when it
+/// action itself. In combat it is an action (it ends concentration and is paid like any action,
+/// <paramref name="inCombat"/>: the character's table, or local play, is in combat); out of
+/// combat loading and unloading cost nothing - no AP, no FAT, no retrieval AP, no action - as
+/// equipping and drawing weapons is free out of combat (<see cref="Items.EquipmentRules"/>;
+/// Rocky 2026-12-22). A magazine swap or a single round is immediate: once the payment is saved,
+/// <see cref="MoveAmmoAsync"/> moves the rounds (through <see cref="ItemManagementService"/>,
+/// which checks the caller may change the character). More loose rounds take concentration over
+/// the game rounds it takes, in or out of combat, and the time system moves the ammo when it
 /// completes (<c>TimeAdvancementService</c>).
 /// </summary>
 public class WeaponReloadService
@@ -227,56 +231,84 @@ public class WeaponReloadService
     }
 
     /// <summary>
-    /// What a reload from <paramref name="source"/> costs: the action's <paramref name="cost"/>
-    /// plus the AP to get the source out of where it's stowed (<see cref="AmmoSourceInfo.RetrievalAP"/>).
+    /// What a reload from <paramref name="source"/> costs in combat: the action's
+    /// <paramref name="cost"/> plus the AP to get the source out of where it's stowed
+    /// (<see cref="AmmoSourceInfo.RetrievalAP"/>).
     /// </summary>
     public static ActionCost ReloadCost(ActionCost cost, AmmoSourceInfo source) =>
         ContainerRules.WithRetrieval(cost, source.RetrievalAP);
 
     /// <summary>
-    /// Why the character can't reload <paramref name="weapon"/> from <paramref name="source"/> now,
-    /// or null. <paramref name="cost"/> is the action's; the source's retrieval AP is added.
+    /// What loading or unloading costs now: the action's <paramref name="cost"/> in combat -
+    /// with the AP to get a stowed source out of its stowage (<see cref="ReloadCost"/>) - and
+    /// nothing out of combat. Loading and unloading cost nothing out of combat (Rocky
+    /// 2026-12-22), as equipping and drawing weapons is free out of combat
+    /// (<see cref="Items.EquipmentRules"/>); <paramref name="inCombat"/> is the same check
+    /// equipment's changes make (the character's table, or local play, is in combat).
     /// </summary>
-    public static string? ReloadRefusal(CharacterEdit character, RangedWeaponInfo weapon, AmmoSourceInfo source, ActionCost cost)
+    public static ActionCost CostFor(bool inCombat, ActionCost cost, AmmoSourceInfo? source = null) =>
+        inCombat ? (source == null ? cost : ReloadCost(cost, source)) : default;
+
+    /// <summary>
+    /// Why the character can't reload <paramref name="weapon"/> from <paramref name="source"/> now,
+    /// or null. The character must be able to act - dead or passed out can't reload, in or out of
+    /// combat. <paramref name="cost"/> is the action's; in combat the source's retrieval AP is added
+    /// and the character must pay. Out of combat loading costs nothing (Rocky 2026-12-22) and breaks
+    /// nothing: what fits, what the weapon takes, and a concentration already running (a reload that
+    /// takes concentration can't end it) still say no.
+    /// </summary>
+    public static string? ReloadRefusal(CharacterEdit character, RangedWeaponInfo weapon, AmmoSourceInfo source, ActionCost cost, bool inCombat)
     {
-        cost = ReloadCost(cost, source);
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't reload.";
         if (!CompatibleSources(weapon, [source]).Any())
             return $"{source.Name} doesn't fit {weapon.Name} (or is empty).";
-        if (PlanReload(weapon, source).Rounds <= 0)
+        var plan = PlanReload(weapon, source);
+        if (plan.Rounds <= 0)
             return $"{weapon.Name} is already full.";
-        if (!character.ActionPoints.CanPay(cost))
-            return FullRoundActions.HeldRefusal(character)
-                ?? $"{character.Name} doesn't have the AP and FAT for this ({cost.AP} AP + {cost.FAT} FAT"
-                + (source.RetrievalAP > 0 ? $", including {source.RetrievalAP} AP to get {source.Name} out of {source.StowedIn})." : ").");
+        // Out of combat a reload that takes concentration can't end one already running (the
+        // character's mana gathering etc.): starting it would be refused, so say so instead
+        if (!inCombat && plan.NeedsConcentration && character.GetConcentrationEffect() is { } concentrating)
+            return $"{character.Name} is already concentrating on {concentrating.Name} and can't start reloading {weapon.Name} out of combat.";
+        if (inCombat)
+        {
+            var full = ReloadCost(cost, source);
+            if (!character.ActionPoints.CanPay(full))
+                return FullRoundActions.HeldRefusal(character)
+                    ?? $"{character.Name} doesn't have the AP and FAT for this ({full.AP} AP + {full.FAT} FAT"
+                    + (source.RetrievalAP > 0 ? $", including {source.RetrievalAP} AP to get {source.Name} out of {source.StowedIn})." : ").");
+        }
         return null;
     }
 
     /// <summary>
-    /// Reloads <paramref name="weapon"/> from <paramref name="source"/>: an action that ends
-    /// concentration. The weapon's and the source's counts are read from storage first (the infos
-    /// are updated), so a stale screen can't plan from old numbers. Changes
-    /// <paramref name="character"/> in memory only: the caller saves it, then calls
+    /// Reloads <paramref name="weapon"/> from <paramref name="source"/>: in combat an action that
+    /// ends concentration and is paid like any action, out of combat free (Rocky 2026-12-22:
+    /// loading costs nothing out of combat). The weapon's and the source's counts are read from
+    /// storage first (the infos are updated), so a stale screen can't plan from old numbers.
+    /// Changes <paramref name="character"/> in memory only: the caller saves it, then calls
     /// <see cref="MoveAmmoAsync"/> with the outcome, so an immediate reload's ammo (a magazine, or
     /// one loose round) moves only once the action is paid for. More loose rounds: a concentration
     /// effect that moves them when it completes. Throws <see cref="InvalidOperationException"/>
     /// when <see cref="ReloadRefusal"/> refuses it, or an item is gone.
     /// </summary>
-    public async Task<ReloadOutcome> ReloadAsync(CharacterEdit character, RangedWeaponInfo weapon, AmmoSourceInfo source, ActionCost cost)
+    public async Task<ReloadOutcome> ReloadAsync(CharacterEdit character, RangedWeaponInfo weapon, AmmoSourceInfo source, ActionCost cost, bool inCombat)
     {
         await RefreshAsync(weapon);
         await RefreshAsync(source);
         // Where the source is now (it may have been moved since the screen was built)
         SetStowage(source, await _itemDal.GetCharacterItemsAsync(character.Id));
-        if (ReloadRefusal(character, weapon, source, cost) is { } refusal)
+        if (ReloadRefusal(character, weapon, source, cost, inCombat) is { } refusal)
             throw new InvalidOperationException(refusal);
         var plan = PlanReload(weapon, source);
         int newAmmo = weapon.LoadedAmmo + plan.Rounds;
         int sourceLeft = source.CurrentAmmo - plan.Rounds;
 
-        string? broke = CombatService.EndConcentrationForAction(character, "Took reload action");
-        _combat.PayAction(character, ReloadCost(cost, source));
+        // In combat the reload is an action: it ends concentration and is paid (with the AP to get
+        // a stowed source out); out of combat it costs nothing and breaks nothing
+        string? broke = inCombat ? CombatService.EndConcentrationForAction(character, "Took reload action") : null;
+        if (inCombat)
+            _combat.PayAction(character, ReloadCost(cost, source));
         var from = source.StowedIn == null ? source.Name : $"{source.Name} (from {source.StowedIn})";
 
         if (plan.NeedsConcentration)
@@ -286,7 +318,8 @@ public class WeaponReloadService
                     isLooseAmmo: true, ammoType: source.AmmoType, weaponName: weapon.Name));
             effect.Description = $"Loading {plan.Rounds} rounds ({plan.ConcentrationRounds} round(s) remaining)";
             effect.Source = "Combat";
-            character.Effects.AddEffect(effect);
+            if (!character.Effects.AddEffect(effect))
+                throw new InvalidOperationException($"{character.Name} is already concentrating and can't start reloading {weapon.Name}.");
             return new ReloadOutcome(
                 $"{character.Name} begins reloading {weapon.Name} with {plan.Rounds} rounds from {from} ({plan.ConcentrationRounds} round(s))",
                 true, plan.Rounds, newAmmo, broke, sourceLeft);
@@ -319,8 +352,14 @@ public class WeaponReloadService
     public static string? UnloadedAmmoType(RangedWeaponInfo weapon) =>
         string.IsNullOrEmpty(weapon.LoadedAmmoType) ? weapon.AcceptedAmmoType : weapon.LoadedAmmoType;
 
-    /// <summary>Why the character can't unload <paramref name="rounds"/> from <paramref name="weapon"/> now, or null.</summary>
-    public static string? UnloadRefusal(CharacterEdit character, RangedWeaponInfo weapon, int? rounds, ActionCost cost)
+    /// <summary>
+    /// Why the character can't unload <paramref name="rounds"/> from <paramref name="weapon"/> now,
+    /// or null. The character must be able to act - dead or passed out can't unload, in or out of
+    /// combat. In combat the character must pay; out of combat unloading costs nothing (Rocky
+    /// 2026-12-22) and breaks nothing: an unload that takes concentration can't end one already
+    /// running.
+    /// </summary>
+    public static string? UnloadRefusal(CharacterEdit character, RangedWeaponInfo weapon, int? rounds, ActionCost cost, bool inCombat)
     {
         if (character.CannotActReason is { } cannotAct)
             return $"{cannotAct}: {character.Name} can't unload.";
@@ -328,7 +367,10 @@ public class WeaponReloadService
             return $"{weapon.Name} is empty.";
         if (rounds is < 1)
             return "Unload at least one round.";
-        if (!character.ActionPoints.CanPay(cost))
+        // Out of combat an unload that takes concentration can't end one already running
+        if (!inCombat && PlanUnload(weapon, rounds).NeedsConcentration && character.GetConcentrationEffect() is { } concentrating)
+            return $"{character.Name} is already concentrating on {concentrating.Name} and can't start unloading {weapon.Name} out of combat.";
+        if (inCombat && !character.ActionPoints.CanPay(cost))
             return CombatService.CannotPay(character, cost);
         return null;
     }
@@ -338,10 +380,10 @@ public class WeaponReloadService
     /// immediate unload, whether there's a loose-ammo item to put the round in (an existing stack of
     /// that type, or a loose-ammo template to make one): otherwise the round would vanish.
     /// </summary>
-    public async Task<string?> UnloadRefusalAsync(CharacterEdit character, RangedWeaponInfo weapon, int? rounds, ActionCost cost)
+    public async Task<string?> UnloadRefusalAsync(CharacterEdit character, RangedWeaponInfo weapon, int? rounds, ActionCost cost, bool inCombat)
     {
         await RefreshAsync(weapon);
-        if (UnloadRefusal(character, weapon, rounds, cost) is { } refusal)
+        if (UnloadRefusal(character, weapon, rounds, cost, inCombat) is { } refusal)
             return refusal;
         if (!PlanUnload(weapon, rounds).NeedsConcentration && await FindLooseHomeAsync(character.Id, UnloadedAmmoType(weapon)) == null)
             return $"There's no loose {UnloadedAmmoType(weapon) ?? "ammo"} item to put the round in.";
@@ -349,22 +391,26 @@ public class WeaponReloadService
     }
 
     /// <summary>
-    /// Unloads <paramref name="rounds"/> (null: all) from <paramref name="weapon"/>: an action that
-    /// ends concentration. Changes <paramref name="character"/> in memory only: the caller saves it,
-    /// then calls <see cref="MoveAmmoAsync"/>, which takes one round out at once into the character's
-    /// loose ammo of that type. More rounds take concentration, and the time system moves them when
-    /// it completes. Throws <see cref="InvalidOperationException"/> when
-    /// <see cref="UnloadRefusalAsync"/> refuses it.
+    /// Unloads <paramref name="rounds"/> (null: all) from <paramref name="weapon"/>: in combat an
+    /// action that ends concentration and is paid like any action, out of combat free (Rocky
+    /// 2026-12-22: unloading costs nothing out of combat). Changes <paramref name="character"/> in
+    /// memory only: the caller saves it, then calls <see cref="MoveAmmoAsync"/>, which takes one
+    /// round out at once into the character's loose ammo of that type. More rounds take
+    /// concentration, and the time system moves them when it completes. Throws
+    /// <see cref="InvalidOperationException"/> when <see cref="UnloadRefusalAsync"/> refuses it.
     /// </summary>
-    public async Task<ReloadOutcome> UnloadAsync(CharacterEdit character, RangedWeaponInfo weapon, int? rounds, ActionCost cost)
+    public async Task<ReloadOutcome> UnloadAsync(CharacterEdit character, RangedWeaponInfo weapon, int? rounds, ActionCost cost, bool inCombat)
     {
-        if (await UnloadRefusalAsync(character, weapon, rounds, cost) is { } refusal)
+        if (await UnloadRefusalAsync(character, weapon, rounds, cost, inCombat) is { } refusal)
             throw new InvalidOperationException(refusal);
         var plan = PlanUnload(weapon, rounds);
         int remaining = weapon.LoadedAmmo - plan.Rounds;
 
-        string? broke = CombatService.EndConcentrationForAction(character, "Took unload action");
-        _combat.PayAction(character, cost);
+        // In combat the unload is an action: it ends concentration and is paid; out of combat it
+        // costs nothing and breaks nothing
+        string? broke = inCombat ? CombatService.EndConcentrationForAction(character, "Took unload action") : null;
+        if (inCombat)
+            _combat.PayAction(character, cost);
 
         if (plan.NeedsConcentration)
         {
@@ -373,7 +419,8 @@ public class WeaponReloadService
                     ammoType: UnloadedAmmoType(weapon)));
             effect.Description = $"Unloading {plan.Rounds} rounds ({plan.ConcentrationRounds} round(s) remaining)";
             effect.Source = "Combat";
-            character.Effects.AddEffect(effect);
+            if (!character.Effects.AddEffect(effect))
+                throw new InvalidOperationException($"{character.Name} is already concentrating and can't start unloading {weapon.Name}.");
             return new ReloadOutcome(
                 $"{character.Name} begins unloading {plan.Rounds} rounds from {weapon.Name} ({plan.ConcentrationRounds} round(s))",
                 true, plan.Rounds, remaining, broke);

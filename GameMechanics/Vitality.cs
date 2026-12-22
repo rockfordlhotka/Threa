@@ -1,6 +1,4 @@
 using Csla;
-using GameMechanics.Effects;
-using GameMechanics.Reference;
 using System;
 using Threa.Dal.Dto;
 
@@ -63,12 +61,7 @@ namespace GameMechanics
       set => SetProperty(PendingHealingProperty, value);
     }
 
-    private CharacterEdit Character
-    {
-      get => (CharacterEdit)Parent;
-    }
-
-    public void EndOfRound(Csla.IChildDataPortal<EffectRecord>? effectPortal = null, IDiceRoller? dice = null)
+    public void EndOfRound()
     {
       // Note: VIT does NOT have passive recovery like FAT does
       // VIT healing comes from spells, potions, or hourly recovery
@@ -88,20 +81,13 @@ namespace GameMechanics
         int damage = (PendingDamage + 1) / 2; // Round up: 1->1, 2->1, 3->2, 4->2, 5->3
         PendingDamage -= damage;
         Value -= damage;
-        // cascade overflow to wounds
+        // No overflow wounds once the damage kills (Rocky 2026-12-22): damage that takes VIT
+        // to 0 or below stops it at 0 - the character dies there (CharacterEdit.CheckDeath) -
+        // and no wounds are added. The wounds the hits themselves dealt are applied by the
+        // damage path at the hit location, not here. See GAME_RULES_SPECIFICATION.md "Death
+        // and the chronicle"
         if (Value < 0)
-        {
-          var overflow = -Value;
           Value = 0;
-          if (effectPortal != null)
-          {
-            for (int i = 0; i < overflow; i++)
-            {
-              var location = dice != null ? EffectList.GetRandomLocation(dice) : EffectList.GetRandomLocation();
-              Effects.Behaviors.WoundBehavior.TakeWound(Character, location, effectPortal);
-            }
-          }
-        }
       }
 
       // Passing out at low VIT is checked for the whole character after both pools
@@ -111,7 +97,9 @@ namespace GameMechanics
     /// <summary>
     /// Takes VIT damage at once instead of through the pending pool (FAT driven to 0 by the
     /// character's own action). VIT stops at 0; damage beyond that goes into the pending pool,
-    /// where the end of the round turns it into wounds as usual.
+    /// where the end of the round applies it as usual - and once the damage takes VIT to 0 or
+    /// below, VIT stops at 0 with no overflow wounds (Rocky 2026-12-22, as in
+    /// <see cref="EndOfRound"/>).
     /// </summary>
     public void TakeDamageNow(int amount)
     {

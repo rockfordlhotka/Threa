@@ -24,6 +24,10 @@ public sealed record AgentPool(int Value, int Max, int PendingDamage, int Pendin
 /// (design/NPC_DISPOSITION.md). <see cref="AgentControlled"/>: true, the NPC is the agent's to run;
 /// false, the GM runs it instead (the action tools refuse to act for it; the agent may still read
 /// its sheet and surroundings).</summary>
+/// <param name="WoundedLocations">How many body locations carry wounds (one wound record per
+/// location; <see cref="TotalWounds"/> counts the wounds themselves, several of which can sit on one
+/// location). <see cref="IsPassedOut"/>: the NPC is unconscious (it can't act, and nothing wakes it
+/// but the GM).</param>
 public sealed record AgentNpcSummary(
     int Id,
     string Name,
@@ -34,19 +38,32 @@ public sealed record AgentNpcSummary(
     AgentPool Vitality,
     int ActionPoints,
     int ActionPointMax,
-    int WoundCount,
+    int WoundedLocations,
+    int TotalWounds,
     string? Wounds,
     string? Effects,
     string? Concentrating,
     bool IsDead = false,
+    bool IsPassedOut = false,
     string? Side = null,
     bool AgentControlled = true);
 
 /// <summary>
 /// A player character at the table, in brief. <see cref="AgentObservedCharacter"/> has what can be
-/// seen of them.
+/// seen of them. <see cref="WoundedLocations"/> counts the body locations carrying wounds (one wound
+/// record per location); <see cref="TotalWounds"/> counts the wounds themselves, several of which can
+/// sit on one location. The condition is what anyone at the table could see - dead, passed out, or
+/// unable to act - never their pools' exact values (finding 4).
 /// </summary>
-public sealed record AgentPlayerCharacter(int Id, string Name, string Species, int WoundCount);
+public sealed record AgentPlayerCharacter(
+    int Id,
+    string Name,
+    string Species,
+    int WoundedLocations,
+    int TotalWounds,
+    bool IsDead,
+    bool IsPassedOut,
+    bool CanAct);
 
 /// <summary>
 /// What an NPC can learn about a player character by looking at them: appearance, visible wounds,
@@ -63,8 +80,12 @@ public sealed record AgentObservedCharacter(
     string? Hair,
     string? Description,
     string? ImageUrl,
-    int WoundCount,
+    int WoundedLocations,
+    int TotalWounds,
     string? Wounds,
+    bool IsDead,
+    bool IsPassedOut,
+    bool CanAct,
     IReadOnlyList<AgentItem> VisibleGear);
 
 /// <summary>The table, its clock and who is at it.</summary>
@@ -392,7 +413,11 @@ public class NpcAgentView
             _timeFormat.FormatFull(table.CurrentTimeSeconds),
             npcs.Select(Summarize).ToList(),
             characters.Where(c => !c.IsNpc)
-                .Select(c => new AgentPlayerCharacter(c.CharacterId, c.CharacterName, c.Species, c.WoundCount))
+                .Select(c => new AgentPlayerCharacter(c.CharacterId, c.CharacterName, c.Species,
+                    c.WoundCount, c.TotalWounds, c.IsDead, c.IsPassedOut,
+                    // Finding 4: the "can't act" flag, from the stored state (the exact pools stay the
+                    // player's secret: only the flag anyone at the table could see)
+                    CharacterEdit.CannotActReasonFor(c.CharacterName, c.IsDead, c.IsPassedOut, c.FatValue, c.VitValue) is null))
                 .ToList(),
             PendingAttacks(npcs.Where(c => c.AgentControlled)).Count(),
             table.IsInCombat ? Timeline(_roundPhases.Get(tableId, table.CurrentRound), characters) : null,
@@ -776,7 +801,13 @@ public class NpcAgentView
             NullIfBlank(pc.Description),
             NullIfBlank(pc.ImageUrl),
             info.WoundCount,
+            info.TotalWounds,
             NullIfBlank(info.WoundSummary),
+            // Finding 4: dead, down and unable to act - what anyone at the table could see, not the
+            // character's sheet (the pools stay theirs)
+            pc.IsDead,
+            pc.IsPassedOut,
+            pc.CanAct,
             equipped
                 .Where(i => IsVisibleSlot(i.EquippedSlot))
                 .Select(ToAgentItem)
@@ -817,10 +848,12 @@ public class NpcAgentView
         c.ActionPoints,
         c.ActionPointMax,
         c.WoundCount,
+        c.TotalWounds,
         NullIfBlank(c.WoundSummary),
         NullIfBlank(c.EffectSummary),
         c.IsConcentrating ? c.ConcentrationName : null,
         c.IsDead,
+        c.IsPassedOut,
         SideOf(c.Disposition),
         c.AgentControlled);
 

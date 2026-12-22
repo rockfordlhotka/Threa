@@ -123,8 +123,8 @@ public class McpScriptedClientTests
             foreach (var expected in new[]
                      {
                          "get_table_state", "get_npc", "get_npc_catalog", "create_npcs", "wait_for_npc_turn",
-                         "attack", "defend", "say", "move", "set_door", "set_stance", "use_skill", "take_action",
-                         "get_proposals", "get_table_log", "get_pending_attacks",
+                         "attack", "defend", "say", "reveal", "move", "set_door", "set_stance", "use_skill",
+                         "take_action", "get_proposals", "get_table_log", "get_pending_attacks",
                      })
             {
                 Assert.IsTrue(names.Contains(expected), $"tools/list is missing {expected}: {string.Join(", ", names)}");
@@ -266,13 +266,51 @@ public class McpScriptedClientTests
             Assert.HasCount(7, roster);
         }
 
-        // --- 4. the GM-side setup a real game needs: reveal the NPCs, put their tokens on the
-        // scene (the calls the GM pages make), beside the first PC so the leader is in its reach
+        // --- 3b. finding 5: a spawned NPC is hidden until the GM reveals it, and the agent can
+        // ask - its own `reveal` proposal steps one out of hiding; a hidden NPC's `say` says so
+        {
+            var hidden = await CallAsync<AgentTableState>(mcp, "get_table_state");
+            Assert.IsTrue(hidden.Npcs.All(n => !n.VisibleToPlayers), "spawned NPCs are hidden until revealed");
+
+            // a hidden NPC's line is the GM's to see: the result says so, and points at reveal
+            var hiddenSayTask = CallAsync<AgentActionResult>(mcp, "say",
+                new Dictionary<string, object?> { ["npcId"] = bandit3Id, ["text"] = "The boss says meet your maker." });
+            var hiddenSayProposal = await WaitForProposalAsync(table.TableId, ProposalKind.Speech);
+            Assert.IsTrue(_queue().Approve(hiddenSayProposal.Id));
+            var hiddenSaid = await hiddenSayTask;
+            Assert.AreEqual("Done", hiddenSaid.Outcome, hiddenSaid.Message);
+            StringAssert.Contains(hiddenSaid.Message, "Heard by the GM only",
+                "a hidden NPC's line tells the agent the players didn't hear it");
+
+            // reveal: a proposal; the GM approves; the NPC is visible to the players - the GM's own
+            // reveal command, which brings its token back on the players' maps too
+            var revealTask = CallAsync<AgentActionResult>(mcp, "reveal",
+                new Dictionary<string, object?> { ["npcId"] = bandit3Id });
+            var revealProposal = await WaitForProposalAsync(table.TableId, ProposalKind.Reveal);
+            StringAssert.Contains(revealProposal.Summary, "steps out of hiding");
+            Assert.IsTrue(_queue().Approve(revealProposal.Id));
+            var revealed = await revealTask;
+            Assert.AreEqual("Done", revealed.Outcome, revealed.Message);
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var characterDal = scope.ServiceProvider.GetRequiredService<ICharacterDal>();
+                Assert.IsTrue((await characterDal.GetCharacterAsync(bandit3Id)).VisibleToPlayers,
+                    "the GM-approved reveal made the NPC visible to the players");
+            }
+
+            // revealing it again is refused at once: it is already visible
+            await Assert.ThrowsAsync<AssertFailedException>(
+                () => CallAsync<AgentActionResult>(mcp, "reveal", new Dictionary<string, object?> { ["npcId"] = bandit3Id }));
+        }
+
+        // --- 4. the GM-side setup a real game needs: reveal the NPCs (Bandit 3 stepped out of hiding
+        // through the agent's own proposal, 3b), put their tokens on the scene (the calls the GM pages
+        // make), beside the first PC so the leader is in its reach
         using (var gm = NewGmScope(table.GameMasterPlayerId))
         {
             var sp = gm.ServiceProvider;
             var visibility = sp.GetRequiredService<IDataPortal<NpcVisibilitySetter>>();
-            foreach (var npcId in new[] { bandit1Id, bandit2Id, bandit3Id, bossId })
+            foreach (var npcId in new[] { bandit1Id, bandit2Id, bossId })
                 await visibility.ExecuteAsync(table.TableId, npcId, true);
 
             var placer = sp.GetRequiredService<IDataPortal<TokenPlacer>>();
@@ -380,8 +418,11 @@ public class McpScriptedClientTests
 
         Guid pcInteractionId;
         {
-            // the leader attacks the first PC: the GM approves, the PC's passive defense is
-            // answered through the same services the Play page uses, with queued dice
+            // the leader attacks the first PC: the GM approves and the attack is locked in - as a
+            // plain call it returns at once with the exchange's id (finding 1: it no longer holds the
+            // agent's round for the exchange). The PC's passive defense is answered through the same
+            // services the Play page uses, with queued dice, and the result reaches the agent through
+            // wait_for_npc_turn as an AttackResolved need carrying the exchange
             _dice.Queue4dFPlusResults(4);
             var attackTask = CallAsync<AgentActionResult>(mcp, "attack",
                 new Dictionary<string, object?> { ["npcId"] = bossId, ["targetId"] = pc1Id, ["weapon"] = "Longsword" });
@@ -389,6 +430,16 @@ public class McpScriptedClientTests
             Assert.IsTrue(_queue().Approve(attackProposal.Id));
 
             pcInteractionId = await WaitForInteractionAsync(table.TableId, pc1Id);
+
+            // the attack came back at lock-in: done, the exchange's id, no result yet
+            var attack = await attackTask;
+            Assert.AreEqual("Done", attack.Outcome, attack.Message);
+            Assert.IsNotNull(attack.InteractionId, "the result carries the exchange's id");
+            Assert.AreEqual(pcInteractionId, attack.InteractionId.Value);
+            Assert.IsNull(attack.Exchange, "the call returns at lock-in: wait_for_npc_turn carries the result");
+            StringAssert.Contains(attack.Message, "locked in");
+
+            // the PC's passive defense resolves the exchange on the server's side
             using var gm = NewGmScope(table.GameMasterPlayerId);
             var sp = gm.ServiceProvider;
             var characterPortal = sp.GetRequiredService<IDataPortal<CharacterEdit>>();
@@ -400,24 +451,43 @@ public class McpScriptedClientTests
                 defenseOptions.Build(new DefenseChoices { DefenseType = DefenseType.Passive }));
             Assert.IsTrue(lockIn.Confirmed, lockIn.Message);
 
-            var attack = await attackTask;
-            Assert.AreEqual("Done", attack.Outcome);
-            Assert.IsNotNull(attack.Exchange);
-            Assert.IsTrue(attack.Exchange.IsHit, "the queued dice should make the attack hit");
-            Assert.IsTrue(attack.Exchange.Attacker == bossName);
-            Assert.IsTrue(attack.Exchange.Defender == pc1Name);
+            // the agent waits again (passing the cursor back) and the attack's result arrives as an
+            // AttackResolved need, carrying the exchange the attack tool used to return
+            var turn = await CallAsync<AgentTurnResult>(mcp, "wait_for_npc_turn",
+                new Dictionary<string, object?> { ["cursor"] = cursor, ["waitMinutes"] = 1 });
+            Assert.AreEqual("Decide", turn.Status);
+            var resolved = turn.Needs.FirstOrDefault(n => n.Kind == "AttackResolved");
+            Assert.IsNotNull(resolved, "the wait should report the attack's result: "
+                + string.Join(", ", turn.Needs.Select(n => n.Kind)));
+            Assert.IsTrue(resolved.NpcIds.Contains(bossId), "the result is the attacking NPC's");
+            Assert.AreEqual(pcInteractionId, resolved.InteractionId);
+            Assert.IsNotNull(resolved.Exchange, "the need carries the resolved exchange");
+            Assert.IsTrue(resolved.Exchange!.IsHit, "the queued dice should make the attack hit");
+            Assert.IsTrue(resolved.Exchange.Attacker == bossName);
+            Assert.IsTrue(resolved.Exchange.Defender == pc1Name);
+            Assert.AreEqual(pcInteractionId, resolved.Exchange.InteractionId);
+            cursor = turn.Cursor;
 
-            // the table log shows the attack, and the PC's pools carry its damage
+            // the exchange's own settling applies the hit apart from the calls above (a detached
+            // settle, retried until it lands): wait for the PC's pools to carry its damage, then the
+            // table log shows the attack
+            using var scope = _factory.Services.CreateScope();
+            var characterDal = scope.ServiceProvider.GetRequiredService<ICharacterDal>();
+            Threa.Dal.Dto.Character? storedPc = null;
+            for (var i = 0; i < 100; i++)
+            {
+                storedPc = await characterDal.GetCharacterAsync(pc1Id);
+                if (storedPc.FatValue < 15 || storedPc.VitValue < 15)
+                    break;
+                await Task.Delay(50);
+            }
+            Assert.IsTrue(storedPc!.FatValue <= 15 && storedPc.VitValue <= 15,
+                $"the PC should carry its damage (FAT {storedPc.FatValue}, VIT {storedPc.VitValue})");
             var log = await CallAsync<NpcAgentTools.TableLog>(mcp, "get_table_log",
                 new Dictionary<string, object?> { ["max"] = 100 });
             Assert.IsTrue(log.Lines.Any(l => l.Category == "Combat" && l.Message.Contains(pc1Name)
                     && l.Message.Contains(bossName)),
                 "the table log should show the attack on the PC");
-            using var scope = _factory.Services.CreateScope();
-            var characterDal = scope.ServiceProvider.GetRequiredService<ICharacterDal>();
-            var storedPc = await characterDal.GetCharacterAsync(pc1Id);
-            Assert.IsTrue(storedPc.FatValue <= 15 && storedPc.VitValue <= 15,
-                $"the PC should carry its damage (FAT {storedPc.FatValue}, VIT {storedPc.VitValue})");
         }
 
         {

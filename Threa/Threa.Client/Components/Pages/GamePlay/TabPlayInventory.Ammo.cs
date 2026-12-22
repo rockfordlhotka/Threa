@@ -6,8 +6,10 @@ using Threa.Client.Components.Shared;
 namespace Threa.Client.Components.Pages.GamePlay;
 
 /// <summary>
-/// The inventory's own reload and unload of magazines and weapons: each is an action that starts a
-/// concentration (the time system moves the rounds when it completes).
+/// The inventory's own reload and unload of magazines and weapons: in combat each is an action
+/// that starts a concentration (the time system moves the rounds when it completes); out of combat
+/// it costs nothing (Rocky 2026-12-22, as <see cref="WeaponReloadService.CostFor"/> says) and the
+/// rounds still take the game time the concentration takes.
 /// </summary>
 public partial class TabPlayInventory
 {
@@ -44,7 +46,8 @@ public partial class TabPlayInventory
                 { "AvailableAmmo", availableAmmo },
                 { "Stowed", view.StowageOf(availableAmmo) },
                 { "AvailableAp", AvailableAp },
-                { "AvailableFat", AvailableFat }
+                { "AvailableFat", AvailableFat },
+                { "InCombat", InCombat }
             },
             AmmoDialogOptions);
 
@@ -71,7 +74,8 @@ public partial class TabPlayInventory
                 { "Container", selectedItem },
                 { "ContainerName", view.Name(selectedItem) },
                 { "AvailableAp", AvailableAp },
-                { "AvailableFat", AvailableFat }
+                { "AvailableFat", AvailableFat },
+                { "InCombat", InCombat }
             },
             AmmoDialogOptions);
 
@@ -108,7 +112,8 @@ public partial class TabPlayInventory
                 { "AvailableAmmo", availableAmmo },
                 { "Stowed", view.StowageOf(availableAmmo) },
                 { "AvailableAp", AvailableAp },
-                { "AvailableFat", AvailableFat }
+                { "AvailableFat", AvailableFat },
+                { "InCombat", InCombat }
             },
             AmmoDialogOptions);
 
@@ -134,7 +139,8 @@ public partial class TabPlayInventory
                 { "Weapon", selectedItem },
                 { "WeaponName", view.Name(selectedItem) },
                 { "AvailableAp", AvailableAp },
-                { "AvailableFat", AvailableFat }
+                { "AvailableFat", AvailableFat },
+                { "InCombat", InCombat }
             },
             AmmoDialogOptions);
 
@@ -152,8 +158,9 @@ public partial class TabPlayInventory
     // ---------- Starting the action ----------
 
     /// <summary>
-    /// A reload: its cost plus the AP to get the ammo out of where it's stowed, priced from the items
-    /// as stored now (the ammo may have been moved since the page loaded).
+    /// A reload: its cost plus, in combat, the AP to get the ammo out of where it's stowed, priced
+    /// from the items as stored now (the ammo may have been moved since the page loaded). Out of
+    /// combat the reload costs nothing at all (Rocky 2026-12-22).
     /// </summary>
     private async Task StartReloadAsync(Guid sourceItemId, int apCost, int fatCost, string breakReason,
         Func<string> behaviorState, string effectName, string description, string started)
@@ -168,7 +175,9 @@ public partial class TabPlayInventory
                 errorMessage = "That ammo isn't there any more.";
                 return;
             }
-            await StartAmmoConcentrationAsync(apCost + view.RetrievalAP(sourceItemId), fatCost, "reloading", breakReason,
+            // The AP to get the ammo out of its stowage is part of the reload in combat; out of
+            // combat loading is free, retrieval AP included (Rocky 2026-12-22)
+            await StartAmmoConcentrationAsync(apCost + (InCombat ? view.RetrievalAP(sourceItemId) : 0), fatCost, "reloading", breakReason,
                 behaviorState, effectName, description, started);
         }
         catch (Exception ex)
@@ -194,28 +203,42 @@ public partial class TabPlayInventory
     }
 
     /// <summary>
-    /// Pays for the action (1 AP + 1 FAT or 2 AP, from the dialog) and starts its concentration,
-    /// asking first to end one already running; the owner saves the character.
+    /// In combat, pays for the action (1 AP + 1 FAT or 2 AP, from the dialog) and starts its
+    /// concentration, asking first to end one already running; out of combat it costs nothing
+    /// (Rocky 2026-12-22, <see cref="WeaponReloadService.CostFor"/> is the one rule) and breaks
+    /// nothing - a concentration already running is not ended, so the action is refused while one
+    /// runs. Either way the owner saves the character, and the time system moves the rounds when the
+    /// concentration completes.
     /// </summary>
     private async Task StartAmmoConcentrationAsync(int apCost, int fatCost, string doing, string breakReason,
         Func<string> behaviorState, string effectName, string description, string started)
     {
         // Character is read again after each await: the owner may pass down a reloaded copy meanwhile,
         // and the change must land on the copy it will save
-        var cost = new ActionCost(apCost, fatCost);
-        if (Character?.ActionPoints.CanPay(cost) != true)
+        var cost = WeaponReloadService.CostFor(InCombat, new ActionCost(apCost, fatCost));
+        if (InCombat && Character?.ActionPoints.CanPay(cost) != true)
         {
             errorMessage = $"Not enough AP or FAT to start {doing}. Requires {apCost} AP" +
                 (fatCost > 0 ? $" and {fatCost} FAT." : ".");
             return;
         }
 
-        if (Character.GetConcentrationEffect() is { } concentration
+        // In combat the reload/unload is an action: it ends a concentration already running (ask
+        // first)
+        if (InCombat && Character.GetConcentrationEffect() is { } concentration
             && ConcentrationState.FromJson(concentration.BehaviorState) is { } state)
         {
             if (!await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentration.Name) || Character == null)
                 return;
             ConcentrationBehavior.BreakConcentration(Character, breakReason);
+        }
+        // Out of combat it's free and breaks nothing: a concentration already running (the player's
+        // mana gathering etc.) isn't ended, so a reload/unload that takes concentration would be
+        // refused - say so instead of claiming it began
+        if (!InCombat && Character?.GetConcentrationEffect() is { } running)
+        {
+            errorMessage = $"{Character.Name} is already concentrating on {running.Name} and can't start {doing} out of combat.";
+            return;
         }
 
         // The time system's concentration does the rest (no duration of its own)
@@ -229,12 +252,19 @@ public partial class TabPlayInventory
         effect.Description = description;
 
         if (Character == null) return;
-        // Paid once the effect exists, so a failure above costs nothing
-        CombatService.PayAction(Character, cost);
-        Character.Effects.AddEffect(effect);
+        // The effect must actually take (only one concentration runs at a time); paid once it's on,
+        // so a refusal costs nothing; out of combat nothing is paid
+        if (!Character.Effects.AddEffect(effect))
+        {
+            errorMessage = $"{Character.Name} is already concentrating and can't start {doing}.";
+            return;
+        }
+        if (InCombat)
+            CombatService.PayAction(Character, cost);
         await NotifyCharacterChanged();
 
-        var costDescription = fatCost > 0 ? $"{apCost} AP, {fatCost} FAT" : $"{apCost} AP";
-        successMessage = $"{started}. Cost: {costDescription}";
+        successMessage = InCombat
+            ? $"{started}. Cost: {(fatCost > 0 ? $"{apCost} AP, {fatCost} FAT" : $"{apCost} AP")}"
+            : $"{started}. Free out of combat.";
     }
 }

@@ -437,13 +437,12 @@ public class PoisonBehavior : IEffectBehavior
       }
     }
 
-    // Check for wound creation during dangerous phase
-    // Note: We can't create wounds directly here without the effect portal
-    // Instead, we deal extra VIT damage that may overflow into wounds
+    // Extra VIT damage during the dangerous (wound) phase: poison is more aggressive then.
+    // It is damage like any other - into the pending pool, where the end of the round applies
+    // it; it never becomes wounds by itself (Rocky 2026-12-22: no overflow wounds once the
+    // damage kills - GAME_RULES_SPECIFICATION.md "Death and the chronicle")
     if (state.IsInWoundPhase && state.CurrentVitalityDamage > 0)
     {
-      // During wound phase, poison is more aggressive
-      // Add extra damage that may cascade into wounds via VIT overflow
       character.Vitality.PendingDamage += 1;
     }
   }

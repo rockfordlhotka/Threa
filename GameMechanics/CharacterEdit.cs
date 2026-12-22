@@ -1264,7 +1264,7 @@ namespace GameMechanics
       // Then process fatigue/vitality - natural recovery is added and all pools are applied
       // This ensures natural FAT recovery offsets damage from effects in the same round
       Fatigue.EndOfRound();
-      Vitality.EndOfRound(effectPortal, dice);
+      Vitality.EndOfRound();
       Fatigue.SettleSelfDamage();
       Vitality.SettleSelfDamage();
       LastRoundHealth = new ItemPowers.RoundHealth(fatigueBefore, Fatigue.Value, vitalityBefore, Vitality.Value, hurt);

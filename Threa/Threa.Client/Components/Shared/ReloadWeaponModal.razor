@@ -96,7 +96,14 @@
         @* Reload Cost Selection *@
         <div class="mb-3">
             <label class="form-label">Reload Cost</label>
-            @if (!CanAffordAnyCost)
+            @if (!InCombat)
+            {
+                <div class="alert alert-success py-2">
+                    <i class="bi bi-check-circle me-1"></i>
+                    Free out of combat: no AP, no FAT.
+                </div>
+            }
+            else if (!CanAffordAnyCost)
             {
                 <div class="alert alert-danger py-2">
                     <i class="bi bi-exclamation-triangle me-1"></i>
@@ -177,6 +184,8 @@
     [Parameter] public Dictionary<Guid, Stowage>? Stowed { get; set; }
     [Parameter] public int AvailableAp { get; set; }
     [Parameter] public int AvailableFat { get; set; }
+    /// <summary>In combat the reload is an action and paid; out of combat it's free (Rocky 2026-12-22).</summary>
+    [Parameter] public bool InCombat { get; set; } = true;
 
     private Guid selectedAmmoId;
     private CharacterItem? selectedAmmo;
@@ -186,8 +195,8 @@
 
     // Cost availability (with the AP to get the chosen source out of where it's stowed)
     private int RetrievalAP => selectedAmmo != null && Stowed?.GetValueOrDefault(selectedAmmo.Id) is { } s ? s.RetrievalAP : 0;
-    private bool CanAffordOneApOneFat => AvailableAp >= 1 + RetrievalAP && AvailableFat >= 1;
-    private bool CanAffordTwoAp => AvailableAp >= 2 + RetrievalAP;
+    private bool CanAffordOneApOneFat => !InCombat || (AvailableAp >= 1 + RetrievalAP && AvailableFat >= 1);
+    private bool CanAffordTwoAp => !InCombat || (AvailableAp >= 2 + RetrievalAP);
     private bool CanAffordAnyCost => CanAffordOneApOneFat || CanAffordTwoAp;
 #pragma warning disable CS0649 // Field is never assigned - reserved for future validation
     private string? errorMessage;

@@ -60,6 +60,11 @@ take off worn gear mid-combat. Dropping an item is free (Rocky 2026-12-03); worn
 mid-combat, since that takes it off. The rules are `EquipmentRules` (`InCombat`), applied by
 `EquipmentService` for the Play page's inventory and an NPC agent's `equip` / `unequip`.
 
+**Loading and unloading a weapon follows the same rule** (Rocky 2026-12-22): out of combat it costs
+nothing — no AP, no FAT, no container retrieval AP, nothing broken — next to equipping and drawing;
+in combat it's an action like any other (see [RANGED_WEAPONS_SCIFI.md](RANGED_WEAPONS_SCIFI.md#reload-is-an-action)).
+`WeaponReloadService` takes the same in-combat check the equipment rules do.
+
 ## Item Bonuses
 
 ### Skill Bonuses (ItemSkillBonus)

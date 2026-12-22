@@ -360,11 +360,14 @@ public class TimeAdvancementService
     }
 
     /// <summary>
-    /// When combat starts or ends without another round passing: gives back AP locked by resting and starts
-    /// the action count and spent AP over, for each character at the table that has any (no
-    /// recovery: no time passes). One transaction, like the other batches. When <paramref name="combatStarting"/>, a
-    /// mana gathering under way stops too (never done in a fight, <see cref="Powers.ManaGathering.StopForCombat"/>),
-    /// its line in <see cref="TimeAdvancementResult.Completions"/>.
+    /// When combat starts or ends without another round passing: gives back AP locked by resting,
+    /// refills AP to Max and starts the action count and spent AP over (Rocky 2026-12-22: combat's
+    /// start and end refill every character at the table to Max AP, <see cref="ActionPoints.RefillToMax"/>;
+    /// a character holding more keeps the surplus; no FAT recovery: no time passes), for each character
+    /// at the table that has any round state or AP to refill. One transaction, like the other batches.
+    /// When <paramref name="combatStarting"/>, a mana gathering under way stops too (never done in a
+    /// fight, <see cref="Powers.ManaGathering.StopForCombat"/>), its line in
+    /// <see cref="TimeAdvancementResult.Completions"/>.
     /// </summary>
     public async Task<TimeAdvancementResult> ClearRoundStateAsync(Guid tableId, bool combatStarting = false)
     {
@@ -379,6 +382,7 @@ public class TimeAdvancementService
                     var character = await _characterPortal.FetchAsync(tc.CharacterId);
                     var ap = character.ActionPoints;
                     if (ap.ActionsTakenThisRound > 0 || ap.Spent > 0 || ap.Locked > 0
+                        || ap.Available + ap.Locked < ap.Max // the refill raises what it holds
                         || (combatStarting && Powers.ManaGathering.IsGathering(character))
                         || (combatStarting && ItemPowers.Due(character, null, combatStarting: true).Count > 0))
                         loadedCharacters[tc.CharacterId] = character;
@@ -386,6 +390,7 @@ public class TimeAdvancementService
                 await ProcessThenSaveAsync(loadedCharacters, result, character =>
                 {
                     character.ActionPoints.ClearRoundState();
+                    character.ActionPoints.RefillToMax(); // combat's start and end refill AP to Max (Rocky 2026-12-22)
                     if (combatStarting && Powers.ManaGathering.StopForCombat(character) is { } stopped)
                         result.Completions.Add(new ConcentrationLogLine(stopped, ActivityCategory.Effect,
                             GmOnly: ActivityLogVisibility.GmOnly(character)));

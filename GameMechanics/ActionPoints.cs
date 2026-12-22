@@ -89,25 +89,30 @@ namespace GameMechanics
     }
 
     /// <summary>
-
-    /// Ends the round's AP bookkeeping without a round passing (combat ended): AP locked by resting
-
-    /// comes back, and the action count and spent AP start over. No recovery: no time passed.
-
+    /// Ends the round's AP bookkeeping without a round passing (combat started or ended): AP
+    /// locked by resting comes back, and the action count and spent AP start over. No recovery
+    /// from FAT: no time passed. Combat's start and end refill AP to Max on top of this
+    /// (<see cref="RefillToMax"/>), which the time system's round-state clear does for every
+    /// character at the table.
     /// </summary>
-
     public void ClearRoundState()
-
     {
-
       Available += Locked;
-
       Locked = 0;
-
       Spent = 0;
-
       ActionsTakenThisRound = 0;
+    }
 
+    /// <summary>
+    /// Refills AP to Max: Available becomes the most of what it is and Max (Rocky 2026-12-22:
+    /// combat's start and end refill every character at the table to Max AP). A character
+    /// holding more than Max keeps the surplus - Max isn't a cap on Available - and AP locked by
+    /// a full-round action is not refilled on top of (it comes back in full with
+    /// <see cref="ClearRoundState"/> or <see cref="ReleaseHeld"/>).
+    /// </summary>
+    public void RefillToMax()
+    {
+      Available = Math.Max(Available, Max);
     }
 
 

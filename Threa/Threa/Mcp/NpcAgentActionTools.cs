@@ -15,9 +15,12 @@ namespace Threa.Mcp;
 
 /// <summary>
 /// MCP tools for an NPC agent's actions: attack, defend, stances, skill checks, medical treatment,
-/// rest, reload and unload, equip and unequip, item effects and use, a line of speech, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
+/// rest, reload and unload, equip and unequip, item effects and use, a line of speech, a hidden NPC's
+/// reveal, and the round's buy-back and buy-forward declarations. Each is a proposal the GM approves or rejects on the GM table page
 /// (<see cref="NpcAgentActions"/>); the call waits for the GM, and for an exchange, until it
-/// resolves. They run as Tasks extension tasks when the client opts in (<see cref="NpcAgentCallMode"/>).
+/// resolves - except an attack (and a power attack's exchange), which by default returns at lock-in
+/// (finding 1: a plain call must not hold the agent's round for the exchange): <c>wait_for_npc_turn</c>
+/// reports its result once. They run as Tasks extension tasks when the client opts in (<see cref="NpcAgentCallMode"/>).
 /// On the battle map, <c>move</c>, <c>turn</c>, <c>set_posture</c> and <c>set_door</c> aren't proposals: they're done at once.
 /// </summary>
 /// <remarks>
@@ -33,6 +36,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
     public const string ActInNextPhase = "act_in_next_phase";
     public const string SetStance = "set_stance";
     public const string SetDisposition = "set_disposition";
+    public const string Reveal = "reveal";
     public const string Say = "say";
     public const string UseSkill = "use_skill";
     public const string TakeAction = "take_action";
@@ -84,7 +88,15 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "again when the exchange resolves: if the NPC or its target moved meanwhile, a ranged attack counts that side as " +
                  "moving (-2 AV, or +2 TV), and the range and cover follow where they are now (only what the map filled in: " +
                  "a value you named stays yours); a target now out of reach, beyond Extreme range or out of sight calls the " +
-                 "attack off and refunds it (unless the GM allowed it). The result's MapChanges says what changed.")]
+                 "attack off and refunds it (unless the GM allowed it). The result's MapChanges says what changed. " +
+                 "By default (finding 1) the call does NOT hold your round for the exchange: once the GM approves and the " +
+                 "attack is locked in (paid, confirmed) it returns at once with outcome Done, the exchange's InteractionId " +
+                 "and a message like \"<npc> attacks <target>: locked in; it resolves when <target> defends or the round " +
+                 "ends - wait_for_npc_turn reports the result\". The result arrives later through wait_for_npc_turn as an " +
+                 "AttackResolved need carrying the same exchange result this tool used to return (hit or miss, SV, damage, " +
+                 "wounds, map changes), or AttackCancelled when it was called off (refunded). waitForResult true keeps the " +
+                 "old behaviour - the call waits for the exchange and carries its result (Exchange) - for clients that run " +
+                 "tools as tasks.")]
     public async Task<AgentActionResult> AttackAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The attacking NPC's character id.")] int npcId,
@@ -99,6 +111,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Ranged only: Single (default), Burst or Suppression, if the weapon supports it.")] string? fireMode = null,
         [Description("Firing blind: the spot's x in squares (with atY), instead of a target (stage 16: +4 TV ranged, +2 melee).")] double? atX = null,
         [Description("Firing blind: the spot's y in squares (with atX).")] double? atY = null,
+        [Description("Wait for the exchange to resolve and carry its result (Exchange), the old behaviour: the call " +
+                     "holds your round for it. Default false: the call returns at lock-in and wait_for_npc_turn reports " +
+                     "the result (AttackResolved / AttackCancelled).")] bool waitForResult = false,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
@@ -130,7 +145,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                         [.. names.Select(n => (n, n))], cancellationToken);
             }
 
-            return await actions.AttackAsync(tableId, npcId, targetId ?? 0, weapon, choices, cancellationToken, at);
+            return await actions.AttackAsync(tableId, npcId, targetId ?? 0, weapon, choices, cancellationToken, at, waitForResult);
         });
     }
 
@@ -284,12 +299,34 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         });
     }
 
+    [McpServerTool(Name = Reveal, Title = "Step an NPC out of hiding", ReadOnly = false, Destructive = false, Idempotent = false,
+        OpenWorld = false, UseStructuredContent = true)]
+    [Description("Proposes that one of your hidden NPCs steps out of hiding: \"the NPC steps out of hiding: propose " +
+                 "making it visible to the players\". " + WaitsForGm +
+                 " On approval the NPC is made visible to the players - the GM's own reveal command: its token comes " +
+                 "back on the players' maps too, and what players' searches found of it while it hid stays found. " +
+                 "Spawned NPCs are hidden until the GM reveals them (finding 5), and a hidden NPC's `say` goes to the " +
+                 "GM only - its result says so. Refused at once when the NPC is already visible to the players (or " +
+                 "dead, or gone from the table); on approval the state is checked again with fresh state: the GM may " +
+                 "have revealed it while the proposal waited - that is done then, and the result says so. Not an " +
+                 "action: no AP or FAT, and it doesn't break the NPC's concentration.")]
+    public async Task<AgentActionResult> RevealAsync(
+        RequestContext<CallToolRequestParams> request,
+        [Description("The NPC's character id (a hidden one, from get_table_state: VisibleToPlayers false).")] int npcId,
+        CancellationToken cancellationToken = default)
+    {
+        var tableId = TableIdOf(request);
+        return await RunAsync(() => actions.RevealAsync(tableId, npcId, cancellationToken));
+    }
+
     [McpServerTool(Name = Say, Title = "Have an NPC say a line", ReadOnly = false, Destructive = false, Idempotent = false,
         OpenWorld = false, UseStructuredContent = true)]
     [Description("Proposes a line of speech by one of your NPCs: `text` (trimmed, 1 to 500 characters), spoken in " +
                  "character, and optional `toId` (a character at the table it speaks to). " +
                  "The GM approves or rejects it first, and on approval the table's log carries the line (the NPC's " +
-                 "name as its source), so the players hear it - a hidden NPC's line is the GM's to see. Not an " +
+                 "name as its source), so the players hear it - a hidden NPC's line is the GM's to see (finding 5: " +
+                 "the result of one says so - \"heard by the GM only\" - and points at `reveal`: propose it first " +
+                 "if the players should hear the line). Not an " +
                  "action: no AP or FAT, no -1 AS for having acted, and it doesn't break the NPC's concentration. " +
                  "Keep lines short; never let the NPC say what only the GM knows (a GM-only log line, its Notes " +
                  "or TemplateNotes) or what it can't know. A surrender or a parley can go with `set_disposition`. " +
@@ -448,10 +485,11 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
 
     [McpServerTool(Name = Reload, Title = "Reload", ReadOnly = false, Destructive = false, Idempotent = false,
         OpenWorld = false, UseStructuredContent = true)]
-    [Description("Proposes that one of your NPCs reloads a ranged weapon, as a player's Reload: an action (1 AP + 1 FAT, " +
-                 "or 2 AP) that ends any concentration. A magazine (or a single loose round) loads at once; more loose " +
-                 "rounds take concentration, 3 rounds per game round, and load when it completes (another action " +
-                 "breaks it). get_ammo lists the ammo that fits." + WaitsForGm)]
+    [Description("Proposes that one of your NPCs reloads a ranged weapon, as a player's Reload: in combat an action " +
+                 "(1 AP + 1 FAT, or 2 AP) that ends any concentration; out of combat it costs nothing (free out of " +
+                 "combat). A magazine (or a single loose round) loads at once; more loose rounds take concentration, " +
+                 "3 rounds per game round, and load when it completes (another action breaks it; out of combat the " +
+                 "rounds still take the game time). get_ammo lists the ammo that fits." + WaitsForGm)]
     public async Task<AgentActionResult> ReloadAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,
@@ -470,9 +508,10 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
 
     [McpServerTool(Name = Unload, Title = "Unload", ReadOnly = false, Destructive = false, Idempotent = false,
         OpenWorld = false, UseStructuredContent = true)]
-    [Description("Proposes that one of your NPCs unloads rounds from a ranged weapon, as a player's Unload: an action " +
-                 "(1 AP + 1 FAT, or 2 AP) that ends any concentration. One round comes out at once, into the NPC's " +
-                 "loose ammo; more take concentration, 3 rounds per game round." + WaitsForGm)]
+    [Description("Proposes that one of your NPCs unloads rounds from a ranged weapon, as a player's Unload: in " +
+                 "combat an action (1 AP + 1 FAT, or 2 AP) that ends any concentration; out of combat it costs " +
+                 "nothing (free out of combat). One round comes out at once, into the NPC's loose ammo; more take " +
+                 "concentration, 3 rounds per game round." + WaitsForGm)]
     public async Task<AgentActionResult> UnloadAsync(
         RequestContext<CallToolRequestParams> request,
         [Description("The NPC's character id.")] int npcId,
@@ -601,14 +640,20 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         OpenWorld = false, UseStructuredContent = true)]
     [Description("Proposes that one of your NPCs casts a power (get_npc lists its Powers: Name, Schools, Cost, TV, " +
                  "Check, Speed - instant, sorcery or ritual - and NotCastable: why it can't be cast now), through the " +
-                 "same services a player's Magic tab casts with (design/POWERS.md \"Built (stage 12)\")." + WaitsForGm +
+                 "same services a player's Magic tab casts with (design/POWERS.md \"Built (stage 12)\")." +
+                 " The GM approves or rejects it first: as a task (tasks extension) it stays working until the GM " +
+                 "decides; as a plain call it waits just as long - but a power attack's exchange no longer holds the " +
+                 "call by default (see waitForResult)." +
                  " The cast's refusals come back at once, before the GM sees anything (nothing is queued); a ritual's " +
                  "begin pre-checks (suppression, who it's begun for) come back at once too. A ritual power is never " +
                  "cast: this tool begins it as an extended action instead (the caster joins at once; work it with " +
-                 "take_step, others join it with join_extended_action). A power attack's exchange is waited for, as an " +
-                 "attack's is; a cast that offers itself to its target returns once the offer is made (the target " +
-                 "answers it later, stage 5c: a PowerOffer need, answer_power_offer); an area's or a chain's exchanges " +
-                 "are reported, not waited on. A power that takes a full round or longer (get_npc's TakesRounds) starts " +
+                 "take_step, others join it with join_extended_action). A cast that offers itself to its target " +
+                 "returns once the offer is made (the target answers it later, stage 5c: a PowerOffer need, " +
+                 "answer_power_offer). An attack's exchange is reported " +
+                 "like the `attack` tool's (finding 1): by default the call returns at lock-in (paid, confirmed) with " +
+                 "the exchange's InteractionId, and wait_for_npc_turn carries the result as an AttackResolved (or " +
+                 "AttackCancelled) need - waitForResult true waits for it, the old behaviour. An area's or a chain's " +
+                 "exchanges are reported, not waited on. A power that takes a full round or longer (get_npc's TakesRounds) starts " +
                  "as a full-round action - the tool returns \"started, it lands when the casting completes\", no " +
                  "exchange yet - and its attack, area, chain or place completes when the casting does (stage 10c); " +
                  "faster steps are an option (+1 TV a step), not a necessity. The NPC acts as the GM's hand " +
@@ -643,6 +688,9 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
         [Description("Optional: skip the power's vocals.")] bool skipVocals = false,
         [Description("Optional: skip the power's components.")] bool skipComponents = false,
         [Description("Optional: steps down the casting-time ladder (n rounds to n-1 ... to one action), +1 TV each.")] int fasterSteps = 0,
+        [Description("For a power attack's exchange: wait for it to resolve and carry its result (Exchange), the old " +
+                     "behaviour. Default false: the call returns at lock-in and wait_for_npc_turn reports the result.")]
+        bool waitForResult = false,
         CancellationToken cancellationToken = default)
     {
         var tableId = TableIdOf(request);
@@ -669,7 +717,7 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
             SkipVocals = skipVocals,
             SkipComponents = skipComponents,
             FasterSteps = NotNegative(fasterSteps, nameof(fasterSteps))
-        }, cancellationToken));
+        }, cancellationToken, waitForResult));
     }
 
     [McpServerTool(Name = CounterPower, Title = "Counter a power", ReadOnly = false, Destructive = false, Idempotent = false,

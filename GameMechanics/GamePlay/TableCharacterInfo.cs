@@ -141,10 +141,22 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
 
     // Status count properties
     public static readonly PropertyInfo<int> WoundCountProperty = RegisterProperty<int>(nameof(WoundCount));
+    /// <summary>How many body locations carry wounds: one wound effect per location, so this counts
+    /// the locations, not the wounds (several wounds can sit on one location - see
+    /// <see cref="TotalWounds"/>).</summary>
     public int WoundCount
     {
         get => GetProperty(WoundCountProperty);
         private set => LoadProperty(WoundCountProperty, value);
+    }
+
+    public static readonly PropertyInfo<int> TotalWoundsProperty = RegisterProperty<int>(nameof(TotalWounds));
+    /// <summary>Every wound on the character, all locations together (the wound effect at a location
+    /// carries how many it holds).</summary>
+    public int TotalWounds
+    {
+        get => GetProperty(TotalWoundsProperty);
+        private set => LoadProperty(TotalWoundsProperty, value);
     }
 
     public static readonly PropertyInfo<int> EffectCountProperty = RegisterProperty<int>(nameof(EffectCount));
@@ -334,6 +346,9 @@ public class TableCharacterInfo : ReadOnlyBase<TableCharacterInfo>
             var nonWoundEffects = active.Where(e => e.EffectType != EffectType.Wound).ToList();
 
             WoundCount = wounds.Count;
+            // Finding 3: the wound effect at a location carries how many wounds it holds (LightWounds +
+            // SeriousWounds), so the count of wound effects counts locations, not wounds
+            TotalWounds = wounds.Sum(w => Effects.Behaviors.WoundState.Deserialize(w.CustomProperties).TotalWounds);
             EffectCount = nonWoundEffects.Count;
 
             // Build wound summary (e.g., "Light x2, Serious x1")

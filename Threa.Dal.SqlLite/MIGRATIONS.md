@@ -143,6 +143,28 @@ loose rounds, and there was no ammunition for the bows, crossbows and slingshot,
 
 **Note:** Deleted (inactive) templates are ignored. A new database has no item templates, so nothing is added to it. Re-running changes nothing.
 
+#### Migration 36: The garbled reading skill's name; the duplicate general-comp skill
+
+**Applied to:** the `Skills` table's stored JSON and name, and every table's JSON that can reference a skill id
+(`Characters`, `ItemTemplates`, `CharacterItems`, `Skills`, `ExtendedActions`)
+
+**Purpose:** Two catalog problems found on a copy of the live database (finding 7): the `reading-don-t-speak` skill's
+name holds a cp1252 apostrophe stored as U+FFFD ("Reading (don\uFFFDt speak)" instead of "Reading (don't speak)"),
+and a second "General comp" skill (id `general-comp`, Category Other, from `data/skills.csv`'s row) sits beside the
+one characters use (id `General comp`, Category Knowledge, ActionType Knowledge, DefaultTV 8). A 2026-11-30 cleanup
+deleted `general-comp` once and an import brought it back; `data/skills.csv` is fixed so an import no longer does.
+
+**Changes:**
+- The `reading-don-t-speak` skill's `Name` and `$.Name` are set to "Reading (don't speak)" (an ASCII apostrophe).
+- `general-comp` is removed, after every stored reference to it (any casing: skill ids match case-insensitively) is
+  repointed to `General comp`: character skills, item templates' related skill and skill bonuses, items'
+  enchantments, skill definitions' opposed skills and the tables' extended actions. A row whose JSON doesn't parse
+  is left alone; the duplicate's own Skills row is rewritten too - harmless, it is deleted right after.
+- Only the duplicate stored (the kept one removed at some point)? It becomes the kept skill: its id (and `$.Id`)
+  are set to `General comp`, and nothing is deleted.
+
+**Note:** Idempotent, and a no-op on a new database where neither skill exists. Re-running changes nothing.
+
 ## Adding New Migrations
 
 To add a new migration to a DAL class:

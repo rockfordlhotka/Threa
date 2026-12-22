@@ -15,7 +15,7 @@ using GameMechanics.Time;
 namespace GameMechanics.Agents;
 
 /// <summary>Something at the table that an NPC agent may need to decide about.</summary>
-/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, RollCall, PowerOffer, Gathering, ExtendedConcentration, CalledStep, SideChanged, Announcement or Sighted.</param>
+/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, AttackResolved, AttackCancelled, RollCall, PowerOffer, Gathering, ExtendedConcentration, CalledStep, SideChanged, Announcement or Sighted.</param>
 /// <param name="Message">What happened and what the agent can do about it.</param>
 /// <param name="NpcIds">The NPCs concerned (empty when it's the whole table).</param>
 /// <param name="Phase">For a call or a phase: "P-2", "P", "P+1".</param>
@@ -23,6 +23,8 @@ namespace GameMechanics.Agents;
 /// <param name="IsNew">True when it wasn't in the cursor the agent passed in.</param>
 /// <param name="CallId">For the GM's call for a roll: the id to pass to answer_roll_call.</param>
 /// <param name="OfferId">For a power cast on an NPC (design/POWERS.md stage 5c): the id to pass to answer_power_offer.</param>
+/// <param name="Exchange">For an <c>AttackResolved</c> need (an attack the agent's own NPC made, which
+/// its tool did not wait for): the resolved exchange, as the attack tool used to return it.</param>
 public sealed record AgentTurnNeed(
     string Kind,
     string Message,
@@ -31,7 +33,8 @@ public sealed record AgentTurnNeed(
     Guid? InteractionId,
     bool IsNew,
     Guid? CallId = null,
-    Guid? OfferId = null);
+    Guid? OfferId = null,
+    AgentExchangeResult? Exchange = null);
 
 /// <summary>What <see cref="NpcTurnWatcher.WaitAsync"/> found.</summary>
 /// <param name="Status">"Decide" when something new needs a decision, "TimedOut" when nothing did in time.</param>
@@ -49,7 +52,8 @@ public sealed record AgentTurnResult(
 /// <summary>
 /// Waits until a table's NPCs have something to decide (design/NPC_AGENT_MCP.md, stage 5): combat
 /// starting or ending, a call for buy-backs or buy-forwards, a phase in which an NPC acts, an
-/// attack on an NPC, the GM's call for a roll from NPCs (design/CALLED_ROLLS.md, in or out of combat), a power cast
+/// attack on an NPC, an attack the NPCs' own agent made resolving or being called off (finding 1:
+/// stage 13), the GM's call for a roll from NPCs (design/CALLED_ROLLS.md, in or out of combat), a power cast
 /// on an NPC waiting for it to accept or resist it (design/POWERS.md "Built (stage 5c)"), a GM announcement
 /// posted since the cursor (stage 9), or a player character walking into an NPC's sight out of combat (stage 10).
 /// A GM-run NPC (its AgentControlled false, design/NPC_AGENT_MCP.md "NPC generation") is never the
@@ -58,12 +62,14 @@ public sealed record AgentTurnResult(
 /// <remarks>
 /// <para>
 /// Each of those has a key (<c>combat:on</c>, <c>buyback:3</c>, <c>buyforward:3:1</c>,
-/// <c>phase:3:-2</c>, <c>attack:{id}</c>, <c>rollcall:{id}</c>, <c>offer:{id}</c>,
+/// <c>phase:3:-2</c>, <c>attack:{id}</c>, <c>attackresult:{id}</c>, <c>rollcall:{id}</c>, <c>offer:{id}</c>,
 /// <c>side:{npcId}:{disposition}</c>, <c>announce:{sequence}</c>, <c>sees:{npcId}:{pcId}</c>). The
 /// cursor a wait returns holds the keys open at the time, and the next wait returns only when a key
 /// the cursor doesn't hold appears, or combat ends. So the agent isn't woken twice for the same phase
-/// or attack, and a declaration or a resolved exchange (which changes nothing an NPC has to decide)
-/// doesn't wake it at all. The cursor also carries <c>logseq:{n}</c>, the table's log sequence at the
+/// or attack, and a declaration doesn't wake it at all. An exchange the agent's own NPC made
+/// (<c>attackresult:{id}</c>, finding 1) is an exception: it wakes the wait when it finishes
+/// (<see cref="NpcExchangeTracker"/>), is reported once (the tracker drops it when reported), and
+/// otherwise resolves silently like any other exchange's. The cursor also carries <c>logseq:{n}</c>, the table's log sequence at the
 /// read (stage 9): an announcement with a higher sequence is news only when the cursor holds a
 /// <c>logseq:</c> key lower than it (no <c>logseq:</c> key, as on the first call, means none is news).
 /// </para>
@@ -110,6 +116,7 @@ public class NpcTurnWatcher
     private readonly Threa.Dal.IExtendedActionDal _extendedActions;
     private readonly Threa.Dal.ICharacterDal _characters;
     private readonly NpcDispositionNotifier _dispositions;
+    private readonly NpcExchangeTracker _exchangeTracker;
     private readonly Map.NpcMapQueries _npcMap;
     private readonly IActivityLogService _activityLog;
     private readonly IMapUpdateService _mapUpdates;
@@ -125,10 +132,12 @@ public class NpcTurnWatcher
         Threa.Dal.IExtendedActionDal extendedActions,
         Threa.Dal.ICharacterDal characters,
         NpcDispositionNotifier dispositions,
+        NpcExchangeTracker exchangeTracker,
         Map.NpcMapQueries npcMap,
         IActivityLogService activityLog,
         IMapUpdateService mapUpdates)
     {
+        _exchangeTracker = exchangeTracker;
         _offers = offers;
         _extendedActions = extendedActions;
         _characters = characters;
@@ -196,6 +205,9 @@ public class NpcTurnWatcher
         _rollCalls.Changed += OnRollCallChanged;
         _offers.Changed += OnRollCallChanged;
         _dispositions.Changed += OnChanged;
+        // Finding 1: an attack the agent's own NPC made, resolving or called off while the agent waits,
+        // wakes it (the next pass reads the tracker's report)
+        _exchangeTracker.Changed += OnChanged;
         var logSubscription = _activityLog.Subscribe(tableId, message =>
         {
             if (message.IsGmNarration)
@@ -240,6 +252,7 @@ public class NpcTurnWatcher
             _rollCalls.Changed -= OnRollCallChanged;
             _offers.Changed -= OnRollCallChanged;
             _dispositions.Changed -= OnChanged;
+            _exchangeTracker.Changed -= OnChanged;
         }
     }
 
@@ -253,7 +266,7 @@ public class NpcTurnWatcher
 
     private sealed record Item(string Key, string Kind, string Message, IReadOnlyList<int> NpcIds,
         string? Phase = null, Guid? InteractionId = null, Guid? CallId = null, Guid? OfferId = null,
-        long Sequence = 0);
+        long Sequence = 0, AgentExchangeResult? Exchange = null);
 
     private sealed record Situation(bool InCombat, int Round, RoundPhaseState? Timeline,
         IReadOnlyList<int> NpcIds, IReadOnlyList<Item> Items)
@@ -261,15 +274,16 @@ public class NpcTurnWatcher
         public AgentTurnResult ToResult(string status, IReadOnlySet<string> seen)
         {
             var needs = Items
-                // Being in or out of combat, a side change, an announcement and a sighting are news only
-                // when they changed (events, not open decisions): a side change, an announcement or a
-                // sighting is listed only when it's new (IsNew); the logseq: key is the cursor's
-                // bookkeeping (stage 9), never a need
+                // Being in or out of combat, a side change, an announcement, a sighting and an attack
+                // result are news only when they changed (events, not open decisions): a side change, an
+                // announcement, a sighting or an attack result is listed only when it's new (IsNew); the
+                // logseq: key is the cursor's bookkeeping (stage 9), never a need
                 .Where(i => !i.Key.StartsWith(LogSeqPrefix, StringComparison.Ordinal)
-                    && (i.Key is not (CombatOn or CombatOff) && i.Kind is not ("SideChanged" or "Announcement" or "Sighted")
+                    && (i.Key is not (CombatOn or CombatOff)
+                        && i.Kind is not ("SideChanged" or "Announcement" or "Sighted" or "AttackResolved" or "AttackCancelled")
                         || IsNew(i, seen)))
                 .Select(i => new AgentTurnNeed(i.Kind, i.Message, i.NpcIds, i.Phase, i.InteractionId, IsNew(i, seen), i.CallId,
-                    i.OfferId))
+                    i.OfferId, i.Exchange))
                 .ToList();
             return new AgentTurnResult(
                 status,
@@ -320,6 +334,7 @@ public class NpcTurnWatcher
             items.AddRange(await StepCallItemsAsync(tableId, allNpcIds, Name));
             // Stage 10: out of combat only, a player character walking into an NPC's sight is news
             items.AddRange(await SightedItemsAsync(tableId, npcs, Name));
+            items.AddRange(AttackResultItems(tableId, characters, seen));
             return new Situation(false, table.CurrentRound, null, npcIds, items);
         }
 
@@ -369,6 +384,7 @@ public class NpcTurnWatcher
         items.AddRange(OfferItems(tableId, characters));
         items.AddRange(await ConcentrationItemsAsync(npcIds, Name));
         items.AddRange(await StepCallItemsAsync(tableId, allNpcIds, Name));
+        items.AddRange(AttackResultItems(tableId, characters, seen));
         return new Situation(true, round, timeline, npcIds, items);
     }
 
@@ -581,6 +597,68 @@ public class NpcTurnWatcher
         Threa.Dal.Dto.NpcDisposition.Neutral => "on nobody's side",
         _ => "against the party"
     };
+
+    /// <summary>
+    /// The exchanges the agent's own NPCs started that have finished since the last wait (finding 1:
+    /// an attack or a power attack whose tool returned at lock-in): one need each. Resolved:
+    /// <c>AttackResolved</c>, carrying the result the waiting tool used to return
+    /// (<see cref="AgentTurnNeed.Exchange"/>). Called off: <c>AttackCancelled</c> (its cost refunded).
+    /// The tracker holds each result until a later wait's cursor shows it was delivered (its key in
+    /// the cursor's seen set), then drops it - so a wait that reads the result and is dropped (its
+    /// cursor never used), a concurrent wait or a peek doesn't lose it, however old the cursor the
+    /// agent waits with. An attacker gone from the table (or run by the GM now) has no agent to tell:
+    /// its exchange is dropped.
+    /// </summary>
+    private List<Item> AttackResultItems(Guid tableId, TableCharacterList characters, IReadOnlySet<string> seen)
+    {
+        var items = new List<Item>();
+        var delivered = new List<Guid>();
+        foreach (var tracked in _exchangeTracker.Finished(tableId))
+        {
+            var interaction = tracked.Interaction;
+            if (characters.All(c => c.CharacterId != interaction.AttackerId || !c.IsNpc || !c.AgentControlled))
+            {
+                _exchangeTracker.Forget(interaction.InteractionId);
+                continue;
+            }
+            var key = $"attackresult:{interaction.InteractionId:N}";
+            Item item;
+            if (interaction.State == TargetingState.Resolved && interaction.Resolution is not null)
+            {
+                var exchange = AgentExchangeResult.From(interaction);
+                var what = interaction.AttackerData.PowerAttack is { PowerName: { Length: > 0 } powerName }
+                    ? $"{interaction.AttackerName}'s {powerName} on {interaction.DefenderName}"
+                    : $"{interaction.AttackerName}'s attack on {interaction.DefenderName}";
+                var outcome = exchange.IsHit
+                    ? $"hit (SV {exchange.SuccessValue}, {exchange.FatigueDamage} FAT, {exchange.VitalityDamage} VIT"
+                      + (exchange.WoundsDealt > 0 ? $", {exchange.WoundsDealt} wound(s)" : "") + ")."
+                    : $"missed (SV {exchange.SuccessValue}).";
+                item = new Item(key, "AttackResolved", $"{what} resolved: {outcome}" + NpcAgentActions.MapChangesText(exchange),
+                    [interaction.AttackerId], null, interaction.InteractionId, Exchange: exchange);
+            }
+            else if (interaction.State == TargetingState.Cancelled)
+            {
+                item = new Item(key, "AttackCancelled",
+                    $"{interaction.AttackerName}'s attack on {interaction.DefenderName} was called off"
+                    + (string.IsNullOrEmpty(interaction.CancelReason) ? "." : $": {interaction.CancelReason}")
+                    + " Anything paid for it was refunded.",
+                    [interaction.AttackerId], null, interaction.InteractionId);
+            }
+            else
+            {
+                continue; // neither finished: it stays tracked
+            }
+            items.Add(item);
+            // Keep the result until a later wait's cursor shows it was delivered (its key in the
+            // cursor's seen set), then forget it: a wait that reads it and is dropped (its cursor
+            // never used), a concurrent wait or a peek doesn't lose it. Retention still bounds it
+            if (seen.Contains(key))
+                delivered.Add(interaction.InteractionId);
+        }
+        if (delivered.Count > 0)
+            _exchangeTracker.Forget([.. delivered]);
+        return items;
+    }
 
     /// <summary>Attacks on the NPCs that are still waiting for the NPC's defense.</summary>
     private IEnumerable<Item> AttackItems(IReadOnlyList<int> npcIds) =>

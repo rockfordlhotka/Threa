@@ -90,6 +90,73 @@ public class DeathAndChronicleTests : TestBase
     }
 
     [TestMethod]
+    public void EndOfRound_LethalPendingDamage_NoOverflowWounds()
+    {
+        // VIT 2 with 5 pending: the half that applies (3) takes VIT below 0 - the damage kills
+        var c = Character(vit: 2);
+        c.Vitality.PendingDamage = 5;
+
+        var outcome = c.EndOfRound(EffectPortal);
+
+        Assert.IsTrue(outcome.Died);
+        Assert.AreEqual(0, c.Vitality.Value, "VIT stops at 0");
+        Assert.AreEqual(0, c.Effects.Count(e => e.EffectType == EffectType.Wound),
+            "No overflow wounds once the damage kills (Rocky 2026-12-22): the wounds the hits " +
+            "themselves dealt are the damage path's, not the pool's");
+    }
+
+    [TestMethod]
+    public void EndOfRound_NonLethalPendingDamage_Unchanged()
+    {
+        // VIT 10 with 4 pending: the half that applies (2) leaves VIT above 0 - as it always was
+        var c = Character(vit: 10);
+        c.Vitality.PendingDamage = 4;
+
+        var outcome = c.EndOfRound(EffectPortal);
+
+        Assert.IsFalse(outcome.Died);
+        Assert.AreEqual(8, c.Vitality.Value);
+        Assert.AreEqual(2, c.Vitality.PendingDamage);
+        Assert.AreEqual(0, c.Effects.Count(e => e.EffectType == EffectType.Wound));
+    }
+
+    [TestMethod]
+    public void EndOfRound_FatDrivenKillingVitDamage_NoOverflowWounds()
+    {
+        // FAT 1 with 5 pending: FAT drops to 0, the excess plus 2 goes to VIT (6 pending); VIT 2
+        // takes the half that applies (3) below 0: the character dies, and no wounds come of it
+        var c = Character(vit: 2);
+        c.Fatigue.Value = 1;
+        c.Fatigue.PendingDamage = 5;
+
+        var outcome = c.EndOfRound(EffectPortal);
+
+        Assert.IsTrue(outcome.Died);
+        Assert.AreEqual(0, c.Fatigue.Value);
+        Assert.AreEqual(0, c.Vitality.Value, "VIT stops at 0");
+        Assert.AreEqual(0, c.Effects.Count(e => e.EffectType == EffectType.Wound),
+            "The FAT-0 VIT damage adds no overflow wounds either");
+    }
+
+    [TestMethod]
+    public void TakeDamageNow_ThenEndOfRound_KillingOverflow_AddsNoWounds()
+    {
+        // VIT damage at once (FAT driven to 0 by the character's own action): VIT stops at 0,
+        // the excess waits in the pending pool - and what it takes below 0 adds no wounds
+        var c = Character(vit: 1);
+        c.Vitality.TakeDamageNow(4);
+
+        Assert.AreEqual(0, c.Vitality.Value);
+        Assert.AreEqual(3, c.Vitality.PendingDamage, "The excess waits in the pending pool");
+
+        var outcome = c.EndOfRound(EffectPortal);
+
+        Assert.IsTrue(outcome.Died);
+        Assert.AreEqual(0, c.Vitality.Value);
+        Assert.AreEqual(0, c.Effects.Count(e => e.EffectType == EffectType.Wound));
+    }
+
+    [TestMethod]
     public void EndOfRound_Dead_OnlyTheClockMoves()
     {
         var c = Character(vit: 0);

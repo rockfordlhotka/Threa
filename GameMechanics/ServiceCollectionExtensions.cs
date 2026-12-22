@@ -100,6 +100,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Agents.NpcAgentView>();
         // NPC agents' proposed actions wait in memory for the GM's approval
         services.AddSingleton<Agents.NpcProposalQueue>();
+        // An attack (or power attack) whose tool returned at lock-in (finding 1): the tracker keeps the
+        // finished exchange until the watcher reports its result once through wait_for_npc_turn
+        services.AddSingleton<Agents.NpcExchangeTracker>();
         services.AddScoped<Agents.NpcAgentActions>();
         // The GM's NPC generator: catalogs for the agent, and the approved batch of NPCs it creates
         services.AddScoped<Agents.NpcGenerator>();

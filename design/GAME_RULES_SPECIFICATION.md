@@ -192,7 +192,9 @@ While all action resolution uses skills rather than raw attributes, attributes s
   - A time skip (minutes or more) is simulated as the rounds it covers (TIME_SYSTEM.md "Time Skips Are Simulated Rounds"): the same checks, each when it happens
 - **Death and the chronicle**:
   - A character dies when VIT reaches 0, checked at the end of each round (a time skip simulates its rounds) once the round's pending damage and healing have been applied. The game time of death is recorded (a death during a time skip is dated when it happens)
+  - **No overflow wounds** (Rocky 2026-12-22): when damage takes VIT to 0 or below, VIT stops at 0 and **no overflow wounds are added** - the wounds the hits themselves dealt stay. This holds for every path that applies VIT damage: the round's pending pool, VIT damage taken at once (the FAT-0 spill, fixed damage). A character who is dying does not collect wounds from the damage that kills them
   - A dead character can't act and **can't defend: attacks hit** (the TV stands, but the SV is at least 0). They don't recover, their effects don't tick, they don't pass out or come to, and they're out of the round timeline (no calls, no phase P)
+  - **Attacking the downed is a choice** (Rocky 2026-12-22): nothing refuses an attack on a character who is dead or incapacitated - a player, the GM or an NPC agent may choose to go on attacking one (from any distance, in the heat of battle, they probably can't tell the difference)
   - The GM can **revive** a dead character (a spell, tech, divine favour): they come back at VIT 1 with no VIT damage pending, so they can't act and pass out at the end of the round until healed. The GM chooses each time whether the revival also heals their wounds and damaging effects (poison, disease, anything dealing damage over time); if not, those stay and may kill them again. In **local play** (no table, so no GM) the character's owner can revive them, with the same choice
   - Every character keeps a **chronicle** of important events in game time: birth (from the birth date), first played (first joined a table, with their age then), each death and each revival (with how), and more kinds later. Characters who had already played before the chronicle existed get no "first played" (their first game isn't known)
 - **Low-pool attribute penalties**: low pools also lower every attribute used in an ability score
@@ -417,6 +419,11 @@ one is checked at level 0 on its attribute, e.g. Bearing at SOC - 5.
 
 Combat uses a skill-based resolution system built on the 4dF+ dice mechanic. All combat actions consume Fatigue (FAT), creating a natural pacing mechanism where characters tire from extended fighting.
 
+**AP refills when combat starts and when it ends** (Rocky, 2026-12-22): every character at the
+table, players and NPCs alike, refills to Max AP (`Available = max(Available, Max)` — a surplus
+above Max is kept), and the round state is cleared. A new character (and an NPC spawned from a
+template) also starts at full AP. See [ACTION_POINTS.md](ACTION_POINTS.md#starting-action-points).
+
 #### Rounds and Timing
 
 A round is 3 seconds. Everything in a round happens **simultaneously**: there is no initiative order. Instead, each round is a timeline of **phases** around the **primary phase** (P):
@@ -526,6 +533,12 @@ Example: Kara buys back 2 phases (2 AP + 2 FAT) and attacks at P−2. The ogre a
 
 - Ammunition is consumed on each shot
 - Different ammunition types may provide bonuses or special effects
+- **Loading and unloading cost nothing out of combat** (Rocky, 2026-12-22): no AP, no FAT, no
+  container retrieval AP, and no concentration broken — as equipping and drawing already are
+  outside combat. In combat, reloading and unloading are actions (1 AP + 1 FAT, or 2 AP), on top
+  of the retrieval AP of a stowed source, and loose rounds load over time under concentration
+- **Weapons spawn unloaded**: a bow or firearm starts with no round in it, unless the character
+  loaded it ahead of time (free out of combat)
 
 **Thrown Weapons**: Daggers, darts, and other thrown items use the same melee weapon skill.
 

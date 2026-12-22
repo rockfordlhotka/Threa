@@ -179,6 +179,7 @@
 
                 <CombatContent Character="character"
                                Table="table"
+                               InCombat="@(table?.IsInCombat ?? false)"
                                AvailableTargets="GetAvailableTargets()"
                                ActivityEntries="activityLog"
                                GetActivityCssClass="GetActivityClass"

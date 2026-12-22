@@ -97,9 +97,16 @@
                             <strong>3. Action Cost</strong>
                         </div>
                         <div class="card-body">
-                            <ActionCostSelector AP="@(Character?.ActionPoints.Available ?? 0)"
-                                                Fat="@(Character?.Fatigue.Value ?? 0)"
-                                                OnCostTypeSelected="OnCostTypeChanged" />
+                            @if (InCombat)
+                            {
+                                <ActionCostSelector AP="@(Character?.ActionPoints.Available ?? 0)"
+                                                    Fat="@(Character?.Fatigue.Value ?? 0)"
+                                                    OnCostTypeSelected="OnCostTypeChanged" />
+                            }
+                            else
+                            {
+                                <p class="text-muted mb-0">Free out of combat: unloading costs no AP and no FAT.</p>
+                            }
                         </div>
                     </div>
                 }
@@ -299,6 +306,11 @@
     [Parameter]
     public GameMechanics.GamePlay.TableEdit? Table { get; set; }
 
+    /// <summary>Whether the character is in combat (its table's, or local play's): in combat the
+    /// unload is an action and paid; out of combat it costs nothing (Rocky 2026-12-22).</summary>
+    [Parameter]
+    public bool InCombat { get; set; } = true;
+
     [Parameter]
     public List<RangedWeaponInfo>? AvailableWeapons { get; set; }
 
@@ -363,6 +375,9 @@
 
     private string GetCostDisplay()
     {
+        // Out of combat, unloading costs nothing (Rocky 2026-12-22, as equipping is free out of combat)
+        if (!InCombat)
+            return "Free out of combat";
         return costType switch
         {
             ActionCostType.OneAPOneFat => "1 AP + 1 FAT",
@@ -373,7 +388,7 @@
 
     private bool CanUnload() =>
         !busy && !hasUnloaded && Character != null && selectedWeapon != null &&
-        WeaponReloadService.UnloadRefusal(Character, selectedWeapon, GetRoundsToUnload(), ActionCost.For(costType)) == null;
+        WeaponReloadService.UnloadRefusal(Character, selectedWeapon, GetRoundsToUnload(), ActionCost.For(costType), InCombat) == null;
 
     // The same plan an NPC agent's unload uses (WeaponReloadService.PlanUnload): more than one
     // round takes concentration, 3 rounds per game round
@@ -401,15 +416,16 @@
     private async Task RunUnloadAsync(RangedWeaponInfo weapon, int rounds)
     {
 
-        // Unloading is an action and ends concentration: ask first
+        // In combat the unload is an action and ends concentration: ask first. Out of combat it's
+        // free and breaks nothing (Rocky 2026-12-22)
         var concentrationEffect = Character.GetConcentrationEffect();
-        if (concentrationEffect != null && ConcentrationState.FromJson(concentrationEffect.BehaviorState) is { } state)
+        if (InCombat && concentrationEffect != null && ConcentrationState.FromJson(concentrationEffect.BehaviorState) is { } state)
         {
             var confirmed = await ConcentrationBreakDialog.ShowAsync(DialogService, state, concentrationEffect.Name);
             if (!confirmed)
                 return; // User cancelled - don't execute action
             // The character may have changed while the dialog was open
-            if (Character == null || WeaponReloadService.UnloadRefusal(Character, weapon, rounds, ActionCost.For(costType)) != null) return;
+            if (Character == null || WeaponReloadService.UnloadRefusal(Character, weapon, rounds, ActionCost.For(costType), InCombat) != null) return;
         }
 
         // The whole unload, as an NPC agent's: pays (from the stored count), and either takes the
@@ -418,7 +434,7 @@
         ReloadOutcome outcome;
         try
         {
-            outcome = await ReloadService.UnloadAsync(Character!, weapon, rounds, ActionCost.For(costType));
+            outcome = await ReloadService.UnloadAsync(Character!, weapon, rounds, ActionCost.For(costType), InCombat);
         }
         catch (InvalidOperationException ex)
         {
