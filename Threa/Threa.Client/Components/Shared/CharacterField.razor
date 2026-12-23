@@ -1,0 +1,57 @@
+@namespace Threa.Client.Components.Shared
+
+@* A labelled field for the character editor's tabs: the label is tied to its input (or
+   textarea) by id, and the binding and validation messages match TextInput/TextArea.
+   TextInputRow, LabelRow and TextAreaRow emit <tr>s for table layouts and are used
+   elsewhere, so this component emits a <div> field for the grid layout instead. *@
+@if (Property != null && Property.CanRead)
+{
+    <div class="character-field">
+        <label class="character-field-label" for="@FieldId">@(Label ?? Property.FriendlyName)</label>
+        @if (Rows > 0)
+        {
+            <textarea id="@FieldId" class="form-control" rows="@Rows"
+                      @bind-value="TextValue" @bind-value:event="oninput"
+                      disabled="@(Property == null || !Property.CanWrite)"></textarea>
+        }
+        else
+        {
+            <input id="@FieldId" type="@InputType" class="form-control"
+                   @bind-value="TextValue" @bind-value:event="oninput"
+                   disabled="@(Property == null || !Property.CanWrite)" />
+        }
+        <span class="text-danger">@Property?.ErrorText</span>
+        <span class="text-warning">@Property?.WarningText</span>
+        <span class="text-info">@Property?.InformationText</span>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public Csla.Blazor.IPropertyInfo? Property { get; set; }
+
+    /// <summary>Label text; defaults to the property's friendly name.</summary>
+    [Parameter]
+    public string? Label { get; set; }
+
+    /// <summary>Input type for single-line fields (textarea when Rows > 0).</summary>
+    [Parameter]
+    public string InputType { get; set; } = "text";
+
+    /// <summary>Rows for a textarea; 0 (default) renders a single-line input.</summary>
+    [Parameter]
+    public int Rows { get; set; }
+
+    // Stable, unique per field on a page: derived from the friendly name.
+    private string FieldId =>
+        "character-field-" + (Property?.FriendlyName ?? "field").Trim().ToLowerInvariant()
+            .Replace(' ', '-').Replace("'", "");
+
+    // Same binding as TextInput, so validation and coercion behave identically.
+    private string? TextValue
+    {
+        get => Property?.Value?.ToString();
+        set => Property!.Value =
+          Utilities.CoerceValue(Property.GetPropertyInfo()?.PropertyType ?? Property.Value?.GetType() ?? typeof(string), value?.GetType()!, Property.Value, value);
+    }
+}

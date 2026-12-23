@@ -8,17 +8,22 @@
 
 <PageTitle>Threa - Register</PageTitle>
 
-<h1>Create Account</h1>
+@* The same centered card as Login *@
+<div class="row justify-content-center">
+    <div class="col-12 col-md-8 col-lg-6 col-xl-5">
+        <h1 class="mb-4">Create Account</h1>
 
-@if (!string.IsNullOrEmpty(Message))
-{
-    <div class="alert alert-danger">@Message</div>
-}
+        <div class="card">
+            <div class="card-body">
+                @if (!string.IsNullOrEmpty(Message))
+                {
+                    <div class="alert alert-danger">@Message</div>
+                }
 
-@if (!string.IsNullOrEmpty(SuccessMessage))
-{
-    <div class="alert alert-success">@SuccessMessage</div>
-}
+                @if (!string.IsNullOrEmpty(SuccessMessage))
+                {
+                    <div class="alert alert-success">@SuccessMessage</div>
+                }
 
 <EditForm Model="RegistrationModel" OnSubmit="RegisterUser" FormName="registerform">
     <div class="mb-3">
@@ -44,6 +49,10 @@
     <button type="submit" class="btn btn-primary">Register</button>
     <a href="/login" class="btn btn-link">Already have an account? Login</a>
 </EditForm>
+            </div>
+        </div>
+    </div>
+</div>
 
 @code {
     [SupplyParameterFromForm]

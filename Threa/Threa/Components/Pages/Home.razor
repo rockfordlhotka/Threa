@@ -3,8 +3,62 @@
 
 <PageTitle>Threa</PageTitle>
 
-<h1>Threa Gaming System</h1>
+<div class="home-hero">
+    <div class="home-hero-text">
+        <h1 class="home-title">
+            @* Cinzel is reserved for the word "Threa" (navbar brand and here) *@
+            <span class="home-title-word">Threa</span>
+            <span class="home-title-sub">Gaming System</span>
+        </h1>
+        <div class="home-actions">
+            <AuthorizeView>
+                <Authorized>
+                    <a class="btn btn-primary" href="play">
+                        <i class="bi bi-play-fill" aria-hidden="true"></i> Play
+                    </a>
+                    <a class="btn btn-secondary" href="player/characters">My characters</a>
+                </Authorized>
+                <NotAuthorized>
+                    <a class="btn btn-primary" href="login">Login</a>
+                    <a class="btn btn-secondary" href="register">Register</a>
+                </NotAuthorized>
+            </AuthorizeView>
+        </div>
+    </div>
+    <img src="/favicon.png" class="home-hero-image"
+         alt="A dragon on a hill breathing fire toward a castle under a crescent moon" />
+</div>
 
-<img src="/favicon.png" class="responsive-image" />
+<AuthorizeView>
+    <Authorized>
+        <div class="home-cards">
+            <a class="home-pick" href="player/browse-campaigns">
+                <span class="home-pick-icon"><i class="bi bi-search" aria-hidden="true"></i></span>
+                <span>
+                    <strong>Browse Campaigns</strong>
+                    <span class="home-pick-text">Find a campaign and ask to join</span>
+                </span>
+            </a>
+            <a class="home-pick" href="player/join-requests">
+                <span class="home-pick-icon"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span>
+                <span>
+                    <strong>My Requests</strong>
+                    <span class="home-pick-text">See where your join requests stand</span>
+                </span>
+            </a>
+            <AuthorizeView Roles="GameMaster,Administrator">
+                <Authorized Context="gmContext">
+                    <a class="home-pick" href="gamemaster/tables">
+                        <span class="home-pick-icon"><i class="bi bi-table" aria-hidden="true"></i></span>
+                        <span>
+                            <strong>Game Tables</strong>
+                            <span class="home-pick-text">Run a session as game master</span>
+                        </span>
+                    </a>
+                </Authorized>
+            </AuthorizeView>
+        </div>
+    </Authorized>
+</AuthorizeView>
 
 <div class="build-version" data-testid="build-version" title="Threa @BuildInfo.Display">@BuildInfo.Display</div>

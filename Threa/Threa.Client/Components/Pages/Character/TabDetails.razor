@@ -1,5 +1,6 @@
 @using GameMechanics
 @using GameMechanics.Reference
+@using Threa.Client.Components.Shared
 @inject IDataPortal<SpeciesList> speciesListPortal
 
 @if (vm == null || vm.Model == null)
@@ -8,88 +9,109 @@
     return;
 }
 
-<div class="info-box">
-    <strong>Character:</strong> @vm.Model.Name
-    <span style="margin-left: 2rem;"><strong>Species:</strong> @GetSpeciesName(vm.Model.Species)</span>
-</div>
+@* Labelled field groups as in the mockup (Identity, Appearance, Game values, Story).
+   Every field keeps its binding, authorization rule and validation messages; the labels
+   are tied to their inputs. Character name and species also appear under the page title
+   (CharacterEdit); the old info-box is gone with the table it lived in. *@
 
-<table>
-    <thead>
-        <tr><th></th><th></th></tr>
-    </thead>
-    <tbody>
-        <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Name)" />
-        <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.TrueName)" />
-        <LabelRow Property="vm.GetPropertyInfo<int>(() => vm.Model.PlayerId)" />
-        <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Aliases)" />
-        
-        <tr>
-            <td>Species</td>
-            <td>
-                @if (speciesList != null)
-                {
-                    <select @bind="vm.Model.Species" @bind:after="OnSpeciesChanged" class="form-control">
-                        @foreach (var species in speciesList)
+<section class="character-section">
+    <h2>Identity</h2>
+    <div class="character-field-grid">
+        <CharacterField Property="vm.GetPropertyInfo<string>(() => vm.Model.Name)" Label="Character name" />
+        <CharacterField Property="vm.GetPropertyInfo<string>(() => vm.Model.TrueName)" Label="True name" />
+        <CharacterField Property="vm.GetPropertyInfo<string>(() => vm.Model.Aliases)" Label="Aliases" />
+
+        <div class="character-field">
+            <label class="character-field-label" for="character-species">Species</label>
+            @if (speciesList != null)
+            {
+                <select id="character-species" class="form-control" @bind="vm.Model.Species" @bind:after="OnSpeciesChanged">
+                    @foreach (var species in speciesList)
+                    {
+                        <option value="@species.Id">@species.Name</option>
+                    }
+                </select>
+                <small class="character-field-note">
+                    @{
+                        var selectedSpecies = speciesList.FirstOrDefault(s => s.Id == vm.Model.Species);
+                        if (selectedSpecies != null && selectedSpecies.AttributeModifiers.Any())
                         {
-                            <option value="@species.Id">@species.Name</option>
+                            <text>Modifiers: @string.Join(", ", selectedSpecies.AttributeModifiers.Select(m => $"{m.AttributeName} {(m.Modifier >= 0 ? "+" : "")}{m.Modifier}"))</text>
                         }
-                    </select>
-                    <small class="text-muted d-block mt-1">
-                        @{
-                            var selectedSpecies = speciesList.FirstOrDefault(s => s.Id == vm.Model.Species);
-                            if (selectedSpecies != null && selectedSpecies.AttributeModifiers.Any())
-                            {
-                                <text>Modifiers: @string.Join(", ", selectedSpecies.AttributeModifiers.Select(m => $"{m.AttributeName} {(m.Modifier >= 0 ? "+" : "")}{m.Modifier}"))</text>
-                            }
-                            else
-                            {
-                                <text>No attribute modifiers (baseline species)</text>
-                            }
+                        else
+                        {
+                            <text>No attribute modifiers (baseline species)</text>
                         }
-                    </small>
-                }
-                else
-                {
-                    <input type="text" value="@vm.Model.Species" class="form-control" disabled />
-                    <small class="text-muted">Loading species...</small>
-                }
-            </td>
-        </tr>
-        
-        <tr>
-            <td>Setting</td>
-            <td>
+                    }
+                </small>
+            }
+            else
+            {
+                <input id="character-species" type="text" value="@vm.Model.Species" class="form-control" disabled />
+                <small class="character-field-note">Loading species...</small>
+            }
+        </div>
+
+        <div class="character-field">
+            <div class="character-field-label">Setting</div>
+            <div class="character-field-value">
                 <span class="badge @(vm.Model.Setting == GameSettings.SciFi ? "bg-info" : "bg-primary")">
+                    <i class="bi @(vm.Model.Setting == GameSettings.SciFi ? "bi-cpu" : "bi-magic")" aria-hidden="true"></i>
                     @GameSettings.DisplayName(vm.Model.Setting)
                 </span>
-            </td>
-        </tr>
-        <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.SkinDescription)" />
-        <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.HairDescription)" />
-        <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Height)" />
-        <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Weight)" />
-        <TextInputRow Property="vm.GetPropertyInfo<long?>(() => vm.Model.Birthdate)" />
-        <TextInputRow Property="vm.GetPropertyInfo<int>(() => vm.Model.DamageClass)" />
-        @* Stage 15 (battle map): thermal sight sees every character in the dark unless it's cold (the GM's to set) *@
-        @if (vm.Model.CanEditIsCold())
-        {
-        <tr>
-            <td>Cold</td>
-            <td>
-                <div class="form-check">
-                    <input id="character-is-cold" type="checkbox" class="form-check-input" @bind="vm.Model.IsCold" data-testid="character-is-cold" />
-                    <label class="form-check-label" for="character-is-cold">Gives off no heat (undead, a robot): thermal sight doesn't see it</label>
-                </div>
-            </td>
-        </tr>
-        }
-        <TextInputRow Property="vm.GetPropertyInfo<string>(() => vm.Model.ImageUrl)" />
-        <LabelRow Property="vm.GetPropertyInfo<int>(() => vm.Model.XPTotal)" />
-        <TextInputRow Property="vm.GetPropertyInfo<int>(() => vm.Model.XPBanked)" />
-        <TextAreaRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Description)" />
-        <TextAreaRow Property="vm.GetPropertyInfo<string>(() => vm.Model.Notes)" />
-    </tbody>
-</table>
+            </div>
+        </div>
+
+        <div class="character-field">
+            <div class="character-field-label" id="character-player-id">Player ID</div>
+            <div class="character-field-value" aria-labelledby="character-player-id">@vm.Model.PlayerId</div>
+        </div>
+    </div>
+</section>
+
+<section class="character-section">
+    <h2>Appearance</h2>
+    <div class="character-field-grid">
+        <CharacterField Property="vm.GetPropertyInfo<string>(() => vm.Model.SkinDescription)" Label="Skin" />
+        <CharacterField Property="vm.GetPropertyInfo<string>(() => vm.Model.HairDescription)" Label="Hair" />
+        <CharacterField Property="vm.GetPropertyInfo<string>(() => vm.Model.Height)" Label="Height" />
+        <CharacterField Property="vm.GetPropertyInfo<string>(() => vm.Model.Weight)" Label="Weight" />
+        <CharacterField Property="vm.GetPropertyInfo<long?>(() => vm.Model.Birthdate)" Label="Birth date" />
+        <CharacterField Property="vm.GetPropertyInfo<string>(() => vm.Model.ImageUrl)" Label="Image URL" />
+    </div>
+</section>
+
+<section class="character-section">
+    <h2>Game values</h2>
+    <div class="character-field-grid">
+        <CharacterField Property="vm.GetPropertyInfo<int>(() => vm.Model.DamageClass)" Label="Damage class" />
+        <CharacterField Property="vm.GetPropertyInfo<int>(() => vm.Model.XPBanked)" Label="XP banked" />
+        <div class="character-field">
+            <div class="character-field-label" id="character-xp-total">XP total</div>
+            <div class="character-field-value" aria-labelledby="character-xp-total">@vm.Model.XPTotal</div>
+        </div>
+    </div>
+</section>
+
+@* Stage 15 (battle map): thermal sight sees every character in the dark unless it's cold (the GM's to set) *@
+@if (vm.Model.CanEditIsCold())
+{
+    <div class="form-check character-cold">
+        <input id="character-is-cold" type="checkbox" class="form-check-input" @bind="vm.Model.IsCold" data-testid="character-is-cold" />
+        <label class="form-check-label" for="character-is-cold">
+            <strong>Cold</strong>
+            <span class="character-cold-note">Gives off no heat (undead, a robot): thermal sight doesn't see it</span>
+        </label>
+    </div>
+}
+
+<section class="character-section">
+    <h2>Story</h2>
+    <div class="character-field-grid">
+        <CharacterField Property="vm.GetPropertyInfo<string>(() => vm.Model.Description)" Label="Description" Rows="4" />
+        <CharacterField Property="vm.GetPropertyInfo<string>(() => vm.Model.Notes)" Label="Notes" Rows="4" />
+    </div>
+</section>
 
 @code 
 {
@@ -110,12 +132,6 @@
             // Handle error - species list couldn't be loaded
             speciesList = null;
         }
-    }
-
-    private string GetSpeciesName(string speciesId)
-    {
-        var species = speciesList?.FirstOrDefault(s => s.Id == speciesId);
-        return species?.Name ?? speciesId;
     }
 
     private void OnSpeciesChanged()

@@ -39,6 +39,7 @@ else
 {
     <div class="card">
         <div class="card-body p-0">
+            <div class="table-scroll">
             <QuickGrid Items="skills" Class="table table-hover">
                 <PropertyColumn Title="Name" Property="@(p => p.Name)" Sortable="true" />
                 <PropertyColumn Title="Category" Property="@(p => p.Category)" Sortable="true" />
@@ -71,6 +72,7 @@ else
                     }
                 </TemplateColumn>
             </QuickGrid>
+            </div>
         </div>
     </div>
 }

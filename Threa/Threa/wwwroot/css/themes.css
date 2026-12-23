@@ -1,13 +1,120 @@
 /* ═══════════════════════════════════════════════════════════════════
    THREA TTRPG THEMING SYSTEM
-   Two distinct visual identities: Fantasy (Arcanum) and Sci-Fi (Neon Circuit)
+   Neutral for the pages outside a game; Fantasy (Arcanum) and Sci-Fi (Neon Circuit) for a table's pages
    ═══════════════════════════════════════════════════════════════════ */
+
+/* ═══════════════════════════════════════════════════════════════════
+   NEUTRAL THEME - every page outside a game, and the default
+   White background, warm colors, no textures or ornaments
+   ═══════════════════════════════════════════════════════════════════ */
+:root, [data-theme="neutral"] {
+  /* Typography - Inter for display and body. Cinzel is reserved for the word "Threa"
+     (the navbar brand and the home title) via .navbar-brand and .home-title-word. */
+  --font-display: 'Inter', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+
+  /* Core Colors */
+  --color-bg-primary: #FFFFFF;
+  --color-bg-secondary: #FAF6F1;
+  --color-bg-tertiary: #F3EBE2;
+  --color-text-primary: #2B2320;
+  --color-text-secondary: #6B5D55;
+  --color-text-muted: #6B5D55;
+
+  /* Accent Colors */
+  --color-accent-primary: #A63D1E;      /* Terracotta - primary buttons and links */
+  --color-accent-secondary: #1F6B66;    /* Teal - selected items, info, focus ring */
+  --color-accent-gold: #7A4F00;         /* Amber - warnings */
+  --color-accent-red: #B3261E;          /* Red - danger */
+  --color-accent-green: #2F6B3A;        /* Green - success */
+  --color-accent-blue: #1F6B66;         /* Info maps to the teal accent */
+  --color-accent-purple: #5E2A84;       /* Deep purple - meta-magic, kept readable on white */
+  --color-accent-cyan: #1F6B66;         /* Teal - info highlights */
+
+  /* Teal tints (selected items, info boxes, alerts) */
+  --color-teal-text: #1A5B57;
+  --color-teal-tint: #DDECEA;
+  --color-teal-tint-soft: #EFF6F5;
+  --color-teal-border: #A9CBC8;
+
+  /* Status tints */
+  --color-green-tint: #EAF3EB;
+  --color-amber-tint: #FBF1DD;
+  --color-red-tint: #FCEFEE;
+
+  /* UI Elements */
+  --color-card-bg: #FFFFFF;
+  --color-card-border: #E6DCD2;
+  --color-card-header-bg: #FAF6F1;
+  --color-card-header-text: #2B2320;
+  --color-input-bg: #FFFFFF;
+  --color-input-border: #94857B;
+
+  /* Header bar */
+  --color-header-bg: #FFFFFF;
+  --color-header-text: #2B2320;
+
+  /* Sidebar / Nav */
+  --color-sidebar-bg: #FAF6F1;
+  --color-nav-text: #2B2320;
+  --color-nav-text-hover: #1A5B57;
+  --color-nav-active-bg: #DDECEA;
+  --color-nav-hover-bg: #F0E7DD;
+
+  /* Status Colors */
+  --color-health-full: #2F6B3A;
+  --color-health-mid: #7A4F00;
+  --color-health-low: #B3261E;
+  --color-fatigue: #1F6B66;
+  --color-vitality: #B3261E;
+  --color-ap: #7A4F00;
+
+  /* Effects & Decorations - the neutral theme is flat: 1px borders, no shadows, no textures */
+  --shadow-card: none;
+  --shadow-inset: none;
+  --border-radius: 6px;
+  --border-style: 1px solid var(--color-card-border);
+  --border-radius-card: 8px;
+
+  /* Background */
+  --bg-image: none;
+  --bg-overlay: none;
+
+  /* Tab styling - underline tabs (see the .tab-buttons rules below) */
+  --tab-active-bg: transparent;
+  --tab-active-text: #1F6B66;
+  --tab-inactive-bg: transparent;
+  --tab-inactive-text: #6B5D55;
+  --tab-border: #C9BBAF;
+
+  /* Button styling */
+  --btn-primary-bg: #A63D1E;
+  --btn-primary-text: #FFFFFF;
+  --btn-danger-bg: #FFFFFF;
+  --btn-success-bg: #FFFFFF;
+  --btn-info-bg: #FFFFFF;
+  --btn-warning-bg: #FFFFFF;
+
+  /* Progress bar styling */
+  --progress-bg: #F3EBE2;
+  --progress-fat-color: #1F6B66;
+  --progress-vit-color: #B3261E;
+  --progress-damage-color: #B3261E;
+  --progress-healing-color: #2F6B3A;
+
+  /* app.css base colours (per theme, so fantasy and sci-fi keep their present look) */
+  --color-link: #A63D1E;
+  --color-btn-primary-bg: #A63D1E;
+  --color-btn-primary-border: #A63D1E;
+  --color-btn-primary-text: #FFFFFF;
+}
 
 /* ═══════════════════════════════════════════════════════════════════
    ARCANUM THEME - Fantasy/Medieval
    Aged parchment, illuminated manuscript flourishes, worn leather
    ═══════════════════════════════════════════════════════════════════ */
-:root, [data-theme="fantasy"] {
+[data-theme="fantasy"] {
   /* Typography */
   --font-display: 'Cinzel', 'Palatino Linotype', serif;
   --font-body: 'Crimson Text', 'Palatino Linotype', serif;
@@ -89,6 +196,12 @@
   --progress-vit-color: #8b0000;
   --progress-damage-color: #dc3545;
   --progress-healing-color: #198754;
+
+  /* app.css base colours (kept so fantasy looks exactly as before) */
+  --color-link: #006bb7;
+  --color-btn-primary-bg: #1b6ec2;
+  --color-btn-primary-border: #1861ac;
+  --color-btn-primary-text: #fff;
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -182,6 +295,12 @@
   --glow-primary: 0 0 10px var(--color-accent-primary);
   --glow-secondary: 0 0 10px var(--color-accent-secondary);
   --border-glow: 0 0 5px var(--color-accent-primary);
+
+  /* app.css base colours (kept so sci-fi looks exactly as before) */
+  --color-link: #006bb7;
+  --color-btn-primary-bg: #1b6ec2;
+  --color-btn-primary-border: #1861ac;
+  --color-btn-primary-text: #fff;
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -951,7 +1070,8 @@ h1, h2, h3, h4, h5, h6 {
   }
 
   /* Section headers in the dropdown */
-  .full-width-mode .navbar-toggler:checked ~ .nav-scrollable .text-light {
+  .full-width-mode .navbar-toggler:checked ~ .nav-scrollable .text-light,
+  .full-width-mode .navbar-toggler:checked ~ .nav-scrollable .nav-section-title {
     color: var(--color-header-text) !important;
   }
 }
@@ -2242,4 +2362,984 @@ h1, h2, h3, h4, h5, h6 {
 /* Cost-aware dimming for combat tiles (insufficient AP/FAT or passive-only defense) */
 .combat-tile-dimmed {
     opacity: 0.65;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   NEUTRAL THEME - out-of-game pages (the default)
+   White background, warm neutrals, 1px borders, no textures, overlays,
+   shadows or ornaments. Values mirror the approved .mockups/ HTML.
+   No uppercase and no letter-spacing on buttons, tabs, badges, card and
+   modal headers (the shared rules above set them, so they are overridden).
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* --- Focus: teal ring on everything focusable --- */
+[data-theme="neutral"] :is(a, button, .btn, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 3px solid #1F6B66;
+  outline-offset: 2px;
+}
+
+/* The app.css focus ring is a blue box-shadow; neutral uses the outline above */
+[data-theme="neutral"] .btn:focus,
+[data-theme="neutral"] .btn:active:focus,
+[data-theme="neutral"] .btn-link.nav-link:focus,
+[data-theme="neutral"] .form-control:focus,
+[data-theme="neutral"] .form-check-input:focus {
+  box-shadow: none;
+}
+
+/* --- Headings --- */
+[data-theme="neutral"] :where(.content) :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
+}
+
+[data-theme="neutral"] :where(.content) h1 {
+  font-size: 1.75rem;
+  font-weight: 700;
+}
+
+/* --- Links (the :where keeps component colours, such as the brand's, stronger) --- */
+[data-theme="neutral"] a:where(:not(.btn):not(.nav-link):not(.dropdown-item)) {
+  color: #A63D1E;
+}
+
+[data-theme="neutral"] a:where(:not(.btn):not(.nav-link):not(.dropdown-item)):hover {
+  color: #7F2C13;
+}
+
+/* --- Buttons --- */
+[data-theme="neutral"] .btn {
+  font-family: var(--font-body);
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 600;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* Primary: solid terracotta */
+[data-theme="neutral"] .btn-primary {
+  background-color: #A63D1E;
+  border-color: #A63D1E;
+  color: #FFFFFF;
+}
+
+[data-theme="neutral"] .btn-primary:hover,
+[data-theme="neutral"] .btn-primary:focus-visible {
+  background-color: #8A3017;
+  border-color: #8A3017;
+  color: #FFFFFF;
+}
+
+/* Secondary and outline variants: outlined on white */
+[data-theme="neutral"] .btn-secondary {
+  background-color: #FFFFFF;
+  border-color: #A63D1E;
+  color: #A63D1E;
+}
+
+[data-theme="neutral"] .btn-secondary:hover,
+[data-theme="neutral"] .btn-secondary:focus-visible {
+  background-color: #FAF6F1;
+  border-color: #A63D1E;
+  color: #A63D1E;
+}
+
+[data-theme="neutral"] .btn-outline-primary,
+[data-theme="neutral"] .btn-outline-secondary {
+  border-color: #A63D1E;
+  color: #A63D1E;
+  background-color: transparent;
+}
+
+[data-theme="neutral"] .btn-outline-primary:hover,
+[data-theme="neutral"] .btn-outline-secondary:hover,
+[data-theme="neutral"] .btn-outline-primary:focus-visible,
+[data-theme="neutral"] .btn-outline-secondary:focus-visible {
+  background-color: #FAF6F1;
+  border-color: #A63D1E;
+  color: #A63D1E;
+}
+
+/* Success/warning/info/danger: outlined in their own colour, so a red button
+   is never mistaken for the terracotta primary */
+[data-theme="neutral"] .btn-success {
+  background-color: #FFFFFF;
+  border-color: #2F6B3A;
+  color: #2F6B3A;
+}
+
+[data-theme="neutral"] .btn-success:hover,
+[data-theme="neutral"] .btn-success:focus-visible {
+  background-color: #EAF3EB;
+  border-color: #2F6B3A;
+  color: #2F6B3A;
+}
+
+[data-theme="neutral"] .btn-warning {
+  background-color: #FFFFFF;
+  border-color: #7A4F00;
+  color: #7A4F00;
+}
+
+[data-theme="neutral"] .btn-warning:hover,
+[data-theme="neutral"] .btn-warning:focus-visible {
+  background-color: #FBF1DD;
+  border-color: #7A4F00;
+  color: #7A4F00;
+}
+
+[data-theme="neutral"] .btn-info {
+  background-color: #FFFFFF;
+  border-color: #1F6B66;
+  color: #1F6B66;
+}
+
+[data-theme="neutral"] .btn-info:hover,
+[data-theme="neutral"] .btn-info:focus-visible {
+  background-color: #EFF6F5;
+  border-color: #1F6B66;
+  color: #1F6B66;
+}
+
+[data-theme="neutral"] .btn-danger {
+  background-color: #FFFFFF;
+  border-color: #B3261E;
+  color: #B3261E;
+}
+
+[data-theme="neutral"] .btn-danger:hover,
+[data-theme="neutral"] .btn-danger:focus-visible {
+  background-color: #FCEFEE;
+  border-color: #B3261E;
+  color: #B3261E;
+}
+
+[data-theme="neutral"] .btn-outline-success {
+  border-color: #2F6B3A;
+  color: #2F6B3A;
+}
+
+[data-theme="neutral"] .btn-outline-success:hover {
+  background-color: #EAF3EB;
+  border-color: #2F6B3A;
+  color: #2F6B3A;
+}
+
+[data-theme="neutral"] .btn-outline-warning {
+  border-color: #7A4F00;
+  color: #7A4F00;
+}
+
+[data-theme="neutral"] .btn-outline-warning:hover {
+  background-color: #FBF1DD;
+  border-color: #7A4F00;
+  color: #7A4F00;
+}
+
+[data-theme="neutral"] .btn-outline-info {
+  border-color: #1F6B66;
+  color: #1F6B66;
+}
+
+[data-theme="neutral"] .btn-outline-info:hover {
+  background-color: #EFF6F5;
+  border-color: #1F6B66;
+  color: #1F6B66;
+}
+
+[data-theme="neutral"] .btn-outline-danger {
+  border-color: #B3261E;
+  color: #B3261E;
+}
+
+[data-theme="neutral"] .btn-outline-danger:hover {
+  background-color: #FCEFEE;
+  border-color: #B3261E;
+  color: #B3261E;
+}
+
+[data-theme="neutral"] .btn-outline-light {
+  border-color: #C9BBAF;
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .btn-outline-light:hover {
+  background-color: #FAF6F1;
+  border-color: #C9BBAF;
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .btn-outline-dark {
+  border-color: #2B2320;
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .btn-outline-dark:hover {
+  background-color: #FAF6F1;
+  border-color: #2B2320;
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .btn-link {
+  color: #A63D1E;
+}
+
+[data-theme="neutral"] .btn-link:hover {
+  color: #7F2C13;
+}
+
+/* A selected toggle: .btn-secondary alone looks like .btn-outline-secondary here */
+[data-theme="neutral"] .btn-secondary:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background-color: #DDECEA;
+  border-color: #1F6B66;
+  color: #1A5B57;
+}
+
+/* Disabled buttons: warm grey, clearly not actionable */
+[data-theme="neutral"] .btn:disabled,
+[data-theme="neutral"] .btn.disabled,
+[data-theme="neutral"] .btn[disabled] {
+  background-color: #F3EBE2;
+  border-color: #C9BBAF;
+  color: #6B5D55;
+  opacity: 1;
+}
+
+/* A <button> with no class at all (pages should use .btn). One with any class is styled by it:
+   .btn-close, .accordion-button, .nav-link, rz-*, ... */
+[data-theme="neutral"] .content button:not([class]) {
+  font-family: var(--font-body);
+  font-size: 1rem;
+  color: #2B2320;
+  background-color: #FFFFFF;
+  border: 1px solid #C9BBAF;
+  border-radius: 6px;
+  padding: 0.375rem 0.75rem;
+  cursor: pointer;
+}
+
+[data-theme="neutral"] .content button:not([class]):hover {
+  background-color: #FAF6F1;
+  border-color: #A63D1E;
+  color: #A63D1E;
+}
+
+/* --- Tabs: underline style as in the mockup --- */
+[data-theme="neutral"] .tab-buttons {
+  border-bottom: 1px solid #C9BBAF;
+  flex-wrap: wrap;
+  gap: 0 4px;
+}
+
+[data-theme="neutral"] .tab-buttons button,
+[data-theme="neutral"] .tab-buttons .tab-link {
+  background-color: transparent;
+  color: #6B5D55;
+  font-family: var(--font-body);
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 1rem;
+  font-weight: 400;
+  border: none;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  margin-right: 0;
+  margin-bottom: -1px;
+  padding: 0 clamp(8px, 1.5vw, 14px);
+  min-height: 44px;
+}
+
+[data-theme="neutral"] .tab-buttons button.active,
+[data-theme="neutral"] .tab-buttons .tab-link.active {
+  background-color: transparent;
+  color: #1F6B66;
+  font-weight: 600;
+  border-bottom: 3px solid #1F6B66;
+}
+
+[data-theme="neutral"] .tab-buttons button:hover:not(.active),
+[data-theme="neutral"] .tab-buttons .tab-link:hover:not(.active) {
+  background-color: transparent;
+  color: #2B2320;
+}
+
+/* Underline tabs sit on the page, not in a bordered panel */
+[data-theme="neutral"] .tab-content {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+}
+
+/* --- Cards --- */
+[data-theme="neutral"] .card {
+  background: #FFFFFF;
+  border: 1px solid #E6DCD2;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+[data-theme="neutral"] .card-header {
+  background: #FAF6F1;
+  color: #2B2320;
+  font-family: var(--font-body);
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 600;
+  border-bottom: 1px solid #E6DCD2;
+}
+
+/* --- Modals --- */
+[data-theme="neutral"] .modal-content {
+  background: #FFFFFF;
+  border: 1px solid #E6DCD2;
+  border-radius: 8px;
+}
+
+[data-theme="neutral"] .modal-header {
+  background: #FAF6F1;
+  color: #2B2320;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 600;
+  border-bottom: 1px solid #E6DCD2;
+}
+
+[data-theme="neutral"] .modal-footer {
+  border-top: 1px solid #E6DCD2;
+}
+
+/* text-white on those headers would be white-on-tint: keep the header colour */
+[data-theme="neutral"] :is(.card-header, .modal-header).text-white,
+[data-theme="neutral"] :is(.card-header, .modal-header) .text-white {
+  color: inherit !important;
+}
+
+/* Headers carrying a Bootstrap background utility stay readable on white:
+   tint background + dark text instead of the solid utility colour. */
+[data-theme="neutral"] :is(.card-header, .modal-header).bg-danger {
+  background-color: #FCEFEE !important;
+  color: #B3261E !important;
+  border-bottom: 1px solid #E6DCD2 !important;
+}
+
+[data-theme="neutral"] :is(.card-header, .modal-header).bg-success {
+  background-color: #EAF3EB !important;
+  color: #2F6B3A !important;
+  border-bottom: 1px solid #E6DCD2 !important;
+}
+
+[data-theme="neutral"] :is(.card-header, .modal-header).bg-warning {
+  background-color: #FBF1DD !important;
+  color: #7A4F00 !important;
+  border-bottom: 1px solid #E6DCD2 !important;
+}
+
+[data-theme="neutral"] :is(.card-header, .modal-header).bg-info {
+  background-color: #EFF6F5 !important;
+  color: #1A5B57 !important;
+  border-bottom: 1px solid #E6DCD2 !important;
+}
+
+[data-theme="neutral"] :is(.card-header, .modal-header).bg-primary {
+  background-color: #A63D1E !important;
+  color: #FFFFFF !important;
+  border-bottom: 1px solid #E6DCD2 !important;
+}
+
+[data-theme="neutral"] :is(.card-header, .modal-header).bg-secondary {
+  background-color: #FAF6F1 !important;
+  color: #2B2320 !important;
+  border-bottom: 1px solid #E6DCD2 !important;
+}
+
+[data-theme="neutral"] :is(.card-header, .modal-header).bg-dark {
+  background-color: #2B2320 !important;
+  color: #FFFFFF !important;
+  border-bottom: 1px solid #E6DCD2 !important;
+}
+
+[data-theme="neutral"] :is(.card-header, .modal-header).bg-light {
+  background-color: #FFFFFF !important;
+  color: #2B2320 !important;
+  border-bottom: 1px solid #E6DCD2 !important;
+}
+
+/* --- Radzen dialogs --- */
+[data-theme="neutral"] .rz-dialog {
+  background: #FFFFFF !important;
+  color: #2B2320 !important;
+  border: 1px solid #E6DCD2 !important;
+  border-radius: 8px;
+}
+
+[data-theme="neutral"] .rz-dialog-titlebar {
+  background: #FAF6F1 !important;
+  color: #2B2320 !important;
+  border-bottom: 1px solid #E6DCD2 !important;
+}
+
+[data-theme="neutral"] .rz-dialog-content {
+  background: #FFFFFF !important;
+  color: #2B2320 !important;
+}
+
+[data-theme="neutral"] .rz-dialog-footer {
+  background: #FFFFFF !important;
+  border-top: 1px solid #E6DCD2 !important;
+}
+
+/* --- Radzen palette: its own is indigo and pink with uppercase tabs and buttons --- */
+html[data-theme="neutral"] {
+  --rz-primary: #A63D1E;
+  --rz-primary-light: #B9573A;
+  --rz-primary-lighter: #F3EBE2;
+  --rz-primary-dark: #8A3017;
+  --rz-primary-darker: #7F2C13;
+  --rz-on-primary-lighter: #A63D1E;
+  --rz-secondary: #1F6B66;
+  --rz-secondary-light: #3B827D;
+  --rz-secondary-lighter: #DDECEA;
+  --rz-secondary-dark: #1A5B57;
+  --rz-secondary-darker: #164C49;
+  --rz-on-secondary-lighter: #1A5B57;
+  --rz-tabs-tab-text-transform: none;
+  --rz-tabs-tab-letter-spacing: normal;
+  --rz-text-button-text-transform: none;
+  --rz-text-button-letter-spacing: normal;
+  --rz-badge-text-transform: none;
+}
+
+[data-theme="neutral"] :is(.rz-button, .rz-tabview-title, .rz-tabview-nav li, .rz-tabview-nav a, .rz-tabview-nav button, .rz-pager *) {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+[data-theme="neutral"] .rz-tabview-nav {
+  flex-wrap: wrap;
+}
+
+/* --- Tables (mockup .t): rounded box, panel-coloured head, thin row rules --- */
+[data-theme="neutral"] :is(.table, .quickgrid, .quick-grid),
+[data-theme="neutral"] .content table {
+  --bs-table-bg: transparent;
+  --bs-table-striped-bg: #FAF6F1;
+  --bs-table-striped-color: #2B2320;
+  --bs-table-hover-bg: #F3EBE2;
+  --bs-table-hover-color: #2B2320;
+  --bs-table-border-color: #E6DCD2;
+  --bs-table-color: #2B2320;
+  color: #2B2320;
+  background-color: transparent;
+  border: 1px solid #E6DCD2;
+  border-radius: 8px;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: clip;
+}
+
+[data-theme="neutral"] :is(.table, .quickgrid, .quick-grid) > :not(caption) > * > *,
+[data-theme="neutral"] .content table > :not(caption) > * > * {
+  padding: 12px 16px;
+  border-bottom: 1px solid #E6DCD2;
+  color: #2B2320;
+  background-color: transparent;
+}
+
+/* QuickGrid's own stylesheet squeezes its cells and is more specific than the rule above */
+[data-theme="neutral"] .content table.quickgrid[theme] > tbody > tr > td {
+  padding: 12px 16px;
+}
+
+[data-theme="neutral"] .table thead th,
+[data-theme="neutral"] .content table thead th {
+  background-color: #FAF6F1;
+  color: #6B5D55;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+[data-theme="neutral"] .table tbody tr:last-child > *,
+[data-theme="neutral"] .content table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+[data-theme="neutral"] .table-striped > tbody > tr:nth-of-type(odd) > * {
+  background-color: #FAF6F1;
+  color: #2B2320;
+}
+
+/* Tables inside cards: the card already provides the frame */
+[data-theme="neutral"] .card :is(.table, .quickgrid, .quick-grid),
+[data-theme="neutral"] .card table {
+  border: none;
+  border-radius: 0;
+}
+
+/* A total/summary row inside a table reads as a panel, as in the mockup */
+[data-theme="neutral"] .table tfoot td,
+[data-theme="neutral"] .table tfoot th,
+[data-theme="neutral"] .content table tfoot td,
+[data-theme="neutral"] .content table tfoot th {
+  background-color: #FAF6F1;
+  border-bottom: 0;
+}
+
+/* --- Forms --- */
+[data-theme="neutral"] .form-control,
+[data-theme="neutral"] .form-select {
+  background-color: #FFFFFF;
+  border: 1px solid #94857B;
+  border-radius: 6px;
+  color: #2B2320;
+  font-family: var(--font-body);
+  padding: 9px 12px;
+  min-height: 44px;
+}
+
+/* Room for the arrow, and long options don't widen the page */
+[data-theme="neutral"] .form-select {
+  max-width: 100%;
+  padding-right: 2.25rem;
+}
+
+[data-theme="neutral"] .form-control:focus,
+[data-theme="neutral"] .form-select:focus {
+  background-color: #FFFFFF;
+  border-color: #1F6B66;
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .form-control::placeholder {
+  color: #6B5D55;
+  opacity: 1;
+}
+
+[data-theme="neutral"] .form-check-input {
+  background-color: #FFFFFF;
+  border: 1px solid #94857B;
+}
+
+[data-theme="neutral"] .form-check-input:checked {
+  background-color: #1F6B66;
+  border-color: #1F6B66;
+}
+
+[data-theme="neutral"] .form-check-input:focus {
+  border-color: #1F6B66;
+}
+
+[data-theme="neutral"] .form-label,
+[data-theme="neutral"] label {
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .form-text {
+  color: #6B5D55;
+}
+
+[data-theme="neutral"] .input-group-text {
+  background-color: #F3EBE2;
+  border-color: #94857B;
+  color: #2B2320;
+}
+
+/* Inputs without a class (TextInputRow, TextAreaRow, InputText only adds valid/modified).
+   Full width with no intrinsic width of their own, so forms fit a phone. */
+[data-theme="neutral"] .content :is(input:is(:not([type]), [type="text"], [type="password"], [type="number"], [type="email"], [type="url"], [type="search"]), textarea):not([class*="form-control"]):not([class*="rz-"]) {
+  width: 100%;
+  max-width: 30rem;
+  min-height: 44px;
+  padding: 9px 12px;
+  background-color: #FFFFFF;
+  border: 1px solid #94857B;
+  border-radius: 6px;
+  color: #2B2320;
+  font-family: var(--font-body);
+}
+
+/* The edit forms are two-column tables with .info-box section titles, in a row or just before the table: on a phone the label goes above its field */
+@media (max-width: 640.98px) {
+  [data-theme="neutral"] .content :is(.info-box + table.table-sm, table:has(> tbody > tr > td > .info-box)),
+  [data-theme="neutral"] .content :is(.info-box + table.table-sm, table:has(> tbody > tr > td > .info-box)) > tbody,
+  [data-theme="neutral"] .content :is(.info-box + table.table-sm, table:has(> tbody > tr > td > .info-box)) > tbody > tr,
+  [data-theme="neutral"] .content :is(.info-box + table.table-sm, table:has(> tbody > tr > td > .info-box)) > tbody > tr > td {
+    display: block;
+    width: auto;
+  }
+
+  [data-theme="neutral"] .content :is(.info-box + table.table-sm, table:has(> tbody > tr > td > .info-box)) > thead {
+    display: none;
+  }
+
+  [data-theme="neutral"] .content :is(.info-box + table.table-sm, table:has(> tbody > tr > td > .info-box)) > tbody > tr > td {
+    padding: 8px 4px;
+  }
+
+  [data-theme="neutral"] .content :is(.info-box + table.table-sm, table:has(> tbody > tr > td > .info-box)) > tbody > tr > td:not(:last-child) {
+    padding-bottom: 0;
+    border-bottom: 0;
+    font-weight: 600;
+  }
+}
+
+/* --- Badges: tint + dark text, no uppercase, no letter-spacing --- */
+[data-theme="neutral"] .badge {
+  font-family: var(--font-body);
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 600;
+  border-radius: 6px;
+}
+
+[data-theme="neutral"] .badge.bg-primary {
+  background-color: #F3EBE2 !important;
+  color: #2B2320 !important;
+}
+
+[data-theme="neutral"] .badge.bg-info {
+  background-color: #DDECEA !important;
+  color: #1A5B57 !important;
+}
+
+[data-theme="neutral"] .badge.bg-success {
+  background-color: #EAF3EB !important;
+  color: #2F6B3A !important;
+}
+
+[data-theme="neutral"] .badge.bg-warning {
+  background-color: #FBF1DD !important;
+  color: #7A4F00 !important;
+}
+
+[data-theme="neutral"] .badge.bg-danger {
+  background-color: #FCEFEE !important;
+  color: #B3261E !important;
+}
+
+[data-theme="neutral"] .badge.bg-secondary {
+  background-color: #FAF6F1 !important;
+  color: #2B2320 !important;
+}
+
+[data-theme="neutral"] .badge.bg-light {
+  background-color: #F3EBE2 !important;
+  color: #2B2320 !important;
+}
+
+[data-theme="neutral"] .badge.bg-dark {
+  background-color: #2B2320 !important;
+  color: #FFFFFF !important;
+}
+
+/* The white close button is for solid headers and badges; most are pale tints here */
+[data-theme="neutral"] :is(.modal-header, .card-header):not(.bg-primary):not(.bg-dark) .btn-close-white,
+[data-theme="neutral"] .badge:not(.bg-dark) .btn-close-white {
+  filter: none;
+}
+
+/* --- Alerts: tint background, dark coloured text --- */
+[data-theme="neutral"] .alert {
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+
+[data-theme="neutral"] .alert-success {
+  background-color: #EAF3EB;
+  color: #2F6B3A;
+}
+
+[data-theme="neutral"] .alert-warning {
+  background-color: #FBF1DD;
+  color: #7A4F00;
+}
+
+[data-theme="neutral"] .alert-danger {
+  background-color: #FCEFEE;
+  color: #B3261E;
+}
+
+[data-theme="neutral"] .alert-info {
+  background-color: #EFF6F5;
+  border-color: #A9CBC8;
+  color: #1A5B57;
+}
+
+[data-theme="neutral"] .alert .alert-link {
+  color: inherit;
+}
+
+/* --- Info box --- */
+[data-theme="neutral"] .info-box {
+  background-color: #FAF6F1;
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .card-header-purple {
+  background-color: #FAF6F1 !important;
+  color: #5E2A84 !important;
+}
+
+/* --- List groups --- */
+[data-theme="neutral"] .list-group-item {
+  background-color: #FFFFFF;
+  border-color: #E6DCD2;
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .list-group-item:hover {
+  background-color: #FAF6F1;
+}
+
+[data-theme="neutral"] .list-group-item.active {
+  background-color: #DDECEA;
+  border-color: #A9CBC8;
+  color: #1A5B57;
+}
+
+[data-theme="neutral"] .list-group-item-action:hover,
+[data-theme="neutral"] .list-group-item-action:focus {
+  background-color: #FAF6F1;
+  color: #2B2320;
+}
+
+/* --- Nav pills / tabs --- */
+[data-theme="neutral"] .nav-pills .nav-link {
+  color: #2B2320;
+  border-radius: 6px;
+}
+
+[data-theme="neutral"] .nav-pills .nav-link:hover {
+  background-color: #F0E7DD;
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .nav-pills .nav-link.active {
+  background-color: #DDECEA;
+  color: #1A5B57;
+  font-weight: 600;
+}
+
+[data-theme="neutral"] .nav-tabs {
+  border-bottom: 1px solid #C9BBAF;
+}
+
+[data-theme="neutral"] .nav-tabs .nav-link {
+  color: #6B5D55;
+  border: none;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+  background-color: transparent;
+}
+
+[data-theme="neutral"] .nav-tabs .nav-link.active {
+  color: #1F6B66;
+  font-weight: 600;
+  border-bottom: 3px solid #1F6B66;
+  background-color: transparent;
+}
+
+/* --- Dropdowns --- */
+[data-theme="neutral"] .dropdown-menu {
+  background-color: #FFFFFF;
+  border: 1px solid #E6DCD2;
+  border-radius: 6px;
+}
+
+[data-theme="neutral"] .dropdown-item {
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .dropdown-item:hover,
+[data-theme="neutral"] .dropdown-item:focus {
+  background-color: #FAF6F1;
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .dropdown-item.active,
+[data-theme="neutral"] .dropdown-item:active {
+  background-color: #DDECEA;
+  color: #1A5B57;
+}
+
+[data-theme="neutral"] .dropdown-divider {
+  border-color: #E6DCD2;
+}
+
+/* --- Pagination --- */
+[data-theme="neutral"] .page-link {
+  color: #A63D1E;
+  background-color: #FFFFFF;
+  border-color: #E6DCD2;
+}
+
+[data-theme="neutral"] .page-link:hover {
+  color: #7F2C13;
+  background-color: #FAF6F1;
+  border-color: #C9BBAF;
+}
+
+[data-theme="neutral"] .page-link:focus {
+  box-shadow: none;
+}
+
+[data-theme="neutral"] .page-item.active .page-link {
+  background-color: #DDECEA;
+  border-color: #A9CBC8;
+  color: #1A5B57;
+}
+
+[data-theme="neutral"] .page-item.disabled .page-link {
+  background-color: #FAF6F1;
+  border-color: #E6DCD2;
+  color: #6B5D55;
+}
+
+/* --- Accordions --- */
+[data-theme="neutral"] .accordion-item {
+  background-color: #FFFFFF;
+  border: 1px solid #E6DCD2;
+}
+
+[data-theme="neutral"] .accordion-button {
+  background-color: #FAF6F1;
+  color: #2B2320;
+}
+
+[data-theme="neutral"] .accordion-button:not(.collapsed) {
+  background-color: #EFF6F5;
+  color: #1A5B57;
+  box-shadow: none;
+}
+
+[data-theme="neutral"] .accordion-button:focus {
+  border-color: #A9CBC8;
+  box-shadow: none;
+}
+
+[data-theme="neutral"] .accordion-body {
+  background-color: #FFFFFF;
+  color: #2B2320;
+}
+
+/* --- Tooltips: dark bubble, white text (readable on any page background) --- */
+[data-theme="neutral"] .tooltip-inner {
+  background-color: #2B2320;
+  color: #FFFFFF;
+}
+
+[data-theme="neutral"] .bs-tooltip-top .tooltip-arrow::before,
+[data-theme="neutral"] .bs-tooltip-auto[data-popper-placement^="top"] .tooltip-arrow::before {
+  border-top-color: #2B2320;
+}
+
+[data-theme="neutral"] .bs-tooltip-bottom .tooltip-arrow::before,
+[data-theme="neutral"] .bs-tooltip-auto[data-popper-placement^="bottom"] .tooltip-arrow::before {
+  border-bottom-color: #2B2320;
+}
+
+[data-theme="neutral"] .bs-tooltip-start .tooltip-arrow::before,
+[data-theme="neutral"] .bs-tooltip-auto[data-popper-placement^="left"] .tooltip-arrow::before {
+  border-left-color: #2B2320;
+}
+
+[data-theme="neutral"] .bs-tooltip-end .tooltip-arrow::before,
+[data-theme="neutral"] .bs-tooltip-auto[data-popper-placement^="right"] .tooltip-arrow::before {
+  border-right-color: #2B2320;
+}
+
+/* --- Popovers --- */
+[data-theme="neutral"] .popover {
+  background-color: #FFFFFF;
+  border: 1px solid #E6DCD2;
+  border-radius: 8px;
+}
+
+[data-theme="neutral"] .popover-header {
+  background-color: #FAF6F1;
+  color: #2B2320;
+  border-bottom: 1px solid #E6DCD2;
+}
+
+[data-theme="neutral"] .popover-body {
+  color: #2B2320;
+}
+
+/* --- Bootstrap colour utilities: readable on white and on the neutral palette --- */
+[data-theme="neutral"] .text-primary {
+  color: #A63D1E !important;
+}
+
+[data-theme="neutral"] .text-success {
+  color: #2F6B3A !important;
+}
+
+[data-theme="neutral"] .text-danger {
+  color: #B3261E !important;
+}
+
+[data-theme="neutral"] .text-warning {
+  color: #7A4F00 !important;
+}
+
+[data-theme="neutral"] .text-info {
+  color: #1F6B66 !important;
+}
+
+[data-theme="neutral"] .text-secondary {
+  color: #6B5D55 !important;
+}
+
+[data-theme="neutral"] .bg-light {
+  background-color: #FAF6F1 !important;
+  color: #2B2320;
+}
+
+/* Wide tables scroll inside their own box (pages wrap tables in .table-scroll),
+   so no out-of-game page scrolls sideways on phones */
+.table-scroll {
+  overflow-x: auto;
+}
+
+/* --- Character editor field groups (CharacterField component and TabDetails) --- */
+.character-section {
+  margin-bottom: 32px;
+}
+
+.character-section > h2 {
+  margin: 0 0 14px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.character-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 18px 24px;
+}
+
+.character-field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.character-field-value {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--color-text-primary);
+}
+
+.character-field-note {
+  display: block;
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--color-text-muted);
 }

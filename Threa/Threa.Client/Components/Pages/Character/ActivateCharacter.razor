@@ -14,7 +14,10 @@
 
 <h3>Activate Character</h3>
 
-<div class="alert-danger">@Threa.Services.UserErrors.For(vm)</div>
+@if (!string.IsNullOrEmpty(Threa.Services.UserErrors.For(vm)))
+{
+    <div class="alert alert-danger">@Threa.Services.UserErrors.For(vm)</div>
+}
 
 @if (vm.Model == null)
 {
@@ -44,6 +47,7 @@ else
     <div class="mb-3">
         <h5>Character Summary</h5>
         <table class="table table-sm">
+            <tbody>
             <tr>
                 <th>Name</th>
                 <td>@vm.Model.Name</td>
@@ -60,6 +64,7 @@ else
                 <th>Weight</th>
                 <td>@vm.Model.Weight</td>
             </tr>
+            </tbody>
         </table>
     </div>
 

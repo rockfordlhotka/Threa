@@ -5,18 +5,18 @@
     return;
 }
 
-<div class="info-box">
-    <strong>Character:</strong> @vm.Model.Name
-    <span style="margin-left: 2rem;"><strong>Species:</strong> @vm.Model.Species</span>
-</div>
-
+@* The three states: creating (info + reroll), playable, playable as GM. Character name and
+   species appear under the page title (CharacterEdit); the old info-box is gone with it. *@
 @if (!vm.Model.IsPlayable)
 {
     <div class="alert alert-info">
+        <i class="bi bi-info-circle" aria-hidden="true"></i>
         You can adjust attribute values during character creation, but the total sum must remain @vm.Model.AttributeList.InitialSum.
     </div>
-    <div style="margin-bottom: 1rem;">
-        <button @onclick="RerollAttributes" class="btn btn-secondary">Reroll Attributes</button>
+    <div class="reroll-row">
+        <button @onclick="RerollAttributes" class="btn btn-secondary">
+            <i class="bi bi-dice-5" aria-hidden="true"></i> Reroll Attributes
+        </button>
     </div>
 }
 else if (vm.Model.AttributeList.Any(a => a.IsBaseValueEditable))
@@ -32,79 +32,101 @@ else
     </div>
 }
 
-<table>
-    <thead>
-        <tr>
-            <th>Attribute</th>
-            <th>Base</th>
-            <th>Modifier</th>
-            <th>Final Value</th>
-        </tr>
-    </thead>
-    <tbody>
-        @foreach (var item in vm.Model.AttributeList)
-        {
-            <tr>
-                <td>@GetAttributeDisplayName(item.Name)</td>
-                <td>
-                    @if (item.IsBaseValueEditable)
-                    {
-                        var creationRange = item.InCreation && !vm.Model.IsNpc;
-                        <input type="number"
-                               @bind="item.BaseValue"
-                               @bind:event="oninput"
-                               min="@(creationRange ? (int?)GameMechanics.GameRules.MinAttributeBase : null)"
-                               max="@(creationRange ? (int?)GameMechanics.GameRules.MaxAttributeBase : null)"
-                               style="width: 60px;" />
-                        @foreach (var rule in item.BrokenRulesCollection)
-                        {
-                            <div class="small text-negative">@rule.Description</div>
-                        }
-                    }
-                    else
-                    {
-                        @item.BaseValue
-                    }
-                </td>
-                <td style="text-align: center;">
-                    @if (item.SpeciesModifier != 0)
-                    {
-                        <span class="@(item.SpeciesModifier > 0 ? "text-positive" : "text-negative")">
-                            @(item.SpeciesModifier > 0 ? "+" : "")@item.SpeciesModifier
+@* Attribute table beside the Fatigue/Vitality pool table; the pool table drops below on phones *@
+<div class="attribute-layout">
+    <div class="attribute-table-scroll">
+        <table class="table attribute-table">
+            <thead>
+                <tr>
+                    <th>Attribute</th>
+                    <th>Base</th>
+                    <th>Modifier</th>
+                    <th>Final Value</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in vm.Model.AttributeList)
+                {
+                    <tr>
+                        <td>@GetAttributeDisplayName(item.Name)</td>
+                        <td>
+                            @if (item.IsBaseValueEditable)
+                            {
+                                var creationRange = item.InCreation && !vm.Model.IsNpc;
+                                <input type="number"
+                                       class="form-control attribute-input"
+                                       @bind="item.BaseValue"
+                                       @bind:event="oninput"
+                                       min="@(creationRange ? (int?)GameMechanics.GameRules.MinAttributeBase : null)"
+                                       max="@(creationRange ? (int?)GameMechanics.GameRules.MaxAttributeBase : null)"
+                                       aria-label="@GetAttributeDisplayName(item.Name) base" />
+                                @foreach (var rule in item.BrokenRulesCollection)
+                                {
+                                    <div class="small text-negative">@rule.Description</div>
+                                }
+                            }
+                            else
+                            {
+                                @item.BaseValue
+                            }
+                        </td>
+                        <td style="text-align: center;">
+                            @if (item.SpeciesModifier != 0)
+                            {
+                                <span class="@(item.SpeciesModifier > 0 ? "text-positive" : "text-negative")">
+                                    @(item.SpeciesModifier > 0 ? "+" : "")@item.SpeciesModifier
+                                </span>
+                            }
+                            else
+                            {
+                                <span>-</span>
+                            }
+                        </td>
+                        <td style="font-weight: bold;">
+                            @item.Value
+                        </td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr>
+                    <th scope="row">Total</th>
+                    <td>
+                        <span class="@GetSumValidationClass()">
+                            @vm.Model.AttributeList.CurrentSum
+                            @if (!vm.Model.IsPlayable && vm.Model.AttributeList.CurrentSum != vm.Model.AttributeList.InitialSum)
+                            {
+                                <span> (must be @vm.Model.AttributeList.InitialSum)</span>
+                            }
                         </span>
-                    }
-                    else
-                    {
-                        <span>-</span>
-                    }
-                </td>
-                <td style="font-weight: bold;">
-                    @item.Value
-                </td>
-            </tr>
-        }
-        <tr style="font-weight: bold; border-top: 2px solid #000;">
-            <td>Total</td>
-            <td>
-                <span class="@GetSumValidationClass()">
-                    @vm.Model.AttributeList.CurrentSum
-                    @if (!vm.Model.IsPlayable && vm.Model.AttributeList.CurrentSum != vm.Model.AttributeList.InitialSum)
-                    {
-                        <span> (must be @vm.Model.AttributeList.InitialSum)</span>
-                    }
-                </span>
-            </td>
-        </tr>
-        <tr>
-            <td>Fatigue (FAT)</td>
-            <td>@vm.Model.Fatigue.BaseValue / @vm.Model.Fatigue.Value</td>
-        </tr>
-        <tr>
-            <td>Vitality (VIT)</td>
-            <td>@vm.Model.Vitality.BaseValue / @vm.Model.Vitality.Value</td>
-        </tr>
-    </tbody>
-</table>
+                    </td>
+                    <td></td>
+                    <td></td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+    <div class="pool-table-wrap">
+        <table class="table pool-table">
+            <thead>
+                <tr>
+                    <th>Pool</th>
+                    <th>Base / Now</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <th scope="row">Fatigue (FAT)</th>
+                    <td><strong>@vm.Model.Fatigue.BaseValue / @vm.Model.Fatigue.Value</strong></td>
+                </tr>
+                <tr>
+                    <th scope="row">Vitality (VIT)</th>
+                    <td><strong>@vm.Model.Vitality.BaseValue / @vm.Model.Vitality.Value</strong></td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
 
 @code 
 {

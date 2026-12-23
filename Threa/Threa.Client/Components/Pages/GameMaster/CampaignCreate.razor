@@ -8,10 +8,8 @@
 @using Threa.Services
 @using GameMechanics.Time
 
-@inject RenderModeProvider RenderModeProvider
 @inject NavigationManager NavigationManager
 @inject IDataPortal<GameMechanics.GamePlay.TableEdit> tablePortal
-@inject IJSRuntime JS
 @inject IGameTimeFormatService TimeFormat
 @inject ILogger<CampaignCreate> Logger
 
@@ -61,10 +59,11 @@
                 </select>
             </div>
 
-            <!-- Theme Preview Card -->
-            <div class="mb-4 p-3 rounded theme-preview"
-                 style="background: var(--color-card-bg); border: 1px solid var(--color-border); color: var(--color-text);">
-                <h6 style="color: var(--color-primary); font-family: var(--font-display);">
+            <!-- Theme Preview Card: the page stays neutral; the card itself carries the chosen
+                 theme (data-theme), so it shows that theme's real background, text and font -->
+            <div class="mb-4 p-3 rounded theme-preview" data-theme="@selectedTheme"
+                 style="background: var(--color-card-bg); border: 1px solid var(--color-card-border); color: var(--color-text-primary); font-family: var(--font-body);">
+                <h6 style="color: var(--color-accent-primary); font-family: var(--font-display);">
                     @(selectedTheme == "scifi" ? "NEON CIRCUIT" : "ARCANUM")
                 </h6>
                 <p class="mb-0 small" style="color: var(--color-text-muted);">
@@ -118,7 +117,6 @@
     private string campaignDescription = "";
     private string selectedTheme = "fantasy";
     private long startTimeSeconds = 0;
-    private string? originalTheme;
     private string? errorMessage;
     private bool isCreating;
     private bool hasInteracted;
@@ -133,26 +131,7 @@
     {
     }
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (firstRender && RenderModeProvider.GetRenderMode(this).IsInteractive())
-        {
-            // Store the original theme to restore on cancel
-            try
-            {
-                originalTheme = await JS.InvokeAsync<string>("threaTheme.get");
-            }
-            catch
-            {
-                originalTheme = "fantasy";
-            }
-
-            // Apply the default theme for preview
-            await JS.InvokeVoidAsync("threaTheme.apply", selectedTheme);
-        }
-    }
-
-    private async Task OnThemeChanged()
+    private void OnThemeChanged()
     {
         hasInteracted = true;
 
@@ -166,15 +145,6 @@
             startTimeSeconds = 0;
         }
 
-        // Apply theme for preview
-        try
-        {
-            await JS.InvokeVoidAsync("threaTheme.apply", selectedTheme);
-        }
-        catch
-        {
-            // Ignore JS interop errors during prerender
-        }
     }
 
     private async Task CreateCampaign()
@@ -210,21 +180,8 @@
         }
     }
 
-    private async Task Cancel()
+    private void Cancel()
     {
-        // Restore original theme before navigating away
-        if (!string.IsNullOrEmpty(originalTheme))
-        {
-            try
-            {
-                await JS.InvokeVoidAsync("threaTheme.apply", originalTheme);
-            }
-            catch
-            {
-                // Ignore JS interop errors
-            }
-        }
-
         NavigationManager.NavigateTo("/gamemaster/tables");
     }
 }

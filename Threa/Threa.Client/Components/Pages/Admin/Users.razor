@@ -27,6 +27,7 @@
 }
 else
 {
+    <div class="table-scroll">
     <QuickGrid Items="users" Class="table table-striped">
         <TemplateColumn Title="">
             <UserAvatar Email="@context.Email"
@@ -56,6 +57,7 @@ else
             </button>
         </TemplateColumn>
     </QuickGrid>
+    </div>
 }
 
 @code {

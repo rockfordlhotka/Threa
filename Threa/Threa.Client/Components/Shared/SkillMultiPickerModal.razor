@@ -41,16 +41,19 @@
         <div class="btn-group btn-group-sm" role="group">
             <button type="button"
                     class="btn btn-sm @(sortBy == SortOption.Name ? "btn-secondary" : "btn-outline-secondary")"
+                    aria-pressed="@(sortBy == SortOption.Name ? "true" : "false")"
                     @onclick="() => sortBy = SortOption.Name">
                 Name
             </button>
             <button type="button"
                     class="btn btn-sm @(sortBy == SortOption.Attribute ? "btn-secondary" : "btn-outline-secondary")"
+                    aria-pressed="@(sortBy == SortOption.Attribute ? "true" : "false")"
                     @onclick="() => sortBy = SortOption.Attribute">
                 Attribute
             </button>
             <button type="button"
                     class="btn btn-sm @(sortBy == SortOption.Category ? "btn-secondary" : "btn-outline-secondary")"
+                    aria-pressed="@(sortBy == SortOption.Category ? "true" : "false")"
                     @onclick="() => sortBy = SortOption.Category">
                 Category
             </button>

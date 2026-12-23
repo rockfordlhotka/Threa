@@ -12,18 +12,29 @@
 
 @attribute [Authorize]
 
-<h3>Your Characters</h3>
+<h1>Your Characters</h1>
 
-<div class="alert-danger">@Threa.Services.UserErrors.For(vm)</div>
+@if (!string.IsNullOrEmpty(Threa.Services.UserErrors.For(vm)))
+{
+    <div class="alert alert-danger">@Threa.Services.UserErrors.For(vm)</div>
+}
 
-<div class="d-flex gap-3 mb-3">
-    <a href="player/character?setting=fantasy" class="card setting-card text-decoration-none p-3" style="flex: 1; border: 2px solid var(--color-border); transition: border-color 0.2s;">
-        <h5 class="mb-1" style="color: var(--color-primary);">Fantasy (Arcanum)</h5>
-        <small class="text-muted">Magic, swords, dragons</small>
+<h2 class="create-heading">Create a character</h2>
+
+<div class="setting-cards">
+    <a href="player/character?setting=fantasy" class="setting-card">
+        <span class="setting-card-icon"><i class="bi bi-magic" aria-hidden="true"></i></span>
+        <span>
+            <strong>Fantasy (Arcanum)</strong>
+            <span class="setting-card-text">Magic, swords, dragons</span>
+        </span>
     </a>
-    <a href="player/character?setting=scifi" class="card setting-card text-decoration-none p-3" style="flex: 1; border: 2px solid var(--color-border); transition: border-color 0.2s;">
-        <h5 class="mb-1" style="color: var(--color-primary);">Sci-Fi (Neon Circuit)</h5>
-        <small class="text-muted">Implants, tech, chrome</small>
+    <a href="player/character?setting=scifi" class="setting-card">
+        <span class="setting-card-icon"><i class="bi bi-cpu" aria-hidden="true"></i></span>
+        <span>
+            <strong>Sci-Fi (Neon Circuit)</strong>
+            <span class="setting-card-text">Implants, tech, chrome</span>
+        </span>
     </a>
 </div>
 
@@ -34,35 +45,46 @@
 }
 else
 {
-    <QuickGrid Items="characters">
-        <PropertyColumn Title="Name" Property="@(p => p.Name)" />
-        <PropertyColumn Title="Species" Property="@(p => p.Species)" />
-        <TemplateColumn Title="Setting">
-            <span class="badge @(context.Setting == GameSettings.SciFi ? "bg-info" : "bg-primary")">
-                @GameSettings.DisplayName(context.Setting)
-            </span>
-        </TemplateColumn>
-        <TemplateColumn Title="Status">
-            @if (context.IsPlayable)
-            {
-                <span class="badge bg-success">Active</span>
-            }
-            else
-            {
-                <span class="badge bg-warning">Creating</span>
-            }
-        </TemplateColumn>
-        <TemplateColumn Title="Actions">
-            <a href="player/character/@context.Id">Details</a>
-            @if (!context.IsPlayable)
-            {
-                <span> | </span>
-                <a href="player/character/activate/@context.Id">Activate</a>
-            }
-            <span> | </span>
-            <a href="player/character/delete/@context.Id" class="text-danger">Delete</a>
-        </TemplateColumn>
-    </QuickGrid>
+    @* Wide tables scroll inside their own box, so the page never scrolls sideways on phones *@
+    <div class="table-scroll">
+        <QuickGrid Items="characters">
+            <PropertyColumn Title="Name" Property="@(p => p.Name)" />
+            <PropertyColumn Title="Species" Property="@(p => p.Species)" />
+            <TemplateColumn Title="Setting">
+                <span class="badge @(context.Setting == GameSettings.SciFi ? "bg-info" : "bg-primary")">
+                    <i class="bi @(context.Setting == GameSettings.SciFi ? "bi-cpu" : "bi-magic")" aria-hidden="true"></i>
+                    @GameSettings.DisplayName(context.Setting)
+                </span>
+            </TemplateColumn>
+            <TemplateColumn Title="Status">
+                @if (context.IsPlayable)
+                {
+                    <span class="badge bg-success">
+                        <i class="bi bi-check-circle" aria-hidden="true"></i> Active
+                    </span>
+                }
+                else
+                {
+                    <span class="badge bg-warning">
+                        <i class="bi bi-pencil-square" aria-hidden="true"></i> Creating
+                    </span>
+                }
+            </TemplateColumn>
+            <TemplateColumn Title="Actions">
+                <div class="character-actions">
+                    <a href="player/character/@context.Id">Details</a>
+                    @if (!context.IsPlayable)
+                    {
+                        <a href="player/character/activate/@context.Id">Activate</a>
+                    }
+                    <a href="player/character/delete/@context.Id" class="btn btn-sm btn-outline-danger character-delete"
+                       aria-label="Delete @context.Name">
+                        <i class="bi bi-trash" aria-hidden="true"></i> Delete
+                    </a>
+                </div>
+            </TemplateColumn>
+        </QuickGrid>
+    </div>
 }
 
 @code {

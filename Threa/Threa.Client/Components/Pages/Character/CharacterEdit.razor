@@ -12,14 +12,29 @@
 @inject RenderModeProvider RenderModeProvider
 @inject ViewModel<GameMechanics.CharacterEdit> vm
 @inject IDataPortal<GameMechanics.CharacterEdit> characterPortal
+@inject IDataPortal<GameMechanics.Reference.SpeciesList> speciesListPortal
 @inject NavigationManager NavigationManager
 @inject IJSRuntime JSRuntime
 
 @implements IDisposable
 
-<h3>Character Details</h3>
+<h1>Character Details</h1>
 
-<div class="alert-danger">@Threa.Services.UserErrors.For(vm)</div>
+@if (vm.Model != null)
+{
+    <p class="character-subtitle">
+        @if (!string.IsNullOrWhiteSpace(vm.Model.Name))
+        {
+            <strong>@vm.Model.Name</strong>@(", ")
+        }
+        @GetSpeciesName(vm.Model.Species)
+    </p>
+}
+
+@if (!string.IsNullOrEmpty(Threa.Services.UserErrors.For(vm)))
+{
+    <div class="alert alert-danger">@Threa.Services.UserErrors.For(vm)</div>
+}
 
 @if (vm.Model == null)
 {
@@ -69,17 +84,19 @@ else
             <TabItems vm="vm" />
         </div>
     }
-    @if (vm.Model.IsBeingSaved)
-    {
-        <button disabled>Save</button>
-        <button disabled>Save and Exit</button>
-        <img src="images/busy.gif" class="busy-animation" />
-    }
-    else
-    {
-        <button @onclick="SaveAsync" disabled="@(!vm.Model.IsSavable)">Save</button>
-        <button @onclick="SaveAndExitAsync" disabled="@(!vm.Model.IsSavable)">Save and Exit</button>
-    }
+    <div class="character-save-bar">
+        @if (vm.Model.IsBeingSaved)
+        {
+            <button class="btn btn-primary" disabled>Save</button>
+            <button class="btn btn-secondary" disabled>Save and Exit</button>
+            <img src="images/busy.gif" class="busy-animation" />
+        }
+        else
+        {
+            <button class="btn btn-primary" @onclick="SaveAsync" disabled="@(!vm.Model.IsSavable)">Save</button>
+            <button class="btn btn-secondary" @onclick="SaveAndExitAsync" disabled="@(!vm.Model.IsSavable)">Save and Exit</button>
+        }
+    </div>
 }
 
 @code {
@@ -130,7 +147,25 @@ else
             else
                 await vm.RefreshAsync(() =>
                   characterPortal.FetchAsync(id));
+
+            // Species names for the subtitle under the title (the Info tab resolves them the same way)
+            try
+            {
+                _speciesList = (await speciesListPortal.FetchAsync()).ToList();
+            }
+            catch
+            {
+                // The subtitle falls back to the raw species value
+                _speciesList = null;
+            }
         }
+    }
+
+    private List<GameMechanics.Reference.SpeciesInfo>? _speciesList;
+
+    private string GetSpeciesName(string speciesId)
+    {
+        return _speciesList?.FirstOrDefault(s => s.Id == speciesId)?.Name ?? speciesId;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
