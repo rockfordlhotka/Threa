@@ -71,6 +71,18 @@ public class RangedWeaponInfo
     public string? LoadedAmmoType { get; set; }
 
     /// <summary>
+    /// The name of the template the round on top is found as (design/RANGED_WEAPONS_SCIFI.md
+    /// "Mixed Rounds"); null when nothing is loaded or the kind isn't known.
+    /// </summary>
+    public string? LoadedRoundName { get; set; }
+
+    /// <summary>
+    /// What is loaded, top first, e.g. "2 12 gauge slug, 3 Bird shot"
+    /// (<see cref="LoadedRounds.Describe"/>); null when no run has a known name.
+    /// </summary>
+    public string? LoadedContents { get; set; }
+
+    /// <summary>
     /// Ammo type the weapon accepts (from weapon properties).
     /// Used for reload filtering.
     /// </summary>

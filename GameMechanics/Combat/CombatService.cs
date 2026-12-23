@@ -1716,7 +1716,8 @@ public class CombatService
         weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(weapon.CustomProperties, ammoState);
         await _itemDal.UpdateItemAsync(weapon);
 
-        if (ammoState.LoadedMagazineId.HasValue && consumed > 0)
+        // Rounds moved out of the magazine at the reload are no longer in its count
+        if (ammoState.LoadedMagazineId.HasValue && !ammoState.MagazineRoundsMoved && consumed > 0)
         {
             var magazine = await _itemDal.GetItemAsync(ammoState.LoadedMagazineId.Value);
             if (magazine != null && magazine.OwnerCharacterId == attackerId)

@@ -120,7 +120,8 @@ public sealed record AgentProposal(Guid Id, int NpcId, string NpcName, string Ki
 /// <summary>
 /// An NPC's ranged weapon and the ammo it carries that fits it (<c>get_ammo</c>). Each source says
 /// how many rounds a reload from it loads and how many game rounds of concentration that takes
-/// (0: immediate, a magazine or a single loose round).
+/// (0: immediate, a magazine or a single loose round). <paramref name="LoadedRounds"/> says which
+/// kind of round is loaded, next one first (null when the kind isn't known).
 /// </summary>
 public sealed record AgentWeaponAmmo(
     string Weapon,
@@ -129,15 +130,17 @@ public sealed record AgentWeaponAmmo(
     int Capacity,
     string ReloadType,
     bool AcceptsLooseAmmo,
-    IReadOnlyList<AgentAmmoSource> Fits);
+    IReadOnlyList<AgentAmmoSource> Fits,
+    string? LoadedRounds = null);
 
 /// <summary>
 /// Ammo that fits a weapon: a magazine (with its rounds) or a stack of loose rounds. <paramref name="StowedIn"/>
 /// is the containers it's in (null when within reach) and <paramref name="RetrievalAP"/> the extra AP a
-/// reload from it costs to get it out.
+/// reload from it costs to get it out. <paramref name="Contents"/> says which kinds of round a container
+/// holds, next one first (null when the kind isn't known).
 /// </summary>
 public sealed record AgentAmmoSource(string Name, bool IsMagazine, int Rounds, int ReloadLoads, int ConcentrationRounds,
-    string? StowedIn = null, int RetrievalAP = 0);
+    string? StowedIn = null, int RetrievalAP = 0, string? Contents = null);
 
 /// <summary>
 /// An item an NPC carries (<c>get_inventory</c>). <c>EquippedIn</c>: the slots it's in (empty when
@@ -1655,9 +1658,10 @@ public class NpcAgentActions
                 {
                     var plan = WeaponReloadService.PlanReload(w, s);
                     return new AgentAmmoSource(s.Name, !s.IsLooseAmmo, s.CurrentAmmo, plan.Rounds, plan.ConcentrationRounds,
-                        s.StowedIn, s.RetrievalAP);
+                        s.StowedIn, s.RetrievalAP, s.Contents);
                 })
-                .ToList())).ToList();
+                .ToList(),
+            w.LoadedContents)).ToList();
     }
 
     /// <summary>

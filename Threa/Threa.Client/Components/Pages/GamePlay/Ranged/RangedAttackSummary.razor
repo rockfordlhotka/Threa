@@ -164,6 +164,10 @@
                     <td>Loaded Ammo:</td>
                     <td class="@(Setup.HasEnoughAmmo(Weapon) ? "" : "text-danger fw-bold")">
                         @(Weapon?.LoadedAmmo ?? 0) / @(Weapon?.Capacity ?? 0)
+                        @if (!string.IsNullOrEmpty(Weapon?.LoadedRoundName))
+                        {
+                            <span class="text-muted">(@Weapon.LoadedRoundName)</span>
+                        }
                         @if (!Setup.HasEnoughAmmo(Weapon))
                         {
                             <span>(Need @Setup.AmmoConsumption(Weapon))</span>

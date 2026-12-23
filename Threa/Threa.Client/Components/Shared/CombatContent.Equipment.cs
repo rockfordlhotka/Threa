@@ -233,7 +233,10 @@ public partial class CombatContent
     /// <summary>
     /// Refreshes the cached weapon and magazine ammo after a ranged attack.
     /// CombatService.ConsumeAmmoAsync has already saved the new counts; this re-reads them
-    /// so the next shot starts from the right number.
+    /// so the next shot starts from the right number. When the round on top changed (the last of
+    /// a kind was fired and the next kind is up), the equipment is loaded again - as after a
+    /// reload, but the combat mode stays - so the next shot has the right modifier and the screen
+    /// on top keeps its result.
     /// </summary>
     public async Task HandleTargetedRangedAmmoUpdateAsync(Guid weaponItemId, int ammoRemaining)
     {
@@ -243,27 +246,41 @@ public partial class CombatContent
         // Not a weapon this screen shows: nothing to refresh
         if (weapon == null && item == null) return;
 
+        // The kind on top as this screen holds it, before the shot's rounds are written back
+        int nextTemplateIdBefore = item != null ? WeaponAmmoState.FromJson(item.CustomProperties).NextTemplateId : 0;
+
         // The stored count wins: the ammo may not have been recorded
         var inventory = Character != null ? await InventoryPortal.FetchAsync(Character.Id) : null;
         var stored = inventory?.Find(weaponItemId);
+        var storedState = stored != null ? WeaponAmmoState.FromJson(stored.CustomProperties) : null;
         if (weapon != null)
-            weapon.LoadedAmmo = stored != null ? WeaponAmmoState.FromJson(stored.CustomProperties).LoadedAmmo : ammoRemaining;
+            weapon.LoadedAmmo = storedState != null ? storedState.LoadedAmmo : ammoRemaining;
 
-        if (stored != null && item != null)
+        if (stored != null && item != null && storedState != null)
         {
             item.CustomProperties = stored.CustomProperties;
 
-            var ammoState = WeaponAmmoState.FromJson(stored.CustomProperties);
-            if (ammoState.LoadedMagazineId.HasValue)
+            if (storedState.LoadedMagazineId.HasValue)
             {
-                var magazineItem = inventory?.Find(ammoState.LoadedMagazineId.Value);
-                var cachedMag = availableAmmoSources.FirstOrDefault(a => a.ItemId == ammoState.LoadedMagazineId.Value);
+                var magazineItem = inventory?.Find(storedState.LoadedMagazineId.Value);
+                var cachedMag = availableAmmoSources.FirstOrDefault(a => a.ItemId == storedState.LoadedMagazineId.Value);
                 if (magazineItem != null && cachedMag != null)
                     cachedMag.CurrentAmmo = AmmoContainerState.FromJson(magazineItem.CustomProperties).LoadedAmmo;
             }
         }
 
         await InvokeAsync(StateHasChanged);
+
+        // The round on top changed: the cached weapon's modifier, contents and effects are the old
+        // round's. Load the equipment as after a reload, but keep the combat mode - the screen on
+        // top (a ranged attack showing its result) must not lose it - so the next shot is built
+        // from the stored rounds.
+        if (storedState != null && item != null && nextTemplateIdBefore != storedState.NextTemplateId)
+        {
+            await LoadEquipmentAndSkills();
+            await LoadAvailableAmmoSources();
+            await InvokeAsync(StateHasChanged);
+        }
     }
 
     // After a reload or unload: the equipment and ammo counts as stored now, back to the tiles

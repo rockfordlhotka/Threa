@@ -433,21 +433,18 @@ public sealed class AttackOptions
                 : template.RelatedSkill ?? "";
             var skill = SkillLookup.Resolve(character, skillName, skills);
 
-            // Damage modifier and on-hit effects of the loaded ammo type (the round, not the magazine)
+            // Damage modifier and on-hit effects of the loaded round (not the magazine): the kind on
+            // top decides (design/RANGED_WEAPONS_SCIFI.md "Mixed Rounds"), by type when it is unknown
             int ammoDamageModifier = 0;
             AmmunitionProperties? loadedProps = null;
-            if (!string.IsNullOrEmpty(ammoState.LoadedAmmoType))
+            var loaded = LoadedRounds.Find(ammoTemplates, ammoState.NextTemplateId, ammoState.LoadedAmmoType);
+            if (loaded != null)
             {
-                var loaded = ammoTemplates
-                    .Select(t => (Template: t, Props: AmmunitionProperties.FromJson(t.CustomProperties)))
-                    .FirstOrDefault(a => a.Props != null && !a.Props.IsContainer &&
-                        string.Equals(a.Props.AmmoType, ammoState.LoadedAmmoType, StringComparison.OrdinalIgnoreCase));
-                ammoDamageModifier = loaded.Props?.DamageModifier ?? 0;
-                loadedProps = loaded.Props;
+                loadedProps = AmmunitionProperties.FromJson(loaded.CustomProperties);
+                ammoDamageModifier = loadedProps?.DamageModifier ?? 0;
                 // The round's own on-hit effects (its ammunition settings and item effects) go with a
                 // shot from this weapon
-                if (loaded.Template != null)
-                    loadedAmmoGrants.AddRange(Effects.AttackEffectService.LoadedAmmoGrants(loaded.Template, item.Id, template.Id));
+                loadedAmmoGrants.AddRange(Effects.AttackEffectService.LoadedAmmoGrants(loaded, item.Id, template.Id));
             }
 
             var ranges = rangedProps?.NormalizedRanges() ?? (0, 0, 0, 0);
@@ -473,6 +470,11 @@ public sealed class AttackOptions
                 AcceptsLooseAmmo = rangedProps?.AcceptsLooseAmmo ?? false,
                 LoadedMagazineId = ammoState.LoadedMagazineId,
                 AmmoDamageModifier = ammoDamageModifier,
+                // What is loaded now, for the screens and the agent (null when nothing is loaded)
+                LoadedRoundName = ammoState.LoadedAmmo > 0 ? loaded?.Name : null,
+                LoadedContents = ammoState.LoadedAmmo > 0
+                    ? LoadedRounds.Describe(ammoState.CurrentRounds, id => ammoTemplates.FirstOrDefault(t => t.Id == id)?.Name)
+                    : null,
 
                 IsDodgeable = rangedProps?.IsDodgeable ?? true,
                 SupportsSingle = rangedProps?.HasFireMode(FireMode.Single) ?? true,

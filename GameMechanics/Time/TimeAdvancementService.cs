@@ -853,7 +853,9 @@ public class TimeAdvancementService
             if (weapon != null)
             {
                 var weaponState = WeaponAmmoState.FromJson(weapon.CustomProperties);
-                weaponState.LoadedAmmo += payload.RoundsToLoad;
+                // The kind of the rounds loaded, on top (design/RANGED_WEAPONS_SCIFI.md "Mixed Rounds"):
+                // the loose stack's template, unknown when the stack is gone
+                weaponState.AddRounds(ammoSource?.ItemTemplateId ?? 0, payload.RoundsToLoad);
                 weaponState.LoadedAmmoType = payload.AmmoType ?? weaponState.LoadedAmmoType;
                 weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(
                     weapon.CustomProperties, weaponState);
@@ -875,10 +877,17 @@ public class TimeAdvancementService
             var weapon = await _itemDal.GetItemAsync(payload.WeaponItemId);
             if (weapon != null && ammoSource != null)
             {
-                var magazineState = AmmoContainerState.FromJson(ammoSource.CustomProperties);
                 var weaponState = WeaponAmmoState.FromJson(weapon.CustomProperties);
+                // The magazine that comes out takes its rounds with it (it may be this one)
+                await ReturnRoundsToMagazineAsync(weapon.OwnerCharacterId, weaponState);
+                ammoSource = await _itemDal.GetItemAsync(payload.MagazineItemId);
+                var magazineState = AmmoContainerState.FromJson(ammoSource.CustomProperties);
                 weaponState.LoadedMagazineId = payload.MagazineItemId;
+                weaponState.MagazineRoundsMoved = false;
                 weaponState.LoadedAmmo = magazineState.LoadedAmmo;
+                // The weapon takes the magazine's runs as they are, top last (design/RANGED_WEAPONS_SCIFI.md
+                // "Mixed Rounds")
+                weaponState.Rounds = magazineState.CurrentRounds.ToList();
                 weaponState.LoadedAmmoType = payload.AmmoType;
                 weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(
                     weapon.CustomProperties, weaponState);
@@ -901,6 +910,9 @@ public class TimeAdvancementService
         var payload = AmmoContainerReloadPayload.FromJson(payloadJson);
         if (payload == null) return;
 
+        // Read the source before changing anything: the rounds loaded are its kind
+        var source = await _itemDal.GetItemAsync(payload.SourceItemId);
+
         // Update container ammo state
         var container = await _itemDal.GetItemAsync(payload.ContainerId);
         if (container != null)
@@ -917,7 +929,7 @@ public class TimeAdvancementService
                 }
             }
 
-            containerState.LoadedAmmo += payload.RoundsToLoad;
+            containerState.AddRounds(source?.ItemTemplateId ?? 0, payload.RoundsToLoad);
             if (payload.AmmoType != null)
                 containerState.AmmoType = payload.AmmoType;
             container.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(
@@ -926,7 +938,6 @@ public class TimeAdvancementService
         }
 
         // Reduce source ammo stack
-        var source = await _itemDal.GetItemAsync(payload.SourceItemId);
         if (source != null)
         {
             source.StackSize -= payload.RoundsToLoad;
@@ -956,77 +967,87 @@ public class TimeAdvancementService
         var roundsToUnload = Math.Min(payload.RoundsToUnload, containerState.LoadedAmmo);
         if (roundsToUnload <= 0) return;
 
-        // Reduce container ammo
-        containerState.LoadedAmmo -= roundsToUnload;
+        // Reduce container ammo, top first (design/RANGED_WEAPONS_SCIFI.md "Mixed Rounds"): each run
+        // of the rounds taken out goes to its own home
+        var taken = containerState.TakeRounds(roundsToUnload);
         container.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(
             container.CustomProperties, containerState);
         await _itemDal.UpdateItemAsync(container);
 
-        // Get all character's items to find a matching loose ammo stack
-        var characterItems = await _itemDal.GetCharacterItemsAsync(payload.CharacterId);
+        foreach (var run in taken)
+            await ReturnLooseAmmoAsync(payload.CharacterId, run, payload.AmmoType);
+    }
 
-        // Find existing loose ammo of the same type
-        CharacterItem? existingLooseAmmo = null;
-        foreach (var item in characterItems)
+    /// <summary>
+    /// Puts the rounds loaded from the weapon's magazine back into it as the magazine comes out, when they were
+    /// moved out of it (<see cref="WeaponAmmoState.MagazineRoundsMoved"/>; older data doesn't say, but a
+    /// magazine with fewer rounds than the weapon can't include them). What doesn't fit becomes loose ammo.
+    /// Changes the magazine's item and takes the rounds out of <paramref name="weaponState"/>; the caller
+    /// saves the weapon.
+    /// </summary>
+    private async Task ReturnRoundsToMagazineAsync(int characterId, WeaponAmmoState weaponState)
+    {
+        if (weaponState.LoadedMagazineId is not { } magazineId || weaponState.LoadedAmmo <= 0)
+            return;
+
+        CharacterItem? magazine = null;
+        try
         {
-            // Must not be in a container
-            if (item.ContainerItemId != null) continue;
-
-            // Get template to check if it's ammunition of the right type
-            var template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
-            if (template?.ItemType != ItemType.Ammunition) continue;
-
-            var ammoProps = AmmunitionProperties.FromJson(template.CustomProperties);
-            if (ammoProps == null) continue;
-            if (ammoProps.IsContainer) continue; // Not loose ammo
-
-            // Check if same ammo type
-            if (string.Equals(ammoProps.AmmoType, payload.AmmoType, StringComparison.OrdinalIgnoreCase))
-            {
-                existingLooseAmmo = item;
-                break;
-            }
+            magazine = await _itemDal.GetItemAsync(magazineId);
+        }
+        catch (NotFoundException)
+        {
+            // The magazine is gone: its rounds become loose ammo
         }
 
-        if (existingLooseAmmo != null)
+        if (magazine != null)
         {
-            // Add to existing stack
-            existingLooseAmmo.StackSize += roundsToUnload;
-            await _itemDal.UpdateItemAsync(existingLooseAmmo);
+            var state = AmmoContainerState.FromJson(magazine.CustomProperties);
+            if (!weaponState.MagazineRoundsMoved && state.LoadedAmmo >= weaponState.LoadedAmmo)
+                return;
+
+            var template = magazine.Template ?? await _templateDal.GetTemplateAsync(magazine.ItemTemplateId);
+            int capacity = template.ItemType == ItemType.AmmoContainer
+                ? AmmoContainerProperties.FromJson(template.CustomProperties)?.Capacity ?? 0
+                : AmmunitionProperties.FromJson(template.CustomProperties)?.ContainerCapacity ?? 0;
+            int space = Math.Max(0, Math.Max(capacity, state.MaxCapacity) - state.LoadedAmmo);
+            // The bottom rounds are over the limit when some don't fit: the top ones go back first
+            state.AddRounds(weaponState.TakeRounds(space));
+            magazine.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(magazine.CustomProperties, state);
+            await _itemDal.UpdateItemAsync(magazine);
+        }
+
+        foreach (var run in weaponState.TakeRounds(weaponState.LoadedAmmo))
+            await ReturnLooseAmmoAsync(characterId, run, weaponState.LoadedAmmoType);
+    }
+
+    /// <summary>
+    /// Returns one run of unloaded rounds to the character's loose ammo (shared by the container
+    /// and weapon unloads): its own stack, a new stack of its template, or - an unknown kind - by
+    /// type (<see cref="LooseAmmo.FindHomeAsync"/>). A run with no home is lost, as before.
+    /// </summary>
+    private async Task ReturnLooseAmmoAsync(int characterId, LoadedRun run, string? ammoType)
+    {
+        var home = await LooseAmmo.FindHomeAsync(_itemDal, _templateDal, characterId, run.TemplateId, ammoType);
+        if (home == null)
+            return; // No home for the rounds: they are lost - this shouldn't happen
+                    // if the ammo type is properly set up
+
+        if (home.Stack is { } stack)
+        {
+            stack.StackSize += run.Count;
+            await _itemDal.UpdateItemAsync(stack);
         }
         else
         {
-            // Need to create a new loose ammo item - find the template
-            var ammoTemplates = await _templateDal.GetTemplatesByTypeAsync(ItemType.Ammunition);
-            ItemTemplate? matchingTemplate = null;
-
-            foreach (var template in ammoTemplates)
+            await _itemDal.AddItemAsync(new CharacterItem
             {
-                var ammoProps = AmmunitionProperties.FromJson(template.CustomProperties);
-                if (ammoProps == null) continue;
-                if (ammoProps.IsContainer) continue; // Not loose ammo
-
-                if (string.Equals(ammoProps.AmmoType, payload.AmmoType, StringComparison.OrdinalIgnoreCase))
-                {
-                    matchingTemplate = template;
-                    break;
-                }
-            }
-
-            if (matchingTemplate != null)
-            {
-                var newAmmo = new CharacterItem
-                {
-                    Id = Guid.NewGuid(),
-                    ItemTemplateId = matchingTemplate.Id,
-                    OwnerCharacterId = payload.CharacterId,
-                    StackSize = roundsToUnload,
-                    CreatedAt = DateTime.UtcNow
-                };
-                await _itemDal.AddItemAsync(newAmmo);
-            }
-            // If no matching template found, the rounds are lost - this shouldn't happen
-            // if the ammo type is properly set up
+                Id = Guid.NewGuid(),
+                ItemTemplateId = home.Template!.Id,
+                OwnerCharacterId = characterId,
+                StackSize = run.Count,
+                CreatedAt = DateTime.UtcNow
+            });
         }
     }
 
@@ -1052,10 +1073,12 @@ public class TimeAdvancementService
         // Get ammo type from weapon state if not specified
         var ammoType = payload.AmmoType ?? weaponState.LoadedAmmoType;
 
-        // If the weapon has a linked magazine, unloading just detaches the magazine — it stays in inventory
+        // If the weapon has a linked magazine, unloading just detaches the magazine, with its rounds — it stays in inventory
         if (weaponState.LoadedMagazineId.HasValue)
         {
+            await ReturnRoundsToMagazineAsync(payload.CharacterId, weaponState);
             weaponState.LoadedAmmo = 0;
+            weaponState.Rounds = null;
             weaponState.LoadedMagazineId = null;
             weaponState.LoadedAmmoType = null;
             weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(
@@ -1064,78 +1087,15 @@ public class TimeAdvancementService
             return;
         }
 
-        // Loose ammo: reduce weapon ammo and return rounds to inventory
-        weaponState.LoadedAmmo -= roundsToUnload;
+        // Loose ammo: reduce weapon ammo, top first (design/RANGED_WEAPONS_SCIFI.md "Mixed Rounds"):
+        // each run of the rounds taken out goes to its own home
+        var taken = weaponState.TakeRounds(roundsToUnload);
         weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(
             weapon.CustomProperties, weaponState);
         await _itemDal.UpdateItemAsync(weapon);
 
-        // Get all character's items to find a matching loose ammo stack
-        var characterItems = await _itemDal.GetCharacterItemsAsync(payload.CharacterId);
-
-        // Find existing loose ammo of the same type
-        CharacterItem? existingLooseAmmo = null;
-        foreach (var item in characterItems)
-        {
-            // Must not be in a container
-            if (item.ContainerItemId != null) continue;
-
-            // Get template to check if it's ammunition of the right type
-            var template = await _templateDal.GetTemplateAsync(item.ItemTemplateId);
-            if (template?.ItemType != ItemType.Ammunition) continue;
-
-            var ammoProps = AmmunitionProperties.FromJson(template.CustomProperties);
-            if (ammoProps == null) continue;
-            if (ammoProps.IsContainer) continue; // Not loose ammo
-
-            // Check if same ammo type
-            if (string.Equals(ammoProps.AmmoType, ammoType, StringComparison.OrdinalIgnoreCase))
-            {
-                existingLooseAmmo = item;
-                break;
-            }
-        }
-
-        if (existingLooseAmmo != null)
-        {
-            // Add to existing stack
-            existingLooseAmmo.StackSize += roundsToUnload;
-            await _itemDal.UpdateItemAsync(existingLooseAmmo);
-        }
-        else
-        {
-            // Need to create a new loose ammo item - find the template
-            var ammoTemplates = await _templateDal.GetTemplatesByTypeAsync(ItemType.Ammunition);
-            ItemTemplate? matchingTemplate = null;
-
-            foreach (var template in ammoTemplates)
-            {
-                var ammoProps = AmmunitionProperties.FromJson(template.CustomProperties);
-                if (ammoProps == null) continue;
-                if (ammoProps.IsContainer) continue; // Not loose ammo
-
-                if (string.Equals(ammoProps.AmmoType, ammoType, StringComparison.OrdinalIgnoreCase))
-                {
-                    matchingTemplate = template;
-                    break;
-                }
-            }
-
-            if (matchingTemplate != null)
-            {
-                var newAmmo = new CharacterItem
-                {
-                    Id = Guid.NewGuid(),
-                    ItemTemplateId = matchingTemplate.Id,
-                    OwnerCharacterId = payload.CharacterId,
-                    StackSize = roundsToUnload,
-                    CreatedAt = DateTime.UtcNow
-                };
-                await _itemDal.AddItemAsync(newAmmo);
-            }
-            // If no matching template found, the rounds are lost - this shouldn't happen
-            // if the ammo type is properly set up
-        }
+        foreach (var run in taken)
+            await ReturnLooseAmmoAsync(payload.CharacterId, run, ammoType);
     }
 
     /// <summary>

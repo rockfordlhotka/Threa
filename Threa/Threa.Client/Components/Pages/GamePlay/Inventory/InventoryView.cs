@@ -141,8 +141,13 @@ public sealed class InventoryView
             var statusClass = loaded == 0 ? "empty" : loaded <= capacity / 4 ? "low" : "";
             var ammoType = state.AmmoType ?? props?.AmmoType ?? "";
             var tooltip = $"{loaded}/{capacity} rounds";
-            if (!string.IsNullOrEmpty(ammoType))
-                tooltip += $" ({ammoType})";
+            // What the container holds, top first, when the kinds are known (design/RANGED_WEAPONS_SCIFI.md
+            // "Mixed Rounds"); the bare type otherwise
+            var contents = LoadedRounds.Describe(state.CurrentRounds,
+                id => Template(id)?.Name);
+            var ammoLabel = contents ?? ammoType;
+            if (!string.IsNullOrEmpty(ammoLabel))
+                tooltip += $" ({ammoLabel})";
             return new LoadedAmmoInfo(true, $"x{loaded}", statusClass, tooltip);
         }
 
@@ -156,8 +161,12 @@ public sealed class InventoryView
                 var tooltip = $"{total} rounds loaded";
                 if (state.ChamberLoaded)
                     tooltip += " (+1 chambered)";
-                if (!string.IsNullOrEmpty(state.LoadedAmmoType))
-                    tooltip += $" ({state.LoadedAmmoType})";
+                // What is loaded, top first, when the kinds are known; the bare type otherwise
+                var contents = LoadedRounds.Describe(state.CurrentRounds,
+                    id => Template(id)?.Name);
+                var ammoLabel = contents ?? state.LoadedAmmoType;
+                if (!string.IsNullOrEmpty(ammoLabel))
+                    tooltip += $" ({ammoLabel})";
                 return new LoadedAmmoInfo(true, $"x{total}", total == 0 ? "empty" : "", tooltip);
             }
         }
