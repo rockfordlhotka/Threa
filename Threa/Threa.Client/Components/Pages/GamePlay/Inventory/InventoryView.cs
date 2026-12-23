@@ -19,9 +19,25 @@ public record LoadedAmmoInfo(bool HasAmmo, string Display, string StatusClass, s
 public sealed class InventoryView
 {
     private readonly IReadOnlyDictionary<int, ItemTemplate> _templates;
+    // Every template, when a loaded round's isn't among the items' own (LoadAsync)
+    private readonly ItemTemplateCatalog? _catalog;
 
-    public InventoryView(IReadOnlyList<CharacterItem> items, IReadOnlyDictionary<int, ItemTemplate> templates)
+    /// <summary>
+    /// The view of <paramref name="inventory"/>. The templates of rounds loaded in a weapon or magazine
+    /// that the character has no loose ones of are read too, for their names.
+    /// </summary>
+    public static async Task<InventoryView> LoadAsync(CharacterInventory inventory, Csla.IDataPortal<ItemTemplateCatalog> catalogPortal)
     {
+        // Weapons and magazines store their rounds the same way
+        bool unnamed = inventory.Items.Any(i => WeaponAmmoState.FromJson(i.CustomProperties).CurrentRounds
+            .Any(r => r.TemplateId != 0 && !inventory.Templates.ContainsKey(r.TemplateId)));
+        return new InventoryView(inventory.Items.ToList(), inventory.Templates,
+            unnamed ? await catalogPortal.FetchAsync() : null);
+    }
+
+    public InventoryView(IReadOnlyList<CharacterItem> items, IReadOnlyDictionary<int, ItemTemplate> templates, ItemTemplateCatalog? catalog = null)
+    {
+        _catalog = catalog;
         Items = items;
         _templates = templates;
         // Magazines loaded in a weapon are part of it, not tiles of their own
@@ -45,6 +61,9 @@ public sealed class InventoryView
     public CharacterItem? Find(Guid id) => Items.FirstOrDefault(i => i.Id == id);
 
     public ItemTemplate? Template(int templateId) => _templates.GetValueOrDefault(templateId);
+
+    /// <summary>The name of a loaded round's kind; null when it isn't known.</summary>
+    public string? RoundName(int templateId) => (Template(templateId) ?? _catalog?.Find(templateId))?.Name;
 
     public ItemTemplate? TemplateOf(CharacterItem item) => Template(item.ItemTemplateId);
 
@@ -141,8 +160,12 @@ public sealed class InventoryView
             var statusClass = loaded == 0 ? "empty" : loaded <= capacity / 4 ? "low" : "";
             var ammoType = state.AmmoType ?? props?.AmmoType ?? "";
             var tooltip = $"{loaded}/{capacity} rounds";
-            if (!string.IsNullOrEmpty(ammoType))
-                tooltip += $" ({ammoType})";
+            // What the container holds, top first, when the kinds are known (design/RANGED_WEAPONS_SCIFI.md
+            // "Mixed Rounds"); the bare type otherwise
+            var contents = LoadedRounds.Describe(state.CurrentRounds, RoundName);
+            var ammoLabel = contents ?? ammoType;
+            if (!string.IsNullOrEmpty(ammoLabel))
+                tooltip += $" ({ammoLabel})";
             return new LoadedAmmoInfo(true, $"x{loaded}", statusClass, tooltip);
         }
 
@@ -156,8 +179,11 @@ public sealed class InventoryView
                 var tooltip = $"{total} rounds loaded";
                 if (state.ChamberLoaded)
                     tooltip += " (+1 chambered)";
-                if (!string.IsNullOrEmpty(state.LoadedAmmoType))
-                    tooltip += $" ({state.LoadedAmmoType})";
+                // What is loaded, top first, when the kinds are known; the bare type otherwise
+                var contents = LoadedRounds.Describe(state.CurrentRounds, RoundName);
+                var ammoLabel = contents ?? state.LoadedAmmoType;
+                if (!string.IsNullOrEmpty(ammoLabel))
+                    tooltip += $" ({ammoLabel})";
                 return new LoadedAmmoInfo(true, $"x{total}", total == 0 ? "empty" : "", tooltip);
             }
         }

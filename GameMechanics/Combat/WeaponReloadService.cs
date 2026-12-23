@@ -82,6 +82,7 @@ public class WeaponReloadService
     {
         var weapons = weaponItemIds.ToHashSet();
         var sources = new List<AmmoSourceInfo>();
+        var containers = new List<(AmmoSourceInfo Source, AmmoContainerState State)>();
         var items = await _itemDal.GetCharacterItemsAsync(characterId);
         foreach (var item in items)
         {
@@ -94,7 +95,7 @@ public class WeaponReloadService
                 if (containerProps != null)
                 {
                     var containerState = AmmoContainerState.FromJson(item.CustomProperties);
-                    sources.Add(new AmmoSourceInfo
+                    var source = new AmmoSourceInfo
                     {
                         ItemId = item.Id,
                         Name = item.CustomName ?? item.Template.Name ?? "Magazine",
@@ -103,7 +104,9 @@ public class WeaponReloadService
                         Capacity = containerProps.Capacity,
                         ContainerType = containerProps.ContainerType,
                         IsLooseAmmo = false
-                    });
+                    };
+                    sources.Add(source);
+                    containers.Add((source, containerState));
                 }
                 continue;
             }
@@ -118,7 +121,7 @@ public class WeaponReloadService
             if (ammoProps.IsContainer)
             {
                 var containerState = AmmoContainerState.FromJson(item.CustomProperties);
-                sources.Add(new AmmoSourceInfo
+                var source = new AmmoSourceInfo
                 {
                     ItemId = item.Id,
                     Name = item.CustomName ?? item.Template?.Name ?? "Magazine",
@@ -128,7 +131,9 @@ public class WeaponReloadService
                     IsLooseAmmo = false,
                     DamageModifier = ammoProps.DamageModifier,
                     SpecialEffect = ammoProps.SpecialEffect
-                });
+                };
+                sources.Add(source);
+                containers.Add((source, containerState));
             }
             else
             {
@@ -144,6 +149,16 @@ public class WeaponReloadService
                     SpecialEffect = ammoProps.SpecialEffect
                 });
             }
+        }
+
+        // What the containers hold, top first, when some round's kind is known: the ammunition
+        // templates are loaded once per call, and only when one is needed
+        if (containers.Any(c => c.State.CurrentRounds.Any(r => r.TemplateId != 0)))
+        {
+            var names = (await _templateDal.GetTemplatesByTypeAsync(ItemType.Ammunition))
+                .ToDictionary(t => t.Id, t => t.Name);
+            foreach (var (source, state) in containers)
+                source.Contents = LoadedRounds.Describe(state.CurrentRounds, id => names.GetValueOrDefault(id));
         }
 
         // Where each source is stowed, and what getting it out costs
@@ -294,6 +309,8 @@ public class WeaponReloadService
     /// </summary>
     public async Task<ReloadOutcome> ReloadAsync(CharacterEdit character, RangedWeaponInfo weapon, AmmoSourceInfo source, ActionCost cost, bool inCombat)
     {
+        // First: the source may be the magazine in the weapon, with the loaded rounds still in its count
+        await SettleMagazineAsync(character.Id, weapon);
         await RefreshAsync(weapon);
         await RefreshAsync(source);
         // Where the source is now (it may have been moved since the screen was built)
@@ -382,10 +399,12 @@ public class WeaponReloadService
     /// </summary>
     public async Task<string?> UnloadRefusalAsync(CharacterEdit character, RangedWeaponInfo weapon, int? rounds, ActionCost cost, bool inCombat)
     {
-        await RefreshAsync(weapon);
+        var state = await RefreshAsync(weapon);
         if (UnloadRefusal(character, weapon, rounds, cost, inCombat) is { } refusal)
             return refusal;
-        if (!PlanUnload(weapon, rounds).NeedsConcentration && await FindLooseHomeAsync(character.Id, UnloadedAmmoType(weapon)) == null)
+        // An immediate unload is one round: the kind on top decides where it goes
+        if (!PlanUnload(weapon, rounds).NeedsConcentration &&
+            await FindLooseHomeAsync(character.Id, state.NextTemplateId, UnloadedAmmoType(weapon)) == null)
             return $"There's no loose {UnloadedAmmoType(weapon) ?? "ammo"} item to put the round in.";
         return null;
     }
@@ -445,6 +464,7 @@ public class WeaponReloadService
     {
         if (outcome.Move is not { } move)
             return;
+        await SettleMagazineAsync(character.Id, move.Weapon);
         var weaponItem = await GetItemAsync(move.Weapon.ItemId, move.Weapon.Name);
         var state = WeaponAmmoState.FromJson(weaponItem.CustomProperties);
 
@@ -454,25 +474,28 @@ public class WeaponReloadService
             int rounds = Math.Min(move.Rounds, Math.Min(StoredRounds(source, sourceItem), move.Weapon.Capacity - state.LoadedAmmo));
             if (rounds <= 0)
                 throw new InvalidOperationException($"{move.Weapon.Name} or {source.Name} changed: nothing to load.");
-            state.LoadedAmmo += rounds;
             // A quiver isn't in the bow: only a magazine goes into its weapon
             bool goesIn = !source.IsLooseAmmo && !source.IsFeeder;
             state.LoadedMagazineId = goesIn ? source.ItemId : null;
+            state.MagazineRoundsMoved = goesIn;
             // As a reload that takes concentration records it: a shot reads the round's modifiers by this type
             state.LoadedAmmoType = source.AmmoType;
-            await SaveWeaponStateAsync(character.Id, weaponItem, state);
-            int left = StoredRounds(source, sourceItem) - rounds;
+            // The kind of the rounds loaded, on top (design/RANGED_WEAPONS_SCIFI.md "Mixed Rounds"):
+            // the loose stack's template, or the magazine's top runs
             if (source.IsLooseAmmo)
             {
+                state.AddRounds(sourceItem.ItemTemplateId, rounds);
                 // An empty stack is used up (the item service deletes it)
-                sourceItem.StackSize = left;
+                sourceItem.StackSize -= rounds;
             }
             else
             {
                 var container = AmmoContainerState.FromJson(sourceItem.CustomProperties);
-                container.LoadedAmmo = left;
+                state.AddRounds(container.TakeRounds(rounds));
                 sourceItem.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(sourceItem.CustomProperties, container);
             }
+            await SaveWeaponStateAsync(character.Id, weaponItem, state);
+            int left = StoredRounds(source, sourceItem);
             Require(await _items.UpdateItemAsync(character.Id, sourceItem));
             // A magazine swapped in from a bag is in the weapon now, not in the bag
             if (goesIn && sourceItem.ContainerItemId != null)
@@ -484,25 +507,34 @@ public class WeaponReloadService
             int rounds = Math.Min(move.Rounds, state.LoadedAmmo);
             if (rounds <= 0)
                 throw new InvalidOperationException($"{move.Weapon.Name} is empty.");
-            var home = await FindLooseHomeAsync(character.Id, move.UnloadedAmmoType)
-                ?? throw new InvalidOperationException($"There's no loose {move.UnloadedAmmoType ?? "ammo"} item to put the round in.");
-            state.LoadedAmmo -= rounds;
+            // Every run goes to its own home (top first); nothing changes unless every one has one
+            var taken = LoadedRounds.Top(state.CurrentRounds, rounds);
+            var homes = new List<LooseAmmoHome?>(taken.Count);
+            foreach (var run in taken)
+                homes.Add(await FindLooseHomeAsync(character.Id, run.TemplateId, move.UnloadedAmmoType));
+            if (homes.Any(home => home == null))
+                throw new InvalidOperationException($"There's no loose {move.UnloadedAmmoType ?? "ammo"} item to put the round in.");
+            state.TakeRounds(rounds);
             await SaveWeaponStateAsync(character.Id, weaponItem, state);
-            if (home.Stack is { } stack)
+            for (int i = 0; i < taken.Count; i++)
             {
-                stack.StackSize += rounds;
-                Require(await _items.UpdateItemAsync(character.Id, stack));
-            }
-            else
-            {
-                Require(await _items.AddItemToInventoryAsync(character, new CharacterItem
+                var home = homes[i]!;
+                if (home.Stack is { } stack)
                 {
-                    Id = Guid.NewGuid(),
-                    ItemTemplateId = home.Template!.Id,
-                    OwnerCharacterId = character.Id,
-                    StackSize = rounds,
-                    CreatedAt = DateTime.UtcNow
-                }));
+                    stack.StackSize += taken[i].Count;
+                    Require(await _items.UpdateItemAsync(character.Id, stack));
+                }
+                else
+                {
+                    Require(await _items.AddItemToInventoryAsync(character, new CharacterItem
+                    {
+                        Id = Guid.NewGuid(),
+                        ItemTemplateId = home.Template!.Id,
+                        OwnerCharacterId = character.Id,
+                        StackSize = taken[i].Count,
+                        CreatedAt = DateTime.UtcNow
+                    }));
+                }
             }
         }
 
@@ -511,13 +543,25 @@ public class WeaponReloadService
         move.Weapon.LoadedAmmoType = state.LoadedAmmoType;
     }
 
+    // Counts the rounds loaded from the weapon's magazine once, in the weapon (saves both items when they weren't)
+    private async Task SettleMagazineAsync(int characterId, RangedWeaponInfo weapon)
+    {
+        var item = await GetItemAsync(weapon.ItemId, weapon.Name);
+        var state = WeaponAmmoState.FromJson(item.CustomProperties);
+        var (_, changed) = await LoadedMagazine.SettleAsync(_itemDal, characterId, state,
+            async magazine => Require(await _items.UpdateItemAsync(characterId, magazine)));
+        if (changed)
+            await SaveWeaponStateAsync(characterId, item, state);
+    }
+
     // Reads the weapon's stored loaded rounds (and magazine) into the info
-    private async Task RefreshAsync(RangedWeaponInfo weapon)
+    private async Task<WeaponAmmoState> RefreshAsync(RangedWeaponInfo weapon)
     {
         var state = WeaponAmmoState.FromJson((await GetItemAsync(weapon.ItemId, weapon.Name)).CustomProperties);
         weapon.LoadedAmmo = state.LoadedAmmo;
         weapon.LoadedMagazineId = state.LoadedMagazineId;
         weapon.LoadedAmmoType = state.LoadedAmmoType;
+        return state;
     }
 
     // Reads the source's stored rounds into the info
@@ -534,30 +578,10 @@ public class WeaponReloadService
         Require(await _items.UpdateItemAsync(characterId, weapon));
     }
 
-    private sealed record LooseHome(CharacterItem? Stack, ItemTemplate? Template);
-
-    // Where unloaded rounds of a type go: an existing loose stack, else a new one from a loose-ammo
-    // template of that type; null when there's neither
-    private async Task<LooseHome?> FindLooseHomeAsync(int characterId, string? ammoType)
-    {
-        if (string.IsNullOrEmpty(ammoType))
-            return null;
-
-        foreach (var item in await _itemDal.GetCharacterItemsAsync(characterId))
-        {
-            if (item.ContainerItemId != null || item.Template?.ItemType != ItemType.Ammunition)
-                continue;
-            var props = AmmunitionProperties.FromJson(item.Template.CustomProperties);
-            if (props == null || props.IsContainer || !string.Equals(props.AmmoType, ammoType, StringComparison.OrdinalIgnoreCase))
-                continue;
-            return new LooseHome(item, null);
-        }
-
-        var template = (await _templateDal.GetTemplatesByTypeAsync(ItemType.Ammunition)).FirstOrDefault(t =>
-            AmmunitionProperties.FromJson(t.CustomProperties) is { IsContainer: false } p &&
-            string.Equals(p.AmmoType, ammoType, StringComparison.OrdinalIgnoreCase));
-        return template == null ? null : new LooseHome(null, template);
-    }
+    // Where one run of unloaded rounds goes: an existing loose stack of exactly that template, else a
+    // new one of it; an unknown run by type as before (LooseAmmo, shared with the time system)
+    private Task<LooseAmmoHome?> FindLooseHomeAsync(int characterId, int templateId, string? ammoType) =>
+        LooseAmmo.FindHomeAsync(_itemDal, _templateDal, characterId, templateId, ammoType);
 
     // An item that's gone since the plan was made (used up, dropped) refuses the action
     private async Task<CharacterItem> GetItemAsync(Guid id, string name)

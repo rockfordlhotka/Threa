@@ -46,7 +46,7 @@ internal static class CharacterItemCopier
                 StackSize = item.StackSize,
                 CurrentDurability = item.CurrentDurability,
                 CustomName = item.CustomName,
-                CustomProperties = item.CustomProperties,
+                CustomProperties = WithCopiedMagazine(item.CustomProperties, idMap),
                 // What it holds of its pools (fuel, a battery, charges), as the original does
                 Pools = (item.Pools ?? []).ToDictionary(p => p.Key, p => new ItemPoolLevel { Current = p.Value.Current, AsOfSeconds = p.Value.AsOfSeconds }),
                 // And its enchantment (design/POWERS.md "Built (stage 9)"), as the original's: the copy is
@@ -56,6 +56,16 @@ internal static class CharacterItemCopier
             copies.Add(await itemDal.AddItemAsync(copy));
         }
         return copies;
+    }
+
+    // A copied weapon has the copy of the original's magazine in it, not the original's
+    private static string? WithCopiedMagazine(string? customProperties, Dictionary<Guid, Guid> idMap)
+    {
+        var state = Combat.WeaponAmmoState.FromJson(customProperties);
+        if (state.LoadedMagazineId is not { } magazineId)
+            return customProperties;
+        state.LoadedMagazineId = idMap.TryGetValue(magazineId, out var copyId) ? copyId : null;
+        return Combat.WeaponAmmoState.MergeIntoCustomProperties(customProperties, state);
     }
 
     /// <summary>

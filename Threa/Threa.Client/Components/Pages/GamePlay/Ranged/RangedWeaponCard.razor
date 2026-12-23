@@ -24,6 +24,10 @@
                     <span class="badge @(weapon.LoadedAmmo > 0 ? "bg-success" : "bg-danger")">
                         @weapon.LoadedAmmo / @weapon.Capacity
                     </span>
+                    @if (!string.IsNullOrEmpty(weapon.LoadedRoundName))
+                    {
+                        <div class="small text-muted">@weapon.LoadedRoundName</div>
+                    }
                 </div>
             </div>
         }
@@ -33,7 +37,7 @@
                 @for (int i = 0; i < Weapons.Count; i++)
                 {
                     var weapon = Weapons[i];
-                    <option value="@i">@weapon.Name (AS: @weapon.SkillAS, Ammo: @weapon.LoadedAmmo/@weapon.Capacity)</option>
+                    <option value="@i">@weapon.Name (AS: @weapon.SkillAS, Ammo: @weapon.LoadedAmmo/@weapon.Capacity@(string.IsNullOrEmpty(weapon.LoadedRoundName) ? "" : $" {weapon.LoadedRoundName}"))</option>
                 }
             </select>
         }

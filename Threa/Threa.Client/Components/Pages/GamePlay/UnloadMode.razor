@@ -46,7 +46,7 @@
                                             <div>
                                                 <strong>@weapon.Name</strong>
                                                 <div class="small @(selectedWeapon?.ItemId == weapon.ItemId ? "" : "text-muted")">
-                                                    @WeaponReloadService.UnloadedAmmoType(weapon) ammo
+                                                    @(weapon.LoadedContents ?? WeaponReloadService.UnloadedAmmoType(weapon)) ammo
                                                 </div>
                                             </div>
                                             <div class="text-end">

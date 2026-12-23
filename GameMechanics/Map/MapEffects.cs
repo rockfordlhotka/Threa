@@ -581,7 +581,7 @@ public sealed class MapEffectPublisher
     }
 
     // The weapon's template and ranged settings and its loaded round's (as AttackOptions finds the
-    // round: the ammunition template of the loaded ammo type); each null when unknown
+    // round: the kind on top, by type when it is unknown); each null when unknown
     private async Task<(ItemTemplate? Template, RangedWeaponProperties? Weapon, AmmunitionProperties? Ammo)> RangedSettingsAsync(TargetingAttackerData attack)
     {
         ItemTemplate? template = null;
@@ -604,12 +604,14 @@ public sealed class MapEffectPublisher
             try
             {
                 var state = WeaponAmmoState.FromJson((await _items.GetItemAsync(attack.WeaponItemId)).CustomProperties);
-                if (!string.IsNullOrEmpty(state.LoadedAmmoType))
+                // The kind on top decides (design/RANGED_WEAPONS_SCIFI.md "Mixed Rounds"), by type
+                // when it is unknown; nothing loaded and no type leaves the defaults
+                if (state.NextTemplateId != 0 || !string.IsNullOrEmpty(state.LoadedAmmoType))
                 {
-                    ammo = (await _templates.GetTemplatesByTypeAsync(ItemType.Ammunition))
-                        .Select(t => AmmunitionProperties.FromJson(t.CustomProperties))
-                        .FirstOrDefault(p => p != null && !p.IsContainer
-                            && string.Equals(p.AmmoType, state.LoadedAmmoType, StringComparison.OrdinalIgnoreCase));
+                    var round = LoadedRounds.Find(
+                        await _templates.GetTemplatesByTypeAsync(ItemType.Ammunition),
+                        state.NextTemplateId, state.LoadedAmmoType);
+                    ammo = round != null ? AmmunitionProperties.FromJson(round.CustomProperties) : null;
                 }
             }
             catch (NotFoundException)

@@ -284,6 +284,9 @@ public class ConcentrationBehavior : IEffectBehavior
             case "AmmoContainerUnload":
                 ExecuteAmmoContainerUnload(character, state);
                 break;
+            case "WeaponUnload":
+                ExecuteWeaponUnload(character, state);
+                break;
             case "MedicalHealing":
                 ExecuteMedicalHealing(character, state);
                 break;
@@ -406,6 +409,26 @@ public class ConcentrationBehavior : IEffectBehavior
             ActionType = "AmmoContainerUnload",
             Payload = state.DeferredActionPayload,
             Message = state.CompletionMessage ?? "Ammo container unloaded!",
+            Success = true
+        };
+    }
+
+    /// <summary>
+    /// Handles weapon unload completion.
+    /// Stores result in character.LastConcentrationResult for TimeAdvancementService to process.
+    /// </summary>
+    private void ExecuteWeaponUnload(CharacterEdit character, ConcentrationState state)
+    {
+        var payload = WeaponUnloadPayload.FromJson(state.DeferredActionPayload);
+        if (payload == null)
+            return;
+
+        // Store result for TimeAdvancementService to process
+        character.LastConcentrationResult = new ConcentrationCompletionResult
+        {
+            ActionType = "WeaponUnload",
+            Payload = state.DeferredActionPayload,
+            Message = state.CompletionMessage ?? "Weapon unloaded!",
             Success = true
         };
     }

@@ -118,6 +118,13 @@
     [Parameter]
     public EventCallback<RangedAttackCompleteData> OnAttackComplete { get; set; }
 
+    /// <summary>
+    /// Reads the weapons and options again before another attack: the last shot may have changed the round
+    /// on top, and with it the damage and effects.
+    /// </summary>
+    [Parameter]
+    public EventCallback OnNewAttack { get; set; }
+
     /// <summary>The attacker's options (<c>AttackOptions</c>): a shot's extra damage, from its effects and loaded round.</summary>
     [Parameter]
     public AttackOptions? Options { get; set; }
@@ -183,12 +190,12 @@
         isAnonymousTarget = true;
     }
 
-    private void ChangeTarget()
+    private async Task ChangeTarget()
     {
+        await ResetAttack();
         targetSelected = false;
         isAnonymousTarget = false;
         setup.AnonymousTVModifier = 0;
-        ResetAttack();
     }
 
     /// <summary>The Action Cost card's step number (Boost is the next): after the target's cards.</summary>
@@ -306,8 +313,10 @@
         return saved != null;
     }
 
-    private void ResetAttack()
+    private async Task ResetAttack()
     {
+        // The result stays until the weapons are read again: no shot from the old round meanwhile
+        await OnNewAttack.InvokeAsync();
         hasRolled = false;
         attackResult = null;
         // The Action Cost and Boost cards start afresh: so do the cost and boost they set

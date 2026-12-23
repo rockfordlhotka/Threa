@@ -23,6 +23,12 @@ public class AmmoSourceInfo
     public string AmmoType { get; set; } = "";
 
     /// <summary>
+    /// What a container holds, top first, e.g. "2 12 gauge slug, 3 Bird shot"
+    /// (<see cref="LoadedRounds.Describe"/>); null for loose ammo or when no run has a known name.
+    /// </summary>
+    public string? Contents { get; set; }
+
+    /// <summary>
     /// Current ammo count (rounds in magazine or stack size for loose ammo).
     /// </summary>
     public int CurrentAmmo { get; set; }
