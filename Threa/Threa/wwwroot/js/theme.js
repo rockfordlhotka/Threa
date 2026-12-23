@@ -34,7 +34,11 @@ window.threaTheme = {
             ? theme
             : (this.isGamePage(location.pathname) ? 'fantasy' : 'neutral');
 
-        document.documentElement.setAttribute('data-theme', selectedTheme);
+        // A game page still loading when the user leaves it calls this late: only the stored theme
+        // changes then, the out-of-game page stays neutral.
+        if (selectedTheme === 'neutral' || this.isGamePage(location.pathname)) {
+            document.documentElement.setAttribute('data-theme', selectedTheme);
+        }
 
         // Store in sessionStorage for persistence during session. Neutral is never stored: it is
         // the out-of-game default, not a table theme, and must not overwrite the stored table theme.
@@ -42,7 +46,7 @@ window.threaTheme = {
             sessionStorage.setItem('threa-theme', selectedTheme);
         }
 
-        console.log(`[Threa] Theme applied: ${selectedTheme}`);
+        console.log(`[Threa] Theme applied: ${this.get()}`);
     },
 
     // Get current theme

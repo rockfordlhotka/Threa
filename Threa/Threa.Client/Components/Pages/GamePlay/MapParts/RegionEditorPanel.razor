@@ -51,7 +51,7 @@
             @foreach (var r in Regions)
             {
                 <li class="d-flex flex-wrap align-items-center gap-1 py-1">
-                    <button type="button" class="btn btn-sm @(Selected?.Id == r.Id ? "btn-secondary" : "btn-outline-secondary") py-0"
+                    <button type="button" class="btn btn-sm @(Selected?.Id == r.Id ? "btn-secondary" : "btn-outline-secondary") py-0" aria-pressed="@(Selected?.Id == r.Id ? "true" : "false")"
                             @onclick="() => OnSelect.InvokeAsync(r.Id)" data-testid="region-pick">
                         @r.Name
                     </button>

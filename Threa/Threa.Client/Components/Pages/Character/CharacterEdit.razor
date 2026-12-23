@@ -23,7 +23,11 @@
 @if (vm.Model != null)
 {
     <p class="character-subtitle">
-        <strong>@vm.Model.Name</strong>@(", " + GetSpeciesName(vm.Model.Species))
+        @if (!string.IsNullOrWhiteSpace(vm.Model.Name))
+        {
+            <strong>@vm.Model.Name</strong>@(", ")
+        }
+        @GetSpeciesName(vm.Model.Species)
     </p>
 }
 

@@ -2397,12 +2397,12 @@ h1, h2, h3, h4, h5, h6 {
   font-weight: 700;
 }
 
-/* --- Links --- */
-[data-theme="neutral"] a:not(.btn):not(.nav-link):not(.dropdown-item) {
+/* --- Links (the :where keeps component colours, such as the brand's, stronger) --- */
+[data-theme="neutral"] a:where(:not(.btn):not(.nav-link):not(.dropdown-item)) {
   color: #A63D1E;
 }
 
-[data-theme="neutral"] a:not(.btn):not(.nav-link):not(.dropdown-item):hover {
+[data-theme="neutral"] a:where(:not(.btn):not(.nav-link):not(.dropdown-item)):hover {
   color: #7F2C13;
 }
 
@@ -2589,6 +2589,13 @@ h1, h2, h3, h4, h5, h6 {
 
 [data-theme="neutral"] .btn-link:hover {
   color: #7F2C13;
+}
+
+/* A selected toggle: .btn-secondary alone looks like .btn-outline-secondary here */
+[data-theme="neutral"] .btn-secondary:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background-color: #DDECEA;
+  border-color: #1F6B66;
+  color: #1A5B57;
 }
 
 /* Disabled buttons: warm grey, clearly not actionable */
@@ -3026,6 +3033,12 @@ html[data-theme="neutral"] {
 [data-theme="neutral"] .badge.bg-dark {
   background-color: #2B2320 !important;
   color: #FFFFFF !important;
+}
+
+/* The white close button is for solid headers and badges; most are pale tints here */
+[data-theme="neutral"] :is(.modal-header, .card-header):not(.bg-primary):not(.bg-dark) .btn-close-white,
+[data-theme="neutral"] .badge:not(.bg-dark) .btn-close-white {
+  filter: none;
 }
 
 /* --- Alerts: tint background, dark coloured text --- */
