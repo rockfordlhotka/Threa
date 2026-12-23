@@ -821,6 +821,31 @@ public class LoadedRoundsTests : TestBase
     #region Firing takes the top rounds off
 
     [TestMethod]
+    [DataRow(FireMode.Burst, 3, DisplayName = "A burst of 3")]
+    [DataRow(FireMode.Suppression, 5, DisplayName = "Suppression with 5")]
+    public async Task ConsumeAmmoAsync_MoreRoundsThanTheTopKindHas_TheRestComeFromTheKindBelow(FireMode mode, int fired)
+    {
+        InitServices();
+        var hunter = await AddCharacterAsync(await AddTableAsync(), "Hunter");
+        var setup = await ArmShotgunAsync(hunter);
+        // 2 slugs over 6 bird shot
+        await ReWeaponAsync(setup.Shotgun.Id, hunter.Id, 8,
+            [new LoadedRun(setup.BirdTemplate.Id, 6), new LoadedRun(setup.SlugTemplate.Id, 2)]);
+        var result = new FirearmAttackResolver(DeterministicDiceRoller.WithFixed4dFPlus(0)).Resolve(new FirearmAttackRequest
+        {
+            FireMode = mode, BurstSize = 3, SuppressiveRounds = 5, CurrentLoadedAmmo = 8
+        });
+        Assert.AreEqual(fired, result.AmmoConsumed);
+
+        int consumed = await Services!.GetRequiredService<CombatService>().ConsumeAmmoAsync(hunter.Id, setup.Shotgun.Id, result.AmmoRemaining);
+
+        Assert.AreEqual(fired, consumed);
+        var weapon = WeaponAmmoState.FromJson((await ItemDal.GetItemAsync(setup.Shotgun.Id)).CustomProperties);
+        CollectionAssert.AreEqual(new[] { new LoadedRun(setup.BirdTemplate.Id, 8 - fired) }, weapon.CurrentRounds.ToList(),
+            "both slugs and the rest from the bird shot under them");
+    }
+
+    [TestMethod]
     public async Task ConsumeAmmoAsync_RangedAttack_TakesTheTopRoundsOffWeaponAndMagazine()
     {
         var provider = InitServices();

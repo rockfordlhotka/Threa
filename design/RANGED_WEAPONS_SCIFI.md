@@ -171,8 +171,9 @@ top and is fired and unloaded first - last in, first out. Data loaded before kin
 carries no kind: its rounds read as unknown and are handled by the ammo type, as before.
 
 - **Mixing kinds is allowed**: a shotgun loaded with slugs over bird shot fires the slugs first.
-  An attack - a burst or a suppression fire included - uses the kind on top when the attack is
-  built, for all its rounds; what is loaded afterwards doesn't change an attack already built.
+  A burst or suppression fire uses up its full number of rounds, from the top: when the kind on top
+  runs out, the rest come from the kind under it. The whole attack has the damage and effects of the
+  kind on top when it is built; what is loaded afterwards doesn't change an attack already built.
 - **The stored count stays the truth**: the runs are kept consistent with it - rounds are dropped
   from the top when the runs add up to more than the count, and an unknown run sits at the bottom
   when they add up to less. Firing takes rounds off the top, so a weapon fires one kind until it
