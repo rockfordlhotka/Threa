@@ -1,0 +1,78 @@
+h1 {
+    margin: 0;
+    font-size: 32px;
+    line-height: 1.2;
+    font-weight: 700;
+}
+
+.create-heading {
+    margin: 24px 0 12px;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+/* "Create a character" setting cards, as in the mockup */
+.setting-cards {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.setting-card {
+    flex: 1 1 260px;
+    display: flex;
+    gap: 14px;
+    padding: 18px;
+    border: 1px solid #C9BBAF;
+    border-radius: 8px;
+    color: var(--color-text-primary);
+    text-decoration: none;
+    background: var(--color-card-bg);
+}
+
+.setting-card:hover {
+    border-color: var(--color-accent-primary);
+}
+
+.setting-card-icon {
+    color: var(--color-accent-secondary);
+    padding-top: 2px;
+}
+
+.setting-card strong {
+    display: block;
+    font-weight: 600;
+    color: var(--color-accent-primary);
+}
+
+.setting-card-text {
+    display: block;
+    color: var(--color-text-secondary);
+    font-size: 15px;
+}
+
+/* Wide tables scroll inside their own box (the characters table keeps a
+   comfortable minimum width, as in the mockup) */
+.table-scroll {
+    overflow-x: auto;
+    margin-top: 32px;
+}
+
+.table-scroll ::deep table {
+    min-width: 820px;
+}
+
+/* Actions cell: links left, delete button right */
+.character-actions {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    white-space: nowrap;
+}
+
+.character-delete {
+    margin-left: auto;
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 14px;
+}

@@ -71,6 +71,7 @@ else
 @if (manaSkills.Any())
 {
     <h5 class="text-mana" style="margin-top: 1.5rem;">Mana Skills</h5>
+    <div class="table-scroll">
     <table class="table table-striped">
         <thead>
             <tr>
@@ -146,11 +147,13 @@ else
             }
         </tbody>
     </table>
+    </div>
 }
 
 @if (spellSkills.Any())
 {
     <h5 class="text-spell" style="margin-top: 1.5rem;">Spell Skills</h5>
+    <div class="table-scroll">
     <table class="table table-striped">
         <thead>
             <tr>
@@ -224,11 +227,13 @@ else
             }
         </tbody>
     </table>
+    </div>
 }
 
 @if (metaMagicSkills.Any())
 {
     <h5 class="text-metamagic" style="margin-top: 1.5rem;">Meta-Magic Skills</h5>
+    <div class="table-scroll">
     <table class="table table-striped">
         <thead>
             <tr>
@@ -302,6 +307,7 @@ else
             }
         </tbody>
     </table>
+    </div>
 }
 
 @if (!manaSkills.Any() && !spellSkills.Any() && !metaMagicSkills.Any())

@@ -87,8 +87,8 @@
 
     private bool IsFullWidthPage()
     {
-        var uri = NavigationManager.ToBaseRelativePath(NavigationManager.Uri).ToLowerInvariant();
-        return uri.StartsWith("play") || uri.StartsWith("gamemaster/table/");
+        // The sidebar gives way to the menu button only on the pages of a game
+        return Threa.Services.ThemePageRule.IsGamePage(NavigationManager.ToBaseRelativePath(NavigationManager.Uri));
     }
 
     public void Dispose()

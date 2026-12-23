@@ -1,0 +1,21 @@
+/* Cold checkbox between the Game values and Story sections, as in the mockup */
+.character-cold {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin: -8px 0 32px;
+}
+
+.character-cold .form-check-input {
+    float: none;
+    width: 1.375rem;
+    height: 1.375rem;
+    margin: 1px 0 0;
+    flex: none;
+}
+
+.character-cold-note {
+    display: block;
+    color: var(--color-text-secondary);
+    font-size: 15px;
+}

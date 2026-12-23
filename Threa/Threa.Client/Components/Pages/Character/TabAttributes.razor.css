@@ -1,0 +1,27 @@
+/* Attribute table (scrolls in its own box when wide) beside the pool table;
+   the pool table drops below the attribute table on phones */
+.attribute-layout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 24px 32px;
+}
+
+.attribute-table-scroll {
+    flex: 3 1 420px;
+    min-width: 0;
+    overflow-x: auto;
+}
+
+.pool-table-wrap {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+.reroll-row {
+    margin: 16px 0 20px;
+}
+
+.attribute-input {
+    width: 76px;
+}

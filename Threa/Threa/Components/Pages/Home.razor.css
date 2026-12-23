@@ -11,7 +11,94 @@
     border-radius: 0.25rem;
 }
 
-.responsive-image {
+/* Hero: title block beside the dragon picture; the picture drops under the title on phones */
+.home-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 32px 48px;
+}
+
+.home-hero-text {
+    flex: 1 1 300px;
+    min-width: 0;
+}
+
+.home-title {
+    margin: 0;
+    font-weight: 700;
+    line-height: 1.1;
+}
+
+/* Cinzel is reserved for the word "Threa" (navbar brand and here) */
+.home-title-word {
+    display: block;
+    font-family: 'Cinzel', Georgia, serif;
+    font-size: 72px;
+    color: var(--color-text-primary);
+}
+
+.home-title-sub {
+    display: block;
+    margin-top: 4px;
+    font-size: 26px;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+
+.home-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 28px;
+}
+
+.home-hero-image {
+    flex: 1 1 320px;
+    min-width: 0;
     width: 100%;
+    max-width: 500px;
     height: auto;
+    aspect-ratio: 1 / 0.92;
+    object-fit: cover;
+    object-position: top;
+}
+
+/* Quick-link cards below the hero */
+.home-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 16px;
+    margin-top: 32px;
+}
+
+.home-pick {
+    display: flex;
+    gap: 14px;
+    padding: 18px;
+    border: 1px solid var(--color-card-border);
+    border-radius: 8px;
+    color: var(--color-text-primary);
+    text-decoration: none;
+    background: var(--color-card-bg);
+}
+
+.home-pick:hover {
+    border-color: var(--color-accent-primary);
+}
+
+.home-pick-icon {
+    color: var(--color-accent-secondary);
+    padding-top: 2px;
+}
+
+.home-pick strong {
+    display: block;
+    font-weight: 600;
+}
+
+.home-pick-text {
+    display: block;
+    color: var(--color-text-secondary);
+    font-size: 15px;
 }

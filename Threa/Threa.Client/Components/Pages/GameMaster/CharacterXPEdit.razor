@@ -12,7 +12,10 @@
 
 <h3>Edit Character XP</h3>
 
-<div class="alert-danger">@Threa.Services.UserErrors.For(vm)</div>
+@if (!string.IsNullOrEmpty(Threa.Services.UserErrors.For(vm)))
+{
+    <div class="alert alert-danger">@Threa.Services.UserErrors.For(vm)</div>
+}
 
 @if (vm.Model == null)
 {

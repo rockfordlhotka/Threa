@@ -1,1 +1,33 @@
-﻿
+﻿h1 {
+    margin: 0;
+    font-size: 32px;
+    line-height: 1.2;
+    font-weight: 700;
+}
+
+/* Character name and species under the title, as in the mockup */
+.character-subtitle {
+    margin: 6px 0 0;
+    color: var(--color-text-secondary);
+}
+
+.character-subtitle strong {
+    color: var(--color-text-primary);
+    font-weight: 600;
+}
+
+/* Underlined tab nav (the tab styling itself lives in themes.css) */
+.tab-buttons {
+    margin: 20px 0 28px;
+}
+
+/* Save bar: buttons over a thin top rule, as in the mockup */
+.character-save-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-top: 32px;
+    padding-top: 24px;
+    border-top: 1px solid var(--color-card-border);
+}

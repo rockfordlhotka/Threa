@@ -6,11 +6,18 @@
 
 main {
     flex: 1;
+    min-width: 0; /* wide content scrolls in its own box instead of widening the page */
 }
 
 .sidebar {
   background-color: var(--color-card-bg, rgba(0,0,0,0.4));
   border-right: var(--border-style, 1px solid #ccc);
+}
+
+/* Neutral pages: the sidebar is the warm panel colour from the mockups, not the card white */
+[data-theme="neutral"] .sidebar {
+  background-color: #FAF6F1;
+  border-right: 1px solid #E6DCD2;
 }
 
 .top-row {

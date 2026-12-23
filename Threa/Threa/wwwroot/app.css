@@ -6,13 +6,14 @@ html {
 /* Note: body background and fonts are set in themes.css via CSS variables */
 
 a, .btn-link {
-    color: #006bb7;
+    /* Per-theme colours (defined in themes.css) so fantasy and sci-fi keep their present look */
+    color: var(--color-link, #006bb7);
 }
 
 .btn-primary {
-    color: #fff;
-    background-color: #1b6ec2;
-    border-color: #1861ac;
+    color: var(--color-btn-primary-text, #fff);
+    background-color: var(--color-btn-primary-bg, #1b6ec2);
+    border-color: var(--color-btn-primary-border, #1861ac);
 }
 
 .btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {

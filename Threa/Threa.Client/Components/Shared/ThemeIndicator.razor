@@ -1,14 +1,16 @@
 @namespace Threa.Client.Components.Shared
 
+@* Fixed colours (not page-theme variables) so the indicator stays readable on neutral
+   white pages as well as on fantasy/sci-fi pages, for both values. *@
 @if (Theme == "scifi")
 {
-    <span class="badge" style="background: transparent; border: 1px solid var(--color-accent-primary); color: var(--color-accent-primary);">
+    <span class="badge" style="background: #0d0d14; border: 1px solid #00f0ff; color: #00f0ff;">
         <i class="bi bi-cpu"></i> Sci-Fi
     </span>
 }
 else
 {
-    <span class="badge" style="background: var(--color-accent-primary); color: white;">
+    <span class="badge" style="background: #3d2817; border: 1px solid #5c4033; color: #f4e4c1;">
         <i class="bi bi-book"></i> Fantasy
     </span>
 }
