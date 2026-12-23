@@ -685,7 +685,135 @@ public class LoadedRoundsTests : TestBase
         var weapon = WeaponAmmoState.FromJson((await ItemDal.GetItemAsync(s.Weapon)).CustomProperties);
         Assert.AreEqual(7, weapon.LoadedAmmo);
         Assert.AreEqual(s.SlugId, weapon.NextTemplateId);
-        Assert.IsFalse(weapon.MagazineRoundsMoved);
+        Assert.IsTrue(weapon.MagazineRoundsMoved);
+        Assert.AreEqual(0, AmmoContainerState.FromJson((await ItemDal.GetItemAsync(s.Magazine)).CustomProperties).LoadedAmmo,
+            "each round is counted once: in the weapon");
+    }
+
+    // The hunter's shotgun as older data has it: 5 slugs loaded from a magazine whose count still includes them
+    private async Task<(Guid TableId, CharacterEdit Hunter, ShotgunSetup Setup, Guid Magazine)> OldLoadedMagazineAsync(int? magazineOwner = null, int looseSlugs = 0)
+    {
+        InitServices();
+        var tableId = await AddTableAsync();
+        var hunter = await AddCharacterAsync(tableId, "Hunter");
+        var setup = await ArmShotgunAsync(hunter, looseSlugs);
+        var magazineTemplate = await TemplateDal.SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "12 gauge magazine", ItemType = ItemType.AmmoContainer, IsActive = true,
+            CustomProperties = "{\"ammoType\":\"12 gauge\",\"capacity\":5}"
+        });
+        var magazine = await ItemDal.AddItemAsync(new CharacterItem
+        {
+            Id = Guid.NewGuid(), ItemTemplateId = magazineTemplate.Id, OwnerCharacterId = magazineOwner ?? hunter.Id, StackSize = 1,
+            CustomProperties = AmmoContainerState.MergeIntoCustomProperties(null, new AmmoContainerState
+            {
+                LoadedAmmo = 5, AmmoType = "12 gauge", Rounds = [new LoadedRun(setup.SlugTemplate.Id, 5)]
+            })
+        });
+        var weapon = await ItemDal.GetItemAsync(setup.Shotgun.Id);
+        weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(null, new WeaponAmmoState
+        {
+            LoadedAmmo = 5, LoadedAmmoType = "12 gauge", LoadedMagazineId = magazine.Id, Rounds = [new LoadedRun(setup.SlugTemplate.Id, 5)]
+        });
+        await ItemDal.UpdateItemAsync(weapon);
+        return (tableId, hunter, setup, magazine.Id);
+    }
+
+    private async Task CompleteAsync(Guid tableId, int characterId, string concentrationState)
+    {
+        var character = await FetchAsync(characterId);
+        character.Effects.AddEffect(Services!.GetRequiredService<IChildDataPortal<EffectRecord>>().CreateChild(
+            EffectType.Concentration, "Loading", null, null, concentrationState));
+        _ = await character.SaveAsync();
+        var result = await Services!.GetRequiredService<TimeAdvancementService>().AdvanceRoundsAsync(tableId, 1);
+        Assert.AreEqual(0, result.Errors.Count, string.Join("; ", result.Errors));
+    }
+
+    private async Task<int> SlugsAsync(int characterId, int slugId)
+    {
+        var items = await ItemDal.GetCharacterItemsAsync(characterId);
+        return items.Where(i => i.ItemTemplateId == slugId).Sum(i => i.StackSize)
+            + items.Where(i => i.ItemTemplateId != slugId).Sum(i => WeaponAmmoState.FromJson(i.CustomProperties).LoadedAmmo);
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_OldMagazineToppedUpThenUnloaded_NoRoundsAppearOrVanish()
+    {
+        var (tableId, hunter, setup, magazine) = await OldLoadedMagazineAsync(looseSlugs: 4);
+        var slugId = setup.SlugTemplate.Id;
+
+        await CompleteAsync(tableId, hunter.Id, ConcentrationBehavior.CreateWeaponReloadState(
+            setup.Shotgun.Id, setup.SlugStack!.Id, 3, isLooseAmmo: true, ammoType: "12 gauge", weaponName: "Shotgun"));
+        Assert.AreEqual(8, WeaponAmmoState.FromJson((await ItemDal.GetItemAsync(setup.Shotgun.Id)).CustomProperties).LoadedAmmo);
+        Assert.AreEqual(9, await SlugsAsync(hunter.Id, slugId), "5 loaded and 4 loose");
+
+        await CompleteAsync(tableId, hunter.Id, ConcentrationBehavior.CreateWeaponUnloadState(setup.Shotgun.Id, hunter.Id, 3, "Shotgun", "12 gauge"));
+
+        Assert.AreEqual(5, AmmoContainerState.FromJson((await ItemDal.GetItemAsync(magazine)).CustomProperties).LoadedAmmo);
+        Assert.AreEqual(9, await SlugsAsync(hunter.Id, slugId), "the 3 that don't fit the magazine are loose again");
+    }
+
+    [TestMethod]
+    public async Task MoveAmmoAsync_OneRoundOntoAnOldMagazine_CountsEachRoundOnce()
+    {
+        var (_, hunter, setup, magazine) = await OldLoadedMagazineAsync(looseSlugs: 1);
+        var service = Services!.GetRequiredService<WeaponReloadService>();
+        var info = new RangedWeaponInfo { ItemId = setup.Shotgun.Id, Name = "Shotgun", AcceptedAmmoType = "12 gauge", Capacity = 8, AcceptsLooseAmmo = true };
+        var source = (await service.GetAmmoSourcesAsync(hunter.Id, [setup.Shotgun.Id])).Single(a => a.ItemId == setup.SlugStack!.Id);
+
+        await service.MoveAmmoAsync(hunter, await service.ReloadAsync(hunter, info, source, default, inCombat: false));
+
+        Assert.AreEqual(6, info.LoadedAmmo);
+        Assert.AreEqual(0, AmmoContainerState.FromJson((await ItemDal.GetItemAsync(magazine)).CustomProperties).LoadedAmmo);
+        Assert.AreEqual(6, await SlugsAsync(hunter.Id, setup.SlugTemplate.Id));
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_AnothersMagazineInTheWeapon_UnloadsAsLooseAmmoAndLeavesItAlone()
+    {
+        var (tableId, hunter, setup, magazine) = await OldLoadedMagazineAsync(magazineOwner: 9999);
+
+        await CompleteAsync(tableId, hunter.Id, ConcentrationBehavior.CreateWeaponUnloadState(setup.Shotgun.Id, hunter.Id, 5, "Shotgun", "12 gauge"));
+
+        Assert.AreEqual(5, AmmoContainerState.FromJson((await ItemDal.GetItemAsync(magazine)).CustomProperties).LoadedAmmo);
+        Assert.AreEqual(5, (await ItemDal.GetCharacterItemsAsync(hunter.Id)).Single(i => i.ItemTemplateId == setup.SlugTemplate.Id).StackSize);
+        Assert.IsNull(WeaponAmmoState.FromJson((await ItemDal.GetItemAsync(setup.Shotgun.Id)).CustomProperties).LoadedMagazineId);
+    }
+
+    [TestMethod]
+    public async Task NpcTemplateCreatorExecute_WeaponWithItsMagazine_TheCopyHasTheCopiedMagazine()
+    {
+        var (_, hunter, setup, magazine) = await OldLoadedMagazineAsync();
+        hunter = await FetchAsync(hunter.Id);
+        hunter.IsNpc = true;
+        _ = await hunter.SaveAsync();
+        var portal = Services!.GetRequiredService<IDataPortal<NpcTemplateCreator>>();
+        var creator = portal.Create();
+        creator.SourceCharacterId = hunter.Id;
+        creator.TemplateName = "Hunter template";
+
+        creator = await portal.ExecuteAsync(creator);
+
+        Assert.IsTrue(creator.Success, creator.ErrorMessage);
+        var copies = await ItemDal.GetCharacterItemsAsync(creator.CreatedTemplateId);
+        var weapon = WeaponAmmoState.FromJson(copies.Single(i => i.ItemTemplateId == setup.Shotgun.ItemTemplateId).CustomProperties);
+        var copiedMagazine = copies.Single(i => i.ItemTemplateId != setup.Shotgun.ItemTemplateId);
+        Assert.AreNotEqual(magazine, copiedMagazine.Id);
+        Assert.AreEqual(copiedMagazine.Id, weapon.LoadedMagazineId);
+    }
+
+    [TestMethod]
+    public async Task AdvanceRounds_MagazineOntoLooseRounds_TheLooseRoundsComeBack()
+    {
+        var (tableId, hunter, setup, magazine) = await OldLoadedMagazineAsync();
+        await ReWeaponAsync(setup.Shotgun.Id, hunter.Id, 2, [new LoadedRun(setup.BirdTemplate.Id, 2)]);
+
+        await CompleteAsync(tableId, hunter.Id, ConcentrationBehavior.CreateWeaponReloadState(
+            setup.Shotgun.Id, magazine, 1, isLooseAmmo: false, "12 gauge", "Shotgun"));
+
+        var weapon = WeaponAmmoState.FromJson((await ItemDal.GetItemAsync(setup.Shotgun.Id)).CustomProperties);
+        CollectionAssert.AreEqual(new[] { new LoadedRun(setup.SlugTemplate.Id, 5) }, weapon.CurrentRounds.ToList());
+        Assert.AreEqual(2, (await ItemDal.GetCharacterItemsAsync(hunter.Id)).Single(i => i.ItemTemplateId == setup.BirdTemplate.Id).StackSize);
     }
 
     #endregion

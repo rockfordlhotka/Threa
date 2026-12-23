@@ -10,6 +10,7 @@
 @using Radzen
 
 @inject IDataPortal<CharacterInventory> InventoryPortal
+@inject IDataPortal<ItemTemplateCatalog> TemplateCatalogPortal
 @inject ItemManagementService itemService
 @inject GameMechanics.Powers.ExtendedActionService extendedActions
 @inject IDataPortal<GameMechanics.Powers.PowerSourceList> sourceListPortal
@@ -183,7 +184,7 @@
 
             // The items come with their templates
             var inventory = await InventoryPortal.FetchAsync(Character.Id);
-            view = new InventoryView(inventory.Items.ToList(), inventory.Templates);
+            view = await InventoryView.LoadAsync(inventory, TemplateCatalogPortal);
         }
         catch (Exception ex)
         {

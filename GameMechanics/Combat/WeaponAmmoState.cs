@@ -29,10 +29,10 @@ public class WeaponAmmoState
     public Guid? LoadedMagazineId { get; set; }
 
     /// <summary>
-    /// Whether the loaded rounds were moved out of the loaded magazine (an immediate reload,
-    /// <see cref="WeaponReloadService.MoveAmmoAsync"/>): the magazine's own count is what stayed in it, so a
-    /// shot takes nothing more from it and unloading puts the rounds back. False when the magazine's
-    /// count still includes the loaded rounds (a reload the time system completed).
+    /// Whether the loaded rounds were moved out of the loaded magazine, as every reload does: the
+    /// magazine's own count is what stayed in it, so a shot takes nothing more from it and unloading puts
+    /// the rounds back. False for a weapon loaded before this was recorded, whose magazine's count may
+    /// still include the loaded rounds (<see cref="LoadedMagazine.SettleAsync"/>).
     /// </summary>
     [JsonPropertyName("magazineRoundsMoved")]
     public bool MagazineRoundsMoved { get; set; }

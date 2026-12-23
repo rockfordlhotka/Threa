@@ -309,6 +309,8 @@ public class WeaponReloadService
     /// </summary>
     public async Task<ReloadOutcome> ReloadAsync(CharacterEdit character, RangedWeaponInfo weapon, AmmoSourceInfo source, ActionCost cost, bool inCombat)
     {
+        // First: the source may be the magazine in the weapon, with the loaded rounds still in its count
+        await SettleMagazineAsync(character.Id, weapon);
         await RefreshAsync(weapon);
         await RefreshAsync(source);
         // Where the source is now (it may have been moved since the screen was built)
@@ -462,6 +464,7 @@ public class WeaponReloadService
     {
         if (outcome.Move is not { } move)
             return;
+        await SettleMagazineAsync(character.Id, move.Weapon);
         var weaponItem = await GetItemAsync(move.Weapon.ItemId, move.Weapon.Name);
         var state = WeaponAmmoState.FromJson(weaponItem.CustomProperties);
 
@@ -538,6 +541,17 @@ public class WeaponReloadService
         move.Weapon.LoadedAmmo = state.LoadedAmmo;
         move.Weapon.LoadedMagazineId = state.LoadedMagazineId;
         move.Weapon.LoadedAmmoType = state.LoadedAmmoType;
+    }
+
+    // Counts the rounds loaded from the weapon's magazine once, in the weapon (saves both items when they weren't)
+    private async Task SettleMagazineAsync(int characterId, RangedWeaponInfo weapon)
+    {
+        var item = await GetItemAsync(weapon.ItemId, weapon.Name);
+        var state = WeaponAmmoState.FromJson(item.CustomProperties);
+        var (_, changed) = await LoadedMagazine.SettleAsync(_itemDal, characterId, state,
+            async magazine => Require(await _items.UpdateItemAsync(characterId, magazine)));
+        if (changed)
+            await SaveWeaponStateAsync(characterId, item, state);
     }
 
     // Reads the weapon's stored loaded rounds (and magazine) into the info

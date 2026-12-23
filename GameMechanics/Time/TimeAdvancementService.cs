@@ -853,6 +853,7 @@ public class TimeAdvancementService
             if (weapon != null)
             {
                 var weaponState = WeaponAmmoState.FromJson(weapon.CustomProperties);
+                await SettleMagazineAsync(weapon.OwnerCharacterId, weaponState);
                 // The kind of the rounds loaded, on top (design/RANGED_WEAPONS_SCIFI.md "Mixed Rounds"):
                 // the loose stack's template, unknown when the stack is gone
                 weaponState.AddRounds(ammoSource?.ItemTemplateId ?? 0, payload.RoundsToLoad);
@@ -873,22 +874,25 @@ public class TimeAdvancementService
         }
         else
         {
-            // Magazine: link the magazine to the weapon; magazine stays in inventory untouched
+            // Magazine: its rounds go into the weapon, and it's linked to it (as WeaponReloadService.MoveAmmoAsync does)
             var weapon = await _itemDal.GetItemAsync(payload.WeaponItemId);
             if (weapon != null && ammoSource != null)
             {
                 var weaponState = WeaponAmmoState.FromJson(weapon.CustomProperties);
-                // The magazine that comes out takes its rounds with it (it may be this one)
-                await ReturnRoundsToMagazineAsync(weapon.OwnerCharacterId, weaponState);
+                // The magazine that comes out takes its rounds with it (it may be this one); rounds loaded
+                // without a magazine become loose ammo
+                await EmptyWeaponAsync(weapon.OwnerCharacterId, weaponState, payload.AmmoType);
                 ammoSource = await _itemDal.GetItemAsync(payload.MagazineItemId);
                 var magazineState = AmmoContainerState.FromJson(ammoSource.CustomProperties);
                 weaponState.LoadedMagazineId = payload.MagazineItemId;
-                weaponState.MagazineRoundsMoved = false;
-                weaponState.LoadedAmmo = magazineState.LoadedAmmo;
+                weaponState.MagazineRoundsMoved = true;
                 // The weapon takes the magazine's runs as they are, top last (design/RANGED_WEAPONS_SCIFI.md
                 // "Mixed Rounds")
-                weaponState.Rounds = magazineState.CurrentRounds.ToList();
+                weaponState.AddRounds(magazineState.TakeRounds(magazineState.LoadedAmmo));
                 weaponState.LoadedAmmoType = payload.AmmoType;
+                ammoSource.CustomProperties = AmmoContainerState.MergeIntoCustomProperties(
+                    ammoSource.CustomProperties, magazineState);
+                await _itemDal.UpdateItemAsync(ammoSource);
                 weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(
                     weapon.CustomProperties, weaponState);
                 await _itemDal.UpdateItemAsync(weapon);
@@ -978,34 +982,23 @@ public class TimeAdvancementService
             await ReturnLooseAmmoAsync(payload.CharacterId, run, payload.AmmoType);
     }
 
+    // The magazine in the weapon, its loaded rounds counted once: in the weapon (the caller saves the weapon)
+    private async Task<CharacterItem?> SettleMagazineAsync(int ownerId, WeaponAmmoState weaponState) =>
+        (await LoadedMagazine.SettleAsync(_itemDal, ownerId, weaponState, m => _itemDal.UpdateItemAsync(m))).Magazine;
+
     /// <summary>
-    /// Puts the rounds loaded from the weapon's magazine back into it as the magazine comes out, when they were
-    /// moved out of it (<see cref="WeaponAmmoState.MagazineRoundsMoved"/>; older data doesn't say, but a
-    /// magazine with fewer rounds than the weapon can't include them). What doesn't fit becomes loose ammo.
-    /// Changes the magazine's item and takes the rounds out of <paramref name="weaponState"/>; the caller
-    /// saves the weapon.
+    /// Takes every round out of <paramref name="weaponState"/>: back into the weapon's magazine, as it comes
+    /// out. What doesn't fit, or has no magazine (gone, or someone else's), becomes
+    /// <paramref name="ownerId"/>'s loose ammo. The caller saves the weapon.
     /// </summary>
-    private async Task ReturnRoundsToMagazineAsync(int characterId, WeaponAmmoState weaponState)
+    private async Task EmptyWeaponAsync(int ownerId, WeaponAmmoState weaponState, string? ammoType)
     {
-        if (weaponState.LoadedMagazineId is not { } magazineId || weaponState.LoadedAmmo <= 0)
+        if (weaponState.LoadedAmmo <= 0)
             return;
 
-        CharacterItem? magazine = null;
-        try
-        {
-            magazine = await _itemDal.GetItemAsync(magazineId);
-        }
-        catch (NotFoundException)
-        {
-            // The magazine is gone: its rounds become loose ammo
-        }
-
-        if (magazine != null)
+        if (await SettleMagazineAsync(ownerId, weaponState) is { } magazine)
         {
             var state = AmmoContainerState.FromJson(magazine.CustomProperties);
-            if (!weaponState.MagazineRoundsMoved && state.LoadedAmmo >= weaponState.LoadedAmmo)
-                return;
-
             var template = magazine.Template ?? await _templateDal.GetTemplateAsync(magazine.ItemTemplateId);
             int capacity = template.ItemType == ItemType.AmmoContainer
                 ? AmmoContainerProperties.FromJson(template.CustomProperties)?.Capacity ?? 0
@@ -1018,7 +1011,7 @@ public class TimeAdvancementService
         }
 
         foreach (var run in weaponState.TakeRounds(weaponState.LoadedAmmo))
-            await ReturnLooseAmmoAsync(characterId, run, weaponState.LoadedAmmoType);
+            await ReturnLooseAmmoAsync(ownerId, run, weaponState.LoadedAmmoType ?? ammoType);
     }
 
     /// <summary>
@@ -1074,11 +1067,10 @@ public class TimeAdvancementService
         var ammoType = payload.AmmoType ?? weaponState.LoadedAmmoType;
 
         // If the weapon has a linked magazine, unloading just detaches the magazine, with its rounds — it stays in inventory
-        if (weaponState.LoadedMagazineId.HasValue)
+        // (a magazine that's gone, or someone else's, isn't in the weapon: the rounds are unloaded as loose ammo)
+        if (await SettleMagazineAsync(weapon.OwnerCharacterId, weaponState) != null)
         {
-            await ReturnRoundsToMagazineAsync(payload.CharacterId, weaponState);
-            weaponState.LoadedAmmo = 0;
-            weaponState.Rounds = null;
+            await EmptyWeaponAsync(weapon.OwnerCharacterId, weaponState, ammoType);
             weaponState.LoadedMagazineId = null;
             weaponState.LoadedAmmoType = null;
             weapon.CustomProperties = WeaponAmmoState.MergeIntoCustomProperties(

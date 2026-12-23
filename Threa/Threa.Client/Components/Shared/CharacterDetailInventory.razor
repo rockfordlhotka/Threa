@@ -734,7 +734,7 @@
             templates = inventory.Templates;
 
             // The sockets panel and its "Set in a socket..." list read them through the Play page's inventory view
-            view = new InventoryView(items, templates);
+            view = await InventoryView.LoadAsync(inventory, templateCatalogPortal);
 
             // Collect magazine IDs currently loaded in weapons so they can be hidden from inventory
             loadedMagazineIds = items
@@ -1061,8 +1061,7 @@
             string tooltip = $"{loaded}/{maxCapacity} rounds";
             // What the container holds, top first, when the kinds are known (design/RANGED_WEAPONS_SCIFI.md
             // "Mixed Rounds"); the bare type otherwise
-            var contents = LoadedRounds.Describe(containerState.CurrentRounds,
-                id => templates?.GetValueOrDefault(id)?.Name);
+            var contents = LoadedRounds.Describe(containerState.CurrentRounds, view.RoundName);
             var ammoLabel = contents ?? ammoType;
             if (!string.IsNullOrEmpty(ammoLabel))
                 tooltip += $" ({ammoLabel})";
@@ -1088,8 +1087,7 @@
                 if (weaponState.ChamberLoaded)
                     tooltip += " (+1 chambered)";
                 // What is loaded, top first, when the kinds are known; the bare type otherwise
-                var contents = LoadedRounds.Describe(weaponState.CurrentRounds,
-                    id => templates?.GetValueOrDefault(id)?.Name);
+                var contents = LoadedRounds.Describe(weaponState.CurrentRounds, view.RoundName);
                 var ammoLabel = contents ?? weaponState.LoadedAmmoType;
                 if (!string.IsNullOrEmpty(ammoLabel))
                     tooltip += $" ({ammoLabel})";

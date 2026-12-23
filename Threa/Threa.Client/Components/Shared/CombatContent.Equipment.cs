@@ -233,10 +233,10 @@ public partial class CombatContent
     /// <summary>
     /// Refreshes the cached weapon and magazine ammo after a ranged attack.
     /// CombatService.ConsumeAmmoAsync has already saved the new counts; this re-reads them
-    /// so the next shot starts from the right number. When the round on top changed (the last of
-    /// a kind was fired and the next kind is up), the equipment is loaded again - as after a
-    /// reload, but the combat mode stays - so the next shot has the right modifier and the screen
-    /// on top keeps its result.
+    /// so the next shot starts from the right number. When the loaded kinds are known, the
+    /// equipment is loaded again - as after a reload, but the combat mode stays - so the next shot has
+    /// the modifier of the round now on top, the reload and unload screens say what is left, and the
+    /// screen on top keeps its result.
     /// </summary>
     public async Task HandleTargetedRangedAmmoUpdateAsync(Guid weaponItemId, int ammoRemaining)
     {
@@ -246,8 +246,8 @@ public partial class CombatContent
         // Not a weapon this screen shows: nothing to refresh
         if (weapon == null && item == null) return;
 
-        // The kind on top as this screen holds it, before the shot's rounds are written back
-        int nextTemplateIdBefore = item != null ? WeaponAmmoState.FromJson(item.CustomProperties).NextTemplateId : 0;
+        // The rounds as this screen holds them, before the shot's are written back
+        var roundsBefore = WeaponAmmoState.FromJson(item?.CustomProperties).CurrentRounds;
 
         // The stored count wins: the ammo may not have been recorded
         var inventory = Character != null ? await InventoryPortal.FetchAsync(Character.Id) : null;
@@ -271,11 +271,12 @@ public partial class CombatContent
 
         await InvokeAsync(StateHasChanged);
 
-        // The round on top changed: the cached weapon's modifier, contents and effects are the old
-        // round's. Load the equipment as after a reload, but keep the combat mode - the screen on
+        // Known kinds were fired: the cached weapon's contents, and perhaps its modifier and effects, are
+        // the old rounds'. Load the equipment as after a reload, but keep the combat mode - the screen on
         // top (a ranged attack showing its result) must not lose it - so the next shot is built
         // from the stored rounds.
-        if (storedState != null && item != null && nextTemplateIdBefore != storedState.NextTemplateId)
+        if (storedState != null && item != null && roundsBefore.Any(r => r.TemplateId != 0)
+            && !roundsBefore.SequenceEqual(storedState.CurrentRounds))
         {
             await LoadEquipmentAndSkills();
             await LoadAvailableAmmoSources();
