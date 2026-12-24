@@ -112,6 +112,7 @@ builder.Services
         // progress notifications while they wait (NpcAgentProgress); a task's tool runs detached from
         // the request's execution context (NpcAgentCallMode), so that filter goes innermost
         f.AddCallToolFilter(NpcAgentProgress.KeepWaitingCallsAlive);
+        f.AddCallToolFilter(NpcAgentStatusTools.NotePresence);
         f.AddCallToolFilter(NpcAgentCallMode.DetachTasks);
     })
     // The tools' results are serialized with nulls written (NpcAgentToolJson): the generated output
@@ -122,7 +123,8 @@ builder.Services
     .WithTools<NpcAgentRollCallTools>(NpcAgentToolJson.SerializerOptions)
     .WithTools<NpcAgentPowerOfferTools>(NpcAgentToolJson.SerializerOptions)
     .WithTools<NpcAgentCreationTools>(NpcAgentToolJson.SerializerOptions)
-    .WithTools<NpcAgentPlanTools>(NpcAgentToolJson.SerializerOptions);
+    .WithTools<NpcAgentPlanTools>(NpcAgentToolJson.SerializerOptions)
+    .WithTools<NpcAgentStatusTools>(NpcAgentToolJson.SerializerOptions);
 
 // Health checks for Kubernetes probes
 builder.Services.AddHealthChecks();

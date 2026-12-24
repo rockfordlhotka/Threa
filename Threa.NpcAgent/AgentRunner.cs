@@ -44,8 +44,9 @@ public sealed record AgentPace
 public sealed class AgentRunner
 {
     public const string WaitTool = "wait_for_npc_turn";
+    private const string Waiting = "Waiting for something to decide";
     private const int WaitMinutes = 10;
-    private const int MaxInstructions = 10;
+    private const int MaxInstructions = 30;
     private const int MaxNpcsReadAhead = 8;
 
     /// <summary>How often models that won't answer something are asked before the NPCs go without.</summary>
@@ -65,6 +66,11 @@ public sealed class AgentRunner
     private readonly ModelLine _models;
     private readonly Channel<Action<Inbox>> _arrivals = Channel.CreateUnbounded<Action<Inbox>>();
     private readonly List<(int Number, string Text)> _instructions = [];
+
+    /// <summary>What the model followed and the GM took back since: its notes may still say it.</summary>
+    private readonly List<(int Number, string Text)> _takenBack = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> _pageInstructions = [];
+    private readonly StatusReporter _status;
     private int _lastInstruction;
     private string _notes = "";
 
@@ -79,13 +85,18 @@ public sealed class AgentRunner
         _pace = pace ?? new AgentPace();
         _spend = spend ?? new SpendMeter(null);
         _models = new ModelLine(models, _spend, _pace, log, Wake);
+        _status = new StatusReporter(table, new AgentStatus(models[0].Label, Waiting, null, 0, _spend.Limit), _pace.TableWait);
     }
 
     /// <summary>The model to ask, then the ones to fall back to.</summary>
     public IReadOnlyList<ChatModel> Models
     {
         get => _models.All;
-        set => _models.Use(value);
+        set
+        {
+            _models.Use(value);
+            _status.Update(s => s with { Model = value[0].Label });
+        }
     }
 
     /// <summary>The most this run may cost, in US dollars; null for no limit.</summary>
@@ -95,6 +106,7 @@ public sealed class AgentRunner
         set
         {
             _spend.Limit = value;
+            _status.Update(s => s with { SpendLimit = value });
             Wake();
         }
     }
@@ -105,9 +117,14 @@ public sealed class AgentRunner
     private void Wake() => _arrivals.Writer.TryWrite(_ => { });
 
     /// <summary>Tells the agent what the GM wants. It can't be seen at the table.</summary>
-    public void Instruct(string instruction)
+    public void Instruct(string instruction) => Instruct(instruction, null);
+
+    /// <param name="pageId">The instruction's id on the GM page, when the GM gave it there.</param>
+    private void Instruct(string instruction, string? pageId)
     {
         var number = Interlocked.Increment(ref _lastInstruction);
+        if (pageId is not null)
+            _pageInstructions[number] = pageId;
         _arrivals.Writer.TryWrite(inbox => inbox.Add(number, instruction));
     }
 
@@ -118,11 +135,13 @@ public sealed class AgentRunner
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var tools = await RetryTableAsync(_table.GetToolsAsync, stop.Token);
         var desk = new ProposalDesk(_table, OnOutcome, _pace.ProposalPatience, stop.Token);
-        // The agent waits and follows plans itself
-        var decider = new Decider(_systemPrompt, [.. tools.Where(t => t.Definition.Name is not (WaitTool or PlanPlay.FollowTool))], desk, _spend, _log);
+        // The agent waits, follows plans and reports how it is itself
+        var decider = new Decider(_systemPrompt, [.. tools.Where(t => t.Definition.Name is not (WaitTool or PlanPlay.FollowTool or StatusReporter.ReportTool))], desk, _spend, _log);
         _log($"At the table, playing with {string.Join(", then ", Models.Select(m => m.Name))}.");
 
         var watching = WatchAsync(stop.Token);
+        // An older Threa doesn't show it
+        var reporting = tools.Any(t => t.Definition.Name == StatusReporter.ReportTool) ? _status.RunAsync(stop.Token) : Task.CompletedTask;
         try
         {
             await DecideAsWantedAsync(decider, desk, tools.ToDictionary(t => t.Definition.Name, StringComparer.Ordinal), stop.Token);
@@ -133,7 +152,7 @@ public sealed class AgentRunner
             _models.Dispose();
             try
             {
-                await watching;
+                await Task.WhenAll(reporting, watching);
             }
             catch (OperationCanceledException)
             {
@@ -191,7 +210,7 @@ public sealed class AgentRunner
                     continue;
                 }
                 failures = 0;
-                var turn = TurnResult.Parse(result.Text);
+                var turn = TakeInstructions(TurnResult.Parse(result.Text));
                 cursor = turn.Cursor;
                 foreach (var need in (turn.Needs ?? []).Where(n => n.IsNew))
                     _log($"{need.Kind}: {need.Message}");
@@ -203,6 +222,7 @@ public sealed class AgentRunner
             void StartOver(string note)
             {
                 cursor = null;
+                _status.Repeat();
                 _arrivals.Writer.TryWrite(inbox =>
                 {
                     inbox.StartOver();
@@ -216,6 +236,31 @@ public sealed class AgentRunner
             _arrivals.Writer.TryComplete(ex);
             throw;
         }
+    }
+
+    /// <summary>Takes what the GM wrote on the table page out of what is open, each once.</summary>
+    private TurnResult TakeInstructions(TurnResult turn)
+    {
+        foreach (var need in turn.Needs ?? [])
+        {
+            if (need is not { Kind: TurnNeed.Instruction, InstructionId: { } id } || _pageInstructions.Values.Contains(id))
+                continue;
+            _log($"From the GM page: {need.Message}");
+            Instruct(need.Message, id);
+        }
+        if (turn.Needs is not null)
+        {
+            // The page shows what still holds: the GM may have removed one
+            var open = turn.Needs.Select(n => n.InstructionId).ToHashSet();
+            var gone = _pageInstructions.Where(i => !open.Contains(i.Value)).Select(i => i.Key).ToHashSet();
+            _arrivals.Writer.TryWrite(inbox =>
+            {
+                inbox.RemoveInstructions(gone);
+                _takenBack.AddRange(_instructions.Where(i => gone.Contains(i.Number)));
+                _instructions.RemoveAll(i => gone.Contains(i.Number));
+            });
+        }
+        return turn with { Needs = turn.Needs?.Where(n => n.Kind != TurnNeed.Instruction).ToList() };
     }
 
     private static TurnResult Note(string message) => new("Decide", null, [new TurnNeed(Inbox.Interrupted, message, IsNew: true)]);
@@ -255,6 +300,7 @@ public sealed class AgentRunner
                 while (inbox.CallsForDecision && _models.Available.FirstOrDefault(m => !asked.Contains(m)) is { } model)
                 {
                     asked.Add(model);
+                    _status.Update(s => s with { Model = model.Label, Doing = "Deciding what the NPCs do" });
                     // The GM's word may take several steps, each waiting for the one before to be approved
                     desk.FollowsInstruction = inbox.Instructions.Count > 0 || inbox.Outcomes.Any(o => o.FollowUp);
                     try
@@ -297,6 +343,7 @@ public sealed class AgentRunner
                 if (!playingSafe)
                     _log("No model has decided this: the NPCs play safe (passive defenses, no buy-backs, plain called rolls) until one does.");
                 playingSafe = true;
+                _status.Update(s => s with { Doing = "No model answers: the NPCs play safe", Spent = Spent });
                 desk.FollowsInstruction = false;
                 await FollowPlansAsync(modelIsDown: true);
                 await SafePlay.PlayAsync(inbox, desk, tools, _log, cancellationToken);
@@ -328,6 +375,13 @@ public sealed class AgentRunner
             if (++refusals < MaxRefusals)
                 return _pace.ModelWait(refusals);
             _log("Giving up on this one: the NPCs do nothing about it.");
+            var refused = string.Join(" ", inbox.Instructions.Select(i => $"\"{i.Text}\""));
+            _status.Update(s => s with
+            {
+                Message = refused.Length > 0
+                    ? $"The models refused this, so I let it go; put it differently if you still want it: {refused}"
+                    : "The models refused to decide something, so I let it go."
+            });
             Done();
             return Timeout.InfiniteTimeSpan;
         }
@@ -349,6 +403,9 @@ public sealed class AgentRunner
         void NothingLeft()
         {
             refusals = 0;
+            playingSafe &= _models.Available.Count == 0;
+            if (!playingSafe)
+                _status.Update(s => s with { Doing = Waiting, Spent = Spent });
             desk.Forget(_ => true);
         }
     }
@@ -364,12 +421,21 @@ public sealed class AgentRunner
             _notes = notes;
             _log($"  notes: {notes.ReplaceLineEndings(" ")}");
         }
+        _takenBack.Clear();
         _instructions.AddRange(inbox.Instructions);
         _instructions.RemoveAll(i => decision.DoneInstructions.Contains(i.Number));
+        foreach (var number in decision.DoneInstructions)
+        {
+            if (_pageInstructions.TryGetValue(number, out var id))
+                _status.Done(id);
+        }
         if (_instructions.Count > MaxInstructions)
             _instructions.RemoveRange(0, _instructions.Count - MaxInstructions);
         if (decision.Text.Length > 0)
+        {
             _log($"{model.Name}: {decision.Text}");
+            _status.Update(s => s with { Message = decision.Text });
+        }
         var cost = model.Prices is null ? "" : string.Create(CultureInfo.InvariantCulture, $", ${decision.Cost:0.000}");
         _log(string.Create(CultureInfo.InvariantCulture,
             $"  ({model.Name}: {decision.ModelCalls} answers in {watch.Elapsed.TotalSeconds:0.0} s, {decision.InputTokens:N0} tokens in, " +
@@ -397,6 +463,8 @@ public sealed class AgentRunner
         var text = new StringBuilder();
         Section("The GM's earlier instructions to you, by number (name in end_turn those that are done)",
             _instructions.Select(i => $"{i.Number}: {i.Text}"));
+        Section("No longer in force, whatever your notes say: the GM took these instructions back",
+            _takenBack.Select(i => $"{i.Number}: {i.Text}"));
         Section("The GM's NEW instructions to you, by number", inbox.Instructions.Select(i => $"{i.Number}: {i.Text}"));
         Section("What you already did about the below, before you were interrupted: don't do it twice",
             desk.Settled.Select(o => $"{o.Tool} {o.Arguments}: {o.Result.Text}"));

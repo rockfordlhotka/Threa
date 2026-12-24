@@ -109,6 +109,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Agents.NpcPlans>();
         // The GM's NPC generator: catalogs for the agent, and the approved batch of NPCs it creates
         services.AddScoped<Agents.NpcGenerator>();
+        // The GM's private line to the agent, and whether it is there
+        services.AddSingleton<Agents.NpcAgentDesk>();
         // ...and wait until an NPC has something to decide
         services.AddScoped<Agents.NpcTurnWatcher>();
         // Disposable dev test tables for pointing a real agent at a local server (design/NPC_AGENT_MCP.md

@@ -116,6 +116,9 @@ public sealed class Inbox
 
     public void Add(int number, string instruction) => _instructions.Add((number, instruction));
 
+    /// <summary>The GM took these instructions back.</summary>
+    public void RemoveInstructions(IReadOnlySet<int> numbers) => _instructions.RemoveAll(i => numbers.Contains(i.Number));
+
     /// <summary>The wait starts over, so what is open is reported again as new. What happened stays.</summary>
     public void StartOver()
     {

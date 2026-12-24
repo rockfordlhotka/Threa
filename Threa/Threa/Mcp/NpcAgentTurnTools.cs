@@ -38,7 +38,9 @@ public sealed class NpcAgentTurnTools(NpcTurnWatcher watcher)
                  "the table - an event, not a decision: read it and let your NPCs react - say, move, propose actions; " +
                  "get_table_log has the rest), or a player character walking into one of your NPCs' sight out of combat " +
                  "(Sighted: an event - decide how it reacts: hail them (say), hide or flee (move, set_posture), raise the " +
-                 "alarm; a fight is the GM's to start). " +
+                 "alarm; a fight is the GM's to start), or the GM telling you something privately (Instruction: Message is what " +
+                 "they want of you; do it before anything else, never let an NPC say it aloud, and pass its InstructionId " +
+                 "to report_status once it is done). " +
                  "Needs lists everything open, IsNew marks what wasn't in the cursor; a side change, an announcement and a " +
                  "sighting are listed only when they're new. " +
                  "Pass the returned cursor to the next call so you aren't woken again for the same thing; leave it " +

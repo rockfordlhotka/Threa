@@ -124,7 +124,7 @@ public class McpScriptedClientTests
                      {
                          "get_table_state", "get_npc", "get_npc_catalog", "create_npcs", "wait_for_npc_turn",
                          "attack", "defend", "say", "reveal", "move", "set_door", "set_stance", "use_skill",
-                         "take_action", "propose_plan", "follow_plan", "cancel_plan", "get_proposals", "get_table_log", "get_pending_attacks",
+                         "take_action", "propose_plan", "follow_plan", "cancel_plan", "report_status", "get_proposals", "get_table_log", "get_pending_attacks",
                      })
             {
                 Assert.IsTrue(names.Contains(expected), $"tools/list is missing {expected}: {string.Join(", ", names)}");
@@ -264,6 +264,24 @@ public class McpScriptedClientTests
             StringAssert.Contains(rejected.Message, "rejected");
             roster = await tableDal.GetTableCharactersAsync(table.TableId);
             Assert.HasCount(7, roster);
+        }
+
+        // --- 3-0. the GM page: the agent is there, says how it is, and carries out a private instruction
+        {
+            var desk = _factory.Services.GetRequiredService<NpcAgentDesk>();
+            Assert.IsTrue(desk.Get(table.TableId).IsConnected);
+            Assert.IsNull(desk.Instruct(table.TableId, "Bandits, look tough."));
+            var told = await CallAsync<AgentTurnResult>(mcp, "wait_for_npc_turn", new Dictionary<string, object?> { ["waitMinutes"] = 1 });
+            var need = told.Needs.Single(n => n.Kind == "Instruction");
+            Assert.AreEqual("Bandits, look tough.", need.Message);
+            await CallAsync<NpcAgentStatusTools.StatusReported>(mcp, "report_status", new Dictionary<string, object?>
+            {
+                ["model"] = "scripted", ["doing"] = "Testing", ["spentUsd"] = 0.5m, ["doneInstructions"] = new[] { need.InstructionId }
+            });
+            var now = desk.Get(table.TableId);
+            Assert.AreEqual("scripted", now.Status!.Model);
+            Assert.AreEqual(0.5m, now.Status.SpentUsd);
+            Assert.IsTrue(now.Instructions.Single().IsDone);
         }
 
         // --- 3a. a plan: one approval, shown in the table state, and cancelled again

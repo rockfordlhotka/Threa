@@ -1,0 +1,117 @@
+@* The table's NPC agent (design/NPC_AGENT_MCP.md "16. The agent on the GM page"): whether it is there,
+   what it says of itself, and a private line to it. GM only: the players never see any of this. *@
+@using System.Globalization
+@using GameMechanics.Agents
+@implements IDisposable
+@inject NpcAgentDesk Desk
+
+<div class="card mb-3 npc-agent">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <strong><i class="bi bi-robot me-1"></i>NPC Agent</strong>
+        <span class="badge @(now.IsConnected ? "bg-success" : "bg-secondary")">@(now.IsConnected ? "Connected" : "Not connected")</span>
+    </div>
+    <div class="card-body py-2">
+        <div class="small mb-2 npc-agent-status">
+            @StatusLine
+            @if (now.Status?.Message is { } message)
+            {
+                <div style="white-space: pre-line;">It said @Ago(now.Status.MessageAt): @message</div>
+            }
+        </div>
+        @foreach (var i in now.Instructions)
+        {
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-1 small npc-agent-instruction" @key="i.Id">
+                <div>
+                    <span class="badge @(i.IsDone ? "bg-success" : "bg-secondary") me-1">@(i.IsDone ? "Done" : i.IsRead ? "Read" : "Waiting")</span>
+                    <span style="white-space: pre-line;">@i.Text</span>
+                </div>
+                <button class="btn btn-sm btn-link p-0" @onclick="() => Desk.Remove(TableId, i.Id)"
+                        title="@(i.IsRead && !i.IsDone ? "Remove from the list (the agent drops it the next time it waits)" : "Remove")">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+        }
+        <form class="input-group input-group-sm mt-2" @onsubmit="Send" @onsubmit:preventDefault>
+            <input class="form-control" @bind="text" @bind:event="oninput" maxlength="@NpcAgentDesk.MaxTextLength" aria-label="Tell the agent"
+                   placeholder="Tell the agent, privately: make five bandits and a leader..." />
+            <button type="submit" class="btn btn-primary" disabled="@string.IsNullOrWhiteSpace(text)">
+                <i class="bi bi-send"></i> Send
+            </button>
+        </form>
+        @if (error != null)
+        {
+            <div class="small text-danger mt-1">@error</div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid TableId { get; set; }
+
+    private NpcAgentNow now = new(false, null, null, []);
+    private string text = "";
+    private string? error;
+    private Timer? timer;
+
+    private string StatusLine
+    {
+        get
+        {
+            if (now is { IsConnected: false, LastSeen: null })
+                return "No agent has connected. What you send waits here until one does.";
+            if (!now.IsConnected)
+                return $"The agent has gone; last seen {Ago(now.LastSeen)}. What you send waits here until it is back.";
+            if (now.Status is not { } status)
+                return "An agent is connected. It hasn't said which model it uses.";
+            List<string> parts = [];
+            if (status.Model is { } model)
+                parts.Add($"Model: {model}");
+            if (status.Doing is { } doing)
+                parts.Add(doing);
+            if (status.SpentUsd is { } spent)
+                parts.Add($"about {Dollars(spent)} spent" + (status.SpendLimitUsd is { } limit ? $" of {Dollars(limit)}" : ""));
+            return string.Join(" · ", parts);
+        }
+    }
+
+    private static string Ago(DateTime? time) => (DateTime.UtcNow - time) switch
+    {
+        null or { TotalMinutes: < 1 } => "just now",
+        { TotalHours: < 1 } ago => $"{ago.TotalMinutes:0} min ago",
+        { } ago => $"{ago.TotalHours:0} h ago"
+    };
+
+    private static string Dollars(decimal amount) => string.Create(CultureInfo.InvariantCulture, $"${amount:0.00}");
+
+    protected override void OnInitialized()
+    {
+        Desk.Changed += OnChanged;
+        // An agent that goes silent raises no event
+        timer = new Timer(_ => OnChanged(TableId), null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
+    }
+
+    protected override void OnParametersSet() => now = Desk.Get(TableId);
+
+    public void Dispose()
+    {
+        Desk.Changed -= OnChanged;
+        timer?.Dispose();
+    }
+
+    private void OnChanged(Guid tableId)
+    {
+        if (tableId != TableId) return;
+        _ = InvokeAsync(() =>
+        {
+            now = Desk.Get(TableId);
+            StateHasChanged();
+        });
+    }
+
+    private void Send()
+    {
+        error = Desk.Instruct(TableId, text);
+        if (error == null)
+            text = "";
+    }
+}

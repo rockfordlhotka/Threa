@@ -34,7 +34,7 @@ Also in `npcagent.json`:
 2. `dotnet user-secrets set "Table:Key" "<key>"`
 3. `dotnet run -- --model local`
 
-While it runs, type what you want the NPCs to do; only the agent sees it. `model anthropic` switches to another model from the next decision, `spent` says what the run has cost, `limit 10` changes the spending limit, and `quit` stops. NPCs marked as run by the GM are left alone.
+While it runs, tell it what you want the NPCs to do, in the **NPC Agent** box on the table page or in its own window; only the agent sees it. The same box shows whether the agent is connected, its model, what it is doing and what it has cost, and marks each instruction as read and as done. In its window, `model anthropic` switches to another model from the next decision, `spent` says what the run has cost, `limit 10` changes the spending limit, and `quit` stops. NPCs marked as run by the GM are left alone.
 
 ### Plans
 
