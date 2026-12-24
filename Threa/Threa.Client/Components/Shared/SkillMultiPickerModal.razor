@@ -6,6 +6,7 @@
 @inject IDataPortal<SkillList> skillListPortal
 @inject IDataPortal<GameMechanics.Magic.MagicSchoolInfoList> schoolListPortal
 @inject DialogService DialogService
+@inject ILogger<SkillMultiPickerModal> Logger
 
 <div class="skill-multi-picker-modal">
     <!-- Search box -->
@@ -76,6 +77,10 @@
                 <span class="visually-hidden">Loading skills...</span>
             </div>
         </div>
+    }
+    else if (loadError != null)
+    {
+        <div class="alert alert-danger py-2 small">@loadError</div>
     }
     else if (filteredSkills.Any())
     {
@@ -202,6 +207,7 @@
     private enum SortOption { Name, Attribute, Category }
 
     private bool isLoading = true;
+    private string? loadError;
     private List<SkillInfo> allSkills = new();
     private List<GameMechanics.Magic.MagicSchoolInfo> schools = new();
     private string searchText = "";
@@ -220,16 +226,20 @@
         .Where(s => string.IsNullOrEmpty(searchText) ||
                     s.Name.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
                     s.PrimaryAttribute.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
-                    (!string.IsNullOrEmpty(s.Description) && s.Description.Contains(searchText, StringComparison.OrdinalIgnoreCase)))
+                    (!string.IsNullOrEmpty(s.Description) && s.Description.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
+                    (MagicSkillsOnly && GetCategories(s).Any(c => c.Contains(searchText, StringComparison.OrdinalIgnoreCase))))
         .Where(s => selectedCategory == null || GetCategories(s).Contains(selectedCategory));
 
     private IEnumerable<SkillInfo> sortedSkills => sortBy switch
     {
         SortOption.Name => filteredSkills.OrderBy(s => s.Name),
         SortOption.Attribute => filteredSkills.OrderBy(s => s.PrimaryAttribute).ThenBy(s => s.Name),
-        SortOption.Category => filteredSkills.OrderBy(s => CategoryOrder(GetCategories(s).First())).ThenBy(s => GetCategories(s).First()).ThenBy(s => s.Name),
+        SortOption.Category => filteredSkills.OrderBy(s => CategoryOrder(SortCategory(s))).ThenBy(SortCategory).ThenBy(s => s.Name),
         _ => filteredSkills.OrderBy(s => s.Name)
     };
+
+    // With a filter on, every skill shown is in that category, so sorting by it is sorting by name
+    private string SortCategory(SkillInfo skill) => selectedCategory ?? GetCategories(skill)[0];
 
     private IEnumerable<string> availableCategories => offeredSkills
         .SelectMany(GetCategories)
@@ -244,7 +254,12 @@
             var skillList = await skillListPortal.FetchAsync();
             allSkills = skillList.ToList();
             if (MagicSkillsOnly)
-                schools = (await schoolListPortal.FetchAsync()).ToList();
+                await LoadSchoolsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Error loading skills");
+            loadError = Threa.Services.UserErrors.Describe(ex);
         }
         finally
         {
@@ -252,13 +267,26 @@
         }
     }
 
-    // Never empty. A spell that costs mana of two schools is in both.
+    // The schools are only names and an order: without them the list still works, by school id
+    private async Task LoadSchoolsAsync()
+    {
+        try
+        {
+            schools = (await schoolListPortal.FetchAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Error loading magic schools");
+        }
+    }
+
+    // Never empty. A spell that costs mana of two schools is in both, in the schools' order.
     private IReadOnlyList<string> GetCategories(SkillInfo skill)
     {
         if (MagicSkillsOnly)
         {
             if (skill.Category == Threa.Dal.Dto.SkillCategory.Mana) return [ManaCategory];
-            return skill.ManaSchools.Count > 0 ? skill.ManaSchools.Select(SchoolName).ToList() : [NoSchoolCategory];
+            return skill.ManaSchools.Count > 0 ? skill.ManaSchools.Select(SchoolName).OrderBy(CategoryOrder).ThenBy(c => c).ToList() : [NoSchoolCategory];
         }
 
         if (skill.IsMagic) return ["Magic"];

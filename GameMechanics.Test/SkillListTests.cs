@@ -21,7 +21,7 @@ public class SkillListTests : TestBase
         Services!.GetRequiredService<IDataPortal<SkillList>>().FetchAsync();
 
     [TestMethod]
-    public async Task ManaSchools_ComeFromTheSpellsPoolCosts()
+    public async Task ManaSchools_SpellWithManaCosts_ReturnsSchoolIds()
     {
         var skills = await FetchAsync();
 
@@ -30,7 +30,7 @@ public class SkillListTests : TestBase
     }
 
     [TestMethod]
-    public async Task ManaSchools_AreEmptyForSkillsThatCostNoMana()
+    public async Task ManaSchools_SkillWithoutManaCost_IsEmpty()
     {
         var skills = await FetchAsync();
 
