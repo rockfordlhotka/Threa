@@ -31,6 +31,6 @@ While it runs, type what you want the NPCs to do; only the agent sees it. `model
 
 ## When something fails
 
-- **The model doesn't answer:** the agent says so and tries again every 15 seconds. Meanwhile the NPCs do nothing new.
+- **The model doesn't answer:** the agent says so and tries again after 15 seconds, then less often. Meanwhile the NPCs do nothing new. If the model refuses the same thing three times, the agent lets it go and plays on.
 - **Threa can't be reached:** it tries again until it can, then reads the table afresh.
 - **The key was replaced or revoked, or the table ended:** it stops.

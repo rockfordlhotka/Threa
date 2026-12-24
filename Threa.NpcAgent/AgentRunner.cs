@@ -13,11 +13,18 @@ public sealed record AgentPace
     /// <summary>How long to gather what happens at the same moment before deciding.</summary>
     public TimeSpan Settle { get; init; } = TimeSpan.FromMilliseconds(300);
 
-    /// <summary>How long to wait before asking a model that failed again.</summary>
+    /// <summary>The first wait before asking a model that failed again; it doubles, up to 2 minutes.</summary>
     public TimeSpan ModelRetry { get; init; } = TimeSpan.FromSeconds(15);
 
-    /// <summary>The first wait before calling a table that can't be reached again; it doubles, up to 30 s.</summary>
+    /// <summary>The first wait before calling a table that failed again; it doubles, up to 30 s.</summary>
     public TimeSpan TableRetry { get; init; } = TimeSpan.FromSeconds(2);
+
+    public TimeSpan ModelWait(int failures) => Grow(ModelRetry, failures, TimeSpan.FromMinutes(2));
+
+    public TimeSpan TableWait(int failures) => Grow(TableRetry, failures, TimeSpan.FromSeconds(30));
+
+    private static TimeSpan Grow(TimeSpan first, int failures, TimeSpan most) =>
+        TimeSpan.FromSeconds(Math.Min(most.TotalSeconds, first.TotalSeconds * Math.Pow(2, Math.Min(failures, 20) - 1)));
 }
 
 /// <summary>
@@ -33,6 +40,9 @@ public sealed class AgentRunner
     private const int MaxInstructions = 10;
     private const int MaxNpcsReadAhead = 8;
 
+    /// <summary>How often a model that won't answer something is asked before the NPCs go without.</summary>
+    private const int MaxLastingFailures = 3;
+
     /// <summary>The needs an NPC answers by what it can do and see: those are read before the model is asked.</summary>
     private static readonly HashSet<string> ReadAhead = new(StringComparer.Ordinal)
     {
@@ -44,7 +54,8 @@ public sealed class AgentRunner
     private readonly Action<string> _log;
     private readonly AgentPace _pace;
     private readonly Channel<Action<Inbox>> _arrivals = Channel.CreateUnbounded<Action<Inbox>>();
-    private readonly List<string> _instructions = [];
+    private readonly List<(int Number, string Text)> _instructions = [];
+    private int _lastInstruction;
     private string _notes = "";
     private volatile ChatModel _model;
 
@@ -65,7 +76,11 @@ public sealed class AgentRunner
     }
 
     /// <summary>Tells the agent what the GM wants. It can't be seen at the table.</summary>
-    public void Instruct(string instruction) => _arrivals.Writer.TryWrite(inbox => inbox.Add(instruction));
+    public void Instruct(string instruction)
+    {
+        var number = Interlocked.Increment(ref _lastInstruction);
+        _arrivals.Writer.TryWrite(inbox => inbox.Add(number, instruction));
+    }
 
     /// <summary>Plays until cancelled.</summary>
     /// <exception cref="TableKeyException">The table's key isn't accepted (any more).</exception>
@@ -103,7 +118,7 @@ public sealed class AgentRunner
 
     private void OnOutcome(ProposalOutcome outcome)
     {
-        _log($"  {outcome.Tool} {outcome.Arguments}: {(outcome.Result.IsError ? outcome.Result.Text : outcome.Outcome ?? "answered")}");
+        _log($"  {outcome.Tool} {outcome.Arguments}: {(outcome.Result.IsError ? outcome.Result.Text : outcome.Result.Outcome ?? "answered")}");
         _arrivals.Writer.TryWrite(inbox => inbox.Add(outcome));
     }
 
@@ -113,8 +128,11 @@ public sealed class AgentRunner
         try
         {
             string? cursor = null;
+            var failures = 0;
             while (true)
             {
+                if (failures > 0)
+                    await Task.Delay(_pace.TableWait(failures), cancellationToken);
                 var arguments = new Dictionary<string, object?> { ["waitMinutes"] = WaitMinutes };
                 if (cursor is not null)
                     arguments["cursor"] = cursor;
@@ -126,25 +144,38 @@ public sealed class AgentRunner
                 catch (TableUnavailableException ex)
                 {
                     _log(ex.Message);
-                    // Threa may have restarted, which forgets the proposals and what a cursor stands for: start over
                     await RetryTableAsync(_table.GetToolsAsync, cancellationToken);
                     _log("Threa is back.");
-                    cursor = null;
-                    _arrivals.Writer.TryWrite(inbox => inbox.ForgetTable());
+                    failures++;
+                    StartOver("The connection to Threa was lost for a while. Proposals that were waiting for the GM are " +
+                              "withdrawn; some of what is listed as new you may have answered. get_table_log has what you missed.");
                     continue;
                 }
 
                 if (result.IsError)
                 {
                     _log($"{WaitTool}: {result.Text}");
-                    cursor = null;
-                    await Task.Delay(_pace.TableRetry, cancellationToken);
+                    // The same again first: without the cursor, all that was answered would be news again
+                    if (++failures > 1 && cursor is not null)
+                        StartOver("The wait for the table started over: some of what is listed as new you may have answered.");
                     continue;
                 }
+                failures = 0;
                 var turn = TurnResult.Parse(result.Text);
                 cursor = turn.Cursor;
                 if (turn.Needs is { Count: > 0 })
                     _arrivals.Writer.TryWrite(inbox => inbox.Add(turn));
+            }
+
+            // Threa may have restarted, which forgets the proposals and what a cursor stands for
+            void StartOver(string note)
+            {
+                cursor = null;
+                _arrivals.Writer.TryWrite(inbox =>
+                {
+                    inbox.StartOver();
+                    inbox.Add(Note(note));
+                });
             }
         }
         catch (Exception ex)
@@ -155,30 +186,40 @@ public sealed class AgentRunner
         }
     }
 
+    private static TurnResult Note(string message) => new("Decide", null, [new TurnNeed(Inbox.Interrupted, message, IsNew: true)]);
+
     private async Task DecideAsWantedAsync(Decider decider, ProposalDesk desk, CancellationToken cancellationToken)
     {
         var inbox = new Inbox();
-        var modelFailed = false;
+        int failures = 0, lastingFailures = 0;
         while (true)
         {
-            await WaitForArrivalAsync(modelFailed ? _pace.ModelRetry : Timeout.InfiniteTimeSpan, cancellationToken);
+            await WaitForArrivalAsync(failures > 0 ? _pace.ModelWait(failures) : Timeout.InfiniteTimeSpan, cancellationToken);
             await Task.Delay(_pace.Settle, cancellationToken);
             while (_arrivals.Reader.TryRead(out var arrive))
                 arrive(inbox);
             if (!inbox.CallsForDecision)
                 continue;
 
-            foreach (var need in inbox.News)
-                _log($"{need.Kind}: {need.Message}");
+            if (failures == 0)
+            {
+                foreach (var need in inbox.News)
+                    _log($"{need.Kind}: {need.Message}");
+            }
+            // The GM's word may take several steps, each waiting for the one before to be approved
+            desk.FollowsInstruction = inbox.Instructions.Count > 0 || inbox.Outcomes.Any(o => o.FollowUp);
             try
             {
                 var situation = await DescribeAsync(inbox, desk, cancellationToken);
                 var model = _model;
                 var decision = await decider.DecideAsync(model, situation, cancellationToken);
-                modelFailed = false;
+                failures = lastingFailures = 0;
                 _notes = decision.Notes ?? _notes;
-                KeepInstructions(inbox.Instructions);
-                inbox.Clear();
+                _instructions.AddRange(inbox.Instructions);
+                _instructions.RemoveAll(i => decision.DoneInstructions.Contains(i.Number));
+                if (_instructions.Count > MaxInstructions)
+                    _instructions.RemoveRange(0, _instructions.Count - MaxInstructions);
+                Done();
                 if (decision.Text.Length > 0)
                     _log($"{model.Name}: {decision.Text}");
                 _log($"  ({decision.ModelCalls} answers, {decision.InputTokens:N0} tokens in, " +
@@ -186,15 +227,28 @@ public sealed class AgentRunner
             }
             catch (ModelFailedException ex)
             {
-                modelFailed = true;
-                _log($"{ex.Message} Trying again in {_pace.ModelRetry.TotalSeconds:0} seconds; type \"model <name>\" to switch.");
+                failures++;
+                if (ex.IsLasting && ++lastingFailures == MaxLastingFailures)
+                {
+                    _log($"{ex.Message} Giving up on this one: the NPCs do nothing about it.");
+                    failures = lastingFailures = 0;
+                    Done();
+                    continue;
+                }
+                _log($"{ex.Message} Trying again in {_pace.ModelWait(failures).TotalSeconds:0} seconds; type \"model <name>\" to switch.");
             }
             catch (TableUnavailableException)
             {
                 // The watch reports it and starts over, which brings what is open back here;
                 // what isn't the table's to repeat (outcomes, instructions) stays in the inbox
-                modelFailed = true;
+                failures++;
             }
+        }
+
+        void Done()
+        {
+            inbox.Clear();
+            desk.ForgetSettled();
         }
     }
 
@@ -213,19 +267,15 @@ public sealed class AgentRunner
         }
     }
 
-    private void KeepInstructions(IReadOnlyList<string> instructions)
-    {
-        _instructions.AddRange(instructions);
-        if (_instructions.Count > MaxInstructions)
-            _instructions.RemoveRange(0, _instructions.Count - MaxInstructions);
-    }
-
     /// <summary>What the model is told: everything it needs, since it remembers nothing but its notes.</summary>
     private async Task<string> DescribeAsync(Inbox inbox, ProposalDesk desk, CancellationToken cancellationToken)
     {
         var text = new StringBuilder();
-        Section("The GM's earlier instructions to you, oldest first", _instructions);
-        Section("The GM's NEW instructions to you", inbox.Instructions);
+        Section("The GM's earlier instructions to you, by number (name in end_turn those that are done)",
+            _instructions.Select(i => $"{i.Number}: {i.Text}"));
+        Section("The GM's NEW instructions to you, by number", inbox.Instructions.Select(i => $"{i.Number}: {i.Text}"));
+        Section("What you already did about the below, before you were interrupted: don't do it twice",
+            desk.Settled.Select(o => $"{o.Tool} {o.Arguments}: {o.Result.Text}"));
         Section("Your notes from your last turn", _notes.Length > 0 ? [_notes] : []);
         Section("What just happened or needs an answer", inbox.News.Select(Describe));
         Section("Open since before (you may have answered these already)", inbox.StillOpen.Select(Describe));
@@ -281,7 +331,6 @@ public sealed class AgentRunner
 
     private async Task<T> RetryTableAsync<T>(Func<CancellationToken, Task<T>> call, CancellationToken cancellationToken)
     {
-        var wait = _pace.TableRetry;
         for (var tried = 1; ; tried++)
         {
             try
@@ -292,8 +341,7 @@ public sealed class AgentRunner
             {
                 if (tried == 1)
                     _log($"{ex.Message} Trying again until it answers.");
-                await Task.Delay(wait, cancellationToken);
-                wait = TimeSpan.FromSeconds(Math.Min(30, wait.TotalSeconds * 2));
+                await Task.Delay(_pace.TableWait(tried), cancellationToken);
             }
         }
     }

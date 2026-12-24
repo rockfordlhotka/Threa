@@ -756,9 +756,11 @@ playable agent (done), outages and spending, the GM page, and a container on the
   why first.
 - **A proposal doesn't hold the agent.** Calls are plain calls, not tasks. One that isn't answered
   within 2 seconds goes on in the background (`ProposalDesk`); its outcome goes into the next decision,
-  and a rejection or a failure calls for one.
+  and a rejection or a failure calls for one. So does any outcome of what the GM
+  asked for, since the next step may have waited for it.
 - **Calls in one answer** run side by side for different NPCs and in order for one NPC (move, then
   attack). Calls from an answer that was cut off never run.
-- **When something fails**: the model is asked again every 15 seconds with nothing lost; a lost
-  connection to Threa starts the wait over without its cursor; a refused key ends the run. Falling back
+- **When something fails**: the model is asked again, less and less often, and told what it had already
+  done; what it refuses three times is let go. A lost connection to Threa (or 90 seconds without a sign
+  of life from it) starts the wait over without its cursor. A refused key ends the run. Falling back
   from the local model to Azure Foundry, and playing safe when no model answers, are the next stage.

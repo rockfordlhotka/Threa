@@ -14,12 +14,16 @@ public sealed class McpTable : ITable, IAsyncDisposable
     private readonly Uri _endpoint;
     private readonly string _key;
     private readonly HttpClient _http;
+    private readonly TimeSpan _silence;
     private readonly SemaphoreSlim _connecting = new(1, 1);
     private McpClient? _client;
 
     /// <param name="http">Its timeout is the caller's: a call may wait an hour for the GM.</param>
-    public McpTable(Uri endpoint, string key, HttpClient http)
+    /// <param name="silence">How long a call may go without a sign of life before the connection counts as
+    /// lost; the server gives one about every 25 s while a call waits. Default 90 s.</param>
+    public McpTable(Uri endpoint, string key, HttpClient http, TimeSpan? silence = null)
     {
+        _silence = silence ?? TimeSpan.FromSeconds(90);
         _endpoint = endpoint;
         _key = key;
         _http = http;
@@ -27,7 +31,15 @@ public sealed class McpTable : ITable, IAsyncDisposable
 
     public async Task<IReadOnlyList<TableTool>> GetToolsAsync(CancellationToken cancellationToken)
     {
-        var tools = await TalkAsync(client => client.ListToolsAsync(cancellationToken: cancellationToken), cancellationToken);
+        IList<McpClientTool> tools;
+        try
+        {
+            tools = await TalkAsync((client, _, ct) => client.ListToolsAsync(cancellationToken: ct), cancellationToken);
+        }
+        catch (McpException ex)
+        {
+            throw new TableUnavailableException($"Threa at {_endpoint} can't say what its tools are: {ex.Message}", ex);
+        }
         return [.. tools.Select(t => new TableTool(t, t.ProtocolTool.Annotations?.ReadOnlyHint == true))];
     }
 
@@ -35,10 +47,10 @@ public sealed class McpTable : ITable, IAsyncDisposable
     {
         try
         {
-            var result = await TalkAsync(client => client.CallToolAsync(tool, arguments?.AsReadOnly(),
-                // Asking for progress makes the server send some while the call waits, so nothing
-                // between here and there takes a long wait for a dead connection
-                new Progress<ProgressNotificationValue>(), cancellationToken: cancellationToken), cancellationToken);
+            // Asking for progress makes the server send some while the call waits: that tells a long
+            // wait from a dead connection, for us and for anything between here and there
+            var result = await TalkAsync((client, alive, ct) => client.CallToolAsync(tool, arguments?.AsReadOnly(),
+                alive, cancellationToken: ct), cancellationToken);
             var text = result.StructuredContent is { } structured
                 ? Compact(structured.GetRawText())
                 : string.Join("\n", result.Content.OfType<TextContentBlock>().Select(b => b.Text));
@@ -79,11 +91,34 @@ public sealed class McpTable : ITable, IAsyncDisposable
         }
     }
 
-    private async Task<T> TalkAsync<T>(Func<McpClient, ValueTask<T>> talk, CancellationToken cancellationToken)
+    /// <summary>Restarts the clock on a call each time the server says it is still at it.</summary>
+    private sealed class SignOfLife(CancellationTokenSource silence, TimeSpan limit) : IProgress<ProgressNotificationValue>
     {
+        public void Report(ProgressNotificationValue value)
+        {
+            try
+            {
+                silence.CancelAfter(limit);
+            }
+            catch (ObjectDisposedException)
+            {
+                // the call has just ended
+            }
+        }
+    }
+
+    private async Task<T> TalkAsync<T>(Func<McpClient, IProgress<ProgressNotificationValue>, CancellationToken, ValueTask<T>> talk,
+        CancellationToken cancellationToken)
+    {
+        using var silence = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        silence.CancelAfter(_silence);
         try
         {
-            return await talk(await ConnectAsync(cancellationToken));
+            return await talk(await ConnectAsync(silence.Token), new SignOfLife(silence, _silence), silence.Token);
+        }
+        catch (Exception ex) when (silence.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TableUnavailableException($"Threa at {_endpoint} went silent.", ex);
         }
         catch (Exception ex) when (IsKeyRefused(ex))
         {

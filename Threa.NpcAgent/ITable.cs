@@ -1,9 +1,33 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 
 namespace Threa.NpcAgent;
 
 /// <summary>What a tool returned: compact JSON, or the reason it refused.</summary>
-public sealed record ToolResult(bool IsError, string Text);
+public sealed record ToolResult(bool IsError, string Text)
+{
+    /// <summary>True when it came to nothing, so the NPC may want to do something else instead.</summary>
+    public bool CameToNothing => IsError || Outcome is "Rejected" or "Failed";
+
+    /// <summary>The result's <c>Outcome</c> (Done, Rejected, ...), when it has one.</summary>
+    public string? Outcome
+    {
+        get
+        {
+            try
+            {
+                return JsonNode.Parse(Text) is JsonObject o
+                    ? o.FirstOrDefault(p => p.Key.Equals("outcome", StringComparison.OrdinalIgnoreCase)).Value?.ToString()
+                    : null;
+            }
+            catch (JsonException)
+            {
+                return null; // it answered in words
+            }
+        }
+    }
+}
 
 /// <summary>A tool the model may call. A read-only one never waits for the GM.</summary>
 public sealed record TableTool(AITool Definition, bool IsReadOnly);

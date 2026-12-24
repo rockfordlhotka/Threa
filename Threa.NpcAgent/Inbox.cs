@@ -1,32 +1,8 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
-
 namespace Threa.NpcAgent;
 
 /// <summary>An action the model proposed, and what came of it.</summary>
-public sealed record ProposalOutcome(string Tool, string Arguments, ToolResult Result)
-{
-    /// <summary>True when the NPC may want to do something else instead.</summary>
-    public bool NeedsAnotherDecision => Result.IsError || Outcome is "Rejected" or "Failed";
-
-    /// <summary>The result's <c>Outcome</c> (Done, Rejected, ...), when it has one.</summary>
-    public string? Outcome
-    {
-        get
-        {
-            try
-            {
-                return JsonNode.Parse(Result.Text) is JsonObject o
-                    ? o.FirstOrDefault(p => p.Key.Equals("outcome", StringComparison.OrdinalIgnoreCase)).Value?.ToString()
-                    : null;
-            }
-            catch (JsonException)
-            {
-                return null; // a tool that answered in words
-            }
-        }
-    }
-}
+/// <param name="FollowUp">It was proposed to carry out what the GM asked for, which may have a next step.</param>
+public sealed record ProposalOutcome(string Tool, string Arguments, ToolResult Result, bool FollowUp = false);
 
 /// <summary>
 /// What has happened at the table since the last decision. Some of it calls for one; the rest waits
@@ -34,15 +10,24 @@ public sealed record ProposalOutcome(string Tool, string Arguments, ToolResult R
 /// </summary>
 public sealed class Inbox
 {
+    /// <summary>The agent's own kind: the wait for the table broke off and started over.</summary>
+    public const string Interrupted = "Interrupted";
+
     /// <summary>Kinds that only inform: the next decision reads them.</summary>
     private static readonly HashSet<string> Quiet = new(StringComparer.Ordinal)
     {
-        "CombatStarted", "AttackResolved", "Gathering", "ExtendedConcentration",
+        "CombatStarted", "AttackResolved", "Gathering", "ExtendedConcentration", Interrupted,
+    };
+
+    /// <summary>Kinds that tell what happened: a wait that starts over doesn't report them again.</summary>
+    private static readonly HashSet<string> Events = new(StringComparer.Ordinal)
+    {
+        "Announcement", "SideChanged", "AttackResolved", "AttackCancelled", "CombatEnded",
     };
 
     private readonly List<TurnNeed> _news = [];
     private readonly List<ProposalOutcome> _outcomes = [];
-    private readonly List<string> _instructions = [];
+    private readonly List<(int Number, string Text)> _instructions = [];
     private IReadOnlyList<TurnNeed> _open = [];
 
     /// <summary>What is new at the table, oldest first.</summary>
@@ -53,11 +38,11 @@ public sealed class Inbox
 
     public IReadOnlyList<ProposalOutcome> Outcomes => _outcomes;
 
-    /// <summary>What the GM typed.</summary>
-    public IReadOnlyList<string> Instructions => _instructions;
+    /// <summary>What the GM typed, numbered.</summary>
+    public IReadOnlyList<(int Number, string Text)> Instructions => _instructions;
 
     public bool CallsForDecision =>
-        _instructions.Count > 0 || _news.Any(n => !Quiet.Contains(n.Kind)) || _outcomes.Any(o => o.NeedsAnotherDecision);
+        _instructions.Count > 0 || _news.Any(n => !Quiet.Contains(n.Kind)) || _outcomes.Any(o => o.FollowUp || o.Result.CameToNothing);
 
     public void Add(TurnResult turn)
     {
@@ -68,18 +53,19 @@ public sealed class Inbox
 
     public void Add(ProposalOutcome outcome) => _outcomes.Add(outcome);
 
-    public void Add(string instruction) => _instructions.Add(instruction);
+    public void Add(int number, string instruction) => _instructions.Add((number, instruction));
 
-    /// <summary>The table is read afresh after a lost connection: what was open then is reported again.</summary>
-    public void ForgetTable()
+    /// <summary>The wait starts over, so what is open is reported again as new. What happened stays.</summary>
+    public void StartOver()
     {
-        _news.Clear();
+        _news.RemoveAll(n => !Events.Contains(n.Kind));
         _open = [];
     }
 
     public void Clear()
     {
-        ForgetTable();
+        _news.Clear();
+        _open = [];
         _outcomes.Clear();
         _instructions.Clear();
     }

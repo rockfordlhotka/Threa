@@ -33,7 +33,7 @@ public class NpcTableAgentTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
-    public async Task APhaseIsDecidedForAllItsNpcsInOneAnswer()
+    public async Task Run_PhaseWithTwoNpcs_DecidesBothInOneAnswer()
     {
         var table = new FakeTable();
         var model = new ScriptedModel(_ => Calls(
@@ -62,7 +62,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task NewsWithNothingToDecideWaitsForTheNextDecision()
+    public async Task Run_NewsWithNothingToDecide_WaitsForTheNextDecision()
     {
         var table = new FakeTable();
         var model = new ScriptedModel(_ => Calls(("end_turn", new { })));
@@ -80,7 +80,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task AProposalTheGmHasNotAnsweredHoldsNothingUpAndItsRejectionIsDecidedOn()
+    public async Task Run_ProposalWaitingForTheGm_HoldsNothingUpAndItsRejectionIsDecidedOn()
     {
         var gm = new TaskCompletionSource<ToolResult>();
         var table = new FakeTable { ["attack"] = _ => gm.Task };
@@ -102,7 +102,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task ARefusedCallIsShownToTheModelBeforeTheTurnEnds()
+    public async Task Run_CallRefused_IsShownToTheModelBeforeTheTurnEnds()
     {
         var table = new FakeTable { ["attack"] = _ => Task.FromResult(new ToolResult(true, "Out of reach.")) };
         var model = new ScriptedModel(_ => Calls(("attack", new { npcId = 12, targetId = 7 }), ("end_turn", new { })));
@@ -120,7 +120,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task OneNpcsCallsRunInOrder()
+    public async Task Run_SeveralCallsForOneNpc_RunInOrder()
     {
         var order = new List<string>();
         var table = new FakeTable
@@ -146,7 +146,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task CallsFromAnAnswerThatWasCutOffDoNotRun()
+    public async Task Run_AnswerCutOff_RunsNoneOfItsCalls()
     {
         var table = new FakeTable();
         var model = new ScriptedModel(_ =>
@@ -164,7 +164,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task AFailedModelIsAskedAgainWithNothingLostAndCanBeReplaced()
+    public async Task Run_ModelFails_IsAskedAgainWithNothingLostAndCanBeReplaced()
     {
         var table = new FakeTable();
         var broken = new ScriptedModel(_ => throw new HttpRequestException("502 (Bad Gateway)"));
@@ -188,7 +188,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task AfterALostConnectionTheTableIsReadAfresh()
+    public async Task Run_ConnectionLost_StartsTheWaitOverAndKeepsWhatHappened()
     {
         var table = new FakeTable();
         var model = new ScriptedModel(_ => Calls(("end_turn", new { })));
@@ -196,13 +196,117 @@ public class NpcTableAgentTests
 
         table.Turn(PhaseP);
         await run.UntilAsync(() => table.CallsOf(AgentRunner.WaitTool).Count == 2);
+        await run.UntilAsync(() => run.Log.Any(l => l.Contains("tokens in")));
+        model.Next = _ => throw new HttpRequestException("502 (Bad Gateway)");
+        table.Turn("""{"status":"Decide","cursor":"c2","needs":[{"kind":"Announcement","message":"The gates burst open.","isNew":true}]}""");
+        await run.UntilAsync(() => model.Asked.Count >= 2);
         table.Fail(new TableUnavailableException("Threa can't be reached."));
-        await run.UntilAsync(() => table.CallsOf(AgentRunner.WaitTool).Count == 3);
-        Assert.IsFalse(table.CallsOf(AgentRunner.WaitTool)[2].ContainsKey("cursor"));
+        await run.UntilAsync(() => table.CallsOf(AgentRunner.WaitTool).Count == 4);
+        Assert.IsFalse(table.CallsOf(AgentRunner.WaitTool)[3].ContainsKey("cursor"));
+
+        string? told = null;
+        model.Next = messages =>
+        {
+            told = messages.Last().Text;
+            return Calls(("end_turn", new { }));
+        };
+        await run.UntilAsync(() => told != null);
+        StringAssert.Contains(told, "The gates burst open.");
+        StringAssert.Contains(told, "The connection to Threa was lost");
     }
 
     [TestMethod]
-    public async Task ARefusedKeyEndsTheRun()
+    public async Task Run_WaitFailsOnce_KeepsItsCursor()
+    {
+        var table = new FakeTable();
+        await using var run = Start(table, new ScriptedModel(_ => Calls(("end_turn", new { }))));
+
+        table.Turn(PhaseP);
+        table.Refuse("The database is busy.");
+        table.Refuse("The database is busy.");
+        await run.UntilAsync(() => table.CallsOf(AgentRunner.WaitTool).Count == 4);
+        Assert.AreEqual("c1", table.CallsOf(AgentRunner.WaitTool)[2]["cursor"]);
+        Assert.IsFalse(table.CallsOf(AgentRunner.WaitTool)[3].ContainsKey("cursor"));
+    }
+
+    [TestMethod]
+    public async Task Run_DecisionBreaksOff_TheNextKnowsWhatWasDone()
+    {
+        var table = new FakeTable();
+        var model = new ScriptedModel(_ => Calls(("move", new { npcId = 12, toward = 7 })));
+        await using var run = Start(table, model);
+
+        model.Then(_ => throw new HttpRequestException("502 (Bad Gateway)"));
+        model.Then(_ => Calls(("end_turn", new { })));
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => model.Asked.Count == 3);
+        StringAssert.Contains(model.Asked[2].Last().Text, "don't do it twice");
+        StringAssert.Contains(model.Asked[2].Last().Text, """move {"npcId":12,"toward":7}""");
+    }
+
+    [TestMethod]
+    public async Task Run_QuickRejection_IsShownToTheModelBeforeTheTurnEnds()
+    {
+        var table = new FakeTable { ["attack"] = _ => Task.FromResult(new ToolResult(false, """{"outcome":"Rejected"}""")) };
+        var model = new ScriptedModel(_ => Calls(("attack", new { npcId = 12, targetId = 7 }), ("end_turn", new { })));
+        await using var run = Start(table, model);
+
+        model.Then(_ => Calls(("say", new { npcId = 12, text = "Halt!" }), ("end_turn", new { })));
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => table.CallsOf("say").Count == 1);
+    }
+
+    [TestMethod]
+    public async Task Run_AnswerInWordsOnly_IsAskedForCalls()
+    {
+        var table = new FakeTable();
+        var model = new ScriptedModel(_ => new ChatResponse(new ChatMessage(ChatRole.Assistant, "The guard attacks Bram.")));
+        await using var run = Start(table, model);
+
+        model.Then(_ => Calls(("attack", new { npcId = 12, targetId = 7 }), ("end_turn", new { })));
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => table.CallsOf("attack").Count == 1);
+        Assert.HasCount(4, model.Asked[1]);
+    }
+
+    [TestMethod]
+    public async Task Run_ModelKeepsRefusing_LetsItGoAndPlaysOn()
+    {
+        var table = new FakeTable();
+        var model = new ScriptedModel(_ => new ChatResponse(new ChatMessage(ChatRole.Assistant, "")) { FinishReason = ChatFinishReason.ContentFilter });
+        await using var run = Start(table, model);
+
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => run.Log.Any(l => l.Contains("Giving up")));
+        Assert.HasCount(3, model.Asked);
+        model.Next = _ => Calls(("end_turn", new { }));
+        table.Turn("""{"status":"Decide","cursor":"c2","needs":[{"kind":"BuyBackCall","message":"Buy-backs?","npcIds":[12],"isNew":true}]}""");
+        await run.UntilAsync(() => model.Asked.Count == 4);
+        Assert.IsFalse(model.Asked[3].Last().Text.Contains("Phase P."));
+    }
+
+    [TestMethod]
+    public async Task Run_InstructionInSteps_GoesOnWhenOneIsApprovedAndIsForgottenWhenDone()
+    {
+        var gm = new TaskCompletionSource<ToolResult>();
+        var table = new FakeTable { ["attack"] = _ => gm.Task };
+        var model = new ScriptedModel(_ => Calls(("attack", new { npcId = 12, targetId = 7 }), ("end_turn", new { })));
+        await using var run = Start(table, model);
+
+        run.Runner.Instruct("Strike, then gloat.");
+        await run.UntilAsync(() => run.Log.Any(l => l.Contains("tokens in")));
+        model.Next = _ => Calls(("say", new { npcId = 12, text = "Ha!" }), ("end_turn", new { doneInstructions = new[] { 1 } }));
+        gm.SetResult(new ToolResult(false, """{"outcome":"Done"}"""));
+        await run.UntilAsync(() => table.CallsOf("say").Count == 1);
+        StringAssert.Contains(model.Asked[1].Last().Text, "1: Strike, then gloat.");
+
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => model.Asked.Count == 3);
+        Assert.IsFalse(model.Asked[2].Last().Text.Contains("gloat"));
+    }
+
+    [TestMethod]
+    public async Task Run_KeyRefused_Ends()
     {
         var table = new FakeTable();
         await using var run = Start(table, new ScriptedModel(_ => Calls(("end_turn", new { }))));
@@ -211,12 +315,12 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public void NullsAreLeftOutOfWhatTheModelReads() =>
+    public void Compact_JsonWithNulls_LeavesThemOut() =>
         Assert.AreEqual("""{"a":1,"c":[{"e":"don't"},null]}""",
             McpTable.Compact("""{"a":1,"b":null,"c":[{"d":null,"e":"don't"},null]}"""));
 
     [TestMethod]
-    public void AModelWithoutItsSettingsIsRefusedByName()
+    public void Create_SettingMissing_NamesIt()
     {
         var settings = new AgentSettings
         {
@@ -234,7 +338,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task AnOpenAICompatibleModelIsCalledAtItsEndpointWithTheTools()
+    public async Task Create_OpenAICompatible_CallsItsEndpointWithTheTools()
     {
         var http = new StubHttp("""
             {"id":"x","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,
@@ -259,7 +363,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task AnAnthropicModelCachesTheGuideAndGetsItsThinkingBack()
+    public async Task Create_Anthropic_CachesTheGuideAndGetsItsThinkingBack()
     {
         var http = new StubHttp("""
             {"id":"m1","type":"message","role":"assistant","model":"claude-sonnet-5-6","stop_reason":"tool_use","stop_sequence":null,
@@ -292,7 +396,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public void ThePromptCarriesTheServersGuide()
+    public void ReadPrompt_Always_CarriesTheServersGuide()
     {
         var prompt = AgentProgram.ReadPrompt();
         StringAssert.Contains(prompt, "end_turn");
@@ -430,6 +534,8 @@ public class NpcTableAgentTests
 
         public void Turn(string json) => _turns.Writer.TryWrite(() => new ToolResult(false, json));
 
+        public void Refuse(string reason) => _turns.Writer.TryWrite(() => new ToolResult(true, reason));
+
         public void Fail(Exception ex) => _turns.Writer.TryWrite(() => throw ex);
 
         public IReadOnlyList<IDictionary<string, object?>> CallsOf(string tool)
@@ -499,7 +605,7 @@ public class NpcTableAgentServerTests
 {
     [TestMethod]
     [Timeout(120_000)]
-    public async Task TheAgentPlaysAtARealTable()
+    public async Task Run_RealServer_ProposesAndHearsTheOutcome()
     {
         await using var factory = new ThreaFactory();
         await new TestDataSeeder().SeedAllAsync(factory.Services);
@@ -523,14 +629,32 @@ public class NpcTableAgentServerTests
         StringAssert.Contains(model.Asked[0].Last().Text, "Make a guard.");
         StringAssert.Contains(model.Asked[0].Last().Text, made.TableName);
 
-        // The GM approves, and the outcome comes in; the next instruction finds the guard at the table
+        // The GM approves, and the outcome comes in; the decision it calls for finds the guard at the table
+        model.Next = _ => NpcTableAgentTests.Calls(("end_turn", new { }));
         Assert.IsTrue(queue.Approve(queue.GetPending(made.TableId).Single().Id));
         await run.UntilAsync(() => run.Log.Any(l => l.Contains("create_npcs") && l.EndsWith("Done", StringComparison.Ordinal)));
-        model.Next = _ => NpcTableAgentTests.Calls(("end_turn", new { }));
-        run.Runner.Instruct("Now watch the gate.");
         await run.UntilAsync(() => model.Asked.Count == 2);
         StringAssert.Contains(model.Asked[1].Last().Text, "Guard 1");
         StringAssert.Contains(model.Asked[1].Last().Text, "Make a guard."); // what it was told before
+
+        // A table that goes silent is noticed: here nobody sends a sign of life within the limit
+        await using var silent = new McpTable(new Uri(factory.Server.BaseAddress, "/mcp"), made.AgentKey, http, TimeSpan.FromSeconds(3));
+        await Assert.ThrowsExactlyAsync<TableUnavailableException>(() =>
+            silent.CallAsync(AgentRunner.WaitTool, null, CancellationToken.None));
+
+        // While the server does send them, the wait goes on
+        var interval = Threa.Mcp.NpcAgentProgress.ProgressInterval;
+        Threa.Mcp.NpcAgentProgress.ProgressInterval = TimeSpan.FromSeconds(1);
+        try
+        {
+            using var enough = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                silent.CallAsync(AgentRunner.WaitTool, null, enough.Token));
+        }
+        finally
+        {
+            Threa.Mcp.NpcAgentProgress.ProgressInterval = interval;
+        }
 
         // A key Threa doesn't know ends the run instead of trying for ever
         await using var stranger = new McpTable(new Uri(factory.Server.BaseAddress, "/mcp"), "threa_nope", http);
