@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Threa.NpcAgent;
 
@@ -21,4 +22,13 @@ public sealed record TurnNeed(
     bool IsNew = false,
     string? CallId = null,
     string? OfferId = null,
-    JsonElement? Exchange = null);
+    JsonElement? Exchange = null)
+{
+    /// <summary>The plans of its NPCs have been followed; what is left is the model's to decide.</summary>
+    [JsonIgnore]
+    public bool IsPlanAsked { get; init; }
+
+    /// <summary>The model has read it, with an instruction that came first: what is left is for its NPCs' plans.</summary>
+    [JsonIgnore]
+    public bool IsForPlansOnly { get; init; }
+}

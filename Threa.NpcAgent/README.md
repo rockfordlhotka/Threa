@@ -36,6 +36,10 @@ Also in `npcagent.json`:
 
 While it runs, type what you want the NPCs to do; only the agent sees it. `model anthropic` switches to another model from the next decision, `spent` says what the run has cost, `limit 10` changes the spending limit, and `quit` stops. NPCs marked as run by the GM are left alone.
 
+### Plans
+
+For NPCs that will do much the same for some rounds, the model proposes a plan ("hold the door, shoot whoever is closest, yield when badly hurt"). You approve it once, under **NPC Agent Proposals**; the text shows everything it can do. After that the NPCs follow it without asking you or the model about each action, and the agent decides again when the plan ends or doesn't cover something. **NPC Plans in Play** on the same page shows each plan and what was last done by it, with a button to stop it. You can also ask for one by typing it to the agent ("make a plan for the guards: ...").
+
 ## When something fails
 
 - **The model doesn't answer:** the agent asks its fallback instead, and goes back to the first model once that answers again.

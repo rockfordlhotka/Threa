@@ -1,8 +1,10 @@
-@* NPC agents' proposed actions, waiting for the GM (design/NPC_AGENT_MCP.md, stage 4).
+@* NPC agents' proposed actions, waiting for the GM (design/NPC_AGENT_MCP.md, stage 4),
+   and the plans they approved.
    GM only: a proposal can reveal what an NPC is about to do. *@
 @using GameMechanics.Agents
 @implements IDisposable
 @inject NpcProposalQueue Queue
+@inject NpcPlanBook Plans
 
 @if (pending.Count > 0)
 {
@@ -35,23 +37,70 @@
     </div>
 }
 
+@if (inPlay.Count > 0)
+{
+    <div class="card mb-3">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <strong><i class="bi bi-list-check me-1"></i>NPC Plans in Play</strong>
+            <span class="badge bg-secondary">@inPlay.Count</span>
+        </div>
+        <div class="card-body py-2">
+            @foreach (var p in inPlay)
+            {
+                <div class="d-flex justify-content-between align-items-start gap-2 mb-2 p-2 rounded npc-plan"
+                     style="background: var(--color-bg-tertiary);">
+                    <div class="small">
+                        <details>
+                            <summary>@string.Join(", ", p.Following): @p.Plan.Goal</summary>
+                            <span style="white-space: pre-line;">@p.Text</span>
+                        </details>
+                        @if (p.LastStep != null)
+                        {
+                            <div>Last: @p.LastStep</div>
+                        }
+                    </div>
+                    <button class="btn btn-sm btn-outline-danger flex-shrink-0" title="Stop this plan: the agent proposes each action again"
+                            @onclick="() => Plans.Stop(p.Plan)">
+                        <i class="bi bi-stop-fill"></i> Stop
+                    </button>
+                </div>
+            }
+        </div>
+    </div>
+}
+
 @code {
     [Parameter, EditorRequired] public Guid TableId { get; set; }
 
     private IReadOnlyList<NpcProposal> pending = [];
+    private IReadOnlyList<NpcPlanInPlay> inPlay = [];
 
-    protected override void OnInitialized() => Queue.Changed += OnQueueChanged;
+    protected override void OnInitialized()
+    {
+        Queue.Changed += OnChanged;
+        Plans.Changed += OnChanged;
+    }
 
-    protected override void OnParametersSet() => pending = Queue.GetPending(TableId);
+    protected override void OnParametersSet() => Read();
 
-    public void Dispose() => Queue.Changed -= OnQueueChanged;
+    public void Dispose()
+    {
+        Queue.Changed -= OnChanged;
+        Plans.Changed -= OnChanged;
+    }
 
-    private void OnQueueChanged(Guid tableId)
+    private void Read()
+    {
+        pending = Queue.GetPending(TableId);
+        inPlay = Plans.ForTable(TableId);
+    }
+
+    private void OnChanged(Guid tableId)
     {
         if (tableId != TableId) return;
         _ = InvokeAsync(() =>
         {
-            pending = Queue.GetPending(TableId);
+            Read();
             StateHasChanged();
         });
     }
@@ -82,6 +131,7 @@
         ProposalKind.Speech => "Speech",
         ProposalKind.Reveal => "Reveal",
         ProposalKind.CreateNpcs => "New NPCs",
+        ProposalKind.Plan => "Plan",
         _ => "Buy-forward"
     };
 }

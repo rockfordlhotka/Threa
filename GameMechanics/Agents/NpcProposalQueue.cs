@@ -56,7 +56,10 @@ public enum ProposalKind
     /// <summary>A hidden NPC steps out of hiding (finding 5): the GM approves it, and on approval the NPC
     /// is made visible to the players - the GM's reveal command (<c>NpcVisibilitySetter</c>). Not an
     /// action: no AP or FAT.</summary>
-    Reveal
+    Reveal,
+    /// <summary>A plan for some NPCs (design/NPC_AGENT_MCP.md "15. NPC plans"): the GM approves it once, and
+    /// what it says is done without asking again. NpcId is its first NPC.</summary>
+    Plan
     // No Move: an agent moves its NPCs at once (Rocky 2026-12-07; NpcAgentActions.MoveAsync), as it turns them
 }
 
@@ -110,7 +113,8 @@ public class NpcProposalQueue
 
     /// <summary>Adds a proposal for the GM. Refused (returns an error) when the same NPC
     /// already has a proposal of this kind waiting for the same thing.</summary>
-    public (NpcProposal? Proposal, string? Error) Submit(NpcProposal proposal)
+    /// <param name="isApproved">The GM has approved it already, with the plan it carries out: it doesn't wait.</param>
+    public (NpcProposal? Proposal, string? Error) Submit(NpcProposal proposal, bool isApproved = false)
     {
         lock (_lock)
         {
@@ -120,6 +124,12 @@ public class NpcProposalQueue
                 (proposal.Kind != ProposalKind.Defend || p.InteractionId == proposal.InteractionId));
             if (duplicate != null)
                 return (null, $"{proposal.NpcName} already has a {Describe(proposal.Kind)} waiting for the GM.");
+            if (isApproved)
+            {
+                proposal.Status = ProposalStatus.Approved;
+                proposal.Decision.TrySetResult(ProposalStatus.Approved);
+                return (proposal, null);
+            }
             _pending[proposal.Id] = proposal;
         }
         Changed?.Invoke(proposal.TableId);
@@ -201,6 +211,7 @@ public class NpcProposalQueue
         ProposalKind.Speech => "line of speech",
         ProposalKind.CreateNpcs => "new NPCs",
         ProposalKind.Reveal => "reveal",
+        ProposalKind.Plan => "plan",
         _ => "buy-forward declaration"
     };
 }

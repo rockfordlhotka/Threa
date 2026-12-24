@@ -33,7 +33,7 @@ public static class SafePlay
                 // There is nothing safer to try when this comes to nothing
                 return (IsAnswered: true, Play: (string?)$"{text}: {result.Text}");
             }));
-            inbox.PlayedSafe(plays.Select(p => p.Play).OfType<string>());
+            inbox.Played(plays.Select(p => p.Play).OfType<string>().Select(p => $"Playing safe, as you couldn't be asked: {p}"));
             if (!plays.All(p => p.IsAnswered))
                 continue;
             inbox.Remove(need);

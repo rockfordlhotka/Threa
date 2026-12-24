@@ -92,6 +92,7 @@ public class TableTimeService
     private readonly RoundPhaseTracker _roundPhases;
     private readonly Combat.TargetedExchange _exchanges;
     private readonly Threa.Dal.ISceneDal _sceneDal;
+    private readonly Agents.NpcPlanBook _plans;
     private readonly IMapUpdateService? _mapUpdates;
     private readonly Map.SceneTriggers? _sceneTriggers;
     private readonly Powers.PowerPlaces? _powerPlaces;
@@ -106,12 +107,14 @@ public class TableTimeService
         RoundPhaseTracker roundPhases,
         Combat.TargetedExchange exchanges,
         Threa.Dal.ISceneDal sceneDal,
+        Agents.NpcPlanBook plans,
         IMapUpdateService? mapUpdates = null,
         Map.SceneTriggers? sceneTriggers = null,
         Powers.PowerPlaces? powerPlaces = null,
         Powers.ExtendedActionService? extendedActions = null)
     {
         _extendedActions = extendedActions;
+        _plans = plans;
         _powerPlaces = powerPlaces;
         _sceneTriggers = sceneTriggers;
         _exchanges = exchanges;
@@ -196,6 +199,7 @@ public class TableTimeService
         table.ExitCombat();
         table = await _tablePortal.UpdateAsync(table);
         _roundPhases.Reset(tableId);
+        _plans.StopAll(tableId);
 
         // The round's AP state (saved with each character) doesn't outlive combat: rested AP
         // comes back, the next action isn't a "multiple action", and every character at the

@@ -82,6 +82,9 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 | `act_in_next_phase` | During a buy-forward call: an NPC acts in the called phase with its `"held"` regular action (free, once a round, only if it hasn't acted in P) or an `"extra"` action. |
 | `answer_power_offer` | Answer a **power cast on one of your NPCs** (`offerId` from a `PowerOffer` need, `choice` `"accept"` or `"resist"`). **Not a proposal.** Accept: it lands at once (its effect, its healing). Resist: the NPC fights it off as if it were an attack: a resisted power attack starts (its resistance roll, WIL unless the power names another, against the cast's total), reported next as `Attacked`: answer it with `defend` (the roll is made for you). A hit lands what accepting would have. There is no free decline. Accept what helps the NPC (a friend's heal or ward); resist what an enemy casts on it. |
 | `answer_roll_call` | Answer the GM's **call for a roll** for one NPC (`callId` from a `RollCall` need, `npcId`, optional `apBoost`/`fatBoost`). **Not a proposal**: it rolls at once (AS + 4dF+ vs the call's TV) and comes back with the total, and the SV and its result unless the TV is hidden or there is none. **Not an action**: no base cost, no −1 AS for having acted, nothing counted, concentration and parry mode kept; each AP or FAT of boost is +1 AS, paid from the NPC (refused if it can't pay). Logged at the table (a hidden NPC only in the GM's lines). An NPC that is dead, passed out or no longer at the table is skipped (`Status: "Skipped"`, with the reason). |
+| `propose_plan` | Propose what one or more NPCs do for the next rounds of a fight: rules in order ("Plans" below). The GM approves it **once**; after that Threa carries it out without asking again. |
+| `follow_plan` | Have an NPC that follows a plan do what it says now (its phase, a buy-back call, or an attack on it: `interactionId`). |
+| `cancel_plan` | Have NPCs stop following their plan, at once. |
 | `get_npc_catalog` | The catalogs you design a batch of NPCs from (`create_npcs`). `section`: `"overview"` (the default) - the table's setting, its currency denominations (code, name, value in the smallest unit), the power tiers with their attribute and skill maxima, the species (id, name, attribute modifiers, size) and the catalog counts; `"skills"` - every skill (id, name, category, primary attribute, magic/theology/psionic, whether it's a standard skill every character has), filtered by `search` (name contains, any case); `"items"` - the real (non-virtual) item templates, the only gear `create_npcs` can give (id, name, type, short description, tags, equipment slots, weapon skill, damage class, value, weight), filtered by `search`, `itemType` and `tag`, at most 100 rows (`ItemMatches` says how many matched); `"templates"` - the GM's existing NPC templates (id, name, category, tags, species, `AgentControlled`) to reuse with `reuseTemplateId` instead of making a new one. Call it before `create_npcs`. |
 | `create_npcs` | Propose a whole batch of new NPCs to the GM - **one proposal for the batch**, with a stat-block preview the GM reads; the GM approves or rejects it on the GM table page. On approval the server creates one reusable NPC template per archetype (category `"Generated"` unless the archetype gives one) and spawns the requested number of NPCs from each onto the table, **hidden**, each with its own name and a small variation (`vary`). Waits for the GM like `say` does - call it as a task. Tiers cap the attributes' base values and the skill levels. Only real catalog items can be given: unknown species, skills or items are refused by name. See "Creating NPCs for the GM" below. |
 
@@ -184,6 +187,36 @@ These are defaults; the GM's word (in their instructions to you, or a rejected p
 - **One exchange at a time per NPC.** An NPC that's already attacking can't start another attack
   until that one resolves.
 - **A rejection is information.** Don't re-propose the same thing; adjust, or let the NPC hold.
+
+### Plans
+
+An NPC whose next rounds follow a pattern doesn't need a decision and an approval for every action.
+`propose_plan` gives the GM the whole pattern to approve once: `npcIds`, a `goal` in a few words,
+`rules`, how they defend (`defense`) and for how many `rounds`.
+
+```json
+propose_plan({ "npcIds": [12, 13], "goal": "Hold the door", "defense": "Dodge", "rounds": 5, "rules": [
+  { "do": "Surrender", "vitBelow": 50, "alliesDown": 1, "say": "Enough! We yield." },
+  { "do": "Reload", "outOfAmmo": true, "weapon": "Crossbow" },
+  { "do": "Attack", "enemyWithin": 3, "weapon": "Club", "stayPut": true },
+  { "do": "Attack", "weapon": "Crossbow", "toX": 8.5, "toY": 4.5 } ] })
+```
+
+- Each turn an NPC does the **first** rule whose conditions all hold and that can be done now. Put the
+  exceptions first and the usual action, without conditions, last.
+- `do`: `Attack` (the nearest enemy it sees, or `targetId`; it closes in for melee unless `stayPut`; with
+  `toX`/`toY` it goes to that post and attacks from there), `Move`, `Flee`, `Hold`, `Reload`, `Rest`,
+  `Surrender` (it turns Neutral and leaves the plan) or `AskAgent` (you decide that turn).
+- Conditions: `vitBelow` and `fatBelow` (percent; VIT is real injury, FAT also falls with the NPC's own
+  actions), `enemyWithin` (meters), `enemySeen`, `outOfAmmo`, `alliesDown`, `afterRounds`.
+- An NPC named as `targetId` is left alone once it changes sides or gives up. A reload under way goes on.
+- Give NPCs with different weapons plans of their own. `say` is said once in the whole plan.
+- `get_table_state` shows the `Plan` an NPC follows. When a need names such an NPC, call `follow_plan`
+  for it instead of deciding. `AskAgent` or `NoPlan` in the answer: decide as usual.
+- A plan buys no time, casts no powers and answers no called rolls: those stay yours.
+- It ends after its rounds, with the combat, when the GM stops it, and for an NPC that changes sides. When
+  the fight turns, propose another; it takes the old one's place once the GM approves it.
+- Plan the routine, not the drama: a boss, a parley or a last stand deserves your own decisions.
 
 ### Choosing an action
 

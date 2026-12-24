@@ -59,14 +59,15 @@ public sealed class ProposalDesk(ITable table, Action<ProposalOutcome> report, T
             _settled.RemoveAll(s => match(s));
     }
 
-    public async Task<ToolResult> CallAsync(TableTool tool, IDictionary<string, object?> arguments, CancellationToken cancellationToken)
+    public async Task<ToolResult> CallAsync(TableTool tool, IDictionary<string, object?> arguments, CancellationToken cancellationToken,
+        TimeSpan? patienceWithThis = null)
     {
         var name = tool.Definition.Name;
         if (tool.IsReadOnly)
             return await table.CallAsync(name, arguments, cancellationToken);
 
         var call = table.CallAsync(name, arguments, lifetime);
-        if (await Task.WhenAny(call, Task.Delay(patience, cancellationToken)) == call)
+        if (await Task.WhenAny(call, Task.Delay(patienceWithThis ?? patience, cancellationToken)) == call)
         {
             var result = await call;
             lock (_lock)

@@ -8,7 +8,7 @@ namespace Threa.NpcAgent;
 public sealed record ToolResult(bool IsError, string Text)
 {
     /// <summary>True when it came to nothing, so the NPC may want to do something else instead.</summary>
-    public bool CameToNothing => IsError || Outcome is "Rejected" or "Failed";
+    public bool CameToNothing => IsError || Outcome is "Rejected" or "Failed" or "AskAgent" or "NoPlan";
 
     /// <summary>The result's <c>Outcome</c> (Done, Rejected, ...), when it has one.</summary>
     public string? Outcome
