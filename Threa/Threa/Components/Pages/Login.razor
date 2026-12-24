@@ -34,7 +34,7 @@
                     <div class="alert alert-danger">@Message</div>
                 }
 
-                <EditForm Model="UserInfoModel" OnSubmit="LoginUser" FormName="loginform">
+                <EditForm Model="UserInfoModel" OnSubmit="LoginUser" FormName="loginform" data-busy-text="Signing in...">
                     <div class="mb-3">
                         <label class="form-label">Username</label>
                         <InputText class="form-control" @bind-Value="UserInfoModel!.Username" />

@@ -11,6 +11,8 @@
 
     <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
     <!-- The version is the repo's, in Directory.Build.props -->
+    <!-- The pod has 512 MB: with more than one CPU, server GC's larger heaps could fill it -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>

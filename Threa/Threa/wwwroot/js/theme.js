@@ -120,6 +120,48 @@ window.reinitializeTooltipsAfterDelay = function(delayMs) {
     }, delayMs || 100);
 };
 
+// Busy submit button
+// The account forms (<form data-busy-text="Signing in...">) post a whole page, and checking a
+// password takes a while: say so on the button, and don't let a second press cancel the first
+// request and start another.
+window.busySubmit = {
+    // After this long the button works again, in case the request was stopped or lost
+    resetAfterMs: 30000,
+
+    start: function(form) {
+        const button = form.querySelector('button[type="submit"]');
+        if (!button || button.disabled) return;
+
+        const text = button.textContent;
+        button.disabled = true;
+        button.textContent = form.dataset.busyText;
+
+        const reset = function() {
+            clearTimeout(timer);
+            window.removeEventListener('pageshow', onPageShow);
+            form.removeEventListener('input', reset);
+            // Enhanced navigation may have reused the button for another page: leave that one alone
+            if (button.textContent !== form.dataset.busyText) return;
+            button.disabled = false;
+            button.textContent = text;
+        };
+        // Back to this page from the browser's cache: it returns as it was left, still busy
+        const onPageShow = function(e) {
+            if (e.persisted) reset();
+        };
+        const timer = setTimeout(reset, this.resetAfterMs);
+        window.addEventListener('pageshow', onPageShow);
+        // Correcting a field means the request was given up on: let the new values be sent
+        form.addEventListener('input', reset);
+    }
+};
+
+document.addEventListener('submit', function(e) {
+    if (e.target.matches('form[data-busy-text]') && !e.defaultPrevented) {
+        window.busySubmit.start(e.target);
+    }
+});
+
 // Unsaved Changes Warning
 // Prevents user from navigating away when there are unsaved changes
 

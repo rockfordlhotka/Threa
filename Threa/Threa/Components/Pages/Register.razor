@@ -25,7 +25,7 @@
                     <div class="alert alert-success">@SuccessMessage</div>
                 }
 
-<EditForm Model="RegistrationModel" OnSubmit="RegisterUser" FormName="registerform">
+<EditForm Model="RegistrationModel" OnSubmit="RegisterUser" FormName="registerform" data-busy-text="Registering...">
     <div class="mb-3">
         <label class="form-label">Username</label>
         <InputText class="form-control" @bind-Value="RegistrationModel!.Username" />

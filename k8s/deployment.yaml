@@ -41,7 +41,8 @@ spec:
               cpu: 100m
               memory: 256Mi
             limits:
-              cpu: 500m
+              # Password hashing (BCrypt) needs about a CPU-second per sign-in; at 500m a few at once took 25 s
+              cpu: "2"
               memory: 512Mi
           livenessProbe:
             httpGet:
