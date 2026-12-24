@@ -9,8 +9,8 @@ they can't edit a proposal, only approve or reject it. Exceptions, on the battle
 `turn`, `set_posture` and `set_door` happen at once** (the GM sees them on the map and is told of each move).
 
 > **Source of truth:** this document lives in the Threa repo at `Threa/Threa/Mcp/SKILL.md`. It is
-> written for the NPC agent (built on the RockBot framework) that runs a table's NPCs: give it to
-> that agent as its guide or skill, and update the agent's copy after editing it here. The
+> written for an agent that runs a table's NPCs. Threa's own (`Threa.NpcAgent`) has it built in; give
+> it to any other as its guide or skill, and update that copy after editing it here. The
 > server's `initialize` instructions are a short version of it.
 
 ## Conventions (read these first)

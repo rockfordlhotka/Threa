@@ -15,6 +15,7 @@ Threa is a **TTRPG (tabletop role-playing game) Character Sheet Assistant** that
 | Server | `Threa` | Blazor Web App host; the NPC agent MCP endpoint (`Threa/Mcp`) |
 | Messaging | `GameMechanics.Messaging.InMemory` | In-memory pub/sub using Rx.NET |
 | Admin CLI | `Threa.Admin` | Console admin tool. Its appsettings point at the LIVE database |
+| NPC agent | `Threa.NpcAgent` | Console program that plays a table's NPCs with a language model, over `/mcp` |
 | Tests | `GameMechanics.Test` | MSTest tests, each class on its own SQLite file (no mock DAL) |
 
 `Sql/` holds SQL Server schema sketches for a possible future relational schema; nothing uses them.

@@ -10,6 +10,7 @@ COPY GameMechanics.Test/GameMechanics.Test.csproj GameMechanics.Test/
 COPY Threa.Dal/Threa.Dal.csproj Threa.Dal/
 COPY Threa.Dal.SqlLite/Threa.Dal.Sqlite.csproj Threa.Dal.SqlLite/
 COPY Threa.Admin/Threa.Admin.csproj Threa.Admin/
+COPY Threa.NpcAgent/Threa.NpcAgent.csproj Threa.NpcAgent/
 COPY Threa/Threa/Threa.csproj Threa/Threa/
 COPY Threa/Threa.Client/Threa.Client.csproj Threa/Threa.Client/
 

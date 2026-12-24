@@ -1,0 +1,72 @@
+namespace Threa.NpcAgent;
+
+/// <summary>An action the model proposed, and what came of it.</summary>
+/// <param name="FollowUp">It was proposed to carry out what the GM asked for, which may have a next step.</param>
+public sealed record ProposalOutcome(string Tool, string Arguments, ToolResult Result, bool FollowUp = false);
+
+/// <summary>
+/// What has happened at the table since the last decision. Some of it calls for one; the rest waits
+/// here until something does, so that the model isn't asked when there is nothing to decide.
+/// </summary>
+public sealed class Inbox
+{
+    /// <summary>The agent's own kind: the wait for the table broke off and started over.</summary>
+    public const string Interrupted = "Interrupted";
+
+    /// <summary>Kinds that only inform: the next decision reads them.</summary>
+    private static readonly HashSet<string> Quiet = new(StringComparer.Ordinal)
+    {
+        "CombatStarted", "AttackResolved", "Gathering", "ExtendedConcentration", Interrupted,
+    };
+
+    /// <summary>Kinds that tell what happened: a wait that starts over doesn't report them again.</summary>
+    private static readonly HashSet<string> Events = new(StringComparer.Ordinal)
+    {
+        "Announcement", "SideChanged", "AttackResolved", "AttackCancelled", "CombatEnded",
+    };
+
+    private readonly List<TurnNeed> _news = [];
+    private readonly List<ProposalOutcome> _outcomes = [];
+    private readonly List<(int Number, string Text)> _instructions = [];
+    private IReadOnlyList<TurnNeed> _open = [];
+
+    /// <summary>What is new at the table, oldest first.</summary>
+    public IReadOnlyList<TurnNeed> News => _news;
+
+    /// <summary>What was open before and still is.</summary>
+    public IReadOnlyList<TurnNeed> StillOpen => _open;
+
+    public IReadOnlyList<ProposalOutcome> Outcomes => _outcomes;
+
+    /// <summary>What the GM typed, numbered.</summary>
+    public IReadOnlyList<(int Number, string Text)> Instructions => _instructions;
+
+    public bool CallsForDecision =>
+        _instructions.Count > 0 || _news.Any(n => !Quiet.Contains(n.Kind)) || _outcomes.Any(o => o.FollowUp || o.Result.CameToNothing);
+
+    public void Add(TurnResult turn)
+    {
+        var needs = turn.Needs ?? [];
+        _news.AddRange(needs.Where(n => n.IsNew));
+        _open = [.. needs.Where(n => !n.IsNew)];
+    }
+
+    public void Add(ProposalOutcome outcome) => _outcomes.Add(outcome);
+
+    public void Add(int number, string instruction) => _instructions.Add((number, instruction));
+
+    /// <summary>The wait starts over, so what is open is reported again as new. What happened stays.</summary>
+    public void StartOver()
+    {
+        _news.RemoveAll(n => !Events.Contains(n.Kind));
+        _open = [];
+    }
+
+    public void Clear()
+    {
+        _news.Clear();
+        _open = [];
+        _outcomes.Clear();
+        _instructions.Clear();
+    }
+}

@@ -1,0 +1,22 @@
+{
+  "DefaultModel": "local",
+  "Table": {
+    "Url": ""
+  },
+  "Models": {
+    "local": {
+      "Provider": "OpenAICompatible",
+      "Endpoint": "",
+      "ModelId": "qwen4-35b-a3b-basalt"
+    },
+    "azure": {
+      "Provider": "OpenAICompatible",
+      "Endpoint": "",
+      "ModelId": "gpt-5.6-terra"
+    },
+    "anthropic": {
+      "Provider": "Anthropic",
+      "ModelId": "claude-sonnet-5-6"
+    }
+  }
+}

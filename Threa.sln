@@ -26,6 +26,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Threa.Admin", "Threa.Admin\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GameMechanics.Messaging.InMemory", "GameMechanics.Messaging.InMemory\GameMechanics.Messaging.InMemory.csproj", "{273172A2-60EF-47B8-A253-383CE8DB47B2}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Threa.NpcAgent", "Threa.NpcAgent\Threa.NpcAgent.csproj", "{C26AB65B-5267-44D8-ADB8-193B1C62A013}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -60,18 +62,6 @@ Global
 		{E59AA6EB-44F4-49D1-8D60-842EF4C02F7F}.Release|x64.Build.0 = Release|Any CPU
 		{E59AA6EB-44F4-49D1-8D60-842EF4C02F7F}.Release|x86.ActiveCfg = Release|Any CPU
 		{E59AA6EB-44F4-49D1-8D60-842EF4C02F7F}.Release|x86.Build.0 = Release|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Debug|x64.Build.0 = Debug|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Debug|x86.Build.0 = Debug|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Release|Any CPU.Build.0 = Release|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Release|x64.ActiveCfg = Release|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Release|x64.Build.0 = Release|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Release|x86.ActiveCfg = Release|Any CPU
-		{AE860E62-2473-47BD-A9EE-0421DC0B5CB3}.Release|x86.Build.0 = Release|Any CPU
 		{E3725288-3FAB-4A8B-B592-868B0AF8CD4B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{E3725288-3FAB-4A8B-B592-868B0AF8CD4B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E3725288-3FAB-4A8B-B592-868B0AF8CD4B}.Debug|x64.ActiveCfg = Debug|Any CPU
@@ -144,6 +134,18 @@ Global
 		{273172A2-60EF-47B8-A253-383CE8DB47B2}.Release|x64.Build.0 = Release|Any CPU
 		{273172A2-60EF-47B8-A253-383CE8DB47B2}.Release|x86.ActiveCfg = Release|Any CPU
 		{273172A2-60EF-47B8-A253-383CE8DB47B2}.Release|x86.Build.0 = Release|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Debug|x64.Build.0 = Debug|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Debug|x86.Build.0 = Debug|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Release|x64.ActiveCfg = Release|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Release|x64.Build.0 = Release|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Release|x86.ActiveCfg = Release|Any CPU
+		{C26AB65B-5267-44D8-ADB8-193B1C62A013}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
