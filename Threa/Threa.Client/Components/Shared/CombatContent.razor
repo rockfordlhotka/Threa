@@ -41,25 +41,33 @@
     @if (combatMode == CombatMode.Default)
     {
         var canAct = CombatView.CanAct(Character);
-        <!-- Default Mode: Left panel + three action groups + activity feed -->
-        <div class="row">
-            <!-- Left Panel: Health pools and armor (collapses on small screens) -->
-            <div class="col-lg-3 mb-3 mb-lg-0">
-                <HealthPoolsCard Character="Character" />
-                <ArmorCard EquippedItems="equippedItems" />
-            </div>
-
-            <!-- Right Panel: Action groups + activity feed -->
-            <div class="col-lg-9">
+        <!-- Default mode: the attack card, then defense, skills and the rest. On the Play page (Compact) the
+             pools are in the page's bar and the log is the page's own -->
+        <div class="@(Compact ? "" : "row")">
+            @if (!Compact)
+            {
+                <div class="col-lg-3 mb-3 mb-lg-0">
+                    <HealthPoolsCard Character="Character" />
+                    <ArmorCard EquippedItems="equippedItems" />
+                </div>
+            }
+            <div class="@(Compact ? "" : "col-lg-9")">
                 <CombatActionsGroup Table="Table"
                                     CanAct="canAct"
+                                    CannotActReason="@Character?.CannotActReason"
                                     HasTargets="@(AvailableTargets != null && AvailableTargets.Any())"
-                                    HasRangedWeapon="hasRangedWeaponEquipped"
-                                    OnAttack="StartAttack"
-                                    OnTargetedAttack="StartTargetedAttack"
-                                    OnRangedAttack="StartRangedAttack"
+                                    PresetTarget="PresetTarget"
+                                    OnClearTarget="OnClearTarget"
+                                    MeleeWeapons="meleeWeaponOptions"
+                                    RangedWeapons="rangedWeapons"
+                                    OnMelee="StartAttack"
+                                    OnTargetedMelee="StartTargetedMelee"
+                                    OnRanged="StartRangedAttack"
+                                    OnTargetedRanged="StartTargetedRanged"
+                                    OnReload="StartReload"
                                     OnAnonymousAction="() => combatMode = CombatMode.AnonymousAction"
-                                    OnSkillCheck="() => StartSkillCheckWithSkill(null)" />
+                                    OnSkillCheck="() => StartSkillCheckWithSkill(null)"
+                                    OnShowInventory="OnShowInventory" />
 
                 <CombatDefenseGroup CanActivelyDefend="CombatView.CanActivelyDefend(Character)"
                                     CannotActReason="@Character?.CannotActReason"
@@ -88,7 +96,14 @@
                                   OnReload="StartReload"
                                   OnUnload="() => combatMode = CombatMode.Unload" />
 
-                <CombatActivityFeed Entries="ActivityEntries" GetCssClass="GetActivityCssClass" />
+                @if (Compact)
+                {
+                    <ArmorCard EquippedItems="equippedItems" />
+                }
+                @if (ActivityEntries != null)
+                {
+                    <CombatActivityFeed Entries="ActivityEntries" GetCssClass="GetActivityCssClass" />
+                }
             </div>
         </div>
     }
@@ -103,6 +118,7 @@
                     WeaponSVModifier="@(selectedMeleeWeapon?.WeaponSVModifier ?? 0)"
                     WeaponDamageClass="@(selectedMeleeWeapon?.WeaponDamageClass ?? 1)"
                     AvailableWeapons="meleeWeaponOptions"
+                    InitialWeapon="selectedMeleeWeapon"
                     Options="attackOptions"
                     OnWeaponChanged="OnMeleeWeaponChanged"
                     OnCancel="ReturnToDefault"
@@ -153,6 +169,7 @@
         <RangedAttackMode Character="Character"
                           Table="Table"
                           AvailableWeapons="rangedWeapons"
+                          InitialWeaponId="selectedRangedWeaponId"
                           Options="attackOptions"
                           OnNewAttack="RefreshAttackOptionsAsync"
                           OnCancel="ReturnToDefault"
@@ -253,7 +270,7 @@
                                       AvailableTargets="@AvailableTargets"
                                       ExcludeCharacterId="@(Character?.Id ?? 0)"
                                       MapFacts="targetMapFacts"
-                                      MeleeReach="@(attackOptions?.LongestMeleeReach ?? GameMechanics.GameRules.MeleeReach)"
+                                      MeleeReach="@(selectedMeleeWeapon?.Reach ?? GameMechanics.GameRules.MeleeReach)"
                                       OnTargetSelected="OnTargetSelected"
                                       OnCancel="ReturnToDefault" />
             </div>
@@ -329,6 +346,24 @@
     [Parameter]
     public IActivityLogService? ActivityLog { get; set; }
 
+    /// <summary>
+    /// The Play page's layout: one column, without the pools (they're in the page's bar) and with the armor last.
+    /// </summary>
+    [Parameter]
+    public bool Compact { get; set; }
+
+    /// <summary>A target already picked (a token on the Play page's map): the weapon buttons attack it at once.</summary>
+    [Parameter]
+    public TargetSelectionModal.TargetInfo? PresetTarget { get; set; }
+
+    /// <summary>Drop <see cref="PresetTarget"/>.</summary>
+    [Parameter]
+    public EventCallback OnClearTarget { get; set; }
+
+    /// <summary>Go to the character's items, to change weapons (offered when set).</summary>
+    [Parameter]
+    public EventCallback OnShowInventory { get; set; }
+
     private enum CombatMode { Default, Attack, Defend, TakeDamage, ApplyHealing, RangedAttack, Reload, Unload, Medical, SelectTarget, ActivateImplant, AnonymousAction, SkillCheck, Rest, Sprint, Search }
     private CombatMode combatMode = CombatMode.Default;
 
@@ -355,6 +390,8 @@
     // Melee weapon options (equipped weapons + virtual weapons like Punch/Kick)
     private List<MeleeWeaponInfo> meleeWeaponOptions = new();
     private MeleeWeaponInfo? selectedMeleeWeapon;
+    // The ranged weapon whose button was pressed
+    private Guid? selectedRangedWeaponId;
     private AttackOptions? attackOptions;
 
     // Pending damage state (from defense when hit)
@@ -471,11 +508,14 @@
     // Opening a screen
     // ================================
 
-    private async Task StartAttack()
+    private async Task StartAttack(MeleeWeaponInfo weapon)
     {
+        selectedMeleeWeapon = weapon;
         // The attack's extra damage comes from buffs and equipment as they are now
         await RefreshAttackOptionsAsync();
         selectedSkill = attackSkills.FirstOrDefault();
+        if (selectedMeleeWeapon != null)
+            OnMeleeWeaponChanged(selectedMeleeWeapon);
         combatMode = CombatMode.Attack;
     }
 
@@ -486,8 +526,9 @@
         combatMode = CombatMode.Defend;
     }
 
-    private async Task StartRangedAttack()
+    private async Task StartRangedAttack(RangedWeaponInfo weapon)
     {
+        selectedRangedWeaponId = weapon.ItemId;
         // Buffs, equipment and the loaded round as they are now
         await RefreshAttackOptionsAsync();
         combatMode = CombatMode.RangedAttack;
@@ -520,6 +561,18 @@
         combatMode = CombatMode.Rest;
     }
 
+    private Task StartTargetedMelee(MeleeWeaponInfo weapon)
+    {
+        selectedMeleeWeapon = weapon;
+        return StartTargetedAttack(TargetingActionType.MeleeAttack);
+    }
+
+    private Task StartTargetedRanged(RangedWeaponInfo weapon)
+    {
+        selectedRangedWeaponId = weapon.ItemId;
+        return StartTargetedAttack(TargetingActionType.RangedAttack);
+    }
+
     private async Task StartTargetedAttack(TargetingActionType actionType)
     {
         if (!CombatView.CanAct(Character)) return;
@@ -533,6 +586,9 @@
         if (Table != null && Character != null && AvailableTargets != null)
             targetMapFacts = await MapFactsAsync<IReadOnlyDictionary<int, GameMechanics.Map.MapTargetFacts>?>(async () =>
                 await MapQueries.GetFactsAsync(Table.Id, Character.Id, AvailableTargets.Select(t => t.CharacterId)), null);
+        // Picked on the map already: no list to go through (a refusal shows with the list, to pick another)
+        if (PresetTarget is { } preset && AvailableTargets?.Any(t => t.CharacterId == preset.CharacterId) == true)
+            await OnTargetSelected(preset);
     }
 
     // A map read that failed: the attack goes on as without a map (the error shown and logged)
@@ -724,9 +780,7 @@
         {
             var facts = await MapFactsAsync(() => MapQueries.GetFactsAsync(Table.Id, Character.Id, target.CharacterId),
                 GameMechanics.Map.MapTargetFacts.Unknown);
-            // Stage 17: a melee attack with the weapon chosen if it reaches the target, else one that does (a spear)
-            if (pendingTargetingActionType == TargetingActionType.MeleeAttack)
-                attackerData = attackOptions.BuildMelee(attackOptions.MeleeWeaponFor(facts, selectedMeleeWeapon));
+            // Stage 17: with the weapon whose button was pressed; one that doesn't reach the target is refused
             attackerData = attackOptions.WithMap(attackerData, facts, target.CharacterName);
             if (attackerData.IsRefusedByMap)
             {
@@ -762,10 +816,8 @@
                 if (attackOptions == null) return;
                 // What the map says of the spot; who is there is found by BlindAttacks, never told to the screen first
                 var blind = await MapQueries.PlanBlindAttackAsync(Table.Id, Character.Id, spot);
-                // Stage 17: a melee strike with the weapon that reaches the spot
-                var build = pendingTargetingActionType == TargetingActionType.MeleeAttack
-                    ? attackOptions.BuildMelee(attackOptions.MeleeWeaponFor(blind.Facts, selectedMeleeWeapon))
-                    : BuildAttackerData(pendingTargetingActionType);
+                // Stage 17: with the weapon whose button was pressed
+                var build = BuildAttackerData(pendingTargetingActionType);
                 attack = attackOptions.AimBlind(build, blind, spot);
                 if (attack.IsRefusedByMap)
                 {
@@ -824,10 +876,14 @@
         if (attackOptions == null)
             return new TargetingAttackerData { ActionType = actionType, AttackerCharacterId = Character?.Id ?? 0 };
 
-        // Melee uses the weapon last chosen in the attack panel; ranged the first ranged weapon
-        return actionType == TargetingActionType.MeleeAttack
-            ? attackOptions.BuildMelee(selectedMeleeWeapon)
-            : attackOptions.Build(actionType);
+        // The weapon whose button was pressed (the first ranged weapon when that one is no longer in hand)
+        return actionType switch
+        {
+            TargetingActionType.MeleeAttack => attackOptions.BuildMelee(selectedMeleeWeapon),
+            TargetingActionType.RangedAttack when attackOptions.RangedWeapons.FirstOrDefault(w => w.ItemId == selectedRangedWeaponId) is { } ranged
+                => attackOptions.BuildRanged(ranged),
+            _ => attackOptions.Build(actionType)
+        };
     }
 
     // ================================

@@ -4,7 +4,7 @@
    lock token movement; the map itself is MapView (with its wall and door tools, EditWalls). Every
    change is a command (SceneActivator, TokenPlacer, TokenRemover, TokenSizer, TokenLockSetter, SceneDeleter,
    SceneWallEditor, DoorSetter, SceneRegionEditor, TriggerFirer; map triggers waiting for the GM are
-   TriggerPromptsPanel's, answered with TriggerResolver); the map views follow the updates. *@
+   TriggerPromptsPanel's, in the page's "Waiting on you", answered with TriggerResolver); the map views follow the updates. *@
 
 @using GameMechanics.Map
 @using Microsoft.Extensions.Logging
@@ -25,29 +25,19 @@
 @inject ILogger<GmMapPanel> Logger
 
 <div class="card mb-3" data-testid="gm-map-panel">
-    <div class="card-header d-flex align-items-center gap-2">
-        <button type="button" class="btn btn-sm btn-link p-0 text-decoration-none" @onclick="() => expanded = !expanded"
-                aria-expanded="@expanded" data-testid="gm-map-toggle">
-            <i class="bi @(expanded ? "bi-chevron-down" : "bi-chevron-right")"></i>
-            <strong><i class="bi bi-map"></i> Battle map</strong>
+    <div class="card-header d-flex flex-wrap align-items-center gap-2">
+        <strong><i class="bi bi-map"></i> @(view?.HasScene == true ? view.Name : "Battle map")</strong>
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" @onclick="() => showOptions = !showOptions"
+                aria-expanded="@(OptionsOpen ? "true" : "false")" disabled="@(view is { HasScene: false })" data-testid="gm-map-options">
+            <i class="bi @(OptionsOpen ? "bi-chevron-up" : "bi-chevron-down")"></i> Map options
         </button>
-        @if (view?.HasScene == true)
-        {
-            <span class="item-meta">@view.Name</span>
-        }
-        <a class="btn btn-sm btn-outline-secondary ms-auto" href="@($"/table/{TableId}/map")" target="_blank" rel="noopener"
+        <a class="btn btn-sm btn-outline-secondary" href="@($"/table/{TableId}/map")" target="_blank" rel="noopener"
            title="The map alone, for a second screen">
-            <i class="bi bi-box-arrow-up-right"></i> Open in a window
+            <i class="bi bi-box-arrow-up-right"></i> Pop out
         </a>
     </div>
 
-    @* Map triggers waiting for the GM (stage 9): shown even when the map is collapsed *@
-    <TriggerPromptsPanel TableId="TableId" />
-
-    @* Hidden, not removed, when collapsed: the map view (and its canvas) stays subscribed, so the
-       header's scene name stays current *@
-    @{
-        <div class="card-body @(expanded ? "" : "d-none")" data-testid="gm-map-body">
+    <div class="card-body" data-testid="gm-map-body">
             @if (message != null)
             {
                 <div class="alert alert-@(messageIsError ? "danger" : "success") py-1 px-2 d-flex justify-content-between align-items-center" data-testid="gm-map-message">
@@ -66,6 +56,8 @@
                 </div>
             }
 
+            @if (OptionsOpen)
+            {
             <div class="row g-2 mb-2 align-items-end">
                 <div class="col-md-6">
                     <label class="form-label small mb-1" for="gm-map-pick">Put up a map from your library</label>
@@ -217,10 +209,11 @@
                     <i class="bi bi-hand-index"></i> Or drag a character from the table's lists onto the map to place it there (one already on the map moves there).
                 </div>
             }
-            <MapView @ref="mapView" TableId="TableId" OnViewChanged="ViewChangedAsync" EditWalls="true" EditRegions="true"
+            }
+            <MapView @ref="mapView" TableId="TableId" Height="var(--map-height)" OnViewChanged="ViewChangedAsync" EditWalls="true" EditRegions="true"
                      OnCharacterDropped="PlaceDroppedAsync" />
 
-            @if (scenes.Count > 0)
+            @if (OptionsOpen && scenes.Count > 0)
             {
                 <details class="mt-2" data-testid="gm-map-scenes">
                     <summary class="small">This table's scenes (@scenes.Count)</summary>
@@ -244,8 +237,7 @@
                     </ul>
                 </details>
             }
-        </div>
-    }
+    </div>
 </div>
 
 @code {
@@ -259,6 +251,10 @@
     /// <summary>The table is in combat: when it starts, the panel offers per-character vision.</summary>
     [Parameter]
     public bool IsInCombat { get; set; }
+
+    /// <summary>Told on every read of the map: whether a map is up (the page lays itself out by it).</summary>
+    [Parameter]
+    public EventCallback<bool> OnHasSceneChanged { get; set; }
 
     private bool? wasInCombat;
     private bool offerPerCharacter;
@@ -285,7 +281,9 @@
     private List<SceneInfo> scenes = [];
     private int pickedMapId;
     private int placeCharacterId;
-    private bool expanded = true;
+    // The map's setup (put up, place, lock, scenes) is folded away in play; always open with no map up
+    private bool showOptions;
+    private bool OptionsOpen => showOptions || view is { HasScene: false };
     private bool busy;
     private string? message;
     private bool messageIsError;
@@ -324,6 +322,7 @@
     private async Task ViewChangedAsync(SceneView? changed)
     {
         view = changed;
+        await OnHasSceneChanged.InvokeAsync(changed?.HasScene == true);
         // Every fetch of the view follows a change at the table (a scene put up, taken down or
         // deleted, tokens placed or removed), so the scenes and their token counts are refetched too
         await LoadScenesAsync();

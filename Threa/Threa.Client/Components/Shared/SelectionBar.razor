@@ -362,7 +362,10 @@
 
     // Call for a roll (design/CALLED_ROLLS.md): the call shows in the roll calls panel and on the players' screens
 
-    private async Task OpenCallForRoll()
+    /// <summary>The last call was refused (the reason shows in the bar).</summary>
+    public bool RollCallFailed => rollCallError != null;
+
+    public async Task OpenCallForRoll()
     {
         // One dialog at a time (a double click would make two calls)
         if (callingForRoll) return;

@@ -12,34 +12,19 @@ public class CharacterStatusCardBase : ComponentBase
     [Parameter] public bool IsSelectable { get; set; }
     [Parameter] public EventCallback OnSelectionChanged { get; set; }
 
-    // Cached values recalculated in OnParametersSet to ensure fresh renders
-    protected string CardBorderClass { get; private set; } = "border-success";
+    /// <summary>More for the end of the row's first line (who runs an NPC).</summary>
+    [Parameter] public RenderFragment? Extra { get; set; }
 
-    protected override void OnParametersSet()
-    {
-        base.OnParametersSet();
-        // Recalculate all display values when parameters change
-        CardBorderClass = GetHealthStateClass();
-    }
+    /// <summary>The state the GM must not miss, in a word: dead, out cold, or close to dying; null otherwise.</summary>
+    protected string? StateWord =>
+        Character.IsDead ? "dead"
+        : Character.IsPassedOut || Character.FatValue <= 0 ? "out cold"
+        : Character.VitMax > 0 && Character.VitValue * 100 / Character.VitMax <= 25 ? "critical"
+        : null;
 
-    /// <summary>
-    /// Determines card border color based on health state:
-    /// - Green: Healthy (FAT > 50%, VIT > 50%, no wounds)
-    /// - Yellow: Wounded (FAT <= 50% OR VIT <= 50% OR has wounds)
-    /// - Red: Critical (VIT <= 25%)
-    /// - Dark: Unconscious (FAT <= 0)
-    /// </summary>
-    protected string GetHealthStateClass()
-    {
-        if (Character.FatValue <= 0) return "border-dark";
-
-        var vitPercent = Character.VitMax > 0 ? Character.VitValue * 100 / Character.VitMax : 0;
-        var fatPercent = Character.FatMax > 0 ? Character.FatValue * 100 / Character.FatMax : 0;
-
-        if (vitPercent <= 25) return "border-danger";
-        if (fatPercent <= 50 || vitPercent <= 50 || Character.WoundCount > 0) return "border-warning";
-        return "border-success";
-    }
+    /// <summary>A pool's numbers with what is pending: "9/12 −3", "5/11 +2".</summary>
+    internal static string PoolText(int value, int max, int damage, int healing) =>
+        $"{value}/{max}{(damage > 0 ? $" \u2212{damage}" : "")}{(healing > 0 ? $" +{healing}" : "")}";
 
     protected string GetConnectionClass()
     {

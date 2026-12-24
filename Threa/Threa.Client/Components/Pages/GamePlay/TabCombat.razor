@@ -14,12 +14,14 @@
                Table="Table"
                InCombat="InCombat"
                AvailableTargets="AvailableTargets"
-               ActivityEntries="ActivityEntries"
-               GetActivityCssClass="GetActivityCssClass"
                ActivityLog="ActivityLog"
                OnCharacterChanged="OnCharacterChanged"
                OnInitiateTargeting="OnInitiateTargeting"
-               OnTargetingStarted="OnTargetingStarted" />
+               OnTargetingStarted="OnTargetingStarted"
+               Compact="true"
+               PresetTarget="PresetTarget"
+               OnClearTarget="OnClearTarget"
+               OnShowInventory="OnShowInventory" />
 
 @code {
     [Parameter]
@@ -46,18 +48,16 @@
     [Parameter]
     public EventCallback<(TargetingInteraction Interaction, int QueuePosition, List<MeleeWeaponInfo>? AvailableWeapons)> OnTargetingStarted { get; set; }
 
-    /// <summary>
-    /// Activity log entries to display in the combat tab's activity feed.
-    /// Uses Play.razor's public ActivityLogEntry record type.
-    /// </summary>
+    /// <summary>The target picked on the map (<see cref="CombatContent.PresetTarget"/>).</summary>
     [Parameter]
-    public List<Play.ActivityLogEntry>? ActivityEntries { get; set; }
+    public TargetSelectionModal.TargetInfo? PresetTarget { get; set; }
 
-    /// <summary>
-    /// CSS class resolver for activity log entry categories.
-    /// </summary>
     [Parameter]
-    public Func<ActivityCategory, string>? GetActivityCssClass { get; set; }
+    public EventCallback OnClearTarget { get; set; }
+
+    /// <summary>Show the Inventory tab, to change weapons.</summary>
+    [Parameter]
+    public EventCallback OnShowInventory { get; set; }
 
     private CombatContent? combatContentRef;
 

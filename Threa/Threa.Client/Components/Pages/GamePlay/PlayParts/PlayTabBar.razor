@@ -1,14 +1,38 @@
-@* The Play page's tab buttons *@
+@* The Play page's tabs: across the top of the pane, and on a phone a bar at the bottom with the rest under "More" *@
 
 <div class="tab-buttons">
     @foreach (var tabName in TabNames)
     {
-        <button class="tab-link @(ActiveTab == tabName ? "active" : "")"
+        <button type="button" class="tab-link @(ActiveTab == tabName ? "active" : "") @(PaneTab == tabName ? "tab-pane-shown" : "") @(tabName == "Map" ? "tab-link-map" : "")"
+                aria-current="@(ActiveTab == tabName ? "page" : null)"
                 @onclick="() => OnSelect.InvokeAsync(tabName)">
             @tabName
         </button>
     }
 </div>
+
+<nav class="play-nav" aria-label="Character pages">
+    @foreach (var tabName in Main)
+    {
+        <button type="button" class="@(ActiveTab == tabName && !moreOpen ? "active" : "")" aria-current="@(ActiveTab == tabName ? "page" : null)" @onclick="() => PickAsync(tabName)">
+            <i class="bi @Icon(tabName)"></i>
+            <span>@(tabName == "Inventory" ? "Items" : tabName)</span>
+        </button>
+    }
+    <button type="button" class="@(moreOpen || More.Contains(ActiveTab) ? "active" : "")" aria-expanded="@(moreOpen ? "true" : "false")" @onclick="() => moreOpen = !moreOpen">
+        <i class="bi bi-three-dots"></i>
+        <span>@(More.Contains(ActiveTab) ? ActiveTab : "More")</span>
+    </button>
+</nav>
+@if (moreOpen)
+{
+    <div class="play-more">
+        @foreach (var tabName in More)
+        {
+            <button type="button" @onclick="() => PickAsync(tabName)"><i class="bi @Icon(tabName) me-2"></i>@tabName</button>
+        }
+    </div>
+}
 
 @code {
     /// <summary>The tabs this table's theme shows.</summary>
@@ -18,7 +42,36 @@
     [Parameter]
     public string ActiveTab { get; set; } = "";
 
+    /// <summary>The tab in the pane beside the map (the active one, unless that's the map).</summary>
+    [Parameter]
+    public string PaneTab { get; set; } = "";
+
     /// <summary>A tab was picked.</summary>
     [Parameter]
     public EventCallback<string> OnSelect { get; set; }
+
+    private bool moreOpen;
+
+    // A phone's bottom bar holds four and "More": the powers when the setting has them, else the skills
+    private IEnumerable<string> Main =>
+        new[] { "Actions", "Map", TabNames.Contains("Magic") ? "Magic" : "Skills", "Inventory" }.Where(t => TabNames.Contains(t));
+
+    private IEnumerable<string> More => TabNames.Except(Main);
+
+    private Task PickAsync(string tabName)
+    {
+        moreOpen = false;
+        return OnSelect.InvokeAsync(tabName);
+    }
+
+    private static string Icon(string tabName) => tabName switch
+    {
+        "Actions" => "bi-lightning-charge",
+        "Map" => "bi-map",
+        "Skills" => "bi-journal-check",
+        "Magic" => "bi-stars",
+        "Inventory" => "bi-backpack",
+        "Status" => "bi-person-lines-fill",
+        _ => "bi-book"
+    };
 }

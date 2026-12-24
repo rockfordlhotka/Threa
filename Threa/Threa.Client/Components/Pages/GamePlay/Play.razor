@@ -61,36 +61,35 @@ else if (character == null)
 }
 else
 {
+    <div class="table-shell play-shell @(table != null && hasScene != false ? "has-map" : "no-map")" data-tab="@activeTab" data-pane="@paneTab">
     <PlayHeader Character="character"
                 Table="table"
                 LocalTimeSeconds="localTimeSeconds"
-                LocalCurrentRound="localCurrentRound"
-                LocalIsInCombat="localIsInCombat"
                 OnImageClick="OpenChangeImageModal" />
 
-    <!-- Round timeline: where the round is, and this character's declarations -->
-    @if (table != null && table.IsInCombat)
+    <!-- The strip under the bar: the round and this character's declarations, or the clock -->
+    @if (table is { IsInCombat: true })
     {
-        <div class="card mb-3">
-            <div class="card-body py-2">
-                <RoundPhasePanel TableId="table.Id" CharacterId="character.Id"
-                                 Characters="tableCharacters"
-                                 AvailableAp="character.ActionPoints.Available"
-                                 CurrentFat="character.Fatigue.Value" />
-            </div>
-        </div>
+        <RoundPhasePanel TableId="table.Id" CharacterId="character.Id"
+                         Characters="tableCharacters"
+                         AvailableAp="character.ActionPoints.Available"
+                         CurrentFat="character.Fatigue.Value" />
     }
-
-    <!-- Local Time Management Panel (only visible when no table) -->
-    @if (table == null)
+    else if (table != null)
+    {
+        <div class="round-strip"><span class="strip-title">Out of combat</span> <span class="strip-muted">The GM moves time on.</span></div>
+    }
+    else
     {
         <PlayLocalTimePanel IsInCombat="localIsInCombat"
+                            Round="localCurrentRound"
                             OnEnterCombat="LocalEnterCombat"
                             OnExitCombat="LocalExitCombat"
                             OnAdvanceRounds="LocalAdvanceRounds"
                             OnAdvanceTime="LocalAdvanceTime" />
     }
 
+    <div class="shell-pad">
     <!-- Targeting Notification Badge -->
     @if (pendingTargetingRequests.Any())
     {
@@ -101,17 +100,18 @@ else
         </div>
     }
 
-    <!-- Tab Navigation -->
-    <PlayTabBar TabNames="tabNames" ActiveTab="@activeTab" OnSelect="SelectTab" />
+    <div class="play-grid">
+    <div class="play-side">
+    <PlayTabBar TabNames="tabNames" ActiveTab="@activeTab" PaneTab="@paneTab" OnSelect="SelectTab" />
 
-    <!-- Tab Content: Play owns the character and does every save (ICharacterOwner) -->
+    <!-- The pane beside the map: Play owns the character and does every save (ICharacterOwner) -->
     <CascadingValue Value="(Threa.Services.ICharacterOwner)this" IsFixed="true">
     <div class="tab-content">
-        @if (activeTab == "Status")
+        @if (paneTab == "Status")
         {
             <TabStatus Character="character" Table="table" OnCharacterChanged="SaveCharacterAsync" />
         }
-        else if (activeTab == "Actions")
+        else if (paneTab == "Actions")
         {
             <TabCombat @ref="tabCombatRef"
                         Character="character"
@@ -119,14 +119,39 @@ else
                         InCombat="@(table?.IsInCombat ?? localIsInCombat)"
                         OnCharacterChanged="SaveCharacterAsync"
                         AvailableTargets="@GetAvailableTargets()"
+                        PresetTarget="@(mapTarget == null ? null : GetAvailableTargets().FirstOrDefault(t => t.CharacterId == mapTarget.CharacterId))"
+                        OnClearTarget="@(() => mapTarget = null)"
+                        OnShowInventory="@(() => SelectTab("Inventory"))"
                         OnInitiateTargeting="HandleInitiateTargeting"
-                        OnTargetingStarted="HandleTargetingStarted"
-                        ActivityEntries="@activityLog"
-                        GetActivityCssClass="PlayView.ActivityClass" />
+                        OnTargetingStarted="HandleTargetingStarted" />
         }
-        else if (activeTab == "Map" && table != null)
+        else if (paneTab == "Skills")
         {
-            <Threa.Client.Components.Pages.GamePlay.MapParts.MapView TableId="table.Id" OnTokenClicked="OnMapTokenClickedAsync" OnFireBlind="OnMapFireBlindAsync" />
+            <TabPlaySkills Character="character" Table="table" OnCharacterChanged="SaveCharacterAsync" />
+        }
+        else if (paneTab == "Magic")
+        {
+            <TabPlayMagic Character="character" Table="table" InCombat="@(table?.IsInCombat ?? localIsInCombat)" />
+        }
+        else if (paneTab == "Inventory")
+        {
+            <TabPlayInventory Character="character" Table="table" InCombat="@(table?.IsInCombat ?? localIsInCombat)" OnCharacterChanged="SaveCharacterAsync" />
+        }
+        else if (paneTab == "Narrative")
+        {
+            <TabPlayNarrative Character="character" Table="table" />
+        }
+    </div>
+    </CascadingValue>
+    </div>
+
+    <!-- The map stays beside the pane (on a phone it's a tab), what just happened under it -->
+    <div class="play-map">
+        @if (table != null)
+        {
+        <div class="map-part">
+            <Threa.Client.Components.Pages.GamePlay.MapParts.MapView TableId="table.Id" Height="var(--map-height)" OnTokenClicked="OnMapTokenClickedAsync" OnFireBlind="OnMapFireBlindAsync"
+                                                                     OnViewChanged="v => hasScene = v?.HasScene == true" />
             @if (mapBlindMessage != null)
             {
                 <div class="alert alert-secondary py-1 px-2 mt-2 small d-flex align-items-center gap-2" data-testid="map-fire-blind-result">
@@ -163,25 +188,13 @@ else
                     }
                 </div>
             }
+        </div>
         }
-        else if (activeTab == "Skills")
-        {
-            <TabPlaySkills Character="character" Table="table" OnCharacterChanged="SaveCharacterAsync" />
-        }
-        else if (activeTab == "Magic")
-        {
-            <TabPlayMagic Character="character" Table="table" InCombat="@(table?.IsInCombat ?? localIsInCombat)" />
-        }
-        else if (activeTab == "Inventory")
-        {
-            <TabPlayInventory Character="character" Table="table" InCombat="@(table?.IsInCombat ?? localIsInCombat)" OnCharacterChanged="SaveCharacterAsync" />
-        }
-        else if (activeTab == "Narrative")
-        {
-            <TabPlayNarrative Character="character" Table="table" />
-        }
+        <PlayActivityLog Entries="activityLog" />
     </div>
-    </CascadingValue>
+    </div>
+    </div>
+    </div>
 
     <!-- Targeting Modal -->
     @if (showTargetingModal && currentTargetingInteraction != null)
@@ -214,12 +227,6 @@ else
         <RollCallModal Character="character" TableId="table.Id" Owner="this" />
         <PowerOfferModal Character="character" TableId="table.Id" Owner="this" />
     }
-
-    <!-- Activity Log (hidden when Actions tab is active to avoid duplication) -->
-    @if (activeTab != "Actions")
-    {
-        <PlayActivityLog Entries="activityLog" />
-    }
 }
 
 @code {
@@ -232,9 +239,13 @@ public int CharacterId { get; set; }
 public Guid TableId { get; set; }
 
 private bool isLoading = true;
-private static readonly string[] AllTabNames = new[] { "Status", "Actions", "Map", "Skills", "Magic", "Inventory", "Narrative" };
+private static readonly string[] AllTabNames = new[] { "Actions", "Map", "Skills", "Magic", "Inventory", "Status", "Narrative" };
 private string[] tabNames => GetTabNamesForTheme();
-private string activeTab = "Status";
+private string activeTab = "Actions";
+// The tab in the pane beside the map: it stays as it was while a phone shows the map
+private string paneTab = "Actions";
+// Whether the table has a map up (null until read)
+private bool? hasScene;
 
 private string[] GetTabNamesForTheme()
 {
@@ -251,11 +262,11 @@ private string[] GetTabNamesForTheme()
 
 private void EnsureValidActiveTab()
 {
-    // If current tab is not in the available tabs (e.g., Magic in sci-fi), switch to Status
+    // If current tab is not in the available tabs (e.g., Magic in sci-fi), switch to Actions
     if (!tabNames.Contains(activeTab))
-    {
-        activeTab = "Status";
-    }
+        activeTab = "Actions";
+    if (!tabNames.Contains(paneTab))
+        paneTab = "Actions";
 }
 
 private GameMechanics.CharacterEdit? character;
@@ -370,6 +381,8 @@ private async Task LoadTableCharactersAsync()
     private void SelectTab(string tabName)
     {
         activeTab = tabName;
+        if (tabName != "Map")
+            paneTab = tabName;
     }
 
     private void AddLogEntry(string message, ActivityCategory category = ActivityCategory.General)

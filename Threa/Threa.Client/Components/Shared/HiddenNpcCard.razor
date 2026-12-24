@@ -1,31 +1,28 @@
 @using GameMechanics.GamePlay
 @using Threa.Dal.Dto
 
-<div class="hidden-npc-card p-2 rounded border d-flex justify-content-between align-items-center @(IsMultiSelected ? "multi-selected" : "")"
-     style="background: var(--color-bg-secondary); cursor: pointer; position: relative;"
+<div class="hidden-npc-card roster-row d-flex justify-content-between align-items-center gap-2 @(IsMultiSelected ? "multi-selected" : "")"
      @onclick="HandleClick">
     @if (IsSelectable)
     {
-        <div class="selection-checkbox-compact" @onclick:stopPropagation="true" @onclick="HandleCheckboxClick">
-            <RadzenCheckBox TValue="bool"
-                           Value="@IsMultiSelected"
-                           class="selection-cb-compact" />
-        </div>
+        <span class="roster-check" @onclick:stopPropagation="true" @onclick="HandleCheckboxClick">
+            <input type="checkbox" class="form-check-input" checked="@IsMultiSelected" aria-label="Select @Character.CharacterName" />
+        </span>
     }
-    <div class="d-flex align-items-center gap-2" style="@(IsSelectable ? "padding-left: 1.5rem;" : "")">
-        <i class="bi bi-eye-slash text-muted"></i>
-        <span class="small">@Character.CharacterName</span>
+    <div class="d-flex flex-wrap align-items-center gap-2 me-auto">
+        <button type="button" class="roster-name">@Character.CharacterName</button>
+        <span class="roster-word small"><i class="bi bi-eye-slash"></i> hidden</span>
         @* Disposition indicator *@
         @switch (Character.Disposition)
         {
             case NpcDisposition.Hostile:
-                <i class="bi bi-emoji-angry text-danger small"></i>
+                <span class="roster-word small"><i class="bi bi-emoji-angry text-danger"></i> hostile</span>
                 break;
             case NpcDisposition.Neutral:
-                <i class="bi bi-circle text-secondary small"></i>
+                <span class="roster-word small"><i class="bi bi-circle"></i> neutral</span>
                 break;
             case NpcDisposition.Friendly:
-                <i class="bi bi-heart text-success small"></i>
+                <span class="roster-word small"><i class="bi bi-heart text-success"></i> friendly</span>
                 break;
         }
     </div>

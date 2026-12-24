@@ -1,0 +1,75 @@
+@* What the GM sets once and seldom touches in play, behind the bar's "Table setup": the theme, the players'
+   link, and whatever panels the page puts inside (NPC agent access, mana leans, power sources) *@
+
+<div class="gm-setup-backdrop" @onclick="OnClose"></div>
+<div class="table-shell gm-setup" role="dialog" aria-modal="true" aria-label="Table setup" tabindex="-1" @ref="drawer"
+     @onkeydown="OnKeyDown" data-testid="gm-setup">
+    <div class="gm-setup-head">
+        <h2>Table setup</h2>
+        <button type="button" class="btn btn-outline-secondary" @onclick="OnClose"><i class="bi bi-x-lg me-1"></i>Close</button>
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label" for="gm-theme">Theme</label>
+        <select id="gm-theme" @key="ThemeAttempt" class="form-select"
+                value="@(Table.Theme ?? GameMechanics.GameSettings.Default)"
+                disabled="@ChangingTheme"
+                @onchange="OnThemeSelected">
+            @foreach (var theme in GameMechanics.GameSettings.All)
+            {
+                <option value="@theme">@GameMechanics.GameSettings.DisplayName(theme)</option>
+            }
+        </select>
+        <div class="form-text">The look of the pages and the setting (currencies, calendar) of every character at the table. Money in the other setting's currencies is kept.</div>
+    </div>
+
+    <div class="mb-3">
+        <div class="form-label">Players join with this link</div>
+        <code class="text-break">@JoinLink</code>
+    </div>
+
+    @ChildContent
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public GameMechanics.GamePlay.TableEdit Table { get; set; } = null!;
+
+    /// <summary>A theme change is running; the selector is disabled meanwhile.</summary>
+    [Parameter]
+    public bool ChangingTheme { get; set; }
+
+    /// <summary>
+    /// Changed by the page after each theme change attempt, so the selector is rebuilt showing the
+    /// stored theme (a refused change left the picked one showing).
+    /// </summary>
+    [Parameter]
+    public int ThemeAttempt { get; set; }
+
+    [Parameter]
+    public EventCallback<ChangeEventArgs> OnThemeSelected { get; set; }
+
+    /// <summary>The page players join this table with.</summary>
+    [Parameter]
+    public string JoinLink { get; set; } = "";
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private ElementReference drawer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await drawer.FocusAsync();
+    }
+
+    private async Task OnKeyDown(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            await OnClose.InvokeAsync();
+    }
+}

@@ -14,17 +14,34 @@ The Play Page is the primary interface for players during active gameplay. It pr
 
 ## Page Structure
 
-### Top Status Bar
+Built 2026-12 (the page's styles are `wwwroot/css/play.css`, shared with the GM table and scoped to the
+fantasy and sci-fi themes; the neutral pages don't use it):
 
-A fixed bar across the top displaying critical character information at a glance:
+```
+[bar]    portrait, name, species, wounds | FAT | VIT | AP | table name and game time
+[strip]  the round's phases, whether it's your phase, declarations  (solo play: the clock's buttons)
+[pane]   Actions Skills Magic Inventory Status Narrative   | [map] always beside the pane
+                                                           | [What just happened]
+```
+
+- From 992 px up the map stays beside the pane. Without a map up (or in solo play) the pane takes the room and
+  the log sits beside it. Below 992 px the map is a tab of its own.
+- On a phone (below 768 px) the tabs move to a bar at the bottom: Actions, Map, Magic (Skills in sci-fi), Items and
+  More. The bar with FAT, VIT and AP stays at the top while the page scrolls.
+- The page opens on Actions. While a phone shows the map the pane keeps its tab (`paneTab`), so an attack screen
+  left open is still there.
+
+### Top Status Bar
 
 | Element | Display | Notes |
 |---------|---------|-------|
-| **FAT** | Current / Max | Current fatigue with pending indicator |
-| **VIT** | Current / Max | Current vitality with pending indicator |
-| **Pending Pool** | Dual progress bar | Split bar showing pending damage/healing |
-| **Wounds** | Count badge | Total number of active wounds |
-| **Effect Icons** | Icon row | Visual indicators for active effects |
+| **FAT**, **VIT** | Current / Max, a bar, and what is pending as -n or +n | `PendingPoolBar` |
+| **AP** | Available / Max and a mark per point (filled: available) | Can be above Max |
+| **Wounds** | "no wounds", or the count and the AS they cost | |
+| **Effects** | A row of icons under the bar | Only when there are any |
+
+**Nothing rests on color alone**: pending damage is striped and pending healing dotted, the current phase has a
+marker and a finished one a check, the stance in use has a check, and an offline player is labeled "offline".
 
 #### Pending Pool Progress Bar Component
 
@@ -140,22 +157,13 @@ The Combat tab has three modes:
 
 ##### Default Mode
 
-```
-+---------------------------+---------------------------+
-|     Combat Skills         |        Actions            |
-+---------------------------+---------------------------+
-| [Skill] [AS] [dice icon]  |  [ATTACK] (large button)  |
-| [Skill] [AS] [dice icon]  |                           |
-| [Skill] [AS] [dice icon]  |  [DEFEND] (large button)  |
-| ...                       |                           |
-|                           |  [REST] (button)          |
-+---------------------------+---------------------------+
-```
-
-**Compact Skill Display**:
-- Skill name (truncated if needed)
-- Ability Score (AS) in bold
-- Dice icon button to "use" the skill (for non-combat skill checks)
+- **Attack**: a block for each weapon in hand, with its skill, AS and loaded rounds. **Pick a target** opens the
+  target list, or **Attack (name)** attacks the target picked on the map at once; **No target** rolls without one. A
+  weapon that is both (a rifle) has its shot first and "Strike with it" under it. Unarmed attacks, **Use any skill**,
+  **Attribute action** and **Change weapons** (the Inventory tab) follow.
+- **Defense** (defend, take damage, stance), **Standard Skills** with their AS, **Other**, and the armor worn.
+- A character who can't act is told why at the top of the Attack card.
+- The GM's character modal shows the same groups, with the pools beside them and its log below.
 
 ##### Rest Action
 
@@ -639,12 +647,26 @@ All combat and skill actions should publish to the Activity Log for table visibi
 
 ---
 
+## The GM Table
+
+`GmTable.razor`, the same bar and strip as the Play page:
+
+- **Bar**: the table, its time, **Call for a roll** (the selected characters, or every player character when none is
+  selected), **Announce** and **Table setup**: a drawer with the theme, the join link, NPC agent access, mana leans
+  and power sources.
+- **Strip**: the lobby's start, the clock's buttons out of combat, or the round. The round's next step is the one main
+  button, always last on the right.
+- **Left**: the characters as compact rows (`CharacterStatusCard`). **Middle**: the map, with its setup behind **Map
+  options** (open by itself when no map is up). **Right**: **Waiting on you** (attacks on NPCs, map triggers, agent
+  proposals, called rolls, power offers, join requests), then extended actions, the NPC agent and the log. Each panel
+  tells the page how many it holds (`OnWaitingChanged`).
+- With no map up the characters take the middle. On a phone what waits on the GM comes first, then the characters.
+
 ## UI/UX Considerations
 
 ### Responsive Design
-- Mobile-friendly layout
-- Tabs collapse to icons on small screens
-- Compact skill rows stack vertically on mobile
+- No page scrolls sideways on a phone; a wide table scrolls in its own box
+- Phone: a bottom bar for the main pages (see Page Structure)
 
 ### Accessibility
 - Keyboard navigation for all actions

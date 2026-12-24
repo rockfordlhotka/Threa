@@ -11,7 +11,7 @@
 
 @if (pending.Count > 0 || error != null || applied != null)
 {
-    <div class="card m-2 border-warning" data-testid="trigger-prompts">
+    <div class="card mb-3 border-warning" data-testid="trigger-prompts">
         <div class="card-header bg-warning text-dark d-flex justify-content-between align-items-center py-1">
             <strong><i class="bi bi-exclamation-diamond me-1"></i>Map triggers</strong>
             <span class="badge bg-dark">@pending.Count</span>
@@ -84,6 +84,18 @@
 
 @code {
     [Parameter, EditorRequired] public Guid TableId { get; set; }
+
+    /// <summary>How many wait on the GM here, told when it changes (the page's "Waiting on you").</summary>
+    [Parameter] public EventCallback<int> OnWaitingChanged { get; set; }
+    private int toldWaiting;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var waiting = pending.Count;
+        if (waiting == toldWaiting) return;
+        toldWaiting = waiting;
+        await OnWaitingChanged.InvokeAsync(waiting);
+    }
 
     private IReadOnlyList<TriggerPrompt> pending = [];
     private string? error;

@@ -1,33 +1,20 @@
 @* The GM table's NPCs: the hidden ones (collapsed by default) and the visible ones by disposition *@
 @using GameMechanics.GamePlay
 
-<div class="card mt-3">
-    <div class="card-header d-flex justify-content-between align-items-center">
-        <strong><i class="bi bi-people me-1"></i>NPCs</strong>
-        <div class="d-flex gap-2 align-items-center">
-            <span class="badge bg-secondary">@Roster.Npcs.Count()</span>
-            <button class="btn btn-primary btn-sm" @onclick="OnSpawn">
-                <i class="bi bi-plus-lg me-1"></i>Spawn NPC
-            </button>
-        </div>
-    </div>
-    <div class="card-body" style="max-height: 500px; overflow-y: auto;">
-        @if (!Roster.Npcs.Any())
-        {
-            <div class="text-center text-muted py-3">
-                <i class="bi bi-person-badge fs-3 opacity-50 d-block mb-2"></i>
-                No NPCs at this table. Spawn from templates to begin.
-            </div>
-        }
-        else
-        {
+@if (!Roster.Npcs.Any())
+{
+    <div class="roster-heading"><span><i class="bi bi-person-badge me-1"></i>NPCs</span></div>
+    <div class="queue-empty">No NPCs at this table. Spawn from templates to begin.</div>
+}
+else
+{
             var hiddenNpcs = Roster.Hidden;
             @* Hidden Section - Collapsed by default, shows count *@
             @if (hiddenNpcs.Any())
             {
-                <div class="npc-group mb-3">
-                    <button class="btn btn-sm w-100 d-flex justify-content-between align-items-center py-1"
-                            style="background: var(--color-bg-tertiary);"
+                <div class="npc-group">
+                    <button class="btn btn-sm btn-outline-secondary w-100 mt-2 d-flex justify-content-between align-items-center py-1"
+                            aria-expanded="@(showHiddenSection ? "true" : "false")"
                             @onclick="() => showHiddenSection = !showHiddenSection">
                         <span>
                             <i class="bi bi-eye-slash text-muted me-1"></i>
@@ -56,11 +43,11 @@
                     @if (showHiddenSection)
                     {
                         <div class="mt-2">
-                            <div class="row row-cols-2 row-cols-lg-3 g-2">
+                            <div class="roster-list">
                                 @foreach (var npc in hiddenNpcs)
                                 {
                                     @* Stage 23: drag onto the battle map to place its token there (still hidden from players) *@
-                                    <div class="col" @key="@($"hidden-{npc.CharacterId}-{ListVersion}")" draggable="true"
+                                    <div @key="@($"hidden-{npc.CharacterId}-{ListVersion}")" draggable="true"
                                          data-threa-character="@npc.CharacterId" data-threa-character-name="@npc.CharacterName"
                                          title="Drag onto the battle map to place @npc.CharacterName there">
                                         <HiddenNpcCard Character="@npc"
@@ -104,9 +91,7 @@
                           OnToggleAgent="OnToggleAgent"
                           OnOpen="OnOpen" />
             }
-        }
-    </div>
-</div>
+}
 
 @code {
     [Parameter, EditorRequired]
@@ -122,9 +107,6 @@
     /// <summary>Bumped by the page on every list refresh, so the cards are rebuilt.</summary>
     [Parameter]
     public int ListVersion { get; set; }
-
-    [Parameter]
-    public EventCallback OnSpawn { get; set; }
 
     [Parameter]
     public EventCallback<int> OnToggleSelection { get; set; }

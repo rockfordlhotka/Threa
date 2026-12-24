@@ -50,6 +50,18 @@
 @code {
     [Parameter, EditorRequired] public Guid TableId { get; set; }
 
+    /// <summary>How many wait on the GM here, told when it changes (the page's "Waiting on you").</summary>
+    [Parameter] public EventCallback<int> OnWaitingChanged { get; set; }
+    private int toldWaiting;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var waiting = offers.Count;
+        if (waiting == toldWaiting) return;
+        toldWaiting = waiting;
+        await OnWaitingChanged.InvokeAsync(waiting);
+    }
+
     private IReadOnlyList<PowerOffer> offers = [];
     private string? error;
     private bool busy, disposed;

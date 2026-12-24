@@ -1,90 +1,56 @@
 @namespace Threa.Client.Components.Shared
 @inherits CharacterStatusCardBase
+@* A character as one compact row of the GM's roster: name, AP and states in words, FAT and VIT with their numbers.
+   Pending damage is striped and pending healing dotted (play.css), so nothing rests on colour alone. *@
 
-<div class="character-status-card card @CardBorderClass @(IsSelected ? "selected" : "") @(IsMultiSelected ? "multi-selected" : "") mb-2"
-     @onclick="() => OnClick.InvokeAsync(Character)"
-     style="cursor: pointer; position: relative;">
-    @if (IsSelectable)
-    {
-        <div class="selection-checkbox" @onclick:stopPropagation="true" @onclick="HandleCheckboxClick">
-            <RadzenCheckBox TValue="bool"
-                           Value="@IsMultiSelected"
-                           class="selection-cb" />
-        </div>
-    }
-    <div class="card-body py-2 px-3" style="@(IsSelectable ? "padding-left: 2.5rem !important;" : "")">
-        @* Header: Name and connection status *@
-        <div class="d-flex justify-content-between align-items-center mb-2">
-            <strong class="text-truncate" style="max-width: 140px;" title="@Character.CharacterName">
-                @Character.CharacterName
-            </strong>
-            @if (!Character.IsNpc)
-            {
-                <span class="status-indicator @GetConnectionClass()" title="@Character.ConnectionStatusDisplay"></span>
-            }
-        </div>
-
-        @* Health Bars: FAT over VIT, stacked - using PendingPoolBar *@
-        <div class="mb-2">
-            <div class="d-flex align-items-center gap-1 mb-1">
-                <small class="text-muted" style="width: 28px; font-size: 0.7rem;">FAT</small>
-                <div class="flex-grow-1">
-                    <PendingPoolBar CurrentValue="@Character.FatValue"
-                                   MaxValue="@Character.FatMax"
-                                   PendingDamage="@Character.FatPendingDamage"
-                                   PendingHealing="@Character.FatPendingHealing"
-                                   Height="6px" />
-                </div>
-            </div>
-            <div class="d-flex align-items-center gap-1">
-                <small class="text-muted" style="width: 28px; font-size: 0.7rem;">VIT</small>
-                <div class="flex-grow-1">
-                    <PendingPoolBar CurrentValue="@Character.VitValue"
-                                   MaxValue="@Character.VitMax"
-                                   PendingDamage="@Character.VitPendingDamage"
-                                   PendingHealing="@Character.VitPendingHealing"
-                                   Height="6px" />
-                </div>
-            </div>
-        </div>
-
-        @* Status Badges: AP, Wounds, Effects *@
-        <div class="d-flex gap-1 flex-wrap">
-            <span class="badge bg-primary" style="font-size: 0.7rem;" title="Action Points">
-                <i class="bi bi-lightning-charge"></i> @Character.ActionPoints/@Character.ActionPointMax
+<div class="roster-row character-row @(IsSelected ? "selected" : "") @(IsMultiSelected ? "multi-selected" : "")"
+     @onclick="() => OnClick.InvokeAsync(Character)">
+    <div class="roster-top">
+        @if (IsSelectable)
+        {
+            <span class="roster-check" @onclick:stopPropagation="true" @onclick="HandleCheckboxClick">
+                <input type="checkbox" class="form-check-input" checked="@IsMultiSelected" aria-label="Select @Character.CharacterName" />
             </span>
+        }
+        <button type="button" class="roster-name" title="Open @Character.CharacterName's sheet">@Character.CharacterName</button>
+        <span class="roster-facts">
+            @if (StateWord is { } state)
+            {
+                <span class="roster-word"><i class="bi bi-exclamation-triangle"></i> @state</span>
+            }
+            @if (!Character.IsNpc && Character.ConnectionStatus != Threa.Dal.Dto.ConnectionStatus.Connected)
+            {
+                <span class="roster-word" data-testid="roster-connection"><span class="status-indicator @GetConnectionClass()" style="width: 9px; height: 9px;"></span> @(Character.ConnectionStatus == Threa.Dal.Dto.ConnectionStatus.Away ? "away" : "offline")</span>
+            }
             @if (Character.WoundCount > 0)
             {
-                <span class="badge bg-warning text-dark"
-                      style="font-size: 0.7rem;"
-                      data-bs-toggle="tooltip"
-                      data-bs-html="true"
-                      data-bs-placement="top"
-                      data-tooltip="@WoundTooltipHtml">
-                    <i class="bi bi-bandaid"></i> @Character.WoundCount
-                </span>
+                <span data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="top" data-tooltip="@WoundTooltipHtml"
+                      aria-label="@Character.WoundCount wounds"><i class="bi bi-bandaid"></i> @Character.WoundCount</span>
             }
             @if (Character.EffectCount > 0)
             {
-                <span class="badge bg-info"
-                      style="font-size: 0.7rem;"
-                      data-bs-toggle="tooltip"
-                      data-bs-html="true"
-                      data-bs-placement="top"
-                      data-tooltip="@EffectTooltipHtml">
-                    <i class="bi bi-stars"></i> @Character.EffectCount
-                </span>
+                <span data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="top" data-tooltip="@EffectTooltipHtml"
+                      aria-label="@Character.EffectCount effects"><i class="bi bi-stars"></i> @Character.EffectCount</span>
             }
             @if (Character.IsConcentrating)
             {
-                <span class="badge bg-warning text-dark"
-                      style="font-size: 0.7rem;"
-                      data-bs-toggle="tooltip"
-                      data-bs-placement="top"
-                      data-tooltip="Concentrating on: @Character.ConcentrationName">
-                    <i class="bi bi-bullseye"></i> Conc
-                </span>
+                <span data-bs-toggle="tooltip" data-bs-placement="top" data-tooltip="Concentrating on: @Character.ConcentrationName"
+                      aria-label="Concentrating"><i class="bi bi-bullseye"></i></span>
             }
-        </div>
+            <span title="Action points">AP <strong>@Character.ActionPoints/@Character.ActionPointMax</strong></span>
+            @Extra
+        </span>
+    </div>
+    <div class="roster-pool roster-fat">
+        <span>FAT</span>
+        <PendingPoolBar CurrentValue="@Character.FatValue" MaxValue="@Character.FatMax"
+                        PendingDamage="@Character.FatPendingDamage" PendingHealing="@Character.FatPendingHealing" Height="8px" />
+        <span class="pool-numbers">@PoolText(Character.FatValue, Character.FatMax, Character.FatPendingDamage, Character.FatPendingHealing)</span>
+    </div>
+    <div class="roster-pool roster-vit">
+        <span>VIT</span>
+        <PendingPoolBar CurrentValue="@Character.VitValue" MaxValue="@Character.VitMax"
+                        PendingDamage="@Character.VitPendingDamage" PendingHealing="@Character.VitPendingHealing" Height="8px" />
+        <span class="pool-numbers">@PoolText(Character.VitValue, Character.VitMax, Character.VitPendingDamage, Character.VitPendingHealing)</span>
     </div>
 </div>

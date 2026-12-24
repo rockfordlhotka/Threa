@@ -1,0 +1,783 @@
+/* ═══════════════════════════════════════════════════════════════════
+   PLAY.CSS - the pages of a game: /play/{id}, /gamemaster/table/{id}
+   and /table/{id}/map, in the fantasy and sci-fi themes.
+   Loaded after themes.css. Every rule is scoped to those two themes or
+   to a class only those pages use, so the neutral pages never change.
+
+   1. Tokens   2. Buttons, badges and text in the theme's own colours
+   3. Pools and states that don't rely on colour   4. Page chrome
+   5. Shared parts (bar, round strip, panels)   6. Play page
+   7. GM table   8. Map   9. Phones
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ----- 1. Tokens ----- */
+
+[data-theme="fantasy"] {
+  /* The components that use Bootstrap's variables directly get the parchment palette too */
+  --bs-primary: #8b4513;
+  --bs-primary-rgb: 139, 69, 19;
+  --bs-danger: #8b0000;
+  --bs-danger-rgb: 139, 0, 0;
+  --bs-success: #355e3b;
+  --bs-success-rgb: 53, 94, 59;
+  --bs-info: #2f4f86;
+  --bs-info-rgb: 47, 79, 134;
+  --bs-warning: #daa520;
+  --bs-warning-rgb: 218, 165, 32;
+  --color-link: #7a3a0e;
+  --color-btn-primary-bg: #8b4513;
+  --color-btn-primary-border: #6d3510;
+  --color-btn-primary-text: #fff;
+  --t-bar: #3d2817;
+  --t-bar2: #2d1a0f;
+  --t-bar-text: #f4e4c1;
+  --t-bar-muted: #d3bd92;
+  --t-bar-line: #8a6a2f;
+  --t-bar-current: #6b3a12;
+  --t-bar-mark: #e8b93a;
+  --t-panel: #f8eed6;
+  --t-panel2: #ead9b0;
+  --t-raised: #fffaf0;
+  --t-line: #8b7355;
+  --t-text: #2d1810;
+  --t-muted: #5f4a38;
+  --t-heading: #7a3a0e;
+  --t-primary: #8b4513;
+  --t-primary-hover: #6d3510;
+  --t-primary-text: #fff;
+  --t-danger: #8b0000;
+  --t-success: #2c5233;
+  --t-warning: #7a5200;
+  --t-info: #2f4f86;
+  --t-gold: #daa520;
+  --t-gold-text: #2d1810;
+  --t-fat: #2f5a94;
+  --t-vit: #8b0000;
+  --t-fat-bar: #9cc2f2;
+  --t-vit-bar: #ffab91;
+  --t-track: #d4c089;
+  --t-track-bar: #1d100a;
+  --t-on-solid: #fff;
+}
+
+[data-theme="scifi"] {
+  --color-link: #00f0ff;
+  --t-bar: #0d0d14;
+  --t-bar2: #08080d;
+  --t-bar-text: #e8e8f0;
+  --t-bar-muted: #a6a6bd;
+  --t-bar-line: #00a9b5;
+  --t-bar-current: #00343a;
+  --t-bar-mark: #ffcc00;
+  --t-panel: #12121a;
+  --t-panel2: #1c1c29;
+  --t-raised: #1a1a27;
+  --t-line: #4a4a66;
+  --t-text: #e8e8f0;
+  --t-muted: #a6a6bd;
+  --t-heading: #00f0ff;
+  --t-primary: #00f0ff;
+  --t-primary-hover: #7af7ff;
+  --t-primary-text: #04141a;
+  --t-danger: #ff7285;
+  --t-success: #00ff88;
+  --t-warning: #ffcc00;
+  --t-info: #6aa2ff;
+  --t-gold: #ffcc00;
+  --t-gold-text: #14100a;
+  --t-fat: #6aa2ff;
+  --t-vit: #ff7285;
+  --t-fat-bar: #6aa2ff;
+  --t-vit-bar: #ff7285;
+  --t-track: #2a2a3c;
+  --t-track-bar: #2a2a3c;
+  --t-on-solid: #0a0a0f;
+}
+
+/* ----- 2. Buttons, badges and text ----- */
+
+/* Sentence case in the reading font: the display fonts are for headings */
+:is([data-theme="fantasy"], [data-theme="scifi"]) :is(.btn, .badge, .combat-tile, .stance-chip, .tab-buttons .tab-link) {
+  font-family: var(--font-body);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+[data-theme="fantasy"] .btn { font-weight: 600; font-size: 1.05rem; }
+[data-theme="fantasy"] .btn-sm { font-size: 0.95rem; }
+[data-theme="fantasy"] .badge { font-size: 0.85em; font-weight: 600; }
+[data-theme="scifi"] .badge { font-weight: 600; }
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn:focus-visible {
+  outline: 3px solid var(--t-gold);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn-primary {
+  background: var(--t-primary);
+  border: 1px solid var(--t-primary);
+  color: var(--t-primary-text);
+  box-shadow: none;
+}
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn-primary:is(:hover, :active, :focus) {
+  background: var(--t-primary-hover);
+  border-color: var(--t-primary-hover);
+  color: var(--t-primary-text);
+}
+
+/* Solid danger and success: filled in fantasy, outlined in sci-fi (themes.css) */
+[data-theme="fantasy"] .btn-danger { background: #8b0000; border-color: #6b0000; color: #fff; }
+[data-theme="fantasy"] .btn-danger:is(:hover, :active, :focus) { background: #6b0000; border-color: #6b0000; color: #fff; }
+[data-theme="fantasy"] .btn-success { background: #355e3b; border-color: #27472c; color: #fff; }
+[data-theme="fantasy"] .btn-success:is(:hover, :active, :focus) { background: #27472c; border-color: #27472c; color: #fff; }
+[data-theme="fantasy"] .btn-warning { background: #daa520; border-color: #a87400; color: #2d1810; }
+[data-theme="fantasy"] .btn-warning:is(:hover, :active, :focus) { background: #c4921a; border-color: #a87400; color: #2d1810; }
+[data-theme="fantasy"] .btn-info { background: #2f4f86; border-color: #243e6a; color: #fff; }
+[data-theme="fantasy"] .btn-info:is(:hover, :active, :focus) { background: #243e6a; border-color: #243e6a; color: #fff; }
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) :is(.btn-secondary, .btn-outline-primary, .btn-outline-secondary, .btn-outline-dark, .btn-outline-success, .btn-outline-danger, .btn-outline-warning, .btn-outline-info) {
+  background: var(--t-raised);
+  border: 1px solid var(--t-line);
+  color: var(--t-text);
+}
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn-outline-primary { border-color: var(--t-primary); color: var(--t-heading); }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn-outline-success { border-color: var(--t-success); color: var(--t-success); }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn-outline-danger { border-color: var(--t-danger); color: var(--t-danger); }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn-outline-warning { border-color: var(--t-warning); color: var(--t-warning); }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn-outline-info { border-color: var(--t-info); color: var(--t-info); }
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) :is(.btn-secondary, .btn-outline-primary, .btn-outline-secondary, .btn-outline-dark, .btn-outline-success, .btn-outline-danger, .btn-outline-warning, .btn-outline-info):is(:hover, :active, :focus) {
+  background: var(--t-panel2);
+  color: var(--t-text);
+}
+
+/* A Bootstrap toggle that is on */
+:is([data-theme="fantasy"], [data-theme="scifi"]) :is(.btn-outline-primary, .btn-outline-secondary).active,
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn-check:checked + .btn {
+  background: var(--t-primary);
+  border-color: var(--t-primary);
+  color: var(--t-primary-text);
+}
+
+/* On a coloured header (Cancel Attack) */
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn-outline-light { background: transparent; border: 1px solid #fff; color: #fff; }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn-outline-light:is(:hover, :active, :focus) { background: rgba(255, 255, 255, 0.2); color: #fff; }
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) :is(.form-select, .form-control):disabled { background-color: var(--t-panel2); color: var(--t-muted); }
+[data-theme="fantasy"] .alert-secondary { background: var(--t-panel2); border-color: var(--t-line); color: var(--t-text); }
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) .btn:disabled { opacity: 0.5; box-shadow: none; }
+
+/* Bootstrap's own blue and grey wherever else a page fills with them (AP pips, picture placeholders) */
+[data-theme="fantasy"] .bg-primary { background-color: #8b4513 !important; color: #fff !important; }
+[data-theme="fantasy"] .bg-secondary { background-color: #6b5a45 !important; color: #fff !important; }
+[data-theme="scifi"] .bg-primary { background-color: var(--t-primary) !important; color: var(--t-primary-text) !important; }
+[data-theme="scifi"] .bg-secondary { background-color: #2a2a3c !important; color: var(--t-text) !important; }
+[data-theme="fantasy"] .badge.bg-primary { background: #8b4513 !important; color: #fff !important; }
+[data-theme="fantasy"] .badge.bg-secondary { background: #6b5a45 !important; color: #fff !important; }
+[data-theme="fantasy"] .badge.bg-danger { background: #8b0000 !important; color: #fff !important; }
+[data-theme="fantasy"] .badge.bg-success { background: #355e3b !important; color: #fff !important; }
+[data-theme="fantasy"] .badge.bg-info { background: #2f4f86 !important; color: #fff !important; }
+[data-theme="fantasy"] .badge.bg-warning { background: #daa520 !important; color: #2d1810 !important; }
+[data-theme="scifi"] .badge.bg-primary { background: transparent !important; border: 1px solid var(--t-primary); color: var(--t-primary) !important; }
+[data-theme="scifi"] .badge.bg-secondary { background: #2a2a3c !important; border: 1px solid var(--t-line); color: var(--t-text) !important; }
+[data-theme="scifi"] .badge.bg-danger { color: var(--t-danger) !important; }
+[data-theme="scifi"] .badge.bg-info { color: var(--color-accent-primary) !important; }
+
+/* Headers carrying a Bootstrap background utility, in the theme's own colours */
+[data-theme="fantasy"] :is(.card-header, .modal-header).bg-primary { background: #8b4513 !important; color: #fff !important; }
+[data-theme="fantasy"] :is(.card-header, .modal-header).bg-secondary { background: #6b5a45 !important; color: #fff !important; }
+[data-theme="fantasy"] :is(.card-header, .modal-header).bg-danger { background: #8b0000 !important; color: #fff !important; }
+[data-theme="fantasy"] :is(.card-header, .modal-header).bg-success { background: #355e3b !important; color: #fff !important; }
+[data-theme="fantasy"] :is(.card-header, .modal-header).bg-info { background: #2f4f86 !important; color: #fff !important; }
+[data-theme="fantasy"] :is(.card-header, .modal-header).bg-warning { background: #daa520 !important; color: #2d1810 !important; }
+[data-theme="fantasy"] :is(.card-header, .modal-header):is(.bg-primary, .bg-secondary, .bg-danger, .bg-success, .bg-info) .text-white { color: #fff !important; }
+[data-theme="scifi"] :is(.card-header, .modal-header):is(.bg-primary, .bg-secondary, .bg-danger, .bg-success, .bg-info, .bg-warning) {
+  background: var(--t-panel2) !important;
+  color: var(--t-text) !important;
+}
+
+/* The same for a header that sets its background from a Bootstrap variable in its style attribute */
+[data-theme="scifi"] .card-header[style*="--bs-"] { background: var(--t-panel2) !important; color: var(--t-text) !important; }
+[data-theme="fantasy"] .card-header[style*="--bs-"],
+[data-theme="fantasy"] .card-header[style*="--bs-"] :is(h1, h2, h3, h4, h5, h6) { color: #fff !important; }
+
+/* Dialog and modal headers are dark: their title, muted text and close button have to be light. */
+:is([data-theme="fantasy"], [data-theme="scifi"]) .rz-dialog-titlebar :is(.rz-dialog-title, .rz-dialog-titlebar-close, .rz-dialog-titlebar-close *) { color: var(--t-bar-text) !important; }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .character-detail-modal > .modal-header .text-muted { color: var(--t-bar-muted) !important; }
+[data-theme="fantasy"] .modal-header:not(.bg-warning) .btn-close { filter: invert(1) brightness(1.6); opacity: 0.85; }
+
+/* Text utilities: dark enough on parchment, bright enough on black */
+:is([data-theme="fantasy"], [data-theme="scifi"]) .text-primary { color: var(--t-heading) !important; }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .text-danger { color: var(--t-danger) !important; }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .text-success { color: var(--t-success) !important; }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .text-warning { color: var(--t-warning) !important; }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .text-info { color: var(--t-info) !important; }
+
+/* Group headings inside lists (the target list) */
+:is([data-theme="fantasy"], [data-theme="scifi"]) .list-group-item.bg-secondary { background: var(--t-panel2) !important; color: var(--t-text) !important; font-weight: 700; }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .list-group-item.bg-secondary :is(small, .small) { color: var(--t-text) !important; }
+
+/* Bootstrap's utility border colours */
+[data-theme="fantasy"] .border-primary { border-color: #8b4513 !important; }
+[data-theme="fantasy"] .border-info { border-color: #2f4f86 !important; }
+[data-theme="fantasy"] .border-warning { border-color: #a87400 !important; }
+[data-theme="fantasy"] .form-check-input:checked { background-color: #8b4513; border-color: #6d3510; }
+
+/* ----- 3. Pools and states that don't rely on colour ----- */
+
+/* What is about to be lost is striped, what is about to come back is dotted */
+:is([data-theme="fantasy"], [data-theme="scifi"]) .progress-bar.pending-damage {
+  background: repeating-linear-gradient(135deg, var(--t-text) 0 3px, var(--t-panel) 3px 7px) !important;
+  box-shadow: none;
+  animation: none;
+}
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) .progress-bar.pending-healing {
+  background: radial-gradient(circle at 2px 50%, var(--t-text) 1.3px, transparent 1.6px) 0 50% / 5px 5px repeat-x var(--t-panel) !important;
+  box-shadow: none;
+  animation: none;
+}
+
+/* Connection: a filled, half or empty dot (its word is beside it) */
+:is([data-theme="fantasy"], [data-theme="scifi"]) .status-indicator { border: 2px solid currentColor; box-shadow: none; }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .status-indicator.disconnected { background: transparent; }
+:is([data-theme="fantasy"], [data-theme="scifi"]) .status-indicator.away { background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
+
+/* The stance in use carries a check */
+:is([data-theme="fantasy"], [data-theme="scifi"]) .stance-chip {
+  border: 1px solid var(--t-line);
+  border-radius: var(--border-radius);
+  background: var(--t-raised);
+  color: var(--t-text);
+  font-size: 0.95rem;
+  padding: 0.35rem 0.6rem;
+}
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) .stance-chip.active {
+  background: var(--t-panel2);
+  border: 2px solid var(--t-primary);
+  color: var(--t-text);
+  font-weight: 700;
+  box-shadow: none;
+}
+
+:is([data-theme="fantasy"], [data-theme="scifi"]) .stance-chip.active::before { content: '✓ '; }
+
+/* ----- 4. Page chrome: one slim row above a game ----- */
+
+.page.full-width-mode main > .top-row {
+  height: 2.25rem;
+  padding: 0 1rem 0 3.5rem !important;
+  position: relative;
+  justify-content: flex-end;
+  gap: 1rem;
+  font-size: 0.9rem;
+  background: var(--t-bar2, var(--color-header-bg));
+  border-bottom: 0;
+  color: var(--t-bar-muted, var(--color-header-text));
+}
+
+.page.full-width-mode main > .top-row :is(a, .text-muted) { color: var(--t-bar-text) !important; margin-left: 0; }
+
+.page.full-width-mode .sidebar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  min-width: 0;
+  height: 0;
+  border: 0;
+  z-index: 1030;
+}
+
+.page.full-width-mode .sidebar > .top-row { display: none; }
+
+.page.full-width-mode .navbar-toggler {
+  display: block !important;
+  position: absolute;
+  top: 0;
+  left: 0.25rem;
+  right: auto;
+  width: 2.75rem;
+  height: 2.25rem;
+  background-color: transparent;
+  border: 0;
+}
+
+.page.full-width-mode .navbar-toggler:checked ~ .nav-scrollable {
+  position: absolute;
+  top: 2.25rem;
+  left: 0;
+  right: auto;
+  width: min(280px, 100vw);
+  max-height: calc(100vh - 2.25rem);
+  height: auto;
+  overflow-y: auto;
+  background: var(--t-bar);
+  border: 1px solid var(--t-bar-line);
+}
+
+.page.full-width-mode .navbar-toggler:checked ~ .nav-scrollable :is(.nav-link, .nav-section-title) { color: var(--t-bar-text) !important; }
+
+.page.full-width-mode article.content { padding: 0 !important; }
+
+/* ----- 5. Shared parts ----- */
+
+.table-shell { color: var(--t-text); padding-bottom: 1.5rem; }
+.table-shell > .shell-pad { padding: 0 1rem; }
+
+/* The bar across the top: a character (Play) or the table (GM) */
+.table-shell .shell-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+  padding: 0.6rem 1rem;
+  background: var(--t-bar) !important;
+  color: var(--t-bar-text) !important;
+  border: 0;
+  border-bottom: 2px solid var(--t-bar-line);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.shell-bar :is(h1, h4) {
+  margin: 0;
+  color: var(--t-bar-text);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.shell-bar .bar-sub { color: var(--t-bar-muted); font-size: 0.95rem; }
+.shell-bar .bar-end { margin-left: auto; }
+
+.shell-bar .btn, .round-strip .btn:not(.btn-primary) {
+  background: transparent;
+  border-color: var(--t-bar-muted);
+  color: var(--t-bar-text);
+}
+
+.shell-bar .btn:is(:hover, :focus, .active), .round-strip .btn:not(.btn-primary):is(:hover, :focus) {
+  background: var(--t-bar-current);
+  color: var(--t-bar-text);
+}
+
+/* The round: where it is, and what comes next */
+.round-strip {
+  background: var(--t-bar2);
+  color: var(--t-bar-text);
+  padding: 0.5rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.round-strip .strip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.round-strip .strip-title { font-family: var(--font-display); font-weight: 700; font-size: 1.05rem; }
+.round-strip .strip-muted { color: var(--t-bar-muted); }
+.round-strip .strip-end { margin-left: auto; }
+.round-strip .strip-more { margin-top: 0.6rem; }
+.round-strip .text-success { color: var(--t-bar-text) !important; }
+
+.phase-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--t-bar-muted);
+  border-radius: 3px;
+  color: var(--t-bar-text);
+}
+
+.phase-chip.current { background: var(--t-bar-current); border: 2px solid var(--t-bar-mark); font-weight: 600; }
+.phase-chip.uncalled { border-style: dashed; color: var(--t-bar-muted); }
+
+.declaration-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 0.35rem 1.5rem; }
+
+/* Panels: a light heading instead of a dark slab */
+.table-shell .card {
+  background: var(--t-panel);
+  color: var(--t-text);
+  border: 1px solid var(--t-line);
+  clip-path: none;
+  box-shadow: none;
+}
+
+[data-theme="fantasy"] .table-shell .card { outline: 1px solid rgba(218, 165, 32, 0.45); outline-offset: -5px; }
+[data-theme="fantasy"] .table-shell .card .card { outline: 0; }
+[data-theme="fantasy"] .table-shell .card:is(::before, ::after) { content: none; }
+[data-theme="scifi"] .table-shell .card { border-top: 2px solid var(--t-bar-line); }
+[data-theme="scifi"] .table-shell .card .card { border-top: 1px solid var(--t-line); }
+
+.table-shell .card-header:not([class*="bg-"]) {
+  background: transparent;
+  color: var(--t-heading);
+  border: 0;
+  padding: 0.75rem 0.9rem 0.35rem;
+  text-shadow: none;
+}
+
+.table-shell .card-header {
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.table-shell .card-header:not([class*="bg-"]) :is(.text-muted, .small, small) { color: var(--t-muted) !important; }
+.table-shell .combat-group-actions .card-header, .table-shell .combat-group-defense .card-header, .table-shell .combat-group-other .card-header { border-left: 0; }
+.table-shell .card-body { padding: 0.6rem 0.9rem 0.9rem; }
+.table-shell .text-muted, .table-shell .item-meta { color: var(--t-muted) !important; }
+
+/* ----- 6. Play page ----- */
+
+.char-face {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid var(--t-bar-mark);
+  border-radius: var(--border-radius);
+  background: var(--t-bar2);
+  color: var(--t-bar-text);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.15rem;
+}
+
+.char-face img { width: 100%; height: 100%; object-fit: cover; }
+
+.shell-bar .bar-pool { width: 190px; }
+.shell-bar .bar-pool .bar-pool-top { display: flex; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.2rem; }
+.shell-bar .progress { background: var(--t-track-bar); border: 0; border-radius: 0; }
+.shell-bar .bar-fat .progress-bar:not(.pending-damage, .pending-healing) { background: var(--t-fat-bar) !important; box-shadow: none; animation: none; }
+.shell-bar .bar-vit .progress-bar:not(.pending-damage, .pending-healing) { background: var(--t-vit-bar) !important; box-shadow: none; animation: none; }
+.shell-bar .progress-bar.pending-damage { background: repeating-linear-gradient(135deg, var(--t-bar-text) 0 3px, #000 3px 7px) !important; }
+.shell-bar .progress-bar.pending-healing { background: radial-gradient(circle at 2px 50%, var(--t-bar-text) 1.3px, transparent 1.6px) 0 50% / 5px 5px repeat-x #000 !important; }
+
+.ap-marks { display: flex; flex-wrap: wrap; gap: 6px; padding: 3px 2px 0; }
+.ap-mark { width: 13px; height: 13px; transform: rotate(45deg); border: 2px solid var(--t-bar-mark); }
+.ap-mark.available { background: var(--t-bar-mark); }
+
+.effect-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.play-effects { padding: 0.35rem 1rem; background: var(--t-panel2); }
+
+.play-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; align-items: start; }
+.play-side, .play-map { min-width: 0; }
+
+/* Fits its box however many tabs there are */
+.table-shell .tab-buttons { flex-wrap: wrap; border-bottom: 2px solid var(--t-line); gap: 0 0.15rem; }
+
+.table-shell .tab-buttons .tab-link {
+  background: transparent;
+  color: var(--t-muted);
+  padding: 0.5rem 0.6rem;
+  margin: 0 0 -2px;
+  border: 0;
+  border-bottom: 4px solid transparent;
+  border-radius: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-shadow: none;
+}
+
+.table-shell .tab-buttons .tab-link:hover { background: var(--t-panel2); color: var(--t-text); }
+.table-shell .tab-buttons .tab-link.active { background: transparent; color: var(--t-heading); border-bottom-color: var(--t-primary); }
+.table-shell .tab-content { background: transparent; border: 0; padding: 0.75rem 0 0; }
+
+/* Attack card: a block for each weapon */
+.weapon-block { border: 1px solid var(--t-line); border-radius: var(--border-radius); background: var(--t-raised); padding: 0.6rem 0.75rem; margin-bottom: 0.6rem; }
+.weapon-block .weapon-name { font-weight: 700; font-size: 1.1rem; overflow-wrap: anywhere; }
+.weapon-block .weapon-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+.weapon-block .weapon-buttons .btn-primary { flex: 1 1 11rem; min-height: 44px; }
+.weapon-block .weapon-buttons .btn { min-height: 44px; }
+
+.table-shell .combat-tile {
+  flex-direction: row;
+  justify-content: flex-start;
+  flex: 1 1 8rem;
+  min-width: 0;
+  min-height: 44px;
+  gap: 0.5rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--t-line) !important;
+  background: var(--t-raised);
+  color: var(--t-text) !important;
+  font-size: 1rem;
+  text-align: left;
+  box-shadow: none;
+}
+
+.table-shell .combat-tile:not(:disabled):hover { background: var(--t-panel2); }
+.table-shell .combat-tile-skills { flex: 0 1 auto; }
+.table-shell .combat-tile-skills i.bi-check-circle { display: none; }
+.table-shell .combat-tile .tile-as { color: var(--t-muted); font-weight: 400; }
+
+.table-shell .activity-log { background: var(--t-panel) !important; border: 1px solid var(--t-line); padding: 0.75rem 0.9rem; max-height: 300px; overflow-y: auto; }
+.table-shell .activity-log h6 { color: var(--t-heading); font-weight: 700; font-size: 0.95rem; }
+
+.play-nav { display: none; }
+.map-loading-tab { display: none; }
+
+/* From here up the map stays beside the actions; below it the map is a tab */
+@media (min-width: 992px) {
+  .play-shell.has-map .play-grid { grid-template-columns: minmax(380px, 460px) minmax(0, 1fr); }
+  .play-shell.has-map:not([data-pane="Actions"]) .play-grid { grid-template-columns: minmax(440px, 9fr) minmax(0, 11fr); }
+  .play-shell.no-map .play-grid { grid-template-columns: minmax(0, 1fr) 360px; }
+  .play-shell.no-map .play-map > .map-part { display: none; }
+  .play-shell .tab-link-map { display: none; }
+  .play-shell[data-tab="Map"] .tab-buttons .tab-pane-shown { color: var(--t-heading); border-bottom-color: var(--t-primary); }
+
+  /* Bootstrap's columns go by the window; the pane beside the map is half of it */
+  .play-shell.has-map .play-side .tab-content .row > [class*="col-md-"],
+  .play-shell.has-map .play-side .tab-content .row > [class*="col-lg-"] { width: 100%; }
+}
+
+@media (min-width: 992px) and (max-width: 1199.98px) {
+  .play-shell.no-map .play-grid { grid-template-columns: minmax(0, 1fr) 280px; }
+}
+
+@media (max-width: 991.98px) {
+  .play-shell:not([data-tab="Map"]) .play-map > .map-part { display: none; }
+  .play-shell[data-tab="Map"] .play-side .tab-content { display: none; }
+}
+
+/* ----- 7. GM table ----- */
+
+.gm-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; align-items: start; outline: none; }
+.gm-roster, .gm-map, .gm-side { min-width: 0; }
+
+@media (min-width: 768px) {
+  .gm-grid { grid-template-columns: minmax(290px, 340px) minmax(0, 1fr); }
+  .gm-side { grid-column: 1 / -1; }
+}
+
+@media (min-width: 1280px) {
+  .gm-grid { grid-template-columns: 330px minmax(0, 1fr) 330px; }
+  .gm-side { grid-column: auto; }
+  /* No map up: the characters take the middle, the map's own panel sits under them */
+  .gm-shell.no-map .gm-grid { grid-template-columns: minmax(0, 1fr) 380px; }
+  .gm-shell.no-map .gm-roster { grid-column: 1; }
+  .gm-shell.no-map .gm-map { grid-column: 1; }
+  .gm-shell.no-map .gm-side { grid-column: 2; grid-row: 1 / span 2; }
+  .gm-shell.no-map .roster-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 0 0.6rem; }
+}
+
+/* On a phone what waits on the GM comes before the lists, the rest after the map */
+@media (max-width: 767.98px) {
+  .gm-side { display: contents; }
+  .gm-queue { order: -1; min-width: 0; }
+  .gm-more { min-width: 0; }
+}
+
+.gm-shell .selection-bar { background: var(--t-panel); border: 2px solid var(--t-primary); margin: 0 0 0.75rem; animation: none !important; }
+.gm-shell .selection-bar:not(.visible) { display: none; }
+.gm-shell .selection-bar > .d-flex, .gm-shell .selection-bar > .d-flex > .d-flex { flex-wrap: wrap; gap: 0.5rem; }
+
+.roster-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0.4rem;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.roster-row {
+  position: relative;
+  margin-bottom: 0.45rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--t-line);
+  border-left-width: 1px;
+  border-radius: var(--border-radius);
+  background: var(--t-raised);
+  cursor: pointer;
+}
+
+.roster-row:hover { background: var(--t-panel2); }
+.roster-row.selected { outline: 2px dashed var(--t-line); outline-offset: 1px; }
+.roster-row.multi-selected { border: 2px solid var(--t-primary); padding: calc(0.4rem - 1px) calc(0.6rem - 1px); }
+.roster-row .roster-top { display: flex; align-items: center; gap: 0.5rem; }
+.roster-row .roster-check { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: -4px 0 -4px -6px; flex: none; }
+.roster-row .roster-check input { width: 1.15rem; height: 1.15rem; margin: 0; pointer-events: none; }
+.roster-row .roster-name { flex: 1 1 auto; min-width: 0; text-align: left; background: none; border: 0; padding: 0; color: inherit; font-weight: 700; font-size: 1.05rem; line-height: 1.2; overflow-wrap: anywhere; }
+.roster-row .roster-facts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.15rem 0.5rem; font-size: 0.9rem; }
+.roster-row .roster-word { color: var(--t-muted); white-space: nowrap; }
+.roster-row .roster-pool { display: grid; grid-template-columns: 2.1rem minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; font-size: 0.88rem; margin-top: 0.15rem; }
+.roster-row .roster-pool .pool-numbers { min-width: 3.8rem; text-align: right; font-variant-numeric: tabular-nums; }
+.roster-row .progress { background: var(--t-track); border: 0; border-radius: 0; }
+.roster-row .roster-fat .progress-bar:not(.pending-damage, .pending-healing) { background: var(--t-fat) !important; box-shadow: none; animation: none; }
+.roster-row .roster-vit .progress-bar:not(.pending-damage, .pending-healing) { background: var(--t-vit) !important; box-shadow: none; animation: none; }
+.roster-row .btn-run { padding: 0 0.35rem; font-size: 0.85rem; line-height: 1.5; }
+
+@media (min-width: 768px) {
+  .gm-shell.has-map .roster-scroll { max-height: calc(100vh - 13rem); overflow-y: auto; }
+}
+
+.queue-title { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; margin: 0 0 0.5rem; font-family: var(--font-display); font-weight: 700; font-size: 1.1rem; color: var(--t-heading); }
+.queue-empty { border: 1px dashed var(--t-line); border-radius: var(--border-radius); background: var(--t-panel); color: var(--t-muted); padding: 0.6rem 0.9rem; margin-bottom: 1rem; }
+.gm-side .d-flex.justify-content-between, .gm-side .card-header { flex-wrap: wrap; }
+
+.gm-setup-backdrop { position: fixed; inset: 0; z-index: 1040; background: rgba(0, 0, 0, 0.55); }
+
+.gm-setup {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1045;
+  width: min(480px, 100vw);
+  overflow-y: auto;
+  padding: 0 1rem 1.5rem;
+  background: var(--t-panel2);
+  color: var(--t-text);
+  border-left: 2px solid var(--t-bar-line);
+}
+
+.gm-setup .gm-setup-head { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding: 0.75rem 0; margin-bottom: 0.5rem; background: var(--t-panel2); }
+.gm-setup .gm-setup-head h2 { margin: 0; font-size: 1.25rem; color: var(--t-heading); }
+
+/* ----- 8. Map ----- */
+
+.play-shell { --map-height: clamp(380px, calc(100vh - 19rem), 900px); }
+.gm-shell { --map-height: clamp(420px, calc(100vh - 25rem), 960px); }
+.gm-shell .map-rail { max-height: none; }
+.gm-shell .map-scene-name { display: none; }
+.gm-map .badge .btn, .gm-map .badge .btn i { color: inherit !important; background: transparent; border: 0; }
+.gm-shell .map-rail .btn { min-height: 38px; padding: 0.15rem; font-size: 0.8rem; }
+
+.threa-map .map-frame { display: flex; gap: 0.5rem; align-items: flex-start; }
+.threa-map .map-frame > .map-canvas { flex: 1 1 auto; min-width: 0; }
+
+.threa-map .map-rail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: var(--map-height, none);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--t-line);
+  border-radius: var(--border-radius);
+  background: var(--t-panel);
+}
+
+.threa-map .map-rail .btn {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 72px;
+  min-height: 44px;
+  padding: 0.25rem 0.15rem;
+  border: 2px solid transparent;
+  background: transparent;
+  color: var(--t-text);
+  font-size: 0.85rem;
+  line-height: 1.15;
+  box-shadow: none;
+}
+
+.threa-map .map-rail .btn:hover:not(:disabled) { background: var(--t-panel2); }
+.threa-map .map-rail .btn.tool-on { border-color: var(--t-primary); background: var(--t-raised); font-weight: 700; }
+
+.map-legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin-top: 0.4rem; font-size: 0.9rem; color: var(--t-text); }
+.map-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.map-legend i { width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--ring, currentColor); box-shadow: 0 0 0 1px var(--t-text); }
+.map-legend i.ring-dotted { border-style: dotted; }
+.map-legend i.ring-double { border-style: double; border-width: 5px; width: 16px; height: 16px; }
+.map-help summary { cursor: pointer; font-size: 0.9rem; color: var(--t-muted); }
+
+.play-map > .map-part, .gm-map .card { background: var(--t-panel); }
+.play-map > .map-part { border: 1px solid var(--t-line); border-radius: var(--border-radius); padding: 0.6rem; margin-bottom: 0.9rem; }
+
+/* ----- 9. Phones ----- */
+
+@media (max-width: 767.98px) {
+  .table-shell > .shell-pad { padding: 0 0.75rem; }
+  /* A wide table scrolls in its own box, not the page */
+  .play-side .tab-content table { display: block; max-width: 100%; overflow-x: auto; }
+  .table-shell .shell-bar { padding: 0.45rem 0.6rem; gap: 0.35rem 0.75rem; }
+  .shell-bar :is(h1, h4) { font-size: 1.05rem; }
+  .round-strip { padding: 0.4rem 0.6rem; }
+
+  .play-shell { padding-bottom: 5rem; --map-height: clamp(260px, calc(100vh - 21rem), 640px); }
+  .gm-shell { --map-height: 60vh; }
+
+  .play-shell .shell-bar { position: sticky; top: 0; z-index: 50; }
+  .play-shell .char-face { width: 34px; height: 34px; }
+  .play-shell .bar-name { flex: 1 1 8rem; min-width: 0; }
+  .play-shell .bar-pool { flex: 1 1 40%; width: auto; }
+  .play-shell .bar-end { display: none; }
+  .play-shell .bar-name .bar-sub { display: none; }
+  .play-shell .bar-ap { order: -1; margin-left: auto; }
+  .play-shell .bar-name, .play-shell .char-face { order: -2; }
+
+  .play-shell .tab-buttons { display: none; }
+  .play-shell .play-side .tab-content { padding-top: 0.6rem; }
+
+  .play-nav {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1020;
+    background: var(--t-bar);
+    border-top: 1px solid var(--t-bar-line);
+    padding-bottom: env(safe-area-inset-bottom, 0);
+  }
+
+  .play-nav button {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 58px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    border: 0;
+    border-top: 4px solid transparent;
+    background: transparent;
+    color: var(--t-bar-muted);
+    font-family: var(--font-body);
+    font-size: 0.95rem;
+  }
+
+  .play-nav button i { font-size: 1.15rem; }
+  .play-nav button.active { border-top-color: var(--t-bar-mark); background: var(--t-bar-current); color: var(--t-bar-text); font-weight: 700; }
+
+  .play-more {
+    position: fixed;
+    right: 0.5rem;
+    bottom: calc(66px + env(safe-area-inset-bottom, 0));
+    z-index: 1021;
+    display: flex;
+    flex-direction: column;
+    min-width: 11rem;
+    background: var(--t-bar);
+    border: 1px solid var(--t-bar-line);
+    border-radius: var(--border-radius);
+  }
+
+  .play-more button { min-height: 48px; padding: 0 1rem; border: 0; border-bottom: 1px solid var(--t-bar-line); background: transparent; color: var(--t-bar-text); text-align: left; font-family: var(--font-body); font-size: 1.05rem; }
+  .play-more button:last-child { border-bottom: 0; }
+
+  .threa-map .map-frame { flex-direction: column; }
+  .threa-map .map-frame > .map-canvas { width: 100%; }
+  .threa-map .map-rail { flex-direction: row; max-width: 100%; overflow-x: auto; overflow-y: hidden; width: 100%; }
+  .threa-map .map-rail .btn { flex: 1 0 58px; width: auto; }
+}
+
+@media (min-width: 768px) {
+  .play-more { display: none; }
+}
