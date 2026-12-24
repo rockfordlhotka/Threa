@@ -377,6 +377,79 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
+    public async Task Run_ModelAnsweredAnotherCallForTheNpc_SafePlayStillRolls()
+    {
+        var table = new FakeTable();
+        var model = new ScriptedModel(_ => Calls(("answer_roll_call", new { callId = "r2", npcId = 13 }))) { IsUp = false };
+        model.Then(Down);
+        await using var run = Start(table, model);
+
+        table.Turn("""
+            {"status":"Decide","cursor":"c1","needs":[
+              {"kind":"RollCall","message":"Awareness.","npcIds":[13],"callId":"r1","isNew":true},
+              {"kind":"RollCall","message":"Dodge.","npcIds":[13],"callId":"r2","isNew":true}]}
+            """);
+        await run.UntilAsync(() => table.CallsOf("answer_roll_call").Count == 2);
+        CollectionAssert.AreEqual(new[] { "r2", "r1" }, table.CallsOf("answer_roll_call").Select(c => c["callId"]!.ToString()).ToArray());
+    }
+
+    [TestMethod]
+    public async Task Run_WaitingDefenseRejectedWhileNoModelAnswers_DefendsPassively()
+    {
+        var gm = new TaskCompletionSource<ToolResult>();
+        var table = new FakeTable { ["defend"] = a => a["defense"]!.ToString() == "Dodge" ? gm.Task : Task.FromResult(new ToolResult(false, """{"outcome":"Done"}""")) };
+        var model = new ScriptedModel(_ => Calls(("defend", new { interactionId = "i1", defense = "Dodge" }))) { IsUp = false };
+        model.Then(Down);
+        model.Next = _ => Calls(("defend", new { interactionId = "i1", defense = "Dodge" }));
+        await using var run = Start(table, model);
+
+        table.Turn("""{"status":"Decide","cursor":"c1","needs":[{"kind":"Attacked","message":"Bram attacks.","npcIds":[12],"interactionId":"i1","isNew":true}]}""");
+        await run.UntilAsync(() => run.Log.Any(l => l.Contains("play safe")));
+        Assert.HasCount(1, table.CallsOf("defend"));
+        gm.SetResult(new ToolResult(false, """{"outcome":"Rejected"}"""));
+        await run.UntilAsync(() => table.CallsOf("defend").Count == 2);
+        Assert.AreEqual("Passive", table.CallsOf("defend")[1]["defense"]);
+    }
+
+    [TestMethod]
+    public async Task Run_NextRoundAfterAnOutage_LastRoundsActionsAreForgotten()
+    {
+        var table = new FakeTable();
+        var model = new ScriptedModel(_ => Calls(("attack", new { npcId = 12, targetId = 7 }))) { IsUp = false };
+        model.Then(Down);
+        await using var run = Start(table, model);
+
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => run.Log.Any(l => l.Contains("play safe")));
+        table.Turn(PhaseP.Replace("c1", "c2").Replace("Phase P", "Round 2, phase P"));
+        await run.UntilAsync(() => run.Log.Any(l => l.Contains("Round 2")));
+        model.Next = _ => Calls(("end_turn", new { }));
+        model.IsUp = true;
+        await run.UntilAsync(() => model.Asked.Count == 3);
+        StringAssert.Contains(model.Asked[2].Last().Text, "Round 2");
+        Assert.DoesNotContain("don't do it twice", model.Asked[2].Last().Text);
+    }
+
+    [TestMethod]
+    public async Task Run_ModelFailsSlowly_ItsFallbackKnowsWhatCameMeanwhile()
+    {
+        var table = new FakeTable();
+        AgentRun? run = null;
+        var local = new ScriptedModel(_ =>
+        {
+            table.Turn("""{"status":"Decide","cursor":"c2","needs":[{"kind":"Announcement","message":"Rain.","isNew":true}]}""");
+            SpinWait.SpinUntil(() => run!.Log.Any(l => l.Contains("Rain.")), TimeSpan.FromSeconds(5));
+            throw new HttpRequestException("502 (Bad Gateway)");
+        }) { IsUp = false };
+        var azure = new ScriptedModel(_ => Calls(("end_turn", new { })));
+        await using var started = run = Start(table, Named("local", local), Named("azure", azure));
+
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => azure.Asked.Count == 1);
+        StringAssert.Contains(azure.Asked[0].Last().Text, "Rain.");
+    }
+
+    [TestMethod]
     public async Task Run_PhaseOverBeforeAModelIsBack_IsNotDecidedOn()
     {
         var table = new FakeTable();

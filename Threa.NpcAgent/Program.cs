@@ -40,6 +40,16 @@ public static class AgentProgram
             {
                 await runner.RunAsync(stop.Token);
             }
+            catch (Exception ex) when (ex is not (OperationCanceledException or TableKeyException))
+            {
+                log.Write($"Stopped by an unexpected error: {ex}");
+                throw;
+            }
+            catch (TableKeyException ex)
+            {
+                log.Write(ex.Message);
+                return 1;
+            }
             finally
             {
                 log.Write(Spending(runner));
@@ -50,7 +60,7 @@ public static class AgentProgram
         {
             return 0;
         }
-        catch (Exception ex) when (ex is SettingsException or TableKeyException)
+        catch (SettingsException ex)
         {
             Console.Error.WriteLine(ex.Message);
             return 1;
@@ -136,6 +146,10 @@ public static class AgentProgram
                 case ["limit", var amount] when decimal.TryParse(amount.TrimStart('$'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var limit):
                     runner.SpendLimit = limit;
                     log.Write(Spending(runner));
+                    break;
+                case ["limit"]:
+                case ["limit", var typo] when typo[0] is '-' or '$' or '.' or ',' || char.IsAsciiDigit(typo[0]):
+                    log.Write($"Type the most this run may cost in dollars, like \"limit 7.50\", or \"limit none\". {Spending(runner)}");
                     break;
                 default:
                     runner.Instruct(line);

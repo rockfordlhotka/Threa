@@ -142,12 +142,12 @@ public sealed class Decider(string systemPrompt, IReadOnlyList<TableTool> tools,
         {
             throw new ModelFailedException(timeout.IsCancellationRequested
                 ? $"{model.Name} didn't answer within {model.Timeout.TotalSeconds:0} seconds."
-                : $"{model.Name} failed: {ex.Message}", !timeout.IsCancellationRequested && IsLasting(ex), ex);
+                : $"{model.Name} failed: {string.Join(' ', ex.Message.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))}", !timeout.IsCancellationRequested && IsLasting(ex), ex);
         }
     }
 
     /// <summary>True for a request the provider doesn't take, as against one it can't serve now or a key it doesn't accept.</summary>
-    private static bool IsLasting(Exception ex) => ex switch
+    public static bool IsLasting(Exception ex) => ex switch
     {
         ClientResultException openAI => openAI.Status is 400 or 413 or 422,
         AnthropicApiException anthropic => (int)anthropic.StatusCode is 400 or 413 or 422,

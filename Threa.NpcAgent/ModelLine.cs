@@ -125,14 +125,16 @@ public sealed class ModelLine(IReadOnlyList<ChatModel> models, SpendMeter spend,
         timeout.CancelAfter(model.Timeout);
         try
         {
+            // No small token limit: a model that thinks first may need more than the answer takes
             var response = await model.Client.GetResponseAsync([new ChatMessage(ChatRole.User, "Answer with OK.")],
-                new ChatOptions { MaxOutputTokens = 64 }, timeout.Token);
+                new ChatOptions { MaxOutputTokens = model.MaxOutputTokens }, timeout.Token);
             spend.Add(model, response.Usage);
             return true;
         }
-        catch (Exception) when (!stop.IsCancellationRequested)
+        catch (Exception ex) when (!stop.IsCancellationRequested)
         {
-            return false;
+            // One that turns the question down is there
+            return !timeout.IsCancellationRequested && Decider.IsLasting(ex);
         }
     }
 

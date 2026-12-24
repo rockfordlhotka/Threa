@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Threa.NpcAgent;
 
 /// <summary>
@@ -14,28 +16,47 @@ public static class SafePlay
         {
             if (Answers(need) is not { } answers || !tools.TryGetValue(answers.Tool, out var tool))
                 continue;
-            var results = await Task.WhenAll(answers.Calls.Select(async arguments =>
+            var plays = await Task.WhenAll(answers.Calls.Select(async arguments =>
             {
+                bool IsThis(string calledTool, string calledArguments) =>
+                    calledTool == answers.Tool && answers.Keys.All(key => HasValue(calledArguments, key, arguments[key]));
+
                 // The model may have answered it before it broke off
-                if (desk.TakeAnswered(answers.Tool, arguments, answers.Key))
-                    return null;
-                var result = await desk.CallAsync(tool, arguments, cancellationToken, remember: false);
+                if (desk.Settled.Concat(inbox.Outcomes).Any(o => !o.Result.CameToNothing && IsThis(o.Tool, o.Arguments)))
+                    return (IsAnswered: true, Play: null);
+                // What the GM is looking at may still be rejected
+                if (desk.Waiting.Any(w => IsThis(w.Tool, w.Arguments)))
+                    return (IsAnswered: false, Play: null);
+                var result = await desk.CallAsync(tool, arguments, cancellationToken);
                 var text = $"{answers.Tool} {ProposalDesk.Describe(arguments)}";
                 log($"  {text} (playing safe){(result.IsError ? $" - refused: {result.Text}" : "")}");
-                return $"{text}: {result.Text}";
+                // There is nothing safer to try when this comes to nothing
+                return (IsAnswered: true, Play: (string?)$"{text}: {result.Text}");
             }));
-            inbox.PlayedSafe(need, results.OfType<string>());
+            inbox.PlayedSafe(plays.Select(p => p.Play).OfType<string>());
+            if (!plays.All(p => p.IsAnswered))
+                continue;
+            inbox.Remove(need);
+            desk.Forget(o => answers.Calls.Any(c => o.Tool == answers.Tool && answers.Keys.All(key => HasValue(o.Arguments, key, c[key]))));
         }
     }
 
-    private static (string Tool, string Key, IReadOnlyList<Dictionary<string, object?>> Calls)? Answers(TurnNeed need) => need switch
+    /// <summary>True when the call was about one of the need's NPCs, or about its attack.</summary>
+    public static bool IsAbout(ProposalOutcome call, TurnNeed need) =>
+        (need.InteractionId is not null && HasValue(call.Arguments, "interactionId", need.InteractionId))
+        || Npcs(need).Any(id => HasValue(call.Arguments, "npcId", id));
+
+    private static bool HasValue(string arguments, string key, object? value) =>
+        string.Equals(JsonNode.Parse(arguments)?[key]?.ToString(), value?.ToString(), StringComparison.OrdinalIgnoreCase);
+
+    private static (string Tool, string[] Keys, IReadOnlyList<Dictionary<string, object?>> Calls)? Answers(TurnNeed need) => need switch
     {
         { Kind: "Attacked", InteractionId: { } attack } =>
-            ("defend", "interactionId", [new() { ["interactionId"] = attack, ["defense"] = "Passive" }]),
+            ("defend", ["interactionId"], [new() { ["interactionId"] = attack, ["defense"] = "Passive" }]),
         { Kind: "BuyBackCall" } =>
-            ("buy_back_time", "npcId", [.. Npcs(need).Select(id => new Dictionary<string, object?> { ["npcId"] = id, ["phases"] = 0 })]),
+            ("buy_back_time", ["npcId"], [.. Npcs(need).Select(id => new Dictionary<string, object?> { ["npcId"] = id, ["phases"] = 0 })]),
         { Kind: "RollCall", CallId: { } call } =>
-            ("answer_roll_call", "npcId", [.. Npcs(need).Select(id => new Dictionary<string, object?> { ["callId"] = call, ["npcId"] = id })]),
+            ("answer_roll_call", ["callId", "npcId"], [.. Npcs(need).Select(id => new Dictionary<string, object?> { ["callId"] = call, ["npcId"] = id })]),
         _ => null,
     };
 

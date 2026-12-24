@@ -228,18 +228,22 @@ public sealed class AgentRunner
         {
             await WaitForArrivalAsync(tryAgainIn, cancellationToken);
             await Task.Delay(_pace.Settle, cancellationToken);
-            while (_arrivals.Reader.TryRead(out var arrive))
-                arrive(inbox);
+            TakeArrivals();
             tryAgainIn = Timeout.InfiniteTimeSpan;
             if (!inbox.CallsForDecision)
+            {
+                NothingLeft();
                 continue;
+            }
 
             var refused = false;
             try
             {
                 var decided = false;
-                foreach (var model in _models.Available)
+                HashSet<ChatModel> asked = [];
+                while (inbox.CallsForDecision && _models.Available.FirstOrDefault(m => !asked.Contains(m)) is { } model)
                 {
+                    asked.Add(model);
                     // The GM's word may take several steps, each waiting for the one before to be approved
                     desk.FollowsInstruction = inbox.Instructions.Count > 0 || inbox.Outcomes.Any(o => o.FollowUp);
                     try
@@ -255,13 +259,19 @@ public sealed class AgentRunner
                         // One that refused this may well do the next thing
                         if (!ex.IsLasting)
                             _models.Failed(model);
+                        // It may have taken its time to fail, and the table didn't wait
+                        TakeArrivals();
                     }
                 }
                 if (decided)
                 {
-                    refusals = 0;
                     playingSafe = false;
                     Done();
+                    continue;
+                }
+                if (!inbox.CallsForDecision)
+                {
+                    NothingLeft();
                     continue;
                 }
 
@@ -280,22 +290,39 @@ public sealed class AgentRunner
             }
 
             // A model that is down says when it is back; one that is there and refuses is asked a few times
-            if (!refused || !inbox.CallsForDecision)
-                continue;
+            if (!inbox.CallsForDecision)
+                NothingLeft();
+            else if (refused)
+                tryAgainIn = CountRefusal();
+        }
+
+        TimeSpan CountRefusal()
+        {
             if (++refusals < MaxRefusals)
-            {
-                tryAgainIn = _pace.ModelWait(refusals);
-                continue;
-            }
+                return _pace.ModelWait(refusals);
             _log("Giving up on this one: the NPCs do nothing about it.");
-            refusals = 0;
             Done();
+            return Timeout.InfiniteTimeSpan;
+        }
+
+        void TakeArrivals()
+        {
+            while (_arrivals.Reader.TryRead(out var arrive))
+                arrive(inbox);
+            var past = inbox.TakePast();
+            desk.Forget(call => past.Any(need => SafePlay.IsAbout(call, need)));
         }
 
         void Done()
         {
             inbox.Clear();
-            desk.ForgetSettled();
+            NothingLeft();
+        }
+
+        void NothingLeft()
+        {
+            refusals = 0;
+            desk.Forget(_ => true);
         }
     }
 

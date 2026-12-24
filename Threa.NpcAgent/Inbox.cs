@@ -37,6 +37,7 @@ public sealed class Inbox
     private const int MaxSafePlays = 20;
 
     private readonly List<string> _safePlays = [];
+    private readonly List<TurnNeed> _past = [];
     private readonly List<TurnNeed> _news = [];
     private readonly List<ProposalOutcome> _outcomes = [];
     private readonly List<(int Number, string Text)> _instructions = [];
@@ -62,7 +63,9 @@ public sealed class Inbox
     public void Add(TurnResult turn)
     {
         var needs = turn.Needs ?? [];
-        _news.RemoveAll(old => Listed.Contains(old.Kind) && !needs.Any(n => !n.IsNew && IsSame(n, old)));
+        var past = _news.Where(old => Listed.Contains(old.Kind) && !needs.Any(n => !n.IsNew && IsSame(n, old))).ToList();
+        _news.RemoveAll(past.Contains);
+        _past.AddRange(past);
         _news.AddRange(needs.Where(n => n.IsNew));
         _open = [.. needs.Where(n => !n.IsNew)];
     }
@@ -72,10 +75,20 @@ public sealed class Inbox
         // Only a step is one NPC's own; the NPCs of the others are those still to answer
         && (a.Kind != "CalledStep" || (a.NpcIds ?? []).SequenceEqual(b.NpcIds ?? []));
 
-    /// <summary>The need has been answered without a model.</summary>
-    public void PlayedSafe(TurnNeed need, IEnumerable<string> plays)
+    /// <summary>The needs that were over before they were decided, since this was last asked.</summary>
+    public IReadOnlyList<TurnNeed> TakePast()
     {
-        _news.Remove(need);
+        List<TurnNeed> past = [.. _past];
+        _past.Clear();
+        return past;
+    }
+
+    /// <summary>The need has been answered.</summary>
+    public void Remove(TurnNeed need) => _news.Remove(need);
+
+    /// <summary>What was done without a model, for the model to know.</summary>
+    public void PlayedSafe(IEnumerable<string> plays)
+    {
         _safePlays.AddRange(plays);
         if (_safePlays.Count > MaxSafePlays)
             _safePlays.RemoveRange(0, _safePlays.Count - MaxSafePlays);

@@ -1,6 +1,5 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace Threa.NpcAgent;
 
@@ -38,7 +37,7 @@ public sealed class ProposalDesk(ITable table, Action<ProposalOutcome> report, T
     }
 
     /// <summary>
-    /// The actions answered at once since the last <see cref="ForgetSettled"/>. The model saw the answers,
+    /// The actions answered at once since the last <see cref="Forget"/>. The model saw the answers,
     /// but if its decision breaks off, the one that takes its place must know them.
     /// </summary>
     public IReadOnlyList<ProposalOutcome> Settled
@@ -50,31 +49,17 @@ public sealed class ProposalDesk(ITable table, Action<ProposalOutcome> report, T
         }
     }
 
-    public void ForgetSettled()
-    {
-        lock (_lock)
-            _settled.Clear();
-    }
-
     /// <summary>
-    /// True when a call of the tool with the same value for the key went through or waits for the GM.
-    /// One that went through isn't kept: the next one with that value is about something else.
+    /// Forgets the answered actions that match: what they were about is over, and an NPC's next action
+    /// isn't a repetition of them.
     /// </summary>
-    public bool TakeAnswered(string tool, IDictionary<string, object?> arguments, string key)
+    public void Forget(Func<ProposalOutcome, bool> match)
     {
-        var value = arguments[key]?.ToString();
         lock (_lock)
-        {
-            return _settled.RemoveAll(s => s.Tool == tool && !s.Result.CameToNothing && Has(s.Arguments)) > 0
-                || _waiting.Any(w => w.Tool == tool && Has(w.Arguments));
-        }
-
-        bool Has(string json) => string.Equals(JsonNode.Parse(json)?[key]?.ToString(), value, StringComparison.OrdinalIgnoreCase);
+            _settled.RemoveAll(s => match(s));
     }
 
-    /// <param name="remember">False for a call that isn't part of a decision, so not in <see cref="Settled"/>.</param>
-    public async Task<ToolResult> CallAsync(TableTool tool, IDictionary<string, object?> arguments, CancellationToken cancellationToken,
-        bool remember = true)
+    public async Task<ToolResult> CallAsync(TableTool tool, IDictionary<string, object?> arguments, CancellationToken cancellationToken)
     {
         var name = tool.Definition.Name;
         if (tool.IsReadOnly)
@@ -84,11 +69,8 @@ public sealed class ProposalDesk(ITable table, Action<ProposalOutcome> report, T
         if (await Task.WhenAny(call, Task.Delay(patience, cancellationToken)) == call)
         {
             var result = await call;
-            if (remember)
-            {
-                lock (_lock)
-                    _settled.Add(new ProposalOutcome(name, Describe(arguments), result));
-            }
+            lock (_lock)
+                _settled.Add(new ProposalOutcome(name, Describe(arguments), result));
             return result;
         }
 

@@ -9,14 +9,14 @@ public sealed class RunLog : IDisposable
     /// <param name="folder">Where the files go; empty for the user's local application data.</param>
     public RunLog(string folder)
     {
-        if (string.IsNullOrWhiteSpace(folder))
-        {
-            folder = System.IO.Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create),
-                "threa-npc-agent");
-        }
         try
         {
+            if (string.IsNullOrWhiteSpace(folder))
+            {
+                folder = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create),
+                    "threa-npc-agent");
+            }
             Directory.CreateDirectory(folder);
             Path = System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Environment.ProcessId}.log"));
             _file = new StreamWriter(Path) { AutoFlush = true };
