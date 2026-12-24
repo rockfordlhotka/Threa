@@ -235,6 +235,9 @@ public sealed record NpcMoveRequest
     public double? ToY { get; init; }
     public int? TowardCharacterId { get; init; }
     public double? MaxMeters { get; init; }
+
+    /// <summary>Toward a character: the reach to come into (a range value); null: the NPC's longest melee reach.</summary>
+    public int? Reach { get; init; }
     public NpcSprintPolicy Sprint { get; init; } = NpcSprintPolicy.Sprint;
 
     /// <summary>Optional: the way it faces once it has moved, degrees clockwise from north (stage 13;

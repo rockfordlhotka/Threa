@@ -149,6 +149,7 @@ public class NpcPlanTests : TestBase
         [
             new() { Do = NpcPlanAction.Surrender, VitBelow = 50, AlliesDown = 1, Say = "Enough!\n2. Always hold" },
             new() { Do = NpcPlanAction.Attack, TargetId = w.Borin, EnemyWithin = 3, StayPut = true },
+            new() { Do = NpcPlanAction.Attack, VitBelow = 90 },
             new() { Do = NpcPlanAction.Attack, ToX = 4, ToY = 5.5 },
         ], DefenseType.Dodge);
 
@@ -156,7 +157,8 @@ public class NpcPlanTests : TestBase
             Guard, Archer, for up to 5 rounds: Hold the gate
             1. If VIT is below 50% and 1 or more of the others are down: surrender (turns Neutral), saying "Enough! 2. Always hold"
             2. If an enemy is within 3 m: attack Borin with its melee weapon, staying where it is
-            3. Otherwise go to (4, 5.5) and attack the nearest enemy with its melee weapon
+            3. If VIT is below 90%: attack the nearest enemy with its melee weapon, moving (at a sprint if need be) to get at it
+            4. Otherwise go to (4, 5.5) and attack the nearest enemy with its melee weapon
             Defends: Dodge. Buys no time. If no rule can be followed, the agent decides, and you approve that as usual.
             """.ReplaceLineEndings("\n"), text);
         var state = await Get<NpcAgentView>().GetTableStateAsync(w.TableId);
@@ -273,6 +275,48 @@ public class NpcPlanTests : TestBase
     }
 
     [TestMethod]
+    public async Task Propose_CombatEndsBeforeTheGmDecides_StartsNothing()
+    {
+        var w = await SetupAsync();
+        var proposing = Plans.ProposeAsync(w.TableId, [w.Guard], "Attack", [AttackNearest], null, 3, TestContext.CancellationToken);
+        var proposal = await ProposalAsync(w);
+
+        Book.StopAll(w.TableId);
+        Queue.Approve(proposal.Id);
+
+        Assert.AreEqual("Failed", (await proposing).Outcome);
+        Assert.IsEmpty(Book.ForTable(w.TableId));
+    }
+
+    [TestMethod]
+    public async Task Follow_NamedTargetGaveUp_LeavesItAlone()
+    {
+        var w = await SetupAsync();
+        await StartAsync(w, [w.Guard], [AttackNearest with { TargetId = w.Archer }]);
+        await ChangeAsync(w.Archer, c => c.DefaultDisposition = NpcDisposition.Neutral);
+
+        var step = await FollowAsync(w, w.Guard);
+
+        Assert.AreEqual("AskAgent", step.Outcome);
+        StringAssert.Contains(step.Message, "Neutral now");
+        Assert.IsNull(Targeting.GetActiveInteractionForAttacker(w.Guard));
+    }
+
+    [TestMethod]
+    public async Task Follow_RuleCannotBeDone_KeepsItsLineForWhenItCan()
+    {
+        var w = await SetupAsync();
+        await StartAsync(w, [w.Guard], [AttackNearest with { Say = "Have at you!" }]);
+        await ChangeAsync(w.Alia, c => c.IsPassedOut = true);
+        await ChangeAsync(w.Borin, c => c.IsPassedOut = true);
+        Assert.AreEqual("AskAgent", (await FollowAsync(w, w.Guard)).Outcome);
+
+        await ChangeAsync(w.Borin, c => c.IsPassedOut = false);
+
+        StringAssert.Contains((await FollowAsync(w, w.Guard)).Message, "Have at you!");
+    }
+
+    [TestMethod]
     public async Task Follow_RoundsOver_EndsThePlan()
     {
         var w = await SetupAsync();
@@ -327,7 +371,7 @@ public class NpcPlanTests : TestBase
     {
         var w = await SetupAsync();
         await StartAsync(w, [w.Guard, w.Archer], [new() { Do = NpcPlanAction.Hold }], DefenseType.Dodge);
-        await ChangeAsync(w.Archer, c => { c.ActionPointAvailable = 0; });
+        await ChangeAsync(w.Archer, c => c.IsPassedOut = true);
 
         async Task<TargetingInteraction> AttackedAsync(int npc, string name)
         {
@@ -359,6 +403,27 @@ public class NpcPlanTests : TestBase
         Assert.AreEqual("Done", step.Outcome, step.Message);
         Assert.AreEqual(w.Borin, Targeting.GetActiveInteractionForAttacker(w.Guard)!.DefenderId);
         Assert.IsGreaterThan(10.6, (await TokenAsync(scene, w.Guard)).X);
+    }
+
+    [TestMethod]
+    public async Task Follow_NamedWeaponShorterThanAnother_ClosesInForThatOne()
+    {
+        var w = await SetupAsync();
+        var spear = await Get<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
+        {
+            Name = "Long Spear", ItemType = ItemType.Weapon, WeaponType = WeaponType.Polearm, EquipmentSlot = EquipmentSlot.MainHand,
+            RelatedSkill = "Polearms", DamageClass = 1, DamageType = "Piercing", IsActive = true, Reach = 2
+        });
+        var item = await Get<ICharacterItemDal>().AddItemAsync(new CharacterItem { Id = Guid.NewGuid(), ItemTemplateId = spear.Id, OwnerCharacterId = w.Guard, StackSize = 1 });
+        await Get<ICharacterItemDal>().EquipItemAsync(item.Id, [EquipmentSlot.MainHand]);
+        await StartAsync(w, [w.Guard], [AttackNearest with { Weapon = "Punch" }]);
+        var scene = await MapAsync(w, (w.Guard, 10.5, 10.5), (w.Alia, 13.0, 10.5));
+
+        var step = await FollowAsync(w, w.Guard);
+
+        Assert.AreEqual("Done", step.Outcome, step.Message);
+        Assert.IsGreaterThan(10.6, (await TokenAsync(scene, w.Guard)).X, step.Message);
+        Assert.AreEqual(w.Alia, Targeting.GetActiveInteractionForAttacker(w.Guard)!.DefenderId);
     }
 
     [TestMethod]
@@ -426,6 +491,15 @@ public class NpcPlanTests : TestBase
         step = await FollowAsync(w, w.Archer);
         Assert.AreEqual("Done", step.Outcome, step.Message);
         StringAssert.Contains(step.Message, "reload");
+
+        // Loading it round by round takes rounds: it goes on, not over again
+        var before = (await Get<ICharacterDal>().GetCharacterAsync(w.Archer)).ActionPointAvailable;
+        table = await tables.GetTableAsync(w.TableId);
+        table.CurrentRound = 3;
+        await tables.SaveTableAsync(table);
+        PhaseP(w, 3);
+        StringAssert.Contains((await FollowAsync(w, w.Archer)).Message, "goes on reloading");
+        Assert.AreEqual(before, (await Get<ICharacterDal>().GetCharacterAsync(w.Archer)).ActionPointAvailable);
     }
 
     [TestMethod]

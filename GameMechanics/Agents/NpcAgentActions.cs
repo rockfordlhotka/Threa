@@ -347,11 +347,20 @@ public class NpcAgentActions
         return options.MeleeWeapons.Select(w => w.Name).Concat(options.RangedWeapons.Select(w => w.Name)).Distinct().ToList();
     }
 
-    /// <summary>Whether an NPC's weapon of that name is a ranged one.</summary>
-    internal async Task<bool> IsRangedWeaponAsync(Guid tableId, int npcId, string weapon)
+    /// <summary>How far an NPC's melee weapon of that name reaches (a range value); null for a ranged weapon.</summary>
+    internal async Task<int?> MeleeReachOfAsync(Guid tableId, int npcId, string weapon)
     {
         var (npc, _) = await FetchNpcAsync(tableId, npcId);
-        return (await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal)).FindRangedWeapon(weapon) != null;
+        var options = await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal);
+        return options.FindRangedWeapon(weapon) != null ? null : options.FindMeleeWeapon(weapon)?.Reach ?? GameRules.MeleeReach;
+    }
+
+    /// <summary>Whether an NPC is in the middle of loading a weapon round by round (null: any weapon).</summary>
+    internal async Task<bool> IsReloadingAsync(Guid tableId, int npcId, string? weapon)
+    {
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        return npc.GetConcentrationType() == "MagazineReload"
+            && (weapon is null || npc.GetConcentrationEffect()!.Name.Equals($"Reloading {weapon}", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -3498,7 +3507,7 @@ public class NpcAgentActions
             throw new AgentActionException($"Character {targetId} isn't at this table.");
         var cost = costType ?? ActionCost.DefaultType(npc.ActionPoints.Available, npc.Fatigue.Value);
         var plan = await _npcMap.PlanMoveAsync(tableId, npcId, npc.Name, request,
-            kind => CombatService.SprintRefusal(npc, kind, ActionCost.For(cost)), await LongestReachAsync(npcId));
+            kind => CombatService.SprintRefusal(npc, kind, ActionCost.For(cost)), request.Reach ?? await LongestReachAsync(npcId));
         if (plan.Refusal is { } refusal)
             throw new AgentActionException(refusal);
         return (npc, plan, cost);

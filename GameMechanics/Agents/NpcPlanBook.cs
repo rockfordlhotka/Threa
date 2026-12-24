@@ -29,21 +29,34 @@ public class NpcPlanBook
 
     private readonly object _lock = new();
     private readonly List<Entry> _entries = [];
+    private readonly Dictionary<Guid, int> _combatsEnded = [];
 
     /// <summary>Raised (outside the lock) with the table id whenever a table's plans change.</summary>
     public event Action<Guid>? Changed;
 
+    /// <summary>How many combats have ended at the table: a plan proposed before the last end is too late.</summary>
+    public int CombatsEnded(Guid tableId)
+    {
+        lock (_lock)
+            return _combatsEnded.GetValueOrDefault(tableId);
+    }
+
     /// <summary>Starts an approved plan. Its NPCs leave the plans they followed.</summary>
     /// <param name="text">The plan as the GM approved it.</param>
-    public void Start(NpcPlan plan, string text)
+    /// <param name="combatsEnded"><see cref="CombatsEnded"/> when it was proposed.</param>
+    /// <returns>False when a combat has ended since, so the plan was for that one.</returns>
+    public bool Start(NpcPlan plan, string text, int combatsEnded)
     {
         lock (_lock)
         {
+            if (_combatsEnded.GetValueOrDefault(plan.TableId) != combatsEnded)
+                return false;
             foreach (var npc in plan.Npcs)
                 LeaveLocked(plan.TableId, npc.Id);
             _entries.Add(new Entry(plan, text));
         }
         Changed?.Invoke(plan.TableId);
+        return true;
     }
 
     /// <summary>The plan an NPC follows, or null.</summary>
@@ -83,6 +96,7 @@ public class NpcPlanBook
     {
         lock (_lock)
         {
+            _combatsEnded[tableId] = _combatsEnded.GetValueOrDefault(tableId) + 1;
             if (_entries.RemoveAll(e => e.Plan.TableId == tableId) == 0)
                 return;
         }

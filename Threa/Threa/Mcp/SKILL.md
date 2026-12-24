@@ -209,6 +209,7 @@ propose_plan({ "npcIds": [12, 13], "goal": "Hold the door", "defense": "Dodge", 
   `Surrender` (it turns Neutral and leaves the plan) or `AskAgent` (you decide that turn).
 - Conditions: `vitBelow` and `fatBelow` (percent; VIT is real injury, FAT also falls with the NPC's own
   actions), `enemyWithin` (meters), `enemySeen`, `outOfAmmo`, `alliesDown`, `afterRounds`.
+- An NPC named as `targetId` is left alone once it changes sides or gives up. A reload under way goes on.
 - Give NPCs with different weapons plans of their own. `say` is said once in the whole plan.
 - `get_table_state` shows the `Plan` an NPC follows. When a need names such an NPC, call `follow_plan`
   for it instead of deciding. `AskAgent` or `NoPlan` in the answer: decide as usual.

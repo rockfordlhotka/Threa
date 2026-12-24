@@ -793,6 +793,8 @@ deciding (and the GM approving) each. An agent proposes a **plan** for one or mo
 - **The agent is asked again** when no rule can be followed, when a rule says so (`AskAgent`), and when the plan
   ends: its rounds are over, combat ends, the GM stops it on the table page (**NPC Plans in Play**), or for an NPC
   that changed sides. An NPC that can't pay for any action just holds.
+- **Approved for what the GM saw**: an NPC named as a target is left alone once it changes sides, and a plan approved
+  after the combat it was proposed in has ended doesn't start.
 - **Once a phase**: `follow_plan` can be called again after a lost connection without acting twice.
 - **In memory** (`NpcPlanBook`), as the proposals are: a server restart ends the plans, and the agent decides again.
 - Judgment calls ("is this threat credible?") would suit a small decision model as a further condition; not built.

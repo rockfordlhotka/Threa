@@ -338,16 +338,62 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task Run_NewInstruction_ComesBeforeThePlan()
+    public async Task Run_NewInstruction_ComesBeforeThePlansOfThoseItLeavesAlone()
+    {
+        var table = TableWithPlans(_ => """{"outcome":"AskAgent","message":"No rule fits."}""");
+        var followedWhenAsked = -1;
+        var model = new ScriptedModel(_ =>
+        {
+            if (followedWhenAsked < 0)
+                followedWhenAsked = table.CallsOf(PlanPlay.FollowTool).Count;
+            return Calls(("say", new { npcId = 13, text = "Aye!" }), ("move", new { npcId = 12, toward = 7 }), ("end_turn", new { }));
+        });
+        await using var run = Start(table, model);
+
+        run.Runner.Instruct("Guard 12, come here.");
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => model.Asked.Count == 2);
+
+        Assert.AreEqual(0, followedWhenAsked);
+        // 12 has done what the GM asked; saying something isn't 13's turn
+        Assert.AreEqual(13, table.CallsOf(PlanPlay.FollowTool).Single()["npcId"]);
+        StringAssert.Contains(model.Asked[1].Last().Text, "NpcIds: 13.");
+    }
+
+    [TestMethod]
+    public async Task Run_NewInstructionAndNoModel_PlansGoOn()
     {
         var table = TableWithPlans(_ => """{"outcome":"Done","message":"Attacks Bram."}""");
+        await using var run = Start(table, new ScriptedModel(Down) { IsUp = false });
+
+        run.Runner.Instruct("Fall back.");
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => table.CallsOf(PlanPlay.FollowTool).Count == 2);
+    }
+
+    [TestMethod]
+    public async Task Run_AttackedWhileOthersFollowTheirPlan_IsAnsweredByThePlanToo()
+    {
+        var acting = new TaskCompletionSource<ToolResult>();
+        var table = new FakeTable
+        {
+            ["get_table_state"] = _ => Task.FromResult(new ToolResult(false, PlansState)),
+            [PlanPlay.FollowTool] = arguments => arguments.ContainsKey("interactionId") || !Equals(arguments["npcId"], 13)
+                ? Task.FromResult(new ToolResult(false, """{"outcome":"Done","message":"Dodges."}"""))
+                : acting.Task,
+        };
         var model = new ScriptedModel(_ => Calls(("end_turn", new { })));
         await using var run = Start(table, model);
 
-        run.Runner.Instruct("Stop fighting.");
         table.Turn(PhaseP);
-        await run.UntilAsync(() => model.Asked.Any(a => a.Last().Text.Contains("Phase P.")));
-        Assert.IsEmpty(table.CallsOf(PlanPlay.FollowTool));
+        await run.UntilAsync(() => table.CallsOf(PlanPlay.FollowTool).Count == 2);
+        table.Turn("""{"status":"Decide","cursor":"c2","needs":[{"kind":"Attacked","message":"Bram attacks.","npcIds":[12],"interactionId":"i-1","isNew":true}]}""");
+        await run.UntilAsync(() => table.CallsOf(AgentRunner.WaitTool).Count == 3);
+        acting.SetResult(new ToolResult(false, """{"outcome":"AskAgent","message":"No rule fits."}"""));
+
+        await run.UntilAsync(() => table.CallsOf(PlanPlay.FollowTool).Count == 3);
+        Assert.AreEqual("i-1", table.CallsOf(PlanPlay.FollowTool)[2]["interactionId"]);
+        Assert.IsFalse(model.Asked.Any(a => a.Last().Text.Contains("InteractionId: i-1")));
     }
 
     private const string Fight = """

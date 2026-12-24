@@ -243,8 +243,7 @@ public sealed class AgentRunner
             try
             {
                 desk.FollowsInstruction = false;
-                await PlanPlay.PlayAsync(inbox, desk, _table, tools, _pace.PlanPatience, _log, cancellationToken);
-                TakeArrivals();
+                await FollowPlansAsync(modelIsDown: false);
                 if (!inbox.CallsForDecision)
                 {
                     NothingLeft();
@@ -273,12 +272,20 @@ public sealed class AgentRunner
                             _models.Failed(model);
                         // It may have taken its time to fail, and the table didn't wait
                         TakeArrivals();
+                        await FollowPlansAsync(modelIsDown: false);
                     }
                 }
                 if (decided)
                 {
                     playingSafe = false;
+                    // An instruction came before the plans; those it left alone still have their turn
+                    var left = inbox.Instructions.Count > 0 ? PlanPlay.LeftBy(inbox, desk) : [];
                     Done();
+                    if (left.Count > 0)
+                    {
+                        inbox.ClearBut(left);
+                        tryAgainIn = TimeSpan.Zero;
+                    }
                     continue;
                 }
                 if (!inbox.CallsForDecision)
@@ -291,6 +298,7 @@ public sealed class AgentRunner
                     _log("No model has decided this: the NPCs play safe (passive defenses, no buy-backs, plain called rolls) until one does.");
                 playingSafe = true;
                 desk.FollowsInstruction = false;
+                await FollowPlansAsync(modelIsDown: true);
                 await SafePlay.PlayAsync(inbox, desk, tools, _log, cancellationToken);
             }
             catch (TableUnavailableException)
@@ -306,6 +314,13 @@ public sealed class AgentRunner
                 NothingLeft();
             else if (refused)
                 tryAgainIn = CountRefusal();
+        }
+
+        // What comes up while the NPCs follow their plans may be for their plans too
+        async Task FollowPlansAsync(bool modelIsDown)
+        {
+            while (await PlanPlay.PlayAsync(inbox, desk, _table, tools, _pace.PlanPatience, _log, modelIsDown, cancellationToken))
+                TakeArrivals();
         }
 
         TimeSpan CountRefusal()

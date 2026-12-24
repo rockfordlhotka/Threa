@@ -87,11 +87,13 @@ public sealed class Inbox
     public void Remove(TurnNeed need) => _news.Remove(need);
 
     /// <summary>These NPCs have answered the need by their plan; the others are the model's to decide for.</summary>
-    public void PlayedByPlan(TurnNeed need, IReadOnlyList<int> npcIds)
+    /// <param name="handedBack">The NPCs whose plan leaves it to the model.</param>
+    public void PlayedByPlan(TurnNeed need, IReadOnlyList<int> npcIds, IReadOnlyList<int> handedBack)
     {
         var at = _news.IndexOf(need);
-        List<int> left = [.. (need.NpcIds ?? []).Except(npcIds)];
-        if (left.Count == 0 && npcIds.Count > 0)
+        // The model has decided for those without a plan already
+        List<int> left = need.IsForPlansOnly ? [.. handedBack] : [.. (need.NpcIds ?? []).Except(npcIds)];
+        if (left.Count == 0 && (npcIds.Count > 0 || need.IsForPlansOnly))
             _news.RemoveAt(at);
         else
             _news[at] = need with
@@ -119,6 +121,13 @@ public sealed class Inbox
     {
         _news.RemoveAll(n => !Events.Contains(n.Kind));
         _open = [];
+    }
+
+    /// <summary>All has been decided but these, which the NPCs' plans are to answer.</summary>
+    public void ClearBut(IReadOnlyList<TurnNeed> forPlans)
+    {
+        Clear();
+        _news.AddRange(forPlans.Select(n => n with { IsForPlansOnly = true }));
     }
 
     public void Clear()

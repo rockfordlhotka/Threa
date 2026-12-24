@@ -104,6 +104,9 @@ public sealed record NpcPlan
     /// <summary>In order: the first that holds and can be done is what an NPC does.</summary>
     public required IReadOnlyList<NpcPlanRule> Rules { get; init; }
 
+    /// <summary>The NPCs its rules name as targets, and the side each was on when the plan was proposed.</summary>
+    public IReadOnlyDictionary<int, NpcDisposition> TargetNpcs { get; init; } = new Dictionary<int, NpcDisposition>();
+
     /// <summary>How it defends (Passive when it can't); null: as its stance says, else Passive.</summary>
     public DefenseType? Defense { get; init; }
 
@@ -148,7 +151,7 @@ public sealed record NpcPlan
                 (post != null ? $"go to {post} and " : "") +
                 $"attack {(rule.TargetId is { } id ? nameOf(id) : "the nearest enemy")} " +
                 $"with {rule.Weapon ?? "its melee weapon"}" +
-                (post == null && rule.StayPut ? ", staying where it is" : ""),
+                (post != null ? "" : rule.StayPut ? ", staying where it is" : ", moving (at a sprint if need be) to get at it"),
             NpcPlanAction.Move => $"move to {post}",
             NpcPlanAction.Flee => "flee from the nearest enemy",
             NpcPlanAction.Hold => "hold",

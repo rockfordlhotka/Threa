@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -13,21 +14,47 @@ public static class PlanPlay
 
     private static readonly HashSet<string> Planned = new(StringComparer.Ordinal) { "NpcPhase", "BuyBackCall", "BuyForwardCall", "Attacked" };
 
+    private static bool IsToFollow(TurnNeed need) => Planned.Contains(need.Kind) && !need.IsPlanAsked;
+
+    /// <summary>
+    /// What the NPCs' plans may still answer once the model has acted on an instruction: the needs of the
+    /// NPCs it did nothing for. One it has proposed a new plan for waits for that.
+    /// </summary>
+    public static IReadOnlyList<TurnNeed> LeftBy(Inbox inbox, ProposalDesk desk)
+    {
+        List<(string Tool, string Arguments)> calls =
+            [.. desk.Waiting, .. desk.Settled.Where(o => !o.Result.CameToNothing).Select(o => (o.Tool, o.Arguments))];
+        calls.RemoveAll(c => c.Tool == "say");
+        return [.. inbox.News.Where(IsToFollow)
+            .Where(n => n.InteractionId is null || !calls.Any(c => JsonNode.Parse(c.Arguments)?["interactionId"]?.ToString() == n.InteractionId))
+            .Select(n => n with { NpcIds = [.. (n.NpcIds ?? []).Where(id => !calls.Any(c => Names(c.Arguments, id)))] })
+            .Where(n => n.NpcIds!.Count > 0)];
+    }
+
+    private static bool Names(string arguments, int npcId)
+    {
+        var call = JsonNode.Parse(arguments);
+        var id = npcId.ToString(CultureInfo.InvariantCulture);
+        return call?["npcId"]?.ToString() == id || (call?["npcIds"] is JsonArray ids && ids.Any(n => n?.ToString() == id));
+    }
+
+    /// <param name="modelIsDown">Nobody can act on a new instruction, so the plans go on in spite of it.</param>
+    /// <returns>False when there was nothing for a plan to answer.</returns>
     /// <exception cref="TableUnavailableException">Threa can't be reached.</exception>
-    public static async Task PlayAsync(Inbox inbox, ProposalDesk desk, ITable table, IReadOnlyDictionary<string, TableTool> tools,
-        TimeSpan patience, Action<string> log, CancellationToken cancellationToken)
+    public static async Task<bool> PlayAsync(Inbox inbox, ProposalDesk desk, ITable table, IReadOnlyDictionary<string, TableTool> tools,
+        TimeSpan patience, Action<string> log, bool modelIsDown, CancellationToken cancellationToken)
     {
         // What the GM has just told the agent comes before a plan made without it
-        if (inbox.Instructions.Count > 0 || !tools.TryGetValue(FollowTool, out var follow))
-            return;
-        var needs = inbox.News.Where(n => Planned.Contains(n.Kind) && !n.IsPlanAsked).ToList();
+        if ((inbox.Instructions.Count > 0 && !modelIsDown) || !tools.TryGetValue(FollowTool, out var follow))
+            return false;
+        var needs = inbox.News.Where(IsToFollow).ToList();
         if (needs.Count == 0)
-            return;
+            return false;
         var state = await table.CallAsync("get_table_state", null, cancellationToken);
         var following = state.IsError ? [] : Following(state.Text);
         foreach (var need in needs)
         {
-            List<int> played = [];
+            List<int> played = [], handedBack = [];
             // One after the other, so that they don't get in each other's way
             foreach (var id in (need.NpcIds ?? []).Where(following.Contains))
             {
@@ -37,19 +64,24 @@ public static class PlanPlay
                     var arguments = new Dictionary<string, object?> { ["npcId"] = id };
                     if (need.Kind == "Attacked")
                         arguments["interactionId"] = need.InteractionId;
-                    var result = await desk.CallAsync(follow, arguments, cancellationToken, patience);
+                    // A defense is quick or waits for somebody else: the next attack isn't to wait for it
+                    var result = await desk.CallAsync(follow, arguments, cancellationToken, need.Kind == "Attacked" ? null : patience);
                     var (outcome, message) = Read(result);
                     log($"  plan: {message}");
                     inbox.Played([$"By its plan, NPC {id}: {message}"]);
                     if (outcome is "AskAgent" or "NoPlan" || result.IsError)
+                    {
+                        handedBack.Add(id);
                         continue;
+                    }
                 }
                 played.Add(id);
             }
-            inbox.PlayedByPlan(need, played);
+            inbox.PlayedByPlan(need, played, handedBack);
         }
         // The model reads what was done above, not as calls of its own
         desk.Forget(o => o.Tool == FollowTool);
+        return true;
     }
 
     private static HashSet<int> Following(string state)

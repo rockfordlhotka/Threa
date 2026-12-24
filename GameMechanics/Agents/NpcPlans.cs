@@ -67,12 +67,15 @@ public class NpcPlans(
         await actions.RequireActiveTableAsync(tableId);
         var characters = await characterListPortal.FetchAsync(tableId);
         await CheckRulesAsync(tableId, ids, rules, characters);
+        var combatsEnded = book.CombatsEnded(tableId);
+        var targets = rules!.Select(r => r.TargetId).ToHashSet();
         var plan = new NpcPlan
         {
             TableId = tableId,
             Npcs = Members(ids, characters),
             Goal = goal,
             Rules = [.. rules!.Select(r => r with { Say = OneLine(r.Say), Weapon = OneLine(r.Weapon) })],
+            TargetNpcs = characters.Where(c => c.IsNpc && targets.Contains(c.CharacterId)).ToDictionary(c => c.CharacterId, c => c.Disposition),
             Defense = defense,
             Rounds = rounds
         };
@@ -101,7 +104,8 @@ public class NpcPlans(
         {
             return AgentActionResult.From(AgentActionOutcome.Failed, $"Approved, but the plan can't start now: {ex.Message}", proposal.Id);
         }
-        book.Start(plan, text);
+        if (!book.Start(plan, text, combatsEnded))
+            return AgentActionResult.From(AgentActionOutcome.Failed, "Approved, but the combat it was for is over.", proposal.Id);
         return AgentActionResult.From(AgentActionOutcome.Done, $"The plan is in play for {plan.NpcNames}.", proposal.Id);
     }
 
@@ -148,7 +152,8 @@ public class NpcPlans(
             book.Stop(plan);
             return AgentPlanStep.From(PlanStepOutcome.NoPlan, $"The plan's {plan.Rounds} rounds are over.");
         }
-        if (npc.IsDead || npc.IsPassedOut)
+        // Someone who is down still has an attack to answer, passively
+        if (interactionId is null && (npc.IsDead || npc.IsPassedOut))
             return AgentPlanStep.From(PlanStepOutcome.Done, $"{npc.CharacterName} is down.");
 
         var step = await actions.UnderPlanAsync(plan, async () =>
@@ -221,14 +226,13 @@ public class NpcPlans(
                 continue;
             if (rule.Do == NpcPlanAction.AskAgent)
                 return AgentPlanStep.From(PlanStepOutcome.AskAgent, $"{turn.Npc.CharacterName}'s plan leaves this turn to you (rule {i + 1}).");
-            var line = rule.Say is not null && book.TakeLine(turn.Plan, i);
             try
             {
-                // Once it has given up, it no longer follows the plan that has it say so
-                var said = line && rule.Do == NpcPlanAction.Surrender ? await SayAsync(turn, rule.Say!) : "";
                 var done = await DoAsync(rule, turn);
-                if (line && rule.Do != NpcPlanAction.Surrender)
-                    said = await SayAsync(turn, rule.Say!);
+                var said = rule.Say is not null && book.TakeLine(turn.Plan, i) ? await SayAsync(turn, rule.Say) : "";
+                // Only now: its last words are the plan's too
+                if (rule.Do == NpcPlanAction.Surrender)
+                    book.Leave(turn.Plan.TableId, turn.Npc.CharacterId);
                 return AgentPlanStep.From(PlanStepOutcome.Done, done + said);
             }
             catch (AgentActionException ex)
@@ -286,15 +290,15 @@ public class NpcPlans(
                 return Done(await actions.MoveAsync(table, id, new NpcMoveRequest { ToX = rule.ToX, ToY = rule.ToY }, null, cancel));
             case NpcPlanAction.Flee:
                 return await FleeAsync(turn);
+            case NpcPlanAction.Reload when await actions.IsReloadingAsync(table, id, rule.Weapon):
+                return $"{turn.Npc.CharacterName} goes on reloading.";
             case NpcPlanAction.Reload:
                 return Done(await actions.ReloadAsync(table, id, rule.Weapon, null, pay, cancel));
             case NpcPlanAction.Rest:
                 var ap = Math.Min(turn.Npc.ActionPoints, turn.Npc.FatMax - turn.Npc.FatValue);
                 return Done(await actions.RestAsync(table, id, Math.Max(1, ap), cancel));
             case NpcPlanAction.Surrender:
-                var done = Done(await actions.SetDispositionAsync(table, id, NpcDisposition.Neutral, "it surrenders, by its plan", cancel));
-                book.Leave(table, id);
-                return done;
+                return Done(await actions.SetDispositionAsync(table, id, NpcDisposition.Neutral, "it surrenders, by its plan", cancel));
             default:
                 return $"{turn.Npc.CharacterName} holds.";
         }
@@ -310,6 +314,9 @@ public class NpcPlans(
             throw new AgentActionException($"{npc.CharacterName} sees no enemy.");
         if (target.Character.IsDead || target.Character.IsPassedOut)
             throw new AgentActionException($"{target.Character.CharacterName} is down.");
+        // The GM approved an attack on someone of the side it was on: it may have given up since
+        if (rule.TargetId is not null && turn.Plan.TargetNpcs.TryGetValue(target.Character.CharacterId, out var side) && side != target.Character.Disposition)
+            throw new AgentActionException($"{target.Character.CharacterName} is {target.Character.Disposition} now.");
 
         var moved = "";
         if (turn.Map.OnMap)
@@ -323,15 +330,17 @@ public class NpcPlans(
             }
             else if (!rule.StayPut)
             {
-                var ranged = rule.Weapon is not null && await actions.IsRangedWeaponAsync(table, npc.CharacterId, rule.Weapon);
-                if (ranged ? target.Token is null : target.Token is not { InMeleeReach: true })
+                // Without a weapon named it strikes with whichever reaches; a named one may be shorter than that
+                var reach = rule.Weapon is null ? turn.Map.MeleeReach : await actions.MeleeReachOfAsync(table, npc.CharacterId, rule.Weapon);
+                if (target.Token is null || (reach is { } r && !(target.Token.InMeleeReach && MeleeReach.InReach(target.Token.Meters, r))))
                 {
                     // Too far to close in and strike: a sprint is its action
                     ends = target.Token is { } seen && turn.Map.Movement is { } movement
-                        && seen.Meters - turn.Map.MeleeReachMeters > movement.LeftMeters;
+                        && seen.Meters - MeleeReach.Meters(reach ?? GameRules.MeleeReach) > movement.LeftMeters;
                     move = new NpcMoveRequest
                     {
                         TowardCharacterId = target.Character.CharacterId,
+                        Reach = reach,
                         Sprint = ends ? NpcSprintPolicy.Sprint : NpcSprintPolicy.None
                     };
                 }
