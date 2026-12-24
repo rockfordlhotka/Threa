@@ -13,7 +13,11 @@ public sealed record GmInstruction(Guid Id, string Text, DateTime SentAt, bool I
 /// <param name="Model">The model that plays the NPCs.</param>
 /// <param name="Doing">What it is doing now, in a few words.</param>
 /// <param name="Message">Something it wants the GM to know.</param>
-public sealed record NpcAgentStatus(string? Model, string? Doing, string? Message, decimal? SpentUsd, decimal? SpendLimitUsd);
+public sealed record NpcAgentStatus(string? Model, string? Doing, string? Message, decimal? SpentUsd, decimal? SpendLimitUsd)
+{
+    /// <summary>When it first said <see cref="Message"/> (UTC); the desk fills it in.</summary>
+    public DateTime? MessageAt { get; init; }
+}
 
 /// <summary>A table's agent as the GM page shows it.</summary>
 /// <param name="LastSeen">When it last called (UTC); null when it hasn't since the server started.</param>
@@ -42,8 +46,11 @@ public class NpcAgentDesk
     private readonly object _lock = new();
     private readonly Dictionary<Guid, Entry> _tables = [];
 
-    /// <summary>How long an agent counts as connected between two calls.</summary>
-    public TimeSpan Grace { get; set; } = TimeSpan.FromSeconds(30);
+    /// <summary>How long an agent counts as connected after its last call: its model may be thinking.</summary>
+    public TimeSpan Grace { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>How long an agent may be silent before what it said of itself is forgotten: the next may be another.</summary>
+    public TimeSpan ForgetAfter { get; set; } = TimeSpan.FromMinutes(10);
 
     /// <summary>Raised (outside the lock) with the table id when what the GM page shows changes, except that
     /// an agent going silent raises nothing.</summary>
@@ -68,8 +75,8 @@ public class NpcAgentDesk
         {
             var table = Table(tableId);
             cameBack = !IsConnected(table);
-            if (cameBack)
-                table.Status = null; // it may be another agent now
+            if (cameBack && DateTime.UtcNow - table.LastSeen >= ForgetAfter)
+                table.Status = null;
             table.Calls++;
             table.LastSeen = DateTime.UtcNow;
         }
@@ -78,13 +85,21 @@ public class NpcAgentDesk
         return new Call(this, tableId);
     }
 
+    /// <summary>The agent has sent a request.</summary>
+    public void Note(Guid tableId) => Enter(tableId).Dispose();
+
     /// <summary>The agent says how it is, and which instructions it has carried out.</summary>
     public void Report(Guid tableId, NpcAgentStatus status, IReadOnlyCollection<Guid> done)
     {
         lock (_lock)
         {
             var table = Table(tableId);
-            table.Status = status with { Model = Cut(status.Model, 100), Doing = Cut(status.Doing, 200), Message = Cut(status.Message, MaxTextLength) };
+            var message = Cut(status.Message, MaxTextLength);
+            table.Status = status with
+            {
+                Model = Cut(status.Model, 100), Doing = Cut(status.Doing, 200), Message = message,
+                MessageAt = message is null ? null : message == table.Status?.Message ? table.Status.MessageAt : DateTime.UtcNow
+            };
             Mark(table, i => done.Contains(i.Id), i => i with { IsRead = true, IsDone = true });
             var finished = table.Instructions.Where(i => i.IsDone).ToList();
             foreach (var old in finished.Take(finished.Count - DoneShown))
@@ -114,7 +129,7 @@ public class NpcAgentDesk
         return null;
     }
 
-    /// <summary>Takes an instruction off the list. An agent that has read it may act on it all the same.</summary>
+    /// <summary>Takes an instruction off the list. An agent finds it gone the next time it waits.</summary>
     public void Remove(Guid tableId, Guid instructionId)
     {
         lock (_lock)

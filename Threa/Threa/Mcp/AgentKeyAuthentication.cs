@@ -14,7 +14,8 @@ public sealed class AgentKeyAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
-    TableAgentKeyService keys)
+    TableAgentKeyService keys,
+    NpcAgentDesk desk)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "AgentKey";
@@ -34,6 +35,7 @@ public sealed class AgentKeyAuthenticationHandler(
         var tableId = await keys.ValidateAsync(header["Bearer ".Length..].Trim());
         if (tableId is null)
             return AuthenticateResult.Fail("Unknown, revoked or replaced agent key.");
+        desk.Note(tableId.Value);
 
         var identity = new ClaimsIdentity(
             [new Claim(TableIdClaim, tableId.Value.ToString()), new Claim(ClaimTypes.Name, "npc-agent")],

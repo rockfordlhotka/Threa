@@ -51,11 +51,13 @@ public sealed class StatusReporter(ITable table, AgentStatus status, Func<int, T
                 (status, done) = (_status, [.. _done]);
             try
             {
-                await table.CallAsync(ReportTool, new Dictionary<string, object?>
+                var result = await table.CallAsync(ReportTool, new Dictionary<string, object?>
                 {
                     ["model"] = status.Model, ["doing"] = status.Doing, ["message"] = status.Message,
                     ["spentUsd"] = status.Spent, ["spendLimitUsd"] = status.SpendLimit, ["doneInstructions"] = done,
                 }, cancellationToken);
+                if (result.IsError)
+                    throw new TableUnavailableException(result.Text);
                 failures = 0;
                 lock (_lock)
                     _done.ExceptWith(done);

@@ -805,7 +805,8 @@ The GM table page has an **NPC Agent** panel while the table has an agent key: i
 of itself, and a private line to it.
 
 - **Connected** means that one of its tool calls runs now (it nearly always waits in `wait_for_npc_turn`) or ended
-  less than 30 seconds ago (`NpcAgentDesk.Enter`, from a call-tool filter). It holds for any MCP agent.
+  less than a minute ago (`NpcAgentDesk.Enter`, from a call-tool filter). A task runs on without its agent, so for
+  an agent that uses tasks its requests count instead.
 - **Status is the agent's own word** (tool `report_status`): its model, what it is doing, a message, its cost.
   `Threa.NpcAgent` reports by itself (`StatusReporter`), and its model isn't offered the tool; what the model
   says when it ends its turn is the message.
@@ -814,5 +815,6 @@ of itself, and a private line to it.
   connects later still gets it. The page shows it as waiting, read (a cursor that holds it came back) or done.
 - **Private**: it never goes to the table's log, and only the GM page can give one. Announcements, names and
   what players say stay part of the game and are no instructions.
-- **In memory**, as proposals and plans are: a server restart forgets the instructions. A running
-  `Threa.NpcAgent` still has those it has read, and reports itself again.
+- **The page shows what holds.** `Threa.NpcAgent` drops an instruction the GM removed the next time its wait returns.
+- **In memory**, as proposals and plans are: a server restart forgets the instructions, for the agent too. The
+  agent reports itself again.

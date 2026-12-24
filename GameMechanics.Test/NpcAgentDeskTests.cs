@@ -10,7 +10,7 @@ public class NpcAgentDeskTests
     private static readonly NpcAgentStatus Fine = new("local", "Waiting", null, 0.12m, 30);
 
     [TestMethod]
-    public void Connected_WhileACallRunsAndForTheGraceAfterIt()
+    public void Enter_CallRunsOrHasJustEnded_IsConnected()
     {
         var desk = new NpcAgentDesk { Grace = TimeSpan.Zero };
         var changes = 0;
@@ -32,19 +32,22 @@ public class NpcAgentDeskTests
     }
 
     [TestMethod]
-    public void Status_IsForgottenWhenAnAgentComesBack()
+    public void Enter_AfterALongSilence_ForgetsTheStatus()
     {
         var desk = new NpcAgentDesk { Grace = TimeSpan.Zero };
         using (desk.Enter(Table))
             desk.Report(Table, Fine, []);
+        desk.Note(Table); // it was only thinking
         Assert.AreEqual(Fine, desk.Get(Table).Status);
+
+        desk.ForgetAfter = TimeSpan.Zero;
 
         using (desk.Enter(Table))
             Assert.IsNull(desk.Get(Table).Status);
     }
 
     [TestMethod]
-    public void Instruct_RefusesNothingTooLongAndTooMany()
+    public void Instruct_EmptyTooLongOrTooMany_IsRefused()
     {
         var desk = new NpcAgentDesk();
         Assert.IsNotNull(desk.Instruct(Table, "  "));
@@ -58,7 +61,7 @@ public class NpcAgentDeskTests
     }
 
     [TestMethod]
-    public void Report_MarksInstructionsDoneAndKeepsTheLastFew()
+    public void Report_InstructionsDone_ShowsTheLastFew()
     {
         var desk = new NpcAgentDesk();
         for (var i = 0; i < 6; i++)

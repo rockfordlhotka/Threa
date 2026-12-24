@@ -15,7 +15,7 @@
             @StatusLine
             @if (now.Status?.Message is { } message)
             {
-                <div style="white-space: pre-line;">It says: @message</div>
+                <div style="white-space: pre-line;">It said @Ago(now.Status.MessageAt): @message</div>
             }
         </div>
         @foreach (var i in now.Instructions)
@@ -26,7 +26,7 @@
                     <span style="white-space: pre-line;">@i.Text</span>
                 </div>
                 <button class="btn btn-sm btn-link p-0" @onclick="() => Desk.Remove(TableId, i.Id)"
-                        title="@(i.IsRead && !i.IsDone ? "Remove from the list (the agent has read it, so it may still act on it)" : "Remove")">
+                        title="@(i.IsRead && !i.IsDone ? "Remove from the list (the agent drops it the next time it waits)" : "Remove")">
                     <i class="bi bi-x-lg"></i>
                 </button>
             </div>
@@ -60,7 +60,7 @@
             if (now is { IsConnected: false, LastSeen: null })
                 return "No agent has connected. What you send waits here until one does.";
             if (!now.IsConnected)
-                return $"The agent has gone; last seen {now.LastSeen:HH:mm} UTC. What you send waits here until it is back.";
+                return $"The agent has gone; last seen {Ago(now.LastSeen)}. What you send waits here until it is back.";
             if (now.Status is not { } status)
                 return "An agent is connected. It hasn't said which model it uses.";
             List<string> parts = [];
@@ -73,6 +73,13 @@
             return string.Join(" · ", parts);
         }
     }
+
+    private static string Ago(DateTime? time) => (DateTime.UtcNow - time) switch
+    {
+        null or { TotalMinutes: < 1 } => "just now",
+        { TotalHours: < 1 } ago => $"{ago.TotalMinutes:0} min ago",
+        { } ago => $"{ago.TotalHours:0} h ago"
+    };
 
     private static string Dollars(decimal amount) => string.Create(CultureInfo.InvariantCulture, $"${amount:0.00}");
 

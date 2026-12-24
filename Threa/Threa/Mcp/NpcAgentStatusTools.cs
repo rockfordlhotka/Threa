@@ -39,12 +39,15 @@ public sealed class NpcAgentStatusTools(NpcAgentDesk desk)
     private static Guid TableIdOf(RequestContext<CallToolRequestParams> request) =>
         (request.User ?? throw new McpException("The request isn't authenticated.")).GetAgentTableId();
 
-    /// <summary>The filter: while any of its calls runs, a table's agent is connected.</summary>
+    /// <summary>
+    /// The filter: while a call holds its request open, the table's agent is connected. A task runs on without
+    /// its agent, so there only the agent's requests count (<see cref="AgentKeyAuthenticationHandler"/>).
+    /// </summary>
     public static McpRequestHandler<CallToolRequestParams, CallToolResult> NotePresence(
         McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
         async (request, cancellationToken) =>
         {
-            using var call = request.User is { Identity.IsAuthenticated: true } agent
+            using var call = request.User is { Identity.IsAuthenticated: true } agent && !NpcAgentCallMode.IsTask(request)
                 ? request.Services?.GetService<NpcAgentDesk>()?.Enter(agent.GetAgentTableId())
                 : null;
             return await next(request, cancellationToken);

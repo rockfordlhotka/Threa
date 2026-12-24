@@ -46,7 +46,7 @@ public sealed class AgentRunner
     public const string WaitTool = "wait_for_npc_turn";
     private const string Waiting = "Waiting for something to decide";
     private const int WaitMinutes = 10;
-    private const int MaxInstructions = 10;
+    private const int MaxInstructions = 30;
     private const int MaxNpcsReadAhead = 8;
 
     /// <summary>How often models that won't answer something are asked before the NPCs go without.</summary>
@@ -245,6 +245,17 @@ public sealed class AgentRunner
             _log($"From the GM page: {need.Message}");
             Instruct(need.Message, id);
         }
+        if (turn.Needs is not null)
+        {
+            // The page shows what still holds: the GM may have removed one
+            var open = turn.Needs.Select(n => n.InstructionId).ToHashSet();
+            var gone = _pageInstructions.Where(i => !open.Contains(i.Value)).Select(i => i.Key).ToHashSet();
+            _arrivals.Writer.TryWrite(inbox =>
+            {
+                inbox.RemoveInstructions(gone);
+                _instructions.RemoveAll(i => gone.Contains(i.Number));
+            });
+        }
         return turn with { Needs = turn.Needs?.Where(n => n.Kind != TurnNeed.Instruction).ToList() };
     }
 
@@ -360,8 +371,13 @@ public sealed class AgentRunner
             if (++refusals < MaxRefusals)
                 return _pace.ModelWait(refusals);
             _log("Giving up on this one: the NPCs do nothing about it.");
-            _status.Update(s => s with { Message = "The models refused to decide something, so I let it go." });
-            playingSafe = false;
+            var refused = string.Join(" ", inbox.Instructions.Select(i => $"\"{i.Text}\""));
+            _status.Update(s => s with
+            {
+                Message = refused.Length > 0
+                    ? $"The models refused this, so I let it go; put it differently if you still want it: {refused}"
+                    : "The models refused to decide something, so I let it go."
+            });
             Done();
             return Timeout.InfiniteTimeSpan;
         }
@@ -383,6 +399,7 @@ public sealed class AgentRunner
         void NothingLeft()
         {
             refusals = 0;
+            playingSafe &= _models.Available.Count == 0;
             if (!playingSafe)
                 _status.Update(s => s with { Doing = Waiting, Spent = Spent });
             desk.Forget(_ => true);
