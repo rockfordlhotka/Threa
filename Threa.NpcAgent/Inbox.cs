@@ -25,6 +25,19 @@ public sealed class Inbox
         "Announcement", "SideChanged", "AttackResolved", "AttackCancelled", "CombatEnded",
     };
 
+    /// <summary>
+    /// Kinds that each turn lists for as long as they are open: one that is gone from the list has been
+    /// dealt with or is past, and must not be decided on when a model is back.
+    /// </summary>
+    private static readonly HashSet<string> Listed = new(StringComparer.Ordinal)
+    {
+        "NpcPhase", "BuyBackCall", "BuyForwardCall", "Attacked", "RollCall", "PowerOffer", "CalledStep",
+    };
+
+    private const int MaxSafePlays = 20;
+
+    private readonly List<string> _safePlays = [];
+    private readonly List<TurnNeed> _past = [];
     private readonly List<TurnNeed> _news = [];
     private readonly List<ProposalOutcome> _outcomes = [];
     private readonly List<(int Number, string Text)> _instructions = [];
@@ -38,6 +51,9 @@ public sealed class Inbox
 
     public IReadOnlyList<ProposalOutcome> Outcomes => _outcomes;
 
+    /// <summary>What was done for the NPCs while no model could be asked (<see cref="SafePlay"/>).</summary>
+    public IReadOnlyList<string> SafePlays => _safePlays;
+
     /// <summary>What the GM typed, numbered.</summary>
     public IReadOnlyList<(int Number, string Text)> Instructions => _instructions;
 
@@ -47,8 +63,35 @@ public sealed class Inbox
     public void Add(TurnResult turn)
     {
         var needs = turn.Needs ?? [];
+        var past = _news.Where(old => Listed.Contains(old.Kind) && !needs.Any(n => !n.IsNew && IsSame(n, old))).ToList();
+        _news.RemoveAll(past.Contains);
+        _past.AddRange(past);
         _news.AddRange(needs.Where(n => n.IsNew));
         _open = [.. needs.Where(n => !n.IsNew)];
+    }
+
+    private static bool IsSame(TurnNeed a, TurnNeed b) =>
+        (a.Kind, a.Phase, a.InteractionId, a.CallId, a.OfferId) == (b.Kind, b.Phase, b.InteractionId, b.CallId, b.OfferId)
+        // Only a step is one NPC's own; the NPCs of the others are those still to answer
+        && (a.Kind != "CalledStep" || (a.NpcIds ?? []).SequenceEqual(b.NpcIds ?? []));
+
+    /// <summary>The needs that were over before they were decided, since this was last asked.</summary>
+    public IReadOnlyList<TurnNeed> TakePast()
+    {
+        List<TurnNeed> past = [.. _past];
+        _past.Clear();
+        return past;
+    }
+
+    /// <summary>The need has been answered.</summary>
+    public void Remove(TurnNeed need) => _news.Remove(need);
+
+    /// <summary>What was done without a model, for the model to know.</summary>
+    public void PlayedSafe(IEnumerable<string> plays)
+    {
+        _safePlays.AddRange(plays);
+        if (_safePlays.Count > MaxSafePlays)
+            _safePlays.RemoveRange(0, _safePlays.Count - MaxSafePlays);
     }
 
     public void Add(ProposalOutcome outcome) => _outcomes.Add(outcome);
@@ -68,5 +111,6 @@ public sealed class Inbox
         _open = [];
         _outcomes.Clear();
         _instructions.Clear();
+        _safePlays.Clear();
     }
 }

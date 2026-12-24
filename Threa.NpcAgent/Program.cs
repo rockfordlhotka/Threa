@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using Microsoft.Extensions.Configuration;
 
@@ -11,6 +12,8 @@ public static class AgentProgram
         Type what you want the NPCs to do ("make five bandits and a leader", "the captain retreats"), or:
           model <name>   use another model from now on
           models         list the models
+          spent          what this run has cost
+          limit <usd>    the most this run may cost ("limit none" for no limit)
           quit           stop
         """;
 
@@ -25,21 +28,39 @@ public static class AgentProgram
         try
         {
             var settings = ReadSettings(args);
-            var model = ChatModels.Create(settings, settings.DefaultModel);
+            using var log = new RunLog(settings.LogFolder);
+            var models = ChatModels.CreateLine(settings, settings.DefaultModel, log.Write);
             // No timeout: a proposal may wait an hour for the GM
             using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
             await using var table = new McpTable(new Uri(settings.Table.Url), settings.Table.Key, http);
-            var runner = new AgentRunner(table, model, ReadPrompt(), Log);
+            var runner = new AgentRunner(table, models, ReadPrompt(), log.Write, spend: new SpendMeter(settings.SpendLimitUsd));
             Console.WriteLine(Help);
-            _ = Task.Run(() => ReadConsole(runner, settings, stop), CancellationToken.None);
-            await runner.RunAsync(stop.Token);
+            _ = Task.Run(() => ReadConsole(runner, settings, log, stop), CancellationToken.None);
+            try
+            {
+                await runner.RunAsync(stop.Token);
+            }
+            catch (Exception ex) when (ex is not (OperationCanceledException or TableKeyException))
+            {
+                log.Write($"Stopped by an unexpected error: {ex}");
+                throw;
+            }
+            catch (TableKeyException ex)
+            {
+                log.Write(ex.Message);
+                return 1;
+            }
+            finally
+            {
+                log.Write(Spending(runner));
+            }
             return 0;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
             return 0;
         }
-        catch (Exception ex) when (ex is SettingsException or TableKeyException)
+        catch (SettingsException ex)
         {
             Console.Error.WriteLine(ex.Message);
             return 1;
@@ -69,6 +90,8 @@ public static class AgentProgram
             throw new SettingsException("Table:Key is not set: create the agent key on the GM table page, and set it as README.md says.");
         if (!Uri.TryCreate(settings.Table.Url, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
             throw new SettingsException("Table:Url is not a web address: give the one the GM table page shows (--url https://.../mcp).");
+        if (settings.SpendLimitUsd < 0)
+            throw new SettingsException("SpendLimitUsd can't be negative.");
         return settings;
     }
 
@@ -83,11 +106,12 @@ public static class AgentProgram
         return reader.ReadToEnd().ReplaceLineEndings("\n");
     }
 
-    private static void ReadConsole(AgentRunner runner, AgentSettings settings, CancellationTokenSource stop)
+    private static void ReadConsole(AgentRunner runner, AgentSettings settings, RunLog log, CancellationTokenSource stop)
     {
         while (Console.ReadLine() is { } line)
         {
             line = line.Trim();
+            log.WriteTyped(line);
             var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             switch (words)
             {
@@ -97,18 +121,35 @@ public static class AgentProgram
                     stop.Cancel();
                     return;
                 case ["models"]:
-                    Log(string.Join(", ", settings.Models.Select(m => $"{m.Key} ({m.Value.ModelId})")) + $"; now using {runner.Model.Name}");
+                    log.Write(string.Join(", ", settings.Models.Select(m =>
+                                  $"{m.Key} ({m.Value.ModelId}, {(m.Value.UsdPerMillionTokens is null ? "no prices, so counted as free" : "counts toward the limit")})"))
+                              + $"; now using {Names(runner)}");
                     break;
                 case ["model", var name]:
                     try
                     {
-                        runner.Model = ChatModels.Create(settings, name);
-                        Log($"Playing with {runner.Model.Name} from the next decision.");
+                        runner.Models = ChatModels.CreateLine(settings, name, log.Write);
+                        log.Write($"Playing with {Names(runner)} from the next decision.");
                     }
                     catch (SettingsException ex)
                     {
-                        Log(ex.Message);
+                        log.Write(ex.Message);
                     }
+                    break;
+                case ["spent"]:
+                    log.Write(Spending(runner));
+                    break;
+                case ["limit", "none"]:
+                    runner.SpendLimit = null;
+                    log.Write(Spending(runner));
+                    break;
+                case ["limit", var amount] when decimal.TryParse(amount.TrimStart('$'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var limit):
+                    runner.SpendLimit = limit;
+                    log.Write(Spending(runner));
+                    break;
+                case ["limit"]:
+                case ["limit", var typo] when typo[0] is '-' or '$' or '.' or ',' || char.IsAsciiDigit(typo[0]):
+                    log.Write($"Type the most this run may cost in dollars, like \"limit 7.50\", or \"limit none\". {Spending(runner)}");
                     break;
                 default:
                     runner.Instruct(line);
@@ -117,5 +158,8 @@ public static class AgentProgram
         }
     }
 
-    private static void Log(string line) => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {line}");
+    private static string Names(AgentRunner runner) => string.Join(", then ", runner.Models.Select(m => m.Name));
+
+    private static string Spending(AgentRunner runner) => string.Create(CultureInfo.InvariantCulture,
+        $"This run has cost about ${runner.Spent:0.00}; {(runner.SpendLimit is { } limit ? $"the limit is ${limit:0.00}" : "there is no limit")}.");
 }

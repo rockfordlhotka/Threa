@@ -8,6 +8,12 @@ public sealed class AgentSettings
 
     public TableSettings Table { get; set; } = new();
 
+    /// <summary>The most one run may cost, in US dollars, by the models' prices; unset for no limit.</summary>
+    public decimal? SpendLimitUsd { get; set; }
+
+    /// <summary>Where each run's log goes; empty for the user's local application data.</summary>
+    public string LogFolder { get; set; } = "";
+
     /// <summary>The models to choose from, by name.</summary>
     public Dictionary<string, ModelSettings> Models { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
@@ -41,6 +47,26 @@ public sealed class ModelSettings
 
     /// <summary>How long one answer may take before it counts as failed.</summary>
     public int TimeoutSeconds { get; set; } = 180;
+
+    /// <summary>The model to ask when this one can't: a name in <see cref="AgentSettings.Models"/>.</summary>
+    public string Fallback { get; set; } = "";
+
+    /// <summary>What it costs; unset for a model that is free.</summary>
+    public PriceSettings? UsdPerMillionTokens { get; set; }
+}
+
+/// <summary>A model's prices, in US dollars per million tokens.</summary>
+public sealed class PriceSettings
+{
+    public decimal Input { get; set; }
+
+    /// <summary>For input read from the provider's cache; unset for the same as <see cref="Input"/>.</summary>
+    public decimal? CachedInput { get; set; }
+
+    /// <summary>For input written to the provider's cache; unset for the same as <see cref="Input"/>.</summary>
+    public decimal? CacheWrite { get; set; }
+
+    public decimal Output { get; set; }
 }
 
 /// <summary>A setting is missing or wrong; the message says which and is safe to show.</summary>

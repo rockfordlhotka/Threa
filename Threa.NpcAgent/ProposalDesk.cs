@@ -37,7 +37,7 @@ public sealed class ProposalDesk(ITable table, Action<ProposalOutcome> report, T
     }
 
     /// <summary>
-    /// The actions answered at once since the last <see cref="ForgetSettled"/>. The model saw the answers,
+    /// The actions answered at once since the last <see cref="Forget"/>. The model saw the answers,
     /// but if its decision breaks off, the one that takes its place must know them.
     /// </summary>
     public IReadOnlyList<ProposalOutcome> Settled
@@ -49,10 +49,14 @@ public sealed class ProposalDesk(ITable table, Action<ProposalOutcome> report, T
         }
     }
 
-    public void ForgetSettled()
+    /// <summary>
+    /// Forgets the answered actions that match: what they were about is over, and an NPC's next action
+    /// isn't a repetition of them.
+    /// </summary>
+    public void Forget(Func<ProposalOutcome, bool> match)
     {
         lock (_lock)
-            _settled.Clear();
+            _settled.RemoveAll(s => match(s));
     }
 
     public async Task<ToolResult> CallAsync(TableTool tool, IDictionary<string, object?> arguments, CancellationToken cancellationToken)

@@ -740,7 +740,7 @@ ambush. Five findings, five fixes:
 
 The program that plays a table's NPCs (Rocky, 2026-12-23: a small .NET program here, not on RockBot;
 it runs on the GM's PC first; `Threa.NpcAgent/README.md` says how to use it). Its own stages: the
-playable agent (done), outages and spending, the GM page, and a container on the cluster if wanted.
+playable agent (done), outages and spending (done), the GM page, and a container on the cluster if wanted.
 
 - **The model is a setting.** Named models, each `OpenAICompatible` (a local server, Azure Foundry) or
   `Anthropic`, behind `IChatClient`; chosen at the start and changeable between any two decisions.
@@ -760,7 +760,13 @@ playable agent (done), outages and spending, the GM page, and a container on the
   asked for, since the next step may have waited for it.
 - **Calls in one answer** run side by side for different NPCs and in order for one NPC (move, then
   attack). Calls from an answer that was cut off never run.
-- **When something fails**: the model is asked again, less and less often, and told what it had already
-  done; what it refuses three times is let go. A lost connection to Threa (or 90 seconds without a sign
-  of life from it) starts the wait over without its cursor. A refused key ends the run. Falling back
-  from the local model to Azure Foundry, and playing safe when no model answers, are the next stage.
+- **A model that fails is replaced by its fallback** (`ModelLine`; the local model falls back to Azure
+  Foundry), which is told what the first had already done. The failed one is asked a small question now
+  and then and takes over again once it answers, so a hanging server holds up the table only once.
+- **When no model decides, the NPCs play safe** (`SafePlay`): a passive defense, no buy-back, called rolls
+  without a boost. Everything else waits. What is over by the time a model is back is dropped, and the
+  model is told what was done for it. What the models refuse three times is let go.
+- **Spending** (`SpendMeter`) is counted from the prices in the settings. At the limit, models with a
+  price are no longer asked. Each run has a log file with every decision and its cost.
+- **Threa lost** (or 90 seconds without a sign of life from it): the wait starts over without its cursor.
+  A refused key ends the run.
