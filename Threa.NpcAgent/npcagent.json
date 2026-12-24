@@ -1,6 +1,6 @@
 {
   "DefaultModel": "local",
-  "SpendLimitUsd": 5,
+  "SpendLimitUsd": 30,
   "Table": {
     "Url": ""
   },
