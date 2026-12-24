@@ -3,50 +3,23 @@
 @using GameMechanics.GamePlay
 @using Threa.Dal.Dto
 
-<div class="npc-status-card position-relative">
-    @* Disposition Icon - Top Right Corner *@
-    <div class="position-absolute npc-disposition-icon" style="top: 4px; right: 8px; z-index: 1;">
-        @switch (Character.Disposition)
-        {
-            case NpcDisposition.Hostile:
-                <i class="bi bi-emoji-angry text-danger" title="Hostile"></i>
-                break;
-            case NpcDisposition.Neutral:
-                <i class="bi bi-circle text-secondary" title="Neutral"></i>
-                break;
-            case NpcDisposition.Friendly:
-                <i class="bi bi-heart text-success" title="Friendly"></i>
-                break;
-        }
-    </div>
-
-    @* Reuse existing CharacterStatusCard *@
+<div class="npc-status-card" title="@(string.IsNullOrEmpty(Character.SourceTemplateName) ? null : $"From: {Character.SourceTemplateName}")">
     <CharacterStatusCard Character="@Character"
                          IsSelected="@IsSelected"
                          IsMultiSelected="@IsMultiSelected"
                          IsSelectable="@IsSelectable"
                          OnSelectionChanged="@OnSelectionChanged"
-                         OnClick="@OnClick" />
-
-    @* Template Label - Below Card *@
-    @if (!string.IsNullOrEmpty(Character.SourceTemplateName))
-    {
-        <div class="npc-template-label text-center">
-            <small class="text-muted" style="font-size: 0.7rem;">
-                From: @Character.SourceTemplateName
-            </small>
-        </div>
-    }
-
-    @* Who runs it: the NPC agent or the GM (switches at once) *@
-    <div class="text-center mt-1">
-        <button class="btn btn-outline-secondary btn-sm py-0 px-1" style="font-size: 0.7rem;"
-                title="@(Character.AgentControlled ? $"{Character.CharacterName} is run by the NPC agent - click for the GM to run it" : $"{Character.CharacterName} is run by the GM - click for the NPC agent to run it")"
-                @onclick="HandleToggleAgent">
-            <i class="bi @(Character.AgentControlled ? "bi-robot" : "bi-person")"></i>
-            @(Character.AgentControlled ? "Agent" : "GM")
-        </button>
-    </div>
+                         OnClick="@OnClick">
+        <Extra>
+            @* Who runs it: the NPC agent or the GM (switches at once) *@
+            <button type="button" class="btn btn-outline-secondary btn-sm btn-run"
+                    title="@(Character.AgentControlled ? $"{Character.CharacterName} is run by the NPC agent - click for the GM to run it" : $"{Character.CharacterName} is run by the GM - click for the NPC agent to run it")"
+                    @onclick:stopPropagation="true" @onclick="HandleToggleAgent">
+                <i class="bi @(Character.AgentControlled ? "bi-robot" : "bi-person")"></i>
+                @(Character.AgentControlled ? "Agent" : "GM")
+            </button>
+        </Extra>
+    </CharacterStatusCard>
 </div>
 
 @code {

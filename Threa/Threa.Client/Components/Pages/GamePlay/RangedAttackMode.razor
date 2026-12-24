@@ -112,6 +112,10 @@
     [Parameter]
     public List<RangedWeaponInfo>? AvailableWeapons { get; set; }
 
+    /// <summary>The weapon the attack was opened with.</summary>
+    [Parameter]
+    public Guid? InitialWeaponId { get; set; }
+
     [Parameter]
     public EventCallback OnCancel { get; set; }
 
@@ -150,6 +154,7 @@
 
     protected override void OnInitialized()
     {
+        selectedWeaponIndex = Math.Max(0, AvailableWeapons?.FindIndex(w => w.ItemId == InitialWeaponId) ?? 0);
         // The cost the Action Cost card starts with
         setup.ResetCost(Character?.ActionPoints.Available ?? 0, Character?.Fatigue.Value ?? 0);
     }

@@ -62,112 +62,134 @@
 }
 else
 {
-    <!-- Header Bar -->
-    <GmTableHeader Table="table" ChangingTheme="changingTheme" ThemeAttempt="themeAttempt"
-                   OnThemeSelected="OnThemeSelected" OnDefaultCalendarChanged="ChangeDefaultCalendar" />
+    var waiting = pendingNpcTargetingRequests.Count + (pendingRequests?.Count() ?? 0)
+                  + proposalsWaiting + triggersWaiting + rollCallsWaiting + offersWaiting;
 
-    <!-- Selection Bar - appears when characters are selected -->
-    <SelectionBar SelectedCount="@selectedCharacterIds.Count"
-                  OnDeselectAll="DeselectAll"
-                  TableId="@TableId"
-                  SelectedCharacterIds="@selectedCharacterIds"
-                  AllCharacters="@tableCharacters"
-                  OnBatchActionCompleted="HandleBatchActionCompleted" />
+    <div class="table-shell gm-shell @(hasScene == false ? "no-map" : "has-map")">
+    <GmTableHeader Table="table"
+                   OnDefaultCalendarChanged="ChangeDefaultCalendar"
+                   OnShowCalendar="ToggleBodyCalendarModal"
+                   CanCallForRoll="@(selectedCharacterIds.Count > 0 || Roster.Players.Any())"
+                   OnCallForRoll="CallForRollAsync"
+                   Announcing="showAnnounce"
+                   OnToggleAnnounce="() => showAnnounce = !showAnnounce"
+                   OnOpenSetup="() => showSetup = true" />
 
-    <div class="row" @onkeydown="HandleKeyDown" tabindex="0" style="outline: none;">
-        <!-- Left Panel: Characters/NPCs -->
-        <div class="col-md-6">
-            @* Pending Join Requests Section - only shown when requests exist *@
-            @if (pendingRequests != null && pendingRequests.Any())
-            {
-                <JoinRequestsPanel Requests="pendingRequests"
-                                   ExpandedCharacterId="expandedCharacterId"
-                                   ExpandedCharacter="expandedCharacter"
-                                   IsProcessing="isProcessingRequest"
-                                   OnToggleDetails="ToggleCharacterDetails"
-                                   OnApprove="ApproveRequest"
-                                   OnDeny="DenyRequest" />
-            }
+    <TimeControlsPanel Table="table"
+                       Characters="tableCharacters"
+                       OnLobbyTimeSet="HandleLobbyTimeSet"
+                       OnStartSession="StartSession"
+                       OnEnterCombat="EnterCombat"
+                       OnExitCombat="ExitCombat"
+                       OnEndRound="AdvanceRound"
+                       OnAdvanceTime="AdvanceTime"
+                       OnShowSetTime="() => showSetTimeModal = true" />
 
-            <PlayerCharactersPanel Characters="Roster.Players"
-                                   JoinLink="@GetPlayerJoinLink()"
-                                   FocusedCharacterId="selectedCharacter?.CharacterId"
-                                   SelectedIds="selectedCharacterIds"
-                                   ListVersion="characterListVersion"
-                                   OnToggleSelection="ToggleSelection"
-                                   OnSelectAll="SelectAllInSection"
-                                   OnDeselectAll="DeselectAllInSection"
-                                   OnOpen="OpenCharacterDetails" />
+    <div class="shell-pad">
+        @if (showAnnounce)
+        {
+            <AnnouncementPanel OnSend="SendAnnouncement" />
+        }
 
-            @* NPC Section - Below Characters *@
-            <NpcsPanel Roster="Roster"
-                       FocusedCharacterId="selectedCharacter?.CharacterId"
-                       SelectedIds="selectedCharacterIds"
-                       ListVersion="characterListVersion"
-                       OnSpawn="ShowTemplateSelector"
-                       OnToggleSelection="ToggleSelection"
-                       OnSelectAll="SelectAllInSection"
-                       OnDeselectAll="DeselectAllInSection"
-                       OnReveal="RevealNpc"
-                       OnToggleAgent="ToggleNpcAgentRun"
-                       OnOpen="OpenCharacterDetails" />
+        <!-- Selection Bar - appears when characters are selected -->
+        <SelectionBar @ref="selectionBar"
+                      SelectedCount="@selectedCharacterIds.Count"
+                      OnDeselectAll="DeselectAll"
+                      TableId="@TableId"
+                      SelectedCharacterIds="@selectedCharacterIds"
+                      AllCharacters="@tableCharacters"
+                      OnBatchActionCompleted="HandleBatchActionCompleted" />
 
-            @* Template Selector Modal *@
-            @if (showTemplateSelector)
-            {
-                <NpcTemplateSelector Templates="availableTemplates" OnSelect="SelectTemplate" OnClose="CloseTemplateSelector" />
-            }
+        <div class="gm-grid" @onkeydown="HandleKeyDown" tabindex="-1">
+            <!-- Left: the characters -->
+            <section class="gm-roster" aria-label="Characters">
+                <div class="roster-scroll">
+                    <PlayerCharactersPanel Characters="Roster.Players"
+                                           JoinLink="@GetPlayerJoinLink()"
+                                           FocusedCharacterId="selectedCharacter?.CharacterId"
+                                           SelectedIds="selectedCharacterIds"
+                                           ListVersion="characterListVersion"
+                                           OnToggleSelection="ToggleSelection"
+                                           OnSelectAll="SelectAllInSection"
+                                           OnDeselectAll="DeselectAllInSection"
+                                           OnOpen="OpenCharacterDetails" />
 
-            @* NPC Spawn Modal *@
-            @if (showNpcSpawnModal && spawnTemplate != null)
-            {
-                <NpcSpawnModal TemplateId="@spawnTemplate.Id"
-                               TemplateName="@spawnTemplate.Name"
-                               DefaultDisposition="@spawnTemplate.DefaultDisposition"
-                               AutoGeneratedName="@spawnAutoName"
-                               OnSpawn="HandleNpcSpawn"
-                               OnCancel="CloseNpcSpawnModal" />
-            }
+                    <NpcsPanel Roster="Roster"
+                               FocusedCharacterId="selectedCharacter?.CharacterId"
+                               SelectedIds="selectedCharacterIds"
+                               ListVersion="characterListVersion"
+                               OnToggleSelection="ToggleSelection"
+                               OnSelectAll="SelectAllInSection"
+                               OnDeselectAll="DeselectAllInSection"
+                               OnReveal="RevealNpc"
+                               OnToggleAgent="ToggleNpcAgentRun"
+                               OnOpen="OpenCharacterDetails" />
+                </div>
+                <button type="button" class="btn btn-outline-secondary w-100 my-2" @onclick="ShowTemplateSelector" data-testid="gm-add-npc">
+                    <i class="bi bi-plus-lg me-1"></i>Add an NPC
+                </button>
+            </section>
+
+            <!-- Middle: the battle map (optional: a table without one plays as before) -->
+            <section class="gm-map" aria-label="Battle map">
+                <Threa.Client.Components.Pages.GamePlay.MapParts.GmMapPanel TableId="TableId" Characters="tableCharacters" IsInCombat="@table.IsInCombat"
+                                                                            OnHasSceneChanged="up => hasScene = up" />
+            </section>
+
+            <!-- Right: what waits on the GM, then what runs on its own -->
+            <section class="gm-side" aria-label="Waiting on you, and what happened">
+                <div class="gm-queue">
+                <h2 class="queue-title" aria-live="polite" data-testid="gm-waiting">Waiting on you: @waiting</h2>
+                @if (waiting == 0)
+                {
+                    <div class="queue-empty">Nothing right now. Attacks on your NPCs, called rolls and requests to join show here.</div>
+                }
+                @if (pendingNpcTargetingRequests.Any())
+                {
+                    <IncomingAttacksPanel Requests="pendingNpcTargetingRequests" OnDefend="OpenNpcTargetingModal" />
+                }
+                @* Map triggers waiting for the GM (design/BATTLE_MAP.md stage 9) *@
+                <Threa.Client.Components.Pages.GamePlay.MapParts.TriggerPromptsPanel TableId="TableId" OnWaitingChanged="n => triggersWaiting = n" />
+                @* NPC agents' proposals waiting for the GM *@
+                <NpcProposalsPanel TableId="TableId" OnWaitingChanged="n => proposalsWaiting = n" />
+                @* Calls for a roll (design/CALLED_ROLLS.md) *@
+                <RollCallsPanel TableId="TableId" Characters="tableCharacters" OnWaitingChanged="n => rollCallsWaiting = n" />
+                @* Powers cast on someone, waiting for their answer (design/POWERS.md stage 5c) *@
+                <PowerOffersPanel TableId="TableId" OnWaitingChanged="n => offersWaiting = n" />
+                @if (pendingRequests != null && pendingRequests.Any())
+                {
+                    <JoinRequestsPanel Requests="pendingRequests"
+                                       ExpandedCharacterId="expandedCharacterId"
+                                       ExpandedCharacter="expandedCharacter"
+                                       IsProcessing="isProcessingRequest"
+                                       OnToggleDetails="ToggleCharacterDetails"
+                                       OnApprove="ApproveRequest"
+                                       OnDeny="DenyRequest" />
+                }
+                </div>
+
+                <div class="gm-more">
+                @* Extended actions: rituals, hacking and other long undertakings (design/POWERS.md stage 8a) *@
+                <ExtendedActionsPanel TableId="TableId" Characters="tableCharacters" />
+
+                @* The table's NPC agent: is it there, and a private line to it *@
+                @if (agentKeyCreatedAt != null)
+                {
+                    <NpcAgentPanel TableId="TableId" />
+                }
+
+                <ActivityLogPanel Entries="activityLog" />
+                </div>
+            </section>
         </div>
+    </div>
+    </div>
 
-        <!-- Right Panel: Time Controls & Activity -->
-        <div class="col-md-6">
-            @* NPC agents' proposals waiting for the GM *@
-            <NpcProposalsPanel TableId="TableId" />
-
-            @* The table's NPC agent: is it there, and a private line to it *@
-            @if (agentKeyCreatedAt != null)
-            {
-                <NpcAgentPanel TableId="TableId" />
-            }
-
-            @* Calls for a roll (design/CALLED_ROLLS.md) *@
-            <RollCallsPanel TableId="TableId" Characters="tableCharacters" />
-
-            @* Powers cast on someone, waiting for their answer (design/POWERS.md stage 5c) *@
-            <PowerOffersPanel TableId="TableId" />
-
-            @* Extended actions: rituals, hacking and other long undertakings (design/POWERS.md stage 8a) *@
-            <ExtendedActionsPanel TableId="TableId" Characters="tableCharacters" />
-
-            @* Incoming Player Attacks on NPCs *@
-            @if (pendingNpcTargetingRequests.Any())
-            {
-                <IncomingAttacksPanel Requests="pendingNpcTargetingRequests" OnDefend="OpenNpcTargetingModal" />
-            }
-
-            <TimeControlsPanel Table="table"
-                               Characters="tableCharacters"
-                               OnDefaultCalendarChanged="ChangeDefaultCalendar"
-                               OnShowCalendar="ToggleBodyCalendarModal"
-                               OnLobbyTimeSet="HandleLobbyTimeSet"
-                               OnStartSession="StartSession"
-                               OnEnterCombat="EnterCombat"
-                               OnExitCombat="ExitCombat"
-                               OnEndRound="AdvanceRound"
-                               OnAdvanceTime="AdvanceTime"
-                               OnShowSetTime="() => showSetTimeModal = true" />
-
+    @if (showSetup)
+    {
+        <TableSetupDrawer Table="table" ChangingTheme="changingTheme" ThemeAttempt="themeAttempt"
+                          OnThemeSelected="OnThemeSelected" JoinLink="@GetPlayerJoinLink()"
+                          OnClose="() => showSetup = false">
             <AgentAccessPanel McpUrl="@AgentMcpUrl"
                               NewKey="@newAgentKey"
                               KeyCreatedAt="agentKeyCreatedAt"
@@ -182,16 +204,23 @@ else
             }
 
             <PowerSourcesPanel Table="table" OnChanged="ReloadTableAsync" />
+        </TableSetupDrawer>
+    }
 
-            <AnnouncementPanel OnSend="SendAnnouncement" />
+    @if (showTemplateSelector)
+    {
+        <NpcTemplateSelector Templates="availableTemplates" OnSelect="SelectTemplate" OnClose="CloseTemplateSelector" />
+    }
 
-            <ActivityLogPanel Entries="activityLog" />
-        </div>
-    </div>
-
-    @* The battle map (optional: a table without one plays as before) *@
-    <Threa.Client.Components.Pages.GamePlay.MapParts.GmMapPanel TableId="TableId" Characters="tableCharacters" IsInCombat="@(table?.IsInCombat == true)" />
-
+    @if (showNpcSpawnModal && spawnTemplate != null)
+    {
+        <NpcSpawnModal TemplateId="@spawnTemplate.Id"
+                       TemplateName="@spawnTemplate.Name"
+                       DefaultDisposition="@spawnTemplate.DefaultDisposition"
+                       AutoGeneratedName="@spawnAutoName"
+                       OnSpawn="HandleNpcSpawn"
+                       OnCancel="CloseNpcSpawnModal" />
+    }
 }
 
 @if (showSetTimeModal && table != null)
@@ -216,7 +245,7 @@ else
 }
 
 @* Calendar detail modal for the body time display - rendered at page level to avoid
-   clip-path containment from the scifi-theme card that surrounds the time controls *@
+   a containing block among the parts that show the time *@
 @if (showBodyCalendarModal && table != null)
 {
     <CalendarModal EpochSeconds="table.CurrentTimeSeconds"
@@ -265,6 +294,31 @@ else
 
     // The characters grouped as the panels show them (PCs, hidden NPCs, visible NPCs by disposition)
     private TableRoster Roster => new(tableCharacters);
+
+    // Layout: the setup drawer, the announcement line, whether a map is up (null until read)
+    private bool showSetup;
+    private bool showAnnounce;
+    private bool? hasScene;
+    private SelectionBar? selectionBar;
+
+    // What each panel says waits on the GM (its OnWaitingChanged), for "Waiting on you"
+    private int proposalsWaiting;
+    private int triggersWaiting;
+    private int rollCallsWaiting;
+    private int offersWaiting;
+
+    /// <summary>The bar's "Call for a roll": the selected characters, or every player character when none is selected.</summary>
+    private async Task CallForRollAsync()
+    {
+        if (selectionBar == null) return;
+        var pickedAll = selectedCharacterIds.Count == 0;
+        if (pickedAll)
+            SelectAllInSection(Roster.Players);
+        await selectionBar.OpenCallForRoll();
+        // Only selected for this call; a refusal stays on show in the selection bar
+        if (pickedAll && !selectionBar.RollCallFailed)
+            DeselectAll();
+    }
 
     // Version counter to force re-render of character cards
     private int characterListVersion = 0;

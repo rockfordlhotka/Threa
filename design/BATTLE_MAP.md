@@ -1514,9 +1514,9 @@ no scene or a token is missing it answers "unknown" and everything behaves as to
   was built; a GM's allowance and a blind attack at a spot aren't checked again; stage 19 checks everything again at
   resolution). When no weapon
   was chosen, the attack is made with one that reaches (`AttackOptions.MeleeWeaponFor(facts, preferred)`: the chosen
-  or default weapon when it reaches or the map can't tell, else the first that does): the Actions tab's target pick,
-  the Map tab's card ("Melee (Spear)"), firing blind at a spot, and the NPC agent's `attack` without a weapon. The
-  target list's "out of reach" uses the character's longest reach (the weapon that reaches is picked).
+  or default weapon when it reaches or the map can't tell, else the first that does): the Map tab's card ("Melee (Spear)"), firing blind at a spot, and the NPC agent's `attack` without a weapon. The
+  Actions tab has a button for each weapon (2026-12): the attack uses that weapon, one that doesn't reach is refused,
+  and the target list's "out of reach" uses its reach.
 - **NPC agents**: `get_surroundings` reports `MeleeReach` (the longest reach of the NPC's equipped melee weapons,
   `NpcAgentActions` reads its items) and `MeleeReachMeters`, and each token's `InMeleeReach` is within it (with a line
   of sight); `move` toward a character stops within that reach (`NpcMapQueries.PlanMoveAsync(..., reach)`: a spearman
@@ -2136,8 +2136,7 @@ cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegi
   concave polygon's middle is a point inside it, the sampled one farthest from its edges, when its
   centroid falls outside; read and moved in one unit of work, as the door's check and set are; no
   triggers fire on the way). A part that fails says so and the rest goes on.
-- The GM's prompts: a **Map triggers** card at the top of the GM table's map panel (shown even when
-  the map is collapsed), in the NPC proposals' style: "Adalet entered Pit trap (stopped at the edge):
+- The GM's prompts: a **Map triggers** card in the GM table's "Waiting on you", in the NPC proposals' style: "Adalet entered Pit trap (stopped at the edge):
   put Stunned on Adalet?" with the GM note under it and **Apply** / **Ignore** (just **OK** when it
   only tells the GM): `TriggerResolver` (the table's GM) runs it, or drops it. What was applied goes
   to the table's log as above ("Adalet sets something off: Stunned on Adalet.").

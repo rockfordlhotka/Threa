@@ -9,60 +9,66 @@
 
 @if (state != null)
 {
-    <div class="round-phase-panel">
-        <div class="d-flex justify-content-between align-items-center mb-2">
-            <strong>Round @state.Round</strong>
-            <span class="badge @StageBadge">@state.Describe()</span>
+    <div class="round-strip" data-testid="round-strip">
+        <div class="strip-row">
+            <span class="strip-title">Round @state.Round</span>
+            @* The schedule: who bought back, and who acts after P. Done phases carry a check, the current one a marker *@
+            @foreach (var phase in SchedulePhases)
+            {
+                var current = state.CurrentPhase == phase;
+                var done = !current && state.CurrentPhase is { } now && phase < now;
+                <span class="phase-chip @(current ? "current" : "")" aria-current="@(current ? "step" : null)">
+                    @if (done) { <i class="bi bi-check-lg" title="Done"></i> }
+                    else if (current) { <i class="bi bi-caret-right-fill" title="Now"></i> }
+                    <strong>@RoundPhaseState.FormatPhase(phase)</strong>
+                    @if (phase == 0)
+                    {
+                        <span>everyone</span>
+                    }
+                    else
+                    {
+                        <span>@string.Join(", ", state.InPhase(phase).Where(s => IsShown(s.CharacterId)).Select(s => NameOf(s.CharacterId) + (s.Kind == PhaseSlotKind.Extra ? "+" : "")))</span>
+                    }
+                </span>
+            }
+            @if (state.Stage == RoundStage.Timeline && state.CurrentPhase is >= 0 && state.NextPhase == null)
+            {
+                <span class="phase-chip uncalled">@RoundPhaseState.FormatPhase(state.CurrentPhase.Value + 1) not called</span>
+            }
+            <span class="strip-muted">@state.Describe()</span>
+
+            @if (IsGm)
+            {
+                <div class="strip-row strip-end">@GmButtons</div>
+            }
+            else if (CharacterId is { } mine)
+            {
+                <div class="strip-end" aria-live="polite">@PlayerPhase(mine)</div>
+            }
         </div>
 
         @if (!string.IsNullOrEmpty(error))
         {
-            <div class="alert alert-warning small py-1 px-2 mb-2">@error</div>
-        }
-
-        @* The schedule: who bought back, and who acts after P *@
-        @if (state.Schedule.Any() || state.CurrentPhase != null)
-        {
-            <div class="d-flex flex-wrap gap-1 mb-2">
-                @foreach (var phase in SchedulePhases)
-                {
-                    var current = state.CurrentPhase == phase;
-                    <div class="px-2 py-1 rounded small @(current ? "bg-primary text-white" : "")"
-                         style="@(current ? "" : "background: var(--color-bg-tertiary);")">
-                        <strong>@RoundPhaseState.FormatPhase(phase)</strong>
-                        @if (phase == 0)
-                        {
-                            <span> everyone</span>
-                        }
-                        else
-                        {
-                            @foreach (var slot in state.InPhase(phase).Where(s => IsShown(s.CharacterId)))
-                            {
-                                <span class="ms-1 @(slot.CharacterId == CharacterId ? "fw-bold" : "")">@NameOf(slot.CharacterId)@(slot.Kind == PhaseSlotKind.Extra ? "+" : "")</span>
-                            }
-                        }
-                    </div>
-                }
-            </div>
+            <div class="alert alert-warning small py-1 px-2 mt-2 mb-0">@error</div>
         }
 
         @* Who is taking the whole round (or longer): a full-round action holds their AP (design/ACTIONS.md) *@
         @foreach (var c in Shown.Where(c => !string.IsNullOrEmpty(c.FullRoundAction)).OrderBy(c => c.CharacterName))
         {
-            <div class="small mb-1" title="Can't act again until it's done; an active defense or a failed Focus check spoils it.">
+            <div class="mt-1" title="Can't act again until it's done; an active defense or a failed Focus check spoils it.">
                 <i class="bi bi-hourglass-split me-1"></i>
                 <span class="@(c.CharacterId == CharacterId ? "fw-bold" : "")">@c.CharacterName</span>:
                 @c.FullRoundAction, @c.FullRoundUntil
             </div>
         }
 
-        @if (IsGm)
+        @if (IsGm && IsCall)
         {
-            @GmControls
+            @DeclarationTable(state.Stage == RoundStage.BuyBackCall)
         }
-        else if (CharacterId is { } me)
+        else if (!IsGm && CharacterId is { } me && IsCall)
         {
-            @PlayerControls(me)
+            <div class="strip-more">@PlayerDeclaration(me)</div>
         }
     </div>
 }
@@ -86,6 +92,9 @@
 
     /// <summary>GM: ends the round (the page advances the table a round).</summary>
     [Parameter] public EventCallback OnEndRound { get; set; }
+
+    /// <summary>GM: ends the combat (the button shows when set).</summary>
+    [Parameter] public EventCallback OnEndCombat { get; set; }
 
     private RoundPhaseState? state;
     private string? error;
@@ -143,12 +152,8 @@
     private string NameOf(int characterId) =>
         Characters?.FirstOrDefault(c => c.CharacterId == characterId)?.CharacterName ?? $"#{characterId}";
 
-    private string StageBadge => state!.Stage switch
-    {
-        RoundStage.BuyBackCall or RoundStage.BuyForwardCall => "bg-warning text-dark",
-        RoundStage.Timeline => "bg-info",
-        _ => "bg-secondary"
-    };
+    /// <summary>The round waits for declarations (buy-backs or buy-forwards).</summary>
+    private bool IsCall => state!.Stage is RoundStage.BuyBackCall or RoundStage.BuyForwardCall;
 
     private async Task RunAsync(Func<Task<RoundPhaseResult>> call)
     {
@@ -169,63 +174,68 @@
 
     #region GM
 
-    private RenderFragment GmControls => @<div>
+    // One main button, the round's next step: last, where Start combat was
+    private RenderFragment GmButtons => @<text>
+        @if (OnEndCombat.HasDelegate)
+        {
+            <button class="btn btn-outline-secondary" @onclick="OnEndCombat">
+                <i class="bi bi-flag me-1"></i>End combat
+            </button>
+        }
+        <button class="btn btn-outline-secondary" @onclick="EndRound">
+            <i class="bi bi-skip-end-fill me-1"></i>End round
+        </button>
         @switch (state!.Stage)
         {
             case RoundStage.Start:
-                <button class="btn btn-warning w-100 mb-2" @onclick="() => RunAsync(() => RoundPhases.CallForBuyBacksAsync(TableId))">
-                    <i class="bi bi-megaphone me-1"></i>Call for buy-backs
+                <button class="btn btn-primary" @onclick="() => RunAsync(() => RoundPhases.CallForBuyBacksAsync(TableId))">
+                    <i class="bi bi-megaphone me-1"></i>Next: call for buy-backs
                 </button>
                 break;
 
             case RoundStage.BuyBackCall:
-                @DeclarationTable(buyBack: true)
-                <button class="btn btn-warning w-100 mb-2" @onclick="() => RunAsync(() => RoundPhases.CloseBuyBacksAsync(TableId))">
-                    <i class="bi bi-eye me-1"></i>Close buy-backs and reveal
+                <button class="btn btn-primary" @onclick="() => RunAsync(() => RoundPhases.CloseBuyBacksAsync(TableId))">
+                    <i class="bi bi-eye me-1"></i>Next: close buy-backs and reveal
                 </button>
                 break;
 
             case RoundStage.BuyForwardCall:
-                @DeclarationTable(buyBack: false)
-                <button class="btn btn-warning w-100 mb-2" @onclick="() => RunAsync(() => RoundPhases.CloseBuyForwardsAsync(TableId))">
-                    <i class="bi bi-eye me-1"></i>Close and reveal who acts in @RoundPhaseState.FormatPhase(state.CallPhase ?? 1)
+                <button class="btn btn-primary" @onclick="() => RunAsync(() => RoundPhases.CloseBuyForwardsAsync(TableId))">
+                    <i class="bi bi-eye me-1"></i>Next: close and reveal who acts in @RoundPhaseState.FormatPhase(state.CallPhase ?? 1)
                 </button>
                 break;
 
             case RoundStage.Timeline:
                 @if (state.NextPhase is { } next)
                 {
-                    <button class="btn btn-primary w-100 mb-2" @onclick="() => RunAsync(() => RoundPhases.PlayNextPhaseAsync(TableId))">
-                        <i class="bi bi-play-fill me-1"></i>@(next == 0 ? "Play the primary phase P" : $"Play phase {RoundPhaseState.FormatPhase(next)}")
+                    <button class="btn btn-primary" @onclick="() => RunAsync(() => RoundPhases.PlayNextPhaseAsync(TableId))">
+                        <i class="bi bi-play-fill me-1"></i>@(next == 0 ? "Next: play the primary phase P" : $"Next: play phase {RoundPhaseState.FormatPhase(next)}")
                     </button>
                 }
                 else if (state.CurrentPhase is >= 0)
                 {
-                    <button class="btn btn-warning w-100 mb-2" @onclick="() => RunAsync(() => RoundPhases.CallForBuyForwardsAsync(TableId))">
-                        <i class="bi bi-megaphone me-1"></i>Call for buy-forwards (@RoundPhaseState.FormatPhase(state.CurrentPhase.Value + 1))
+                    <button class="btn btn-primary" @onclick="() => RunAsync(() => RoundPhases.CallForBuyForwardsAsync(TableId))">
+                        <i class="bi bi-megaphone me-1"></i>Next: call for buy-forwards (@RoundPhaseState.FormatPhase(state.CurrentPhase.Value + 1))
                     </button>
                 }
                 break;
         }
-        <button class="btn @(state.Stage == RoundStage.Timeline && state.CurrentPhase is >= 0 && state.NextPhase == null ? "btn-primary" : "btn-outline-primary") w-100"
-                @onclick="EndRound">
-            <i class="bi bi-skip-end-fill me-1"></i>End round
-        </button>
-    </div>;
+    </text>;
 
-    private RenderFragment DeclarationTable(bool buyBack) => @<div class="mb-2">
-        <div class="small mb-1" style="color: var(--color-text-muted);">
+    private RenderFragment DeclarationTable(bool buyBack) => @<div class="strip-more">
+        <div class="strip-muted mb-2">
             @(buyBack
                 ? "Players declare on their Play page; enter declarations made out loud, and the NPCs'. Values stay hidden until you close."
                 : "Who acts in the next phase? Players declare on their Play page; enter the rest here.")
         </div>
+        <div class="declaration-list">
         @foreach (var c in Shown.OrderBy(c => c.IsNpc).ThenBy(c => c.CharacterName))
         {
             var id = c.CharacterId;
             var declared = state!.DeclaredCharacterIds.Contains(id);
-            <div class="d-flex align-items-center gap-1 mb-1 small">
+            <div class="d-flex align-items-center gap-1">
                 <span class="flex-grow-1 text-truncate">
-                    <i class="bi @(declared ? "bi-check-circle-fill text-success" : "bi-circle") me-1"></i>
+                    <i class="bi @(declared ? "bi-check-circle-fill" : "bi-circle") me-1" title="@(declared ? "Declared" : "Not declared yet")"></i>
                     @c.CharacterName
                     @if (c.IsNpc) { <span class="badge bg-secondary ms-1">NPC</span> }
                     @if (!string.IsNullOrEmpty(c.FullRoundAction)) { <span class="badge bg-info ms-1" title="@c.FullRoundUntil">@c.FullRoundAction</span> }
@@ -255,6 +265,7 @@
                 }
             </div>
         }
+        </div>
     </div>;
 
     private Task SetForwardAsync(int id)
@@ -275,34 +286,35 @@
 
     #region Player
 
-    private RenderFragment PlayerControls(int me) => @<div>
+    // Whether it's this character's phase, and when it acts
+    private RenderFragment PlayerPhase(int me) => @<text>
         @{
             var myPhases = state!.Schedule.Where(s => s.CharacterId == me).Select(s => RoundPhaseState.FormatPhase(s.Phase)).ToList();
             var inCurrent = state.CurrentPhase is { } cur && (cur == 0 || state.InPhase(cur).Any(s => s.CharacterId == me));
         }
         @if (state.Stage == RoundStage.Timeline && state.CurrentPhase != null)
         {
-            <div class="small mb-2">
-                @if (inCurrent)
-                {
-                    <span class="badge bg-success">Your phase</span>
-                    @(state.CurrentPhase == 0 ? " Take your regular action now, or hold it." : " Take your action now.")
-                }
-                else
-                {
-                    <span style="color: var(--color-text-muted);">Not your phase.</span>
-                }
-            </div>
+            @if (inCurrent)
+            {
+                <strong><i class="bi bi-caret-right-fill"></i> Your phase.</strong>
+                @(state.CurrentPhase == 0 ? " Take your regular action now, or hold it." : " Take your action now.")
+            }
+            else
+            {
+                <span>Not your phase.</span>
+            }
         }
         @if (myPhases.Any())
         {
-            <div class="small mb-2">You act in: @string.Join(", ", myPhases)@(state.Stage == RoundStage.Timeline && !Tracker.HasHeldAction(TableId, state.Round, me) ? ", and P (or later, held)" : "")</div>
+            <span class="strip-muted"> You act in: @string.Join(", ", myPhases)@(state.Stage == RoundStage.Timeline && !Tracker.HasHeldAction(TableId, state.Round, me) ? ", and P (or later, held)" : "")</span>
         }
+    </text>;
 
-        @if (state.Stage == RoundStage.BuyBackCall)
+    private RenderFragment PlayerDeclaration(int me) => @<div>
+        @if (state!.Stage == RoundStage.BuyBackCall)
         {
             int max = RoundPhaseCosts.MaxBuyBack(AvailableAp, CurrentFat, CostOf(me));
-            <div class="small mb-1">
+            <div class="mb-1">
                 Phase 0: buy back phases for an extra action before P? Everyone declares at once; nobody sees it until the GM closes.
             </div>
             <div class="d-flex align-items-center gap-1 mb-1">
@@ -310,10 +322,10 @@
                        value="@buyBackInput.GetValueOrDefault(me)"
                        @onchange="e => buyBackInput[me] = int.TryParse(e.Value?.ToString(), out var n) ? n : 0" />
                 @CostSelect(me)
-                <button class="btn btn-sm btn-warning"
+                <button class="btn btn-sm btn-primary"
                         @onclick="() => RunAsync(() => RoundPhases.DeclareBuyBackAsync(TableId, me, buyBackInput.GetValueOrDefault(me), CostOf(me)))">Declare</button>
             </div>
-            <div class="small" style="color: var(--color-text-muted);">
+            <div class="strip-muted">
                 You can buy back up to @max. @(ownDeclaration is BuyBackDeclaration d ? $"Declared: {d.Phases}." : "Not declared yet.")
             </div>
         }
@@ -321,19 +333,19 @@
         {
             var phase = RoundPhaseState.FormatPhase(state.CallPhase ?? 1);
             var held = Tracker.HasHeldAction(TableId, state.Round, me);
-            <div class="small mb-1">Do you act in @phase? Everyone declares at once.</div>
+            <div class="mb-1">Do you act in @phase? Everyone declares at once.</div>
             <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
                 @if (!held)
                 {
-                    <button class="btn btn-sm btn-outline-success"
+                    <button class="btn btn-sm btn-outline-secondary"
                             @onclick="() => RunAsync(() => RoundPhases.DeclareBuyForwardAsync(TableId, me, PhaseSlotKind.Held, CostOf(me)))">Held regular action</button>
                 }
-                <button class="btn btn-sm btn-outline-warning"
+                <button class="btn btn-sm btn-outline-secondary"
                         @onclick="() => RunAsync(() => RoundPhases.DeclareBuyForwardAsync(TableId, me, PhaseSlotKind.Extra, CostOf(me)))">Extra action</button>
                 @CostSelect(me)
                 <button class="btn btn-sm btn-outline-secondary" @onclick="() => RunAsync(() => RoundPhases.WithdrawAsync(TableId, me))">Not acting</button>
             </div>
-            <div class="small" style="color: var(--color-text-muted);">
+            <div class="strip-muted">
                 @(ownDeclaration is BuyForwardDeclaration f
                     ? $"Declared: {(f.Kind == PhaseSlotKind.Held ? "held regular action" : "extra action")}."
                     : "Not acting.")

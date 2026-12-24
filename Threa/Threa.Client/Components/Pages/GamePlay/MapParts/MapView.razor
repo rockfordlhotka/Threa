@@ -34,21 +34,9 @@
 
 <div class="threa-map" data-testid="map-view">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-        <div class="btn-group btn-group-sm" role="group" aria-label="Map tools">
-            @foreach (var (tool, icon, label) in ToolList)
-            {
-                <button type="button" class="btn @(activeTool == tool ? "btn-primary" : "btn-outline-secondary")"
-                        title="@label" @onclick="() => SetToolAsync(tool)" disabled="@(!HasScene)" data-testid="map-tool-@tool">
-                    <i class="bi @icon"></i> @label
-                </button>
-            }
-        </div>
-        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="FitAsync" disabled="@(!HasScene)" title="Show the whole map">
-            <i class="bi bi-arrows-fullscreen"></i> Fit
-        </button>
         @if (view?.HasScene == true)
         {
-            <span class="item-meta ms-1" data-testid="map-scene-name">@view.Name</span>
+            <span class="item-meta ms-1 map-scene-name" data-testid="map-scene-name">@view.Name</span>
             @if (view.TokensLocked)
             {
                 <span class="badge bg-warning text-dark" data-testid="map-locked"><i class="bi bi-lock-fill"></i> Tokens locked</span>
@@ -96,7 +84,13 @@
                 </div>
             }
         }
-        <span class="item-meta ms-auto small">Drag empty space to pan, wheel to zoom, Alt+click to ping.@(AllowDrag ? $" Click {(view?.IsGameMaster == true ? "a" : "your")} token, then drag its handle or press Q / E to turn it; C crouches, Z drops prone (again: stand up)." : "")</span>
+        @if (HasScene)
+        {
+            <details class="map-help ms-auto">
+                <summary>How to use the map</summary>
+                <div class="small">Drag empty space to pan, wheel to zoom, Alt+click to ping.@(AllowDrag ? $" Click {(view?.IsGameMaster == true ? "a" : "your")} token, then drag its handle or press Q / E to turn it; C crouches, Z drops prone (again: stand up)." : "")</div>
+            </details>
+        }
     </div>
 
     @if (view is { IsGameMaster: true, HasScene: true } gmView)
@@ -381,8 +375,24 @@
         </div>
     }
 
+    <div class="map-frame">
+    @if (HasScene)
+    {
+        <div class="map-rail" role="group" aria-label="Map tools">
+            @foreach (var (tool, icon, label) in ToolList)
+            {
+                <button type="button" class="btn @(activeTool == tool ? "tool-on" : "")" aria-pressed="@(activeTool == tool ? "true" : "false")"
+                        title="@label" @onclick="() => SetToolAsync(tool)" data-testid="map-tool-@tool">
+                    <i class="bi @icon"></i> <span>@label</span>
+                </button>
+            }
+            <button type="button" class="btn" @onclick="FitAsync" title="Show the whole map">
+                <i class="bi bi-arrows-fullscreen"></i> <span>Fit</span>
+            </button>
+        </div>
+    }
     @* Always rendered, so the canvas outlives a scene coming and going; hidden without one *@
-    <div class="position-relative">
+    <div class="position-relative map-canvas" @key="mapCanvasKey">
         <div @ref="host" class="threa-map-host @(HasScene ? "" : "d-none")" style="height: @Height;"
              data-testid="map-canvas-host"></div>
         @if (doorMenu is { } menu && view?.Walls?.FirstOrDefault(w => w.Id == menu.Id) is { } door)
@@ -412,9 +422,27 @@
             </div>
         }
     </div>
+    </div>
+    @if (HasScene)
+    {
+        @* The rings as the canvas draws them (threa-map.js), in the viewer's own colours: line style tells them apart too *@
+        <div class="map-legend" data-testid="map-legend">
+            @if (view?.IsGameMaster != true)
+            {
+                <span><i style="--ring: @(mapColors?.Mine ?? "#ffcc33")"></i> You</span>
+            }
+            <span><i style="--ring: @(mapColors?.PlayerCharacter ?? "#4aa3ff")"></i> Players</span>
+            <span><i style="--ring: @(mapColors?.Hostile ?? "#d55e00")"></i> Hostile</span>
+            <span><i class="ring-dotted" style="--ring: @(mapColors?.Neutral ?? "#b8b8b8")"></i> Neutral</span>
+            <span><i class="ring-double" style="--ring: @(mapColors?.Friendly ?? "#009e73")"></i> Friendly</span>
+        </div>
+    }
 </div>
 
 @code {
+    // Keeps the canvas's element when the tool rail beside it comes and goes with the scene
+    private readonly object mapCanvasKey = new();
+
     /// <summary>The table whose active scene to show.</summary>
     [Parameter, EditorRequired]
     public Guid TableId { get; set; }

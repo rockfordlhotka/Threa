@@ -155,6 +155,18 @@
 @code {
     [Parameter, EditorRequired] public Guid TableId { get; set; }
 
+    /// <summary>How many wait on the GM here, told when it changes (the page's "Waiting on you").</summary>
+    [Parameter] public EventCallback<int> OnWaitingChanged { get; set; }
+    private int toldWaiting;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var waiting = calls.Count(c => !c.IsClosed);
+        if (waiting == toldWaiting) return;
+        toldWaiting = waiting;
+        await OnWaitingChanged.InvokeAsync(waiting);
+    }
+
     /// <summary>The table's characters, for players' connection status.</summary>
     [Parameter] public IEnumerable<TableCharacterInfo>? Characters { get; set; }
 

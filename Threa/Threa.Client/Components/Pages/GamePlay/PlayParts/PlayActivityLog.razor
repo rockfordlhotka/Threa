@@ -1,7 +1,7 @@
-@* The Play page's activity log under the tabs: the last ten entries, newest first *@
+@* The Play page's activity log: the last ten entries, newest first *@
 
-<div class="activity-log mt-3 activity-log-container">
-    <h6>Activity Log</h6>
+<div class="activity-log activity-log-container" data-testid="play-log">
+    <h6>What just happened</h6>
     @if (Entries.Count == 0)
     {
         <p class="text-muted">No recent activity.</p>
@@ -10,7 +10,7 @@
     {
         @foreach (var entry in Entries.TakeLast(10).Reverse())
         {
-            <div class="small @PlayView.ActivityClass(entry.Category)">
+            <div class="@PlayView.ActivityClass(entry.Category)">
                 <span class="text-muted">[@entry.Timestamp.ToString("HH:mm:ss")]</span>
                 <strong>@entry.Source:</strong> @entry.Message
             </div>

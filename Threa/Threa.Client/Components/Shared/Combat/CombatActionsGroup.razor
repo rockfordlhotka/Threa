@@ -1,58 +1,116 @@
-@* The combat content's Actions tiles: attack, targeted attack, ranged, action and use skill *@
+@* The combat content's attacks: a block for each weapon in hand with its own buttons, unarmed attacks,
+   then an attribute action and any skill *@
+@using GameMechanics.Combat
 @using GameMechanics.Messaging
 
-<div class="card combat-group-actions mb-3">
-    <div class="card-header d-flex justify-content-between align-items-center">
-        <span><i class="bi bi-lightning-charge"></i> <strong>Actions</strong></span>
-        @if (Table?.IsInCombat == true)
-        {
-            <span class="badge bg-danger">Round @Table.CurrentRound</span>
-        }
+<div class="card combat-group-actions mb-3" data-testid="combat-attack-card">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-lightning-charge"></i> <strong>Attack</strong></span>
+        <span class="small">costs 1 AP + 1 FAT</span>
     </div>
     <div class="card-body">
+        @if (!CanAct)
+        {
+            <div class="mb-2" data-testid="combat-cannot-act"><i class="bi bi-slash-circle"></i> @CannotAct</div>
+        }
+        else if (Table != null && !HasTargets)
+        {
+            <div class="mb-2 text-muted">No one at the table to target yet.</div>
+        }
+
+        @if (PresetTarget != null)
+        {
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2" data-testid="combat-preset-target">
+                <span><i class="bi bi-crosshair"></i> Target picked on the map: <strong>@PresetTarget.CharacterName</strong></span>
+                @if (OnClearTarget.HasDelegate)
+                {
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="OnClearTarget">Clear</button>
+                }
+            </div>
+        }
+
+        @foreach (var weapon in RangedWeapons)
+        {
+            <div class="weapon-block" data-testid="weapon-block">
+                <div class="d-flex flex-wrap justify-content-between gap-2">
+                    <span class="weapon-name">@weapon.Name</span>
+                    <span class="text-muted">ranged, @weapon.SkillName AS @weapon.SkillAS</span>
+                </div>
+                @if (weapon.Capacity > 0 || weapon.LoadedAmmo > 0)
+                {
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span>@(weapon.LoadedAmmo == 0 ? "Empty" : weapon.Capacity > 0 ? $"{weapon.LoadedAmmo} of {weapon.Capacity} loaded" : $"{weapon.LoadedAmmo} loaded")</span>
+                        @if (weapon.LoadedAmmo == 0)
+                        {
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="OnReload" disabled="@(!CanAct)">Reload</button>
+                        }
+                    </div>
+                }
+                @Buttons(weapon.Name, () => OnTargetedRanged.InvokeAsync(weapon), () => OnRanged.InvokeAsync(weapon))
+                @if (MeleeWeapons.FirstOrDefault(w => !w.IsVirtual && w.ItemId == weapon.ItemId) is { } strike)
+                {
+                    @* The same item in close combat (a rifle butt, a pistol whip) *@
+                    <button type="button" class="btn btn-sm btn-outline-secondary mt-2" disabled="@(!CanAct)"
+                            @onclick="() => HasTargets ? OnTargetedMelee.InvokeAsync(strike) : OnMelee.InvokeAsync(strike)">
+                        Strike with it (melee, @strike.SkillName AS @strike.SkillAS)
+                    </button>
+                }
+            </div>
+        }
+
+        @foreach (var weapon in MeleeWeapons.Where(w => !w.IsVirtual && RangedWeapons.All(r => r.ItemId != w.ItemId)))
+        {
+            <div class="weapon-block" data-testid="weapon-block">
+                <div class="d-flex flex-wrap justify-content-between gap-2">
+                    <span class="weapon-name">@weapon.Name</span>
+                    <span class="text-muted">melee, @weapon.SkillName AS @weapon.SkillAS@(weapon.Reach > 1 ? $", reach {weapon.Reach}" : "")</span>
+                </div>
+                @Buttons(weapon.Name, () => OnTargetedMelee.InvokeAsync(weapon), () => OnMelee.InvokeAsync(weapon))
+            </div>
+        }
+
+        @if (MeleeWeapons.Where(w => w.IsVirtual).ToList() is { Count: > 0 } unarmed)
+        {
+            <div class="weapon-block" data-testid="weapon-block-unarmed">
+                <div class="d-flex flex-wrap justify-content-between gap-2">
+                    <span class="weapon-name">Unarmed</span>
+                    <span class="text-muted">@(PresetTarget != null ? $"on {PresetTarget.CharacterName}" : HasTargets ? "you pick the target next" : "")</span>
+                </div>
+                <div class="weapon-buttons">
+                    @foreach (var strike in unarmed)
+                    {
+                        <button type="button" class="btn btn-outline-secondary" disabled="@(!CanAct)" title="@strike.SkillName AS @strike.SkillAS"
+                                @onclick="() => HasTargets ? OnTargetedMelee.InvokeAsync(strike) : OnMelee.InvokeAsync(strike)">
+                            @strike.Name
+                        </button>
+                    }
+                    @if (HasTargets)
+                    {
+                        <button type="button" class="btn btn-outline-secondary" disabled="@(!CanAct)" @onclick="() => OnMelee.InvokeAsync(unarmed[0])"
+                                title="Roll without picking a target at the table">No target</button>
+                    }
+                </div>
+            </div>
+        }
+
         <div class="d-flex flex-wrap gap-2">
-            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
-                    @onclick="OnAttack"
-                    disabled="@(!CanAct)"
-                    title="@(CanAct ? "Melee attack (1 AP + 1 FAT)" : "Attack requires 1 AP + 1 FAT")">
-                <i class="bi bi-bullseye"></i>
-                <span>Attack</span>
-            </button>
-            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
-                    @onclick="() => OnTargetedAttack.InvokeAsync(TargetingActionType.MeleeAttack)"
-                    disabled="@(!CanAct || !HasTargets)"
-                    title="@(!CanAct ? "Attack requires 1 AP + 1 FAT" : !HasTargets ? NoTargetsReason : "Attack a target at your table")">
-                <i class="bi bi-person-plus"></i>
-                <span>Target</span>
-            </button>
-            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
-                    @onclick="OnRangedAttack"
-                    disabled="@(!CanAct || !HasRangedWeapon)"
-                    title="@(!HasRangedWeapon ? "No ranged weapon equipped" : !CanAct ? "Ranged attack requires 1 AP + 1 FAT" : "Ranged attack")">
-                <i class="bi bi-crosshair"></i>
-                <span>Ranged</span>
-            </button>
-            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
-                    @onclick="() => OnTargetedAttack.InvokeAsync(TargetingActionType.RangedAttack)"
-                    disabled="@(!CanAct || !HasRangedWeapon || !HasTargets)"
-                    title="@(!HasRangedWeapon ? "No ranged weapon equipped" : !CanAct ? "Ranged attack requires 1 AP + 1 FAT" : !HasTargets ? NoTargetsReason : "Ranged attack on a target at your table")">
-                <i class="bi bi-person-plus"></i>
-                <span>Ranged Target</span>
-            </button>
-            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
-                    @onclick="OnAnonymousAction"
-                    disabled="@(!CanAct)"
-                    title="@(CanAct ? "Attribute-only roll vs TV (1 AP + 1 FAT)" : "Action requires 1 AP + 1 FAT")">
-                <i class="bi bi-dice-5"></i>
-                <span>Action</span>
-            </button>
-            <button class="btn combat-tile combat-tile-actions @(!CanAct ? "combat-tile-dimmed" : "")"
-                    @onclick="OnSkillCheck"
-                    disabled="@(!CanAct)"
-                    title="@(CanAct ? "Skill check from any skill" : "Skill check requires 1 AP + 1 FAT")">
+            <button class="btn combat-tile combat-tile-actions" @onclick="OnSkillCheck" disabled="@(!CanAct)"
+                    title="Skill check from any skill (1 AP + 1 FAT)">
                 <i class="bi bi-journal-check"></i>
-                <span>Use Skill</span>
+                <span>Use any skill</span>
             </button>
+            <button class="btn combat-tile combat-tile-actions" @onclick="OnAnonymousAction" disabled="@(!CanAct)"
+                    title="Attribute-only roll vs TV (1 AP + 1 FAT)">
+                <i class="bi bi-dice-5"></i>
+                <span>Attribute action</span>
+            </button>
+            @if (OnShowInventory.HasDelegate)
+            {
+                <button class="btn combat-tile combat-tile-actions" @onclick="OnShowInventory" title="Equip another weapon from your items">
+                    <i class="bi bi-backpack"></i>
+                    <span>Change weapons</span>
+                </button>
+            }
         </div>
     </div>
 </div>
@@ -65,28 +123,73 @@
     [Parameter]
     public bool CanAct { get; set; }
 
+    /// <summary>Why the character can't act at all (<c>CharacterEdit.CannotActReason</c>); null when only the cost is missing.</summary>
+    [Parameter]
+    public string? CannotActReason { get; set; }
+
+    private string CannotAct => CannotActReason != null ? $"You can't act: {CannotActReason}" : "Not enough to act: it takes 1 AP and 1 FAT.";
+
     /// <summary>There is someone at the table to target.</summary>
     [Parameter]
     public bool HasTargets { get; set; }
 
+    /// <summary>The target already picked (a token on the battle map): the buttons attack it at once.</summary>
     [Parameter]
-    public bool HasRangedWeapon { get; set; }
+    public Threa.Client.Components.Pages.GamePlay.Targeting.TargetSelectionModal.TargetInfo? PresetTarget { get; set; }
 
-    // Why the Target and Ranged Target tiles are off when there is no one to target
-    private string NoTargetsReason => Table == null ? "Join a table to attack a target" : "No targets at your table";
+    /// <summary>Drop <see cref="PresetTarget"/> (offered when set).</summary>
+    [Parameter]
+    public EventCallback OnClearTarget { get; set; }
+
+    /// <summary>The melee attacks: weapons in hand, then the unarmed ones.</summary>
+    [Parameter]
+    public IReadOnlyList<MeleeWeaponInfo> MeleeWeapons { get; set; } = [];
 
     [Parameter]
-    public EventCallback OnAttack { get; set; }
+    public IReadOnlyList<RangedWeaponInfo> RangedWeapons { get; set; } = [];
+
+    /// <summary>Attack with this weapon without a target at the table.</summary>
+    [Parameter]
+    public EventCallback<MeleeWeaponInfo> OnMelee { get; set; }
+
+    /// <summary>Attack someone at the table with this weapon.</summary>
+    [Parameter]
+    public EventCallback<MeleeWeaponInfo> OnTargetedMelee { get; set; }
 
     [Parameter]
-    public EventCallback<TargetingActionType> OnTargetedAttack { get; set; }
+    public EventCallback<RangedWeaponInfo> OnRanged { get; set; }
 
     [Parameter]
-    public EventCallback OnRangedAttack { get; set; }
+    public EventCallback<RangedWeaponInfo> OnTargetedRanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnReload { get; set; }
 
     [Parameter]
     public EventCallback OnAnonymousAction { get; set; }
 
     [Parameter]
     public EventCallback OnSkillCheck { get; set; }
+
+    /// <summary>Go to the character's items (offered when set).</summary>
+    [Parameter]
+    public EventCallback OnShowInventory { get; set; }
+
+    // A weapon's buttons: the attack on someone first; without anyone to target, the plain attack
+    private RenderFragment Buttons(string weapon, Func<Task> targeted, Func<Task> untargeted) => @<div class="weapon-buttons">
+        @if (HasTargets)
+        {
+            <button type="button" class="btn btn-primary" disabled="@(!CanAct)" @onclick="targeted" data-testid="weapon-attack"
+                    aria-label="@(PresetTarget != null ? $"Attack {PresetTarget.CharacterName} with {weapon}" : $"Attack with {weapon}: pick a target")">
+                <i class="bi bi-crosshair"></i> @(PresetTarget != null ? $"Attack {PresetTarget.CharacterName}" : "Pick a target")
+            </button>
+            <button type="button" class="btn btn-outline-secondary" disabled="@(!CanAct)" @onclick="untargeted" data-testid="weapon-no-target"
+                    aria-label="@($"Attack with {weapon} without a target")" title="Roll without picking a target at the table">No target</button>
+        }
+        else
+        {
+            <button type="button" class="btn btn-primary" disabled="@(!CanAct)" @onclick="untargeted" data-testid="weapon-attack"
+                    aria-label="@($"Attack with {weapon}")">Attack</button>
+        }
+    </div>;
 }

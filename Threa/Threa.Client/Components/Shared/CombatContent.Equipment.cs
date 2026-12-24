@@ -87,12 +87,12 @@ public partial class CombatContent
 
         // Weapons the character can attack with (shared with NPC agents); the melee weapon chosen
         // stays chosen
-        var chosenMelee = selectedMeleeWeapon?.Name;
+        var chosenMelee = selectedMeleeWeapon;
         attackOptions = loaded.Options;
         equippedItems = loaded.Equipped;
 
         meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
-        selectedMeleeWeapon = (chosenMelee != null ? attackOptions.FindMeleeWeapon(chosenMelee) : null) ?? attackOptions.DefaultMeleeWeapon;
+        selectedMeleeWeapon = SameMelee(chosenMelee) ?? attackOptions.DefaultMeleeWeapon;
         rangedWeapons = attackOptions.RangedWeapons.ToList();
         hasRangedWeaponEquipped = rangedWeapons.Any();
 
@@ -208,14 +208,19 @@ public partial class CombatContent
         loadingEquipmentKey = null;
         var loaded = await FetchAttackOptionsAsync(Character);
         if (generation != loadGeneration) return;
-        var chosenMelee = selectedMeleeWeapon?.Name;
+        var chosenMelee = selectedMeleeWeapon;
         attackOptions = loaded.Options;
         equippedItems = loaded.Equipped;
 
         meleeWeaponOptions = attackOptions.MeleeWeapons.ToList();
-        selectedMeleeWeapon = (chosenMelee != null ? attackOptions.FindMeleeWeapon(chosenMelee) : null) ?? attackOptions.DefaultMeleeWeapon;
+        selectedMeleeWeapon = SameMelee(chosenMelee) ?? attackOptions.DefaultMeleeWeapon;
         rangedWeapons = attackOptions.RangedWeapons.ToList();
     }
+
+    // The weapon chosen before the options were read again: the same item (two may share a name), else by name
+    private MeleeWeaponInfo? SameMelee(MeleeWeaponInfo? chosen) => chosen == null || attackOptions == null ? null
+        : (chosen.ItemId != null ? attackOptions.MeleeWeapons.FirstOrDefault(w => w.ItemId == chosen.ItemId) : null)
+          ?? attackOptions.FindMeleeWeapon(chosen.Name);
 
     private bool HasWeaponWithAmmo()
     {

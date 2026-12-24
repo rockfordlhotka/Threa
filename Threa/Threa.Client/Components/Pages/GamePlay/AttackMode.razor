@@ -407,6 +407,10 @@
     [Parameter]
     public List<MeleeWeaponInfo>? AvailableWeapons { get; set; }
 
+    /// <summary>The weapon the attack was opened with (one of <see cref="AvailableWeapons"/>).</summary>
+    [Parameter]
+    public MeleeWeaponInfo? InitialWeapon { get; set; }
+
     [Parameter]
     public EventCallback<MeleeWeaponInfo> OnWeaponChanged { get; set; }
 
@@ -425,6 +429,9 @@
     private AttackResultData? attackResult;
     private bool targetSelected;
     private bool isAnonymousTarget;
+
+    protected override void OnInitialized() =>
+        selectedWeaponIndex = InitialWeapon == null || AvailableWeapons == null ? 0 : Math.Max(0, AvailableWeapons.IndexOf(InitialWeapon));
 
     protected override void OnParametersSet()
     {

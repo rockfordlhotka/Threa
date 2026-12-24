@@ -1,60 +1,45 @@
 @* The GM table's player characters: a card each, selectable for batch actions; the join link while there are none *@
 @using GameMechanics.GamePlay
 
-<div class="card mb-3">
-    <div class="card-header d-flex justify-content-between align-items-center">
-        <strong>Characters at Table</strong>
-        <div class="d-flex gap-2 align-items-center">
-            <span class="badge bg-primary">@Characters.Count()</span>
-            @if (Characters.Any())
-            {
-                <button class="btn btn-outline-secondary btn-sm"
-                        @onclick="() => OnSelectAll.InvokeAsync(Characters)"
-                        title="Select all PCs">
-                    <i class="bi bi-check2-all"></i>
-                </button>
-                <button class="btn btn-outline-secondary btn-sm"
-                        @onclick="() => OnDeselectAll.InvokeAsync(Characters)"
-                        disabled="@(!Characters.Any(c => SelectedIds.Contains(c.CharacterId)))"
-                        title="Deselect all PCs">
-                    <i class="bi bi-x-lg"></i>
-                </button>
-            }
-        </div>
-    </div>
-    <div class="card-body" style="max-height: 500px; overflow-y: auto;">
-        @if (!Characters.Any())
-        {
-            <div class="text-center py-4">
-                <i class="bi bi-people fs-1 text-muted"></i>
-                <p class="text-muted mt-2 mb-0">Waiting for players to join</p>
-                <small class="text-muted">Share this link:</small>
-                <div class="mt-1">
-                    <code class="small">@JoinLink</code>
-                </div>
-            </div>
-        }
-        else
-        {
-            <div class="row row-cols-1 row-cols-lg-2 g-2">
-                @foreach (var character in Characters)
-                {
-                    @* Stage 23: drag onto the battle map to place its token there *@
-                    <div class="col" @key="@($"{character.CharacterId}-{ListVersion}")" draggable="true"
-                         data-threa-character="@character.CharacterId" data-threa-character-name="@character.CharacterName"
-                         title="Drag onto the battle map to place @character.CharacterName there">
-                        <CharacterStatusCard Character="@character"
-                                            IsSelected="@(FocusedCharacterId == character.CharacterId)"
-                                            IsMultiSelected="@SelectedIds.Contains(character.CharacterId)"
-                                            IsSelectable="true"
-                                            OnSelectionChanged="@(() => OnToggleSelection.InvokeAsync(character.CharacterId))"
-                                            OnClick="OnOpen" />
-                    </div>
-                }
-            </div>
-        }
-    </div>
+<div class="roster-heading">
+    <span><i class="bi bi-people me-1"></i>Players (@Characters.Count())</span>
+    @if (Characters.Any())
+    {
+        <span class="d-flex gap-1">
+            <button class="btn btn-outline-secondary btn-sm py-0 px-1" @onclick="() => OnSelectAll.InvokeAsync(Characters)"
+                    title="Select all PCs" aria-label="Select all PCs"><i class="bi bi-check2-all"></i></button>
+            <button class="btn btn-outline-secondary btn-sm py-0 px-1" @onclick="() => OnDeselectAll.InvokeAsync(Characters)"
+                    disabled="@(!Characters.Any(c => SelectedIds.Contains(c.CharacterId)))"
+                    title="Deselect all PCs" aria-label="Deselect all PCs"><i class="bi bi-x-lg"></i></button>
+        </span>
+    }
 </div>
+@if (!Characters.Any())
+{
+    <div class="queue-empty">
+        Waiting for players to join. Share this link:
+        <div class="mt-1"><code class="small text-break">@JoinLink</code></div>
+    </div>
+}
+else
+{
+    <div class="roster-list">
+        @foreach (var character in Characters)
+        {
+            @* Stage 23: drag onto the battle map to place its token there *@
+            <div @key="@($"{character.CharacterId}-{ListVersion}")" draggable="true"
+                 data-threa-character="@character.CharacterId" data-threa-character-name="@character.CharacterName"
+                 title="Drag onto the battle map to place @character.CharacterName there">
+                <CharacterStatusCard Character="@character"
+                                    IsSelected="@(FocusedCharacterId == character.CharacterId)"
+                                    IsMultiSelected="@SelectedIds.Contains(character.CharacterId)"
+                                    IsSelectable="true"
+                                    OnSelectionChanged="@(() => OnToggleSelection.InvokeAsync(character.CharacterId))"
+                                    OnClick="OnOpen" />
+            </div>
+        }
+    </div>
+}
 
 @code {
     [Parameter, EditorRequired]
