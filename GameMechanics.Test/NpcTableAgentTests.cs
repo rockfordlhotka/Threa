@@ -176,7 +176,7 @@ public class NpcTableAgentTests
         Assert.IsTrue(run.Log.Any(l => l.Contains("502")));
 
         var other = new ScriptedModel(_ => Calls(("end_turn", new { })));
-        run.Runner.Model = new ChatModel("other", other, null, TimeSpan.FromSeconds(5));
+        run.Runner.Models = [Named("other", other)];
         await run.UntilAsync(() => other.Asked.Count == 1);
         StringAssert.Contains(other.Asked[0].Last().Text, "Take Bram alive.");
         StringAssert.Contains(other.Asked[0].Last().Text, "Phase P.");
@@ -283,6 +283,199 @@ public class NpcTableAgentTests
         table.Turn("""{"status":"Decide","cursor":"c2","needs":[{"kind":"BuyBackCall","message":"Buy-backs?","npcIds":[12],"isNew":true}]}""");
         await run.UntilAsync(() => model.Asked.Count == 4);
         Assert.IsFalse(model.Asked[3].Last().Text.Contains("Phase P."));
+    }
+
+    private const string Fight = """
+        {"status":"Decide","cursor":"c1","needs":[
+          {"kind":"Attacked","message":"Bram attacks the guard.","npcIds":[12],"interactionId":"i1","isNew":true},
+          {"kind":"BuyBackCall","message":"Buy-backs?","npcIds":[12,13],"isNew":true},
+          {"kind":"RollCall","message":"Roll Awareness.","npcIds":[13],"callId":"r1","isNew":true},
+          {"kind":"NpcPhase","message":"Phase P.","npcIds":[12],"phase":"P","isNew":true}]}
+        """;
+
+    private static ChatResponse Down(IReadOnlyList<ChatMessage> _) => throw new HttpRequestException("502 (Bad Gateway)");
+
+    [TestMethod]
+    public async Task Run_FirstModelDown_AsksItsFallbackUntilItIsBack()
+    {
+        var table = new FakeTable();
+        var local = new ScriptedModel(Down) { IsUp = false };
+        var azure = new ScriptedModel(_ => Calls(("end_turn", new { })));
+        await using var run = Start(table, Named("local", local), Named("azure", azure));
+
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => azure.Asked.Count == 1);
+        table.Turn("""{"status":"Decide","cursor":"c2","needs":[{"kind":"Announcement","message":"Rain.","isNew":true}]}""");
+        await run.UntilAsync(() => azure.Asked.Count == 2);
+        Assert.HasCount(1, local.Asked); // left alone while it is down
+
+        local.Next = _ => Calls(("end_turn", new { }));
+        local.IsUp = true;
+        await run.UntilAsync(() => run.Log.Contains("local is back."));
+        table.Turn("""{"status":"Decide","cursor":"c3","needs":[{"kind":"Announcement","message":"Sun.","isNew":true}]}""");
+        await run.UntilAsync(() => local.Asked.Count == 2);
+        Assert.HasCount(2, azure.Asked);
+    }
+
+    [TestMethod]
+    public async Task Run_FirstModelRefuses_AsksItsFallbackAndKeepsTheFirst()
+    {
+        var table = new FakeTable();
+        var local = new ScriptedModel(_ => new ChatResponse(new ChatMessage(ChatRole.Assistant, "")) { FinishReason = ChatFinishReason.ContentFilter });
+        var azure = new ScriptedModel(_ => Calls(("end_turn", new { })));
+        await using var run = Start(table, Named("local", local), Named("azure", azure));
+
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => azure.Asked.Count == 1);
+        table.Turn("""{"status":"Decide","cursor":"c2","needs":[{"kind":"Announcement","message":"Rain.","isNew":true}]}""");
+        await run.UntilAsync(() => local.Asked.Count == 2);
+    }
+
+    [TestMethod]
+    public async Task Run_NoModelAnswers_PlaysSafeAndLeavesTheRestToTheModel()
+    {
+        var table = new FakeTable();
+        var model = new ScriptedModel(Down) { IsUp = false };
+        await using var run = Start(table, model);
+
+        table.Turn(Fight);
+        await run.UntilAsync(() => table.CallsOf("answer_roll_call").Count == 1);
+        Assert.AreEqual("i1", table.CallsOf("defend").Single()["interactionId"]);
+        Assert.AreEqual("Passive", table.CallsOf("defend").Single()["defense"]);
+        CollectionAssert.AreEquivalent(new object[] { 12, 13 }, table.CallsOf("buy_back_time").Select(c => c["npcId"]).ToArray());
+        Assert.IsTrue(table.CallsOf("buy_back_time").All(c => (int)c["phases"]! == 0));
+        Assert.AreEqual("r1", table.CallsOf("answer_roll_call").Single()["callId"]);
+        Assert.IsEmpty(table.CallsOf("attack"));
+
+        model.Next = _ => Calls(("end_turn", new { }));
+        model.IsUp = true;
+        await run.UntilAsync(() => model.Asked.Count == 2);
+        var told = model.Asked[1].Last().Text;
+        StringAssert.Contains(told, "Phase P.");
+        StringAssert.Contains(told, "while you couldn't be asked");
+        Assert.DoesNotContain("Bram attacks the guard.", told);
+        Assert.HasCount(1, table.CallsOf("defend"));
+    }
+
+    [TestMethod]
+    public async Task Run_ModelBreaksOffAfterABuyBack_SafePlayLeavesThatBuyBack()
+    {
+        var table = new FakeTable();
+        var model = new ScriptedModel(_ => Calls(("buy_back_time", new { npcId = 12, phases = 1 }))) { IsUp = false };
+        model.Then(Down);
+        model.Next = _ => Calls(("buy_back_time", new { npcId = 12, phases = 1 }));
+        await using var run = Start(table, model);
+
+        table.Turn(Fight);
+        await run.UntilAsync(() => table.CallsOf("answer_roll_call").Count == 1);
+        Assert.AreEqual("1", table.CallsOf("buy_back_time").Single(c => c["npcId"]!.ToString() == "12")["phases"]!.ToString());
+        Assert.AreEqual(0, table.CallsOf("buy_back_time").Single(c => c["npcId"]!.ToString() == "13")["phases"]);
+
+        // The next round's call is a new one
+        table.Turn("""{"status":"Decide","cursor":"c2","needs":[{"kind":"BuyBackCall","message":"Buy-backs?","npcIds":[12],"isNew":true}]}""");
+        await run.UntilAsync(() => table.CallsOf("buy_back_time").Count == 3);
+    }
+
+    [TestMethod]
+    public async Task Run_PhaseOverBeforeAModelIsBack_IsNotDecidedOn()
+    {
+        var table = new FakeTable();
+        var model = new ScriptedModel(Down) { IsUp = false };
+        await using var run = Start(table, model);
+
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => run.Log.Any(l => l.Contains("play safe")));
+        table.Turn("""{"status":"Decide","cursor":"c2","needs":[{"kind":"Announcement","message":"Rain.","isNew":true}]}""");
+        await run.UntilAsync(() => run.Log.Any(l => l.Contains("Rain.")));
+        model.Next = _ => Calls(("end_turn", new { }));
+        model.IsUp = true;
+        await run.UntilAsync(() => model.Asked.Count == 2);
+        StringAssert.Contains(model.Asked[1].Last().Text, "Rain.");
+        Assert.DoesNotContain("Phase P.", model.Asked[1].Last().Text);
+    }
+
+    [TestMethod]
+    public async Task Run_SpendingLimitReached_AsksOnlyFreeModelsUntilItIsRaised()
+    {
+        var table = new FakeTable();
+        var paid = new ScriptedModel(_ =>
+        {
+            var answer = Calls(("end_turn", new { }));
+            answer.Usage = new UsageDetails { InputTokenCount = 1_000_000, CachedInputTokenCount = 500_000, OutputTokenCount = 100_000 };
+            return answer;
+        });
+        await using var run = new AgentRun(table, [Named("paid", paid, new ModelPrices(2, 0.2m, 2.5m, 10))], Quick, new SpendMeter(2));
+
+        table.Turn(PhaseP);
+        await run.UntilAsync(() => run.Runner.Spent == 2.1m); // 1.00 + 0.10 + 1.00
+        table.Turn(Fight.Replace("c1", "c2"));
+        await run.UntilAsync(() => table.CallsOf("defend").Count == 1);
+        Assert.HasCount(1, paid.Asked);
+        Assert.IsTrue(run.Log.Any(l => l.Contains("The spending limit of $2.00 is reached")));
+
+        run.Runner.SpendLimit = 10;
+        await run.UntilAsync(() => paid.Asked.Count == 2);
+        StringAssert.Contains(paid.Asked[1].Last().Text, "Phase P.");
+    }
+
+    [TestMethod]
+    public void CreateLine_FallbacksInACircleOrUnusable_StopsThere()
+    {
+        ModelSettings Local(string fallback, string endpoint = "https://m.test/v1") =>
+            new() { Provider = "OpenAICompatible", Endpoint = endpoint, ModelId = "m", Fallback = fallback };
+        var settings = new AgentSettings { Models = { ["a"] = Local("B"), ["b"] = Local("a"), ["c"] = Local("d"), ["d"] = Local("", endpoint: "") } };
+        List<string> warnings = [];
+
+        CollectionAssert.AreEqual(new[] { "a", "b" }, ChatModels.CreateLine(settings, "a", warnings.Add).Select(m => m.Name).ToArray());
+        Assert.IsEmpty(warnings);
+        CollectionAssert.AreEqual(new[] { "c" }, ChatModels.CreateLine(settings, "c", warnings.Add).Select(m => m.Name).ToArray());
+        StringAssert.Contains(warnings.Single(), "Models:d:Endpoint");
+    }
+
+    [TestMethod]
+    public async Task CostOf_AnthropicAnswerWithCache_PricesEachPart()
+    {
+        var http = new StubHttp("""
+            {"id":"m1","type":"message","role":"assistant","model":"m","stop_reason":"end_turn","stop_sequence":null,"content":[{"type":"text","text":"OK"}],
+             "usage":{"input_tokens":1000000,"output_tokens":1000000,"cache_creation_input_tokens":1000000,"cache_read_input_tokens":1000000}}
+            """);
+        var settings = new AgentSettings
+        {
+            Models =
+            {
+                ["claude"] = new ModelSettings
+                {
+                    Provider = "Anthropic", ModelId = "m", ApiKey = "k",
+                    UsdPerMillionTokens = new PriceSettings { Input = 2, CachedInput = 0.1m, CacheWrite = 2.5m, Output = 10 },
+                },
+            },
+        };
+        var model = ChatModels.Create(settings, "claude", new HttpClient(http));
+        var answer = await model.Client.GetResponseAsync("Hello");
+        Assert.AreEqual(14.6m, model.Prices!.CostOf(answer.Usage!));
+    }
+
+    [TestMethod]
+    public void RunLog_Lines_GoToItsFile()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        try
+        {
+            string path;
+            using (var log = new RunLog(folder))
+            {
+                log.Write("At the table.");
+                log.WriteTyped("Attack!");
+                path = log.Path!;
+            }
+            var text = File.ReadAllText(path);
+            StringAssert.Contains(text, "At the table.");
+            StringAssert.Contains(text, "> Attack!");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [TestMethod]
@@ -412,7 +605,10 @@ public class NpcTableAgentTests
     private static AgentRun Start(ITable table, ScriptedModel model) =>
         Start(table, new ChatModel("scripted", model, null, TimeSpan.FromSeconds(5)));
 
-    private static AgentRun Start(ITable table, ChatModel model) => new(table, model, Quick);
+    private static AgentRun Start(ITable table, params ChatModel[] models) => new(table, models, Quick);
+
+    private static ChatModel Named(string name, ScriptedModel model, ModelPrices? prices = null) =>
+        new(name, model, null, TimeSpan.FromSeconds(5), prices);
 
     /// <summary>A running agent; disposing stops it.</summary>
     internal sealed class AgentRun : IAsyncDisposable
@@ -420,13 +616,13 @@ public class NpcTableAgentTests
         private readonly CancellationTokenSource _stop = new();
         private readonly List<string> _log = [];
 
-        public AgentRun(ITable table, ChatModel model, AgentPace pace)
+        public AgentRun(ITable table, IReadOnlyList<ChatModel> models, AgentPace pace, SpendMeter? spend = null)
         {
-            Runner = new AgentRunner(table, model, "You play the NPCs.", line =>
+            Runner = new AgentRunner(table, models, "You play the NPCs.", line =>
             {
                 lock (_log)
                     _log.Add(line);
-            }, pace);
+            }, pace, spend);
             Playing = Runner.RunAsync(_stop.Token);
         }
 
@@ -481,6 +677,9 @@ public class NpcTableAgentTests
 
         public List<string> Tools { get; private set; } = [];
 
+        /// <summary>Whether it answers the small question asked of a model that failed.</summary>
+        public bool IsUp { get; set; } = true;
+
         /// <summary>The conversations it was asked with, one per question.</summary>
         public IReadOnlyList<IReadOnlyList<ChatMessage>> Asked
         {
@@ -496,6 +695,11 @@ public class NpcTableAgentTests
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
+            if (options?.Tools is null)
+            {
+                // The small question that finds out whether it is back
+                return IsUp ? Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "OK"))) : throw new HttpRequestException("502 (Bad Gateway)");
+            }
             var conversation = messages.ToList();
             int number;
             lock (_asked)
@@ -522,7 +726,7 @@ public class NpcTableAgentTests
     private sealed class FakeTable : ITable
     {
         private static readonly string[] Reading = ["get_table_state", "get_npc", "get_surroundings", AgentRunner.WaitTool];
-        private static readonly string[] Acting = ["attack", "defend", "move", "say"];
+        private static readonly string[] Acting = ["attack", "defend", "move", "say", "buy_back_time", "answer_roll_call"];
         private readonly System.Threading.Channels.Channel<Func<ToolResult>> _turns = System.Threading.Channels.Channel.CreateUnbounded<Func<ToolResult>>();
         private readonly Dictionary<string, Func<IDictionary<string, object?>, Task<ToolResult>>> _answers = [];
         private readonly List<(string Tool, IDictionary<string, object?> Arguments)> _calls = [];
@@ -620,7 +824,7 @@ public class NpcTableAgentServerTests
         using var http = factory.CreateClient();
         http.Timeout = Timeout.InfiniteTimeSpan;
         await using var table = new McpTable(new Uri(factory.Server.BaseAddress, "/mcp"), made.AgentKey, http);
-        await using var run = new NpcTableAgentTests.AgentRun(table, new ChatModel("scripted", model, null, TimeSpan.FromSeconds(5)),
+        await using var run = new NpcTableAgentTests.AgentRun(table, [new ChatModel("scripted", model, null, TimeSpan.FromSeconds(5))],
             new AgentPace { ProposalPatience = TimeSpan.FromMilliseconds(500) });
 
         // What the GM types becomes a proposal; the agent doesn't wait for the answer
@@ -658,7 +862,7 @@ public class NpcTableAgentServerTests
 
         // A key Threa doesn't know ends the run instead of trying for ever
         await using var stranger = new McpTable(new Uri(factory.Server.BaseAddress, "/mcp"), "threa_nope", http);
-        await using var refused = new NpcTableAgentTests.AgentRun(stranger, new ChatModel("scripted", model, null, TimeSpan.FromSeconds(5)), new AgentPace());
+        await using var refused = new NpcTableAgentTests.AgentRun(stranger, [new ChatModel("scripted", model, null, TimeSpan.FromSeconds(5))], new AgentPace());
         await Assert.ThrowsExactlyAsync<TableKeyException>(() => refused.Playing.WaitAsync(TimeSpan.FromSeconds(20)));
     }
 }

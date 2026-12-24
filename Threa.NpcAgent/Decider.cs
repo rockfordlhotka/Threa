@@ -9,7 +9,8 @@ namespace Threa.NpcAgent;
 /// <param name="Notes">The model's notes for its next decision; null when it left none.</param>
 /// <param name="Text">What it said to the GM, if anything.</param>
 /// <param name="DoneInstructions">The numbers of the GM's instructions it has carried out.</param>
-public sealed record Decision(string? Notes, string Text, IReadOnlyList<int> DoneInstructions, int ModelCalls, long InputTokens, long CachedInputTokens, long OutputTokens);
+public sealed record Decision(string? Notes, string Text, IReadOnlyList<int> DoneInstructions, int ModelCalls,
+    long InputTokens, long CachedInputTokens, long OutputTokens, decimal Cost);
 
 /// <summary>The model gave no usable answer; the message is safe to show.</summary>
 /// <param name="isLasting">Asking the same again won't help: a refusal, a cut-off answer, a request it doesn't take.</param>
@@ -22,7 +23,7 @@ public sealed class ModelFailedException(string message, bool isLasting, Excepti
 /// Has a model make one decision: a new conversation, in which it calls the table's tools until it is done.
 /// The loop is the agent's own, not the library's, so that calls from an answer that was cut off never run.
 /// </summary>
-public sealed class Decider(string systemPrompt, IReadOnlyList<TableTool> tools, ProposalDesk desk, Action<string> log)
+public sealed class Decider(string systemPrompt, IReadOnlyList<TableTool> tools, ProposalDesk desk, SpendMeter spend, Action<string> log)
 {
     public const string EndTurn = "end_turn";
 
@@ -65,6 +66,7 @@ public sealed class Decider(string systemPrompt, IReadOnlyList<TableTool> tools,
             MaxOutputTokens = model.MaxOutputTokens,
         };
         long input = 0, cached = 0, output = 0;
+        decimal cost = 0;
         string? notes = null;
         var text = "";
         List<int> done = [];
@@ -74,6 +76,7 @@ public sealed class Decider(string systemPrompt, IReadOnlyList<TableTool> tools,
         for (var asked = 1; ; asked++)
         {
             var response = await AskAsync(model, conversation, options, cancellationToken);
+            cost += spend.Add(model, response.Usage);
             input += response.Usage?.InputTokenCount ?? 0;
             cached += response.Usage?.CachedInputTokenCount ?? 0;
             output += response.Usage?.OutputTokenCount ?? 0;
@@ -119,7 +122,7 @@ public sealed class Decider(string systemPrompt, IReadOnlyList<TableTool> tools,
             {
                 if (asked == MaxModelCalls && calls.Count > 0 && !ended)
                     log($"  {model.Name} was still busy after {asked} answers; the turn ends here.");
-                return new Decision(notes, text, done, asked, input, cached, output);
+                return new Decision(notes, text, done, asked, input, cached, output, cost);
             }
             conversation.Add(new ChatMessage(ChatRole.Tool,
                 [.. results.Select(r => new FunctionResultContent(r.Call.CallId, (r.Result.IsError ? "Error: " : "") + r.Result.Text))]));

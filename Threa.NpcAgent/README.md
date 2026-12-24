@@ -21,16 +21,25 @@ dotnet user-secrets set "Table:Url" "https://<your Threa>/mcp"
 
 Environment variables work too: `THREA_AGENT_` and the setting's name, with `__` for `:` (`THREA_AGENT_Models__azure__ApiKey`).
 
+Also in `npcagent.json`:
+
+- `Fallback` names the model to ask when this one can't answer. The local model falls back to `azure`; set `Models:local:Fallback` to `""` for none.
+- `UsdPerMillionTokens` is what a model costs. Check the prices against your own contract: the agent only multiplies. A model without prices counts as free.
+- `SpendLimitUsd` is the most one run may cost, by those prices. Free models go on when it is reached, and a decision under way is finished.
+- `LogFolder` is where each run's log goes: what happened, what each decision did, and what it cost. By default that is `threa-npc-agent` in your local application data (`%LOCALAPPDATA%` on Windows).
+
 ## Playing
 
 1. On the GM table page, create a key under **NPC Agent Access** and copy it.
 2. `dotnet user-secrets set "Table:Key" "<key>"`
 3. `dotnet run -- --model local`
 
-While it runs, type what you want the NPCs to do; only the agent sees it. `model anthropic` switches to another model from the next decision, and `quit` stops. NPCs marked as run by the GM are left alone.
+While it runs, type what you want the NPCs to do; only the agent sees it. `model anthropic` switches to another model from the next decision, `spent` says what the run has cost, `limit 10` changes the spending limit, and `quit` stops. NPCs marked as run by the GM are left alone.
 
 ## When something fails
 
-- **The model doesn't answer:** the agent says so and tries again after 15 seconds, then less often. Meanwhile the NPCs do nothing new. If the model refuses the same thing three times, the agent lets it go and plays on.
+- **The model doesn't answer:** the agent asks its fallback instead, and goes back to the first model once that answers again.
+- **No model answers, or the spending limit is reached:** the agent says so and the NPCs play safe: they defend passively, buy back no time, and answer called rolls without a boost. Everything else waits for a model or for you.
+- **The models refuse the same thing three times:** the agent lets it go and plays on.
 - **Threa can't be reached:** it tries again until it can, then reads the table afresh.
 - **The key was replaced or revoked, or the table ended:** it stops.

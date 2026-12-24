@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Threa.NpcAgent;
 
@@ -55,7 +56,25 @@ public sealed class ProposalDesk(ITable table, Action<ProposalOutcome> report, T
             _settled.Clear();
     }
 
-    public async Task<ToolResult> CallAsync(TableTool tool, IDictionary<string, object?> arguments, CancellationToken cancellationToken)
+    /// <summary>
+    /// True when a call of the tool with the same value for the key went through or waits for the GM.
+    /// One that went through isn't kept: the next one with that value is about something else.
+    /// </summary>
+    public bool TakeAnswered(string tool, IDictionary<string, object?> arguments, string key)
+    {
+        var value = arguments[key]?.ToString();
+        lock (_lock)
+        {
+            return _settled.RemoveAll(s => s.Tool == tool && !s.Result.CameToNothing && Has(s.Arguments)) > 0
+                || _waiting.Any(w => w.Tool == tool && Has(w.Arguments));
+        }
+
+        bool Has(string json) => string.Equals(JsonNode.Parse(json)?[key]?.ToString(), value, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <param name="remember">False for a call that isn't part of a decision, so not in <see cref="Settled"/>.</param>
+    public async Task<ToolResult> CallAsync(TableTool tool, IDictionary<string, object?> arguments, CancellationToken cancellationToken,
+        bool remember = true)
     {
         var name = tool.Definition.Name;
         if (tool.IsReadOnly)
@@ -65,8 +84,11 @@ public sealed class ProposalDesk(ITable table, Action<ProposalOutcome> report, T
         if (await Task.WhenAny(call, Task.Delay(patience, cancellationToken)) == call)
         {
             var result = await call;
-            lock (_lock)
-                _settled.Add(new ProposalOutcome(name, Describe(arguments), result));
+            if (remember)
+            {
+                lock (_lock)
+                    _settled.Add(new ProposalOutcome(name, Describe(arguments), result));
+            }
             return result;
         }
 
