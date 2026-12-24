@@ -15,8 +15,8 @@ using GameMechanics.Time;
 namespace GameMechanics.Agents;
 
 /// <summary>Something at the table that an NPC agent may need to decide about.</summary>
-/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, AttackResolved, AttackCancelled, RollCall, PowerOffer, Gathering, ExtendedConcentration, CalledStep, SideChanged, Announcement or Sighted.</param>
-/// <param name="Message">What happened and what the agent can do about it.</param>
+/// <param name="Kind">CombatStarted, CombatEnded, BuyBackCall, BuyForwardCall, NpcPhase, Attacked, AttackResolved, AttackCancelled, RollCall, PowerOffer, Gathering, ExtendedConcentration, CalledStep, SideChanged, Announcement, Sighted or Instruction.</param>
+/// <param name="Message">What happened and what the agent can do about it; for an <c>Instruction</c>, the GM's own words.</param>
 /// <param name="NpcIds">The NPCs concerned (empty when it's the whole table).</param>
 /// <param name="Phase">For a call or a phase: "P-2", "P", "P+1".</param>
 /// <param name="InteractionId">For an attack: the id to pass to defend.</param>
@@ -25,6 +25,7 @@ namespace GameMechanics.Agents;
 /// <param name="OfferId">For a power cast on an NPC (design/POWERS.md stage 5c): the id to pass to answer_power_offer.</param>
 /// <param name="Exchange">For an <c>AttackResolved</c> need (an attack the agent's own NPC made, which
 /// its tool did not wait for): the resolved exchange, as the attack tool used to return it.</param>
+/// <param name="InstructionId">For an instruction the GM gave the agent: the id to pass to report_status once it is carried out.</param>
 public sealed record AgentTurnNeed(
     string Kind,
     string Message,
@@ -34,7 +35,8 @@ public sealed record AgentTurnNeed(
     bool IsNew,
     Guid? CallId = null,
     Guid? OfferId = null,
-    AgentExchangeResult? Exchange = null);
+    AgentExchangeResult? Exchange = null,
+    Guid? InstructionId = null);
 
 /// <summary>What <see cref="NpcTurnWatcher.WaitAsync"/> found.</summary>
 /// <param name="Status">"Decide" when something new needs a decision, "TimedOut" when nothing did in time.</param>
@@ -55,7 +57,7 @@ public sealed record AgentTurnResult(
 /// attack on an NPC, an attack the NPCs' own agent made resolving or being called off (finding 1:
 /// stage 13), the GM's call for a roll from NPCs (design/CALLED_ROLLS.md, in or out of combat), a power cast
 /// on an NPC waiting for it to accept or resist it (design/POWERS.md "Built (stage 5c)"), a GM announcement
-/// posted since the cursor (stage 9), or a player character walking into an NPC's sight out of combat (stage 10).
+/// posted since the cursor (stage 9), an instruction the GM gave the agent privately, or a player character walking into an NPC's sight out of combat (stage 10).
 /// A GM-run NPC (its AgentControlled false, design/NPC_AGENT_MCP.md "NPC generation") is never the
 /// agent's: none of its turn, attacks on it, calls, offers, sights or side changes are reported.
 /// </summary>
@@ -63,7 +65,7 @@ public sealed record AgentTurnResult(
 /// <para>
 /// Each of those has a key (<c>combat:on</c>, <c>buyback:3</c>, <c>buyforward:3:1</c>,
 /// <c>phase:3:-2</c>, <c>attack:{id}</c>, <c>attackresult:{id}</c>, <c>rollcall:{id}</c>, <c>offer:{id}</c>,
-/// <c>side:{npcId}:{disposition}</c>, <c>announce:{sequence}</c>, <c>sees:{npcId}:{pcId}</c>). The
+/// <c>side:{npcId}:{disposition}</c>, <c>announce:{sequence}</c>, <c>sees:{npcId}:{pcId}</c>, <c>instruction:{id}</c>). The
 /// cursor a wait returns holds the keys open at the time, and the next wait returns only when a key
 /// the cursor doesn't hold appears, or combat ends. So the agent isn't woken twice for the same phase
 /// or attack, and a declaration doesn't wake it at all. An exchange the agent's own NPC made
@@ -120,6 +122,7 @@ public class NpcTurnWatcher
     private readonly Map.NpcMapQueries _npcMap;
     private readonly IActivityLogService _activityLog;
     private readonly IMapUpdateService _mapUpdates;
+    private readonly NpcAgentDesk _desk;
 
     public NpcTurnWatcher(
         IDataPortal<TableEdit> tablePortal,
@@ -135,8 +138,10 @@ public class NpcTurnWatcher
         NpcExchangeTracker exchangeTracker,
         Map.NpcMapQueries npcMap,
         IActivityLogService activityLog,
-        IMapUpdateService mapUpdates)
+        IMapUpdateService mapUpdates,
+        NpcAgentDesk desk)
     {
+        _desk = desk;
         _exchangeTracker = exchangeTracker;
         _offers = offers;
         _extendedActions = extendedActions;
@@ -208,6 +213,7 @@ public class NpcTurnWatcher
         // Finding 1: an attack the agent's own NPC made, resolving or called off while the agent waits,
         // wakes it (the next pass reads the tracker's report)
         _exchangeTracker.Changed += OnChanged;
+        _desk.Instructed += OnChanged;
         var logSubscription = _activityLog.Subscribe(tableId, message =>
         {
             if (message.IsGmNarration)
@@ -253,6 +259,7 @@ public class NpcTurnWatcher
             _offers.Changed -= OnRollCallChanged;
             _dispositions.Changed -= OnChanged;
             _exchangeTracker.Changed -= OnChanged;
+            _desk.Instructed -= OnChanged;
         }
     }
 
@@ -266,7 +273,7 @@ public class NpcTurnWatcher
 
     private sealed record Item(string Key, string Kind, string Message, IReadOnlyList<int> NpcIds,
         string? Phase = null, Guid? InteractionId = null, Guid? CallId = null, Guid? OfferId = null,
-        long Sequence = 0, AgentExchangeResult? Exchange = null);
+        long Sequence = 0, AgentExchangeResult? Exchange = null, Guid? InstructionId = null);
 
     private sealed record Situation(bool InCombat, int Round, RoundPhaseState? Timeline,
         IReadOnlyList<int> NpcIds, IReadOnlyList<Item> Items)
@@ -283,7 +290,7 @@ public class NpcTurnWatcher
                         && i.Kind is not ("SideChanged" or "Announcement" or "Sighted" or "AttackResolved" or "AttackCancelled")
                         || IsNew(i, seen)))
                 .Select(i => new AgentTurnNeed(i.Kind, i.Message, i.NpcIds, i.Phase, i.InteractionId, IsNew(i, seen), i.CallId,
-                    i.OfferId, i.Exchange))
+                    i.OfferId, i.Exchange, i.InstructionId))
                 .ToList();
             return new AgentTurnResult(
                 status,
@@ -324,6 +331,7 @@ public class NpcTurnWatcher
         var highest = Math.Max(logNow, announcements.Count > 0 ? announcements.Max(a => a.Sequence) : 0);
         items.Add(new Item($"logseq:{highest}", "LogSequence", "", [], Sequence: highest));
         items.AddRange(announcements);
+        items.AddRange(InstructionItems(tableId, seen));
         if (!table.IsInCombat)
         {
             items.Add(new Item(CombatOff, "CombatEnded", "The table is out of combat.", []));
@@ -543,6 +551,18 @@ public class NpcTurnWatcher
             if (line.IsGmNarration)
                 items.Add(new Item($"announce:{line.Sequence}", "Announcement",
                     $"The GM announces: \"{line.Message}\"", [], Sequence: line.Sequence));
+        return items;
+    }
+
+    /// <summary>
+    /// What the GM told the agent privately and it hasn't carried out (<see cref="NpcAgentDesk"/>). A cursor
+    /// that holds one shows that the agent has it.
+    /// </summary>
+    private List<Item> InstructionItems(Guid tableId, IReadOnlySet<string> seen)
+    {
+        var items = _desk.Open(tableId)
+            .Select(i => new Item($"instruction:{i.Id:N}", "Instruction", i.Text, [], InstructionId: i.Id)).ToList();
+        _desk.MarkRead(tableId, [.. items.Where(i => seen.Contains(i.Key)).Select(i => i.InstructionId!.Value)]);
         return items;
     }
 

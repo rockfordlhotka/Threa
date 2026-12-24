@@ -135,6 +135,12 @@ else
             @* NPC agents' proposals waiting for the GM *@
             <NpcProposalsPanel TableId="TableId" />
 
+            @* The table's NPC agent: is it there, and a private line to it *@
+            @if (agentKeyCreatedAt != null)
+            {
+                <NpcAgentPanel TableId="TableId" />
+            }
+
             @* Calls for a roll (design/CALLED_ROLLS.md) *@
             <RollCallsPanel TableId="TableId" Characters="tableCharacters" />
 

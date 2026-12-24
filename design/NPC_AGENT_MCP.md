@@ -740,8 +740,8 @@ ambush. Five findings, five fixes:
 
 The program that plays a table's NPCs (Rocky, 2026-12-23: a small .NET program here, not on RockBot;
 it runs on the GM's PC first; `Threa.NpcAgent/README.md` says how to use it). Its own stages: the
-playable agent (done), outages and spending (done), plans (done, section 15), the GM page, and a
-container on the cluster if wanted.
+playable agent (done), outages and spending (done), plans (done, section 15), the GM page (done,
+section 16), and a container on the cluster if wanted.
 
 - **The model is a setting.** Named models, each `OpenAICompatible` (a local server, Azure Foundry) or
   `Anthropic`, behind `IChatClient`; chosen at the start and changeable between any two decisions.
@@ -798,3 +798,21 @@ deciding (and the GM approving) each. An agent proposes a **plan** for one or mo
 - **Once a phase**: `follow_plan` can be called again after a lost connection without acting twice.
 - **In memory** (`NpcPlanBook`), as the proposals are: a server restart ends the plans, and the agent decides again.
 - Judgment calls ("is this threat credible?") would suit a small decision model as a further condition; not built.
+
+### 16. The agent on the GM page (done)
+
+The GM table page has an **NPC Agent** panel while the table has an agent key: is the agent there, what it says
+of itself, and a private line to it.
+
+- **Connected** means that one of its tool calls runs now (it nearly always waits in `wait_for_npc_turn`) or ended
+  less than 30 seconds ago (`NpcAgentDesk.Enter`, from a call-tool filter). It holds for any MCP agent.
+- **Status is the agent's own word** (tool `report_status`): its model, what it is doing, a message, its cost.
+  `Threa.NpcAgent` reports by itself (`StatusReporter`), and its model isn't offered the tool; what the model
+  says when it ends its turn is the message.
+- **An instruction is a need** of `wait_for_npc_turn` (`Instruction`, the GM's own words): it wakes the wait, the
+  cursor keeps it from coming twice, and it is open until the agent names it in `report_status`. An agent that
+  connects later still gets it. The page shows it as waiting, read (a cursor that holds it came back) or done.
+- **Private**: it never goes to the table's log, and only the GM page can give one. Announcements, names and
+  what players say stay part of the game and are no instructions.
+- **In memory**, as proposals and plans are: a server restart forgets the instructions. A running
+  `Threa.NpcAgent` still has those it has read, and reports itself again.

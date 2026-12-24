@@ -100,6 +100,29 @@ public class NpcTurnWatcherTests : TestBase
             : throw new AssertFailedException($"Expected only a new {kind}; got {Describe(result)}");
 
     [TestMethod]
+    public async Task Wait_GmInstructsTheAgent_WakesOnceAndIsReadOnceTheCursorComesBack()
+    {
+        var s = await SetupAsync(inCombat: false);
+        var desk = Services!.GetRequiredService<NpcAgentDesk>();
+        var wait = await StartWaitingAsync(s, null);
+
+        Assert.IsNull(desk.Instruct(s.TableId, "The brigand retreats."));
+        var result = await wait;
+
+        var need = Only(result, "Instruction");
+        Assert.AreEqual("The brigand retreats.", need.Message);
+        Assert.IsFalse(desk.Get(s.TableId).Instructions.Single().IsRead);
+
+        var next = await s.Watcher.WaitAsync(s.TableId, result.Cursor, Short);
+        Assert.AreEqual("TimedOut", next.Status, Describe(next));
+        Assert.IsFalse(next.Needs.Single().IsNew);
+        Assert.IsTrue(desk.Get(s.TableId).Instructions.Single().IsRead);
+
+        desk.Report(s.TableId, new NpcAgentStatus(null, null, null, null, null), [need.InstructionId!.Value]);
+        Assert.IsEmpty((await s.Watcher.WaitAsync(s.TableId, null, Short)).Needs);
+    }
+
+    [TestMethod]
     public async Task Wait_NoCursorInCombat_ReturnsAtOnce()
     {
         var s = await SetupAsync(inCombat: true);

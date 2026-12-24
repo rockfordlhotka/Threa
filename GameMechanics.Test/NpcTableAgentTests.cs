@@ -285,6 +285,52 @@ public class NpcTableAgentTests
         Assert.IsFalse(model.Asked[3].Last().Text.Contains("Phase P."));
     }
 
+    [TestMethod]
+    public async Task Run_InstructionFromTheGmPage_IsGivenToTheModelOnceAndReportedDone()
+    {
+        var table = new FakeTable { [StatusReporter.ReportTool] = _ => Task.FromResult(new ToolResult(false, "{}")) };
+        var model = new ScriptedModel(_ => Calls(("end_turn", new { message = "They retreat.", doneInstructions = new[] { 1 } })));
+        await using var run = Start(table, model);
+        await run.UntilAsync(() => table.CallsOf(StatusReporter.ReportTool).Count > 0);
+        Assert.AreEqual(run.Runner.Models[0].Name, table.CallsOf(StatusReporter.ReportTool)[0]["model"]);
+
+        table.Turn("""{"status":"Decide","cursor":"c1","needs":[{"kind":"Instruction","message":"Retreat!","instructionId":"p-1","isNew":true}]}""");
+        await run.UntilAsync(() => table.CallsOf(StatusReporter.ReportTool).Any(c => ((List<string>)c["doneInstructions"]!).Contains("p-1")));
+        StringAssert.Contains(model.Asked[0].Last().Text, "1: Retreat!");
+        await run.UntilAsync(() => Equals(table.CallsOf(StatusReporter.ReportTool)[^1]["message"], "They retreat."));
+        CollectionAssert.DoesNotContain(model.Tools, StatusReporter.ReportTool);
+
+        // Listed again, as after a lost connection
+        table.Turn("""{"status":"Decide","cursor":"c2","needs":[{"kind":"Instruction","message":"Retreat!","instructionId":"p-1","isNew":true}]}""");
+        await run.UntilAsync(() => table.CallsOf(AgentRunner.WaitTool).Count == 3);
+        await Task.Delay(200, TestContext.CancellationToken);
+        Assert.HasCount(1, model.Asked);
+    }
+
+    [TestMethod]
+    public async Task Run_NoModelAnswers_TellsTheGmPage()
+    {
+        var table = new FakeTable { [StatusReporter.ReportTool] = _ => Task.FromResult(new ToolResult(false, "{}")) };
+        await using var run = Start(table, new ScriptedModel(Down) { IsUp = false });
+
+        table.Turn(PhaseP);
+
+        await run.UntilAsync(() => table.CallsOf(StatusReporter.ReportTool).Any(c => c["doing"]!.ToString()!.Contains("play safe")));
+    }
+
+    [TestMethod]
+    public async Task Run_ThreaAwayWhileReporting_ReportsAgain()
+    {
+        var tries = 0;
+        var table = new FakeTable
+        {
+            [StatusReporter.ReportTool] = _ => ++tries == 1 ? throw new TableUnavailableException("Gone.") : Task.FromResult(new ToolResult(false, "{}")),
+        };
+        await using var run = Start(table, new ScriptedModel(_ => Calls(("end_turn", new { }))));
+
+        await run.UntilAsync(() => tries >= 2);
+    }
+
     private const string PlansState = """{"npcs":[{"id":12,"plan":"Hold the gate"},{"id":13,"plan":"Hold the gate"},{"id":14}]}""";
 
     private static FakeTable TableWithPlans(Func<IDictionary<string, object?>, string> follow) => new()
