@@ -740,7 +740,8 @@ ambush. Five findings, five fixes:
 
 The program that plays a table's NPCs (Rocky, 2026-12-23: a small .NET program here, not on RockBot;
 it runs on the GM's PC first; `Threa.NpcAgent/README.md` says how to use it). Its own stages: the
-playable agent (done), outages and spending (done), the GM page, and a container on the cluster if wanted.
+playable agent (done), outages and spending (done), plans (done, section 15), the GM page, and a
+container on the cluster if wanted.
 
 - **The model is a setting.** Named models, each `OpenAICompatible` (a local server, Azure Foundry) or
   `Anthropic`, behind `IChatClient`; chosen at the start and changeable between any two decisions.
@@ -763,6 +764,9 @@ playable agent (done), outages and spending (done), the GM page, and a container
 - **A model that fails is replaced by its fallback** (`ModelLine`; the local model falls back to Azure
   Foundry), which is told what the first had already done. The failed one is asked a small question now
   and then and takes over again once it answers, so a hanging server holds up the table only once.
+- **NPCs that follow a plan** (section 15) are played before the model is asked (`PlanPlay`): the agent calls
+  `follow_plan` for each, and the model decides only for the others and for those whose plan leaves the
+  turn to it. A new instruction from the GM goes to the model first.
 - **When no model decides, the NPCs play safe** (`SafePlay`): a passive defense, no buy-back, called rolls
   without a boost. Everything else waits. What is over by the time a model is back is dropped, and the
   model is told what was done for it. What the models refuse three times is let go.
@@ -770,3 +774,25 @@ playable agent (done), outages and spending (done), the GM page, and a container
   price are no longer asked. Each run has a log file with every decision and its cost.
 - **Threa lost** (or 90 seconds without a sign of life from it): the wait starts over without its cursor.
   A refused key ends the run.
+
+### 15. NPC plans (done)
+
+Rocky, 2026-12-23: NPCs should be able to take several steps, with choices in between, without the model
+deciding (and the GM approving) each. An agent proposes a **plan** for one or more NPCs; the GM approves it once.
+
+- **Structured, not a script.** A plan is an ordered list of rules, each with conditions and one action
+  (`NpcPlanRule`); the first that holds and can be done is what the NPC does. The set of actions is small, and
+  a script would need a sandbox, since what players say reaches the model that would write it.
+- **Threa works the rules out, not the agent** (`NpcPlans.FollowAsync`, tool `follow_plan`). So "approved" means
+  exactly what the GM read: `NpcAgentActions.Submit` counts a proposal as approved only while a plan is being
+  followed (`UnderPlanAsync`), for an NPC that still follows it. The same action called by the agent itself goes
+  to the GM as always. All the actions' own checks still apply.
+- **The GM reads what the server wrote** (`NpcPlan.Describe`), from the rules themselves. The agent's own words
+  in it (the goal, spoken lines) are kept to one line each, so they can't pass for a rule.
+- **What it can't do**: cast powers, buy time, use skills or items, answer called rolls. The agent decides those.
+- **The agent is asked again** when no rule can be followed, when a rule says so (`AskAgent`), and when the plan
+  ends: its rounds are over, combat ends, the GM stops it on the table page (**NPC Plans in Play**), or for an NPC
+  that changed sides. An NPC that can't pay for any action just holds.
+- **Once a phase**: `follow_plan` can be called again after a lost connection without acting twice.
+- **In memory** (`NpcPlanBook`), as the proposals are: a server restart ends the plans, and the agent decides again.
+- Judgment calls ("is this threat credible?") would suit a small decision model as a further condition; not built.

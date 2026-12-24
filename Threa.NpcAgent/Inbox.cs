@@ -34,9 +34,9 @@ public sealed class Inbox
         "NpcPhase", "BuyBackCall", "BuyForwardCall", "Attacked", "RollCall", "PowerOffer", "CalledStep",
     };
 
-    private const int MaxSafePlays = 20;
+    private const int MaxPlays = 20;
 
-    private readonly List<string> _safePlays = [];
+    private readonly List<string> _plays = [];
     private readonly List<TurnNeed> _past = [];
     private readonly List<TurnNeed> _news = [];
     private readonly List<ProposalOutcome> _outcomes = [];
@@ -51,8 +51,8 @@ public sealed class Inbox
 
     public IReadOnlyList<ProposalOutcome> Outcomes => _outcomes;
 
-    /// <summary>What was done for the NPCs while no model could be asked (<see cref="SafePlay"/>).</summary>
-    public IReadOnlyList<string> SafePlays => _safePlays;
+    /// <summary>What was done for the NPCs without a model (<see cref="PlanPlay"/>, <see cref="SafePlay"/>).</summary>
+    public IReadOnlyList<string> Plays => _plays;
 
     /// <summary>What the GM typed, numbered.</summary>
     public IReadOnlyList<(int Number, string Text)> Instructions => _instructions;
@@ -86,12 +86,28 @@ public sealed class Inbox
     /// <summary>The need has been answered.</summary>
     public void Remove(TurnNeed need) => _news.Remove(need);
 
-    /// <summary>What was done without a model, for the model to know.</summary>
-    public void PlayedSafe(IEnumerable<string> plays)
+    /// <summary>These NPCs have answered the need by their plan; the others are the model's to decide for.</summary>
+    public void PlayedByPlan(TurnNeed need, IReadOnlyList<int> npcIds)
     {
-        _safePlays.AddRange(plays);
-        if (_safePlays.Count > MaxSafePlays)
-            _safePlays.RemoveRange(0, _safePlays.Count - MaxSafePlays);
+        var at = _news.IndexOf(need);
+        List<int> left = [.. (need.NpcIds ?? []).Except(npcIds)];
+        if (left.Count == 0 && npcIds.Count > 0)
+            _news.RemoveAt(at);
+        else
+            _news[at] = need with
+            {
+                NpcIds = left,
+                IsPlanAsked = true,
+                Message = npcIds.Count == 0 ? need.Message : $"{need.Message} (Done by their plan, not yours to decide: {string.Join(", ", npcIds)}.)"
+            };
+    }
+
+    /// <summary>What was done without a model, for the model to know.</summary>
+    public void Played(IEnumerable<string> plays)
+    {
+        _plays.AddRange(plays);
+        if (_plays.Count > MaxPlays)
+            _plays.RemoveRange(0, _plays.Count - MaxPlays);
     }
 
     public void Add(ProposalOutcome outcome) => _outcomes.Add(outcome);
@@ -111,6 +127,6 @@ public sealed class Inbox
         _open = [];
         _outcomes.Clear();
         _instructions.Clear();
-        _safePlays.Clear();
+        _plays.Clear();
     }
 }

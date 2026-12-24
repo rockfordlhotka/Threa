@@ -32,7 +32,8 @@ namespace Threa.Mcp;
 internal static class NpcAgentCallMode
 {
     /// <summary>The tools that run as tasks when the client opts in: the actions the GM approves,
-    /// the batch of new NPCs the GM approves (<c>create_npcs</c>), and waiting for the NPCs' turn
+    /// the batch of new NPCs the GM approves (<c>create_npcs</c>), an NPC plan and following it (a defense
+    /// waits for its exchange), and waiting for the NPCs' turn
     /// (not <c>move</c> or <c>turn</c>: done at once). An attack (<c>attack</c>) and a power attack
     /// (<c>activate_power</c>) still wait for the GM's approval as a task; as a plain call they no
     /// longer wait for the exchange either (finding 1: they return at lock-in, and
@@ -54,7 +55,8 @@ internal static class NpcAgentCallMode
         NpcAgentActionTools.TakeStep, NpcAgentActionTools.LeaveExtendedAction,
         NpcAgentActionTools.CompleteExtendedAction,
         NpcAgentTurnTools.WaitForNpcTurn,
-        NpcAgentCreationTools.CreateNpcs
+        NpcAgentCreationTools.CreateNpcs,
+        NpcAgentPlanTools.ProposePlan, NpcAgentPlanTools.FollowPlan
     };
 
     /// <summary>The selector the server registers with <c>WithTasks</c>.</summary>

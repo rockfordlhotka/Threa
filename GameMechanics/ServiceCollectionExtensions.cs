@@ -104,6 +104,9 @@ public static class ServiceCollectionExtensions
         // finished exchange until the watcher reports its result once through wait_for_npc_turn
         services.AddSingleton<Agents.NpcExchangeTracker>();
         services.AddScoped<Agents.NpcAgentActions>();
+        // The plans the GM approved for NPCs live in memory; the service proposes and follows them
+        services.AddSingleton<Agents.NpcPlanBook>();
+        services.AddScoped<Agents.NpcPlans>();
         // The GM's NPC generator: catalogs for the agent, and the approved batch of NPCs it creates
         services.AddScoped<Agents.NpcGenerator>();
         // ...and wait until an NPC has something to decide

@@ -28,6 +28,7 @@ public sealed record AgentPool(int Value, int Max, int PendingDamage, int Pendin
 /// location; <see cref="TotalWounds"/> counts the wounds themselves, several of which can sit on one
 /// location). <see cref="IsPassedOut"/>: the NPC is unconscious (it can't act, and nothing wakes it
 /// but the GM).</param>
+/// <param name="Plan">What the plan it follows is for (<see cref="NpcPlans"/>); null when it follows none.</param>
 public sealed record AgentNpcSummary(
     int Id,
     string Name,
@@ -46,7 +47,8 @@ public sealed record AgentNpcSummary(
     bool IsDead = false,
     bool IsPassedOut = false,
     string? Side = null,
-    bool AgentControlled = true);
+    bool AgentControlled = true,
+    string? Plan = null);
 
 /// <summary>
 /// A player character at the table, in brief. <see cref="AgentObservedCharacter"/> has what can be
@@ -359,6 +361,8 @@ public class NpcAgentView
     private readonly ExtendedActionService _extendedActions;
     private readonly ILogger<NpcAgentView>? _logger;
 
+    private readonly NpcPlanBook _plans;
+
     public NpcAgentView(
         IDataPortal<TableEdit> tablePortal,
         IDataPortal<TableCharacterList> characterListPortal,
@@ -374,6 +378,7 @@ public class NpcAgentView
         Map.MapQueries map,
         PowerCounterService counters,
         ExtendedActionService extendedActions,
+        NpcPlanBook plans,
         ILogger<NpcAgentView>? logger = null)
     {
         _tablePortal = tablePortal;
@@ -390,6 +395,7 @@ public class NpcAgentView
         _map = map;
         _counters = counters;
         _extendedActions = extendedActions;
+        _plans = plans;
         _logger = logger;
     }
 
@@ -837,7 +843,7 @@ public class NpcAgentView
         npcs.SelectMany(n => _targeting.GetPendingInteractionsForDefender(n.CharacterId))
             .Where(i => i.State != TargetingState.Resolved && i.State != TargetingState.Cancelled);
 
-    private static AgentNpcSummary Summarize(TableCharacterInfo c) => new(
+    private AgentNpcSummary Summarize(TableCharacterInfo c) => new(
         c.CharacterId,
         c.CharacterName,
         c.Species,
@@ -855,7 +861,8 @@ public class NpcAgentView
         c.IsDead,
         c.IsPassedOut,
         SideOf(c.Disposition),
-        c.AgentControlled);
+        c.AgentControlled,
+        _plans.For(c.TableId, c.CharacterId)?.Goal);
 
     private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 

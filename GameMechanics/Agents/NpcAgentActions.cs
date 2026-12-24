@@ -234,6 +234,7 @@ public class NpcAgentActions
     private readonly GamePlay.NpcDispositionService _dispositions;
     private readonly NpcExchangeTracker _exchangeTracker;
     private readonly IDataPortal<GamePlay.NpcVisibilitySetter> _visibility;
+    private readonly NpcPlanBook _plans;
     private readonly ILogger<NpcAgentActions>? _logger;
 
     public NpcAgentActions(
@@ -269,10 +270,12 @@ public class NpcAgentActions
         GamePlay.NpcDispositionService dispositions,
         NpcExchangeTracker exchangeTracker,
         IDataPortal<GamePlay.NpcVisibilitySetter> visibility,
+        NpcPlanBook plans,
         ILogger<NpcAgentActions>? logger = null)
     {
         _exchangeTracker = exchangeTracker;
         _visibility = visibility;
+        _plans = plans;
         _prompts = prompts;
         _sceneDal = sceneDal;
         _casting = casting;
@@ -342,6 +345,13 @@ public class NpcAgentActions
         var (npc, _) = await FetchNpcAsync(tableId, npcId);
         var options = await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal);
         return options.MeleeWeapons.Select(w => w.Name).Concat(options.RangedWeapons.Select(w => w.Name)).Distinct().ToList();
+    }
+
+    /// <summary>Whether an NPC's weapon of that name is a ranged one.</summary>
+    internal async Task<bool> IsRangedWeaponAsync(Guid tableId, int npcId, string weapon)
+    {
+        var (npc, _) = await FetchNpcAsync(tableId, npcId);
+        return (await AttackOptions.ForCharacterAsync(npc, _itemDal, _templateDal, _skillDal)).FindRangedWeapon(weapon) != null;
     }
 
     /// <summary>
@@ -694,6 +704,25 @@ public class NpcAgentActions
             LightTV = choices.LightTV
         };
         return options.Validate(withPreferred, attackType) is null ? preferred : null;
+    }
+
+    /// <summary>
+    /// A defense with everything the battle map suggests filled in, as <c>defend</c> does for what the agent
+    /// leaves out.
+    /// </summary>
+    /// <param name="defense">Null for the one the NPC's stance picks, else Passive.</param>
+    internal async Task<DefenseChoices> SuggestDefenseAsync(Guid tableId, Guid interactionId, DefenseType? defense, ActionCostType costType)
+    {
+        var cover = await GetSuggestedCoverAsync(tableId, interactionId);
+        var moving = await GetSuggestedMovingAsync(tableId, interactionId);
+        var light = await GetSuggestedLightAsync(tableId, interactionId);
+        var (prone, crouching, postureFrom) = await GetSuggestedPostureAsync(tableId, interactionId);
+        DefenseChoices With(DefenseType type) => new()
+        {
+            DefenseType = type, CostType = costType, IsMoving = moving, IsProne = prone, IsCrouching = crouching,
+            MapPostureBuiltFrom = postureFrom, Cover = cover, LightTV = light
+        };
+        return With(defense ?? await GetPreferredDefenseAsync(tableId, interactionId, With(DefenseType.Passive)) ?? DefenseType.Passive);
     }
 
     /// <summary>
@@ -3494,13 +3523,31 @@ public class NpcAgentActions
         ex is AgentActionException or AgentAccessException or UnauthorizedAccessException or InvalidOperationException
         || Gone.IsGone(ex);
 
+    // The plan the current call carries out; it flows down the call and ends with it
+    private readonly AsyncLocal<NpcPlan?> _plan = new();
+
+    /// <summary>
+    /// Runs actions that a plan the GM approved asks for (design/NPC_AGENT_MCP.md "15. NPC plans"): their
+    /// proposals count as approved. Only <see cref="NpcPlans"/>, which works out what the plan asks for,
+    /// may use it.
+    /// </summary>
+    internal async Task<T> UnderPlanAsync<T>(NpcPlan plan, Func<Task<T>> act)
+    {
+        _plan.Value = plan;
+        return await act();
+    }
+
     private NpcProposal Submit(NpcProposal proposal)
     {
-        var (submitted, error) = _queue.Submit(proposal);
+        var plan = _plan.Value;
+        // The GM may have stopped the plan a moment ago
+        if (plan != null && !_plans.Follows(plan, proposal.NpcId))
+            throw new AgentActionException($"{proposal.NpcName}'s plan has ended.");
+        var (submitted, error) = _queue.Submit(proposal, isApproved: plan != null);
         return submitted ?? throw new AgentActionException(error!);
     }
 
-    private static AgentActionResult NotApproved(ProposalStatus decision, NpcProposal proposal, CancellationToken cancellationToken)
+    internal static AgentActionResult NotApproved(ProposalStatus decision, NpcProposal proposal, CancellationToken cancellationToken)
     {
         // The agent's own cancellation ends the call as cancelled, not with a result
         cancellationToken.ThrowIfCancellationRequested();
@@ -3524,7 +3571,7 @@ public class NpcAgentActions
         }
     }
 
-    private async Task RequireActiveTableAsync(Guid tableId)
+    internal async Task RequireActiveTableAsync(Guid tableId)
     {
         var table = await _tablePortal.FetchAsync(tableId);
         if (table.Status != Threa.Dal.Dto.TableStatus.Active)

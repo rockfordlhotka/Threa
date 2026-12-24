@@ -121,7 +121,8 @@ builder.Services
     .WithTools<NpcAgentTurnTools>(NpcAgentToolJson.SerializerOptions)
     .WithTools<NpcAgentRollCallTools>(NpcAgentToolJson.SerializerOptions)
     .WithTools<NpcAgentPowerOfferTools>(NpcAgentToolJson.SerializerOptions)
-    .WithTools<NpcAgentCreationTools>(NpcAgentToolJson.SerializerOptions);
+    .WithTools<NpcAgentCreationTools>(NpcAgentToolJson.SerializerOptions)
+    .WithTools<NpcAgentPlanTools>(NpcAgentToolJson.SerializerOptions);
 
 // Health checks for Kubernetes probes
 builder.Services.AddHealthChecks();

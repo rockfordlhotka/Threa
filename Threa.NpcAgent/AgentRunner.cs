@@ -12,6 +12,9 @@ public sealed record AgentPace
     /// <summary>How long a proposal's call may take before the agent goes on without its answer.</summary>
     public TimeSpan ProposalPatience { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>How long an NPC may take over its plan before the agent goes on.</summary>
+    public TimeSpan PlanPatience { get; init; } = TimeSpan.FromSeconds(15);
+
     /// <summary>How long to gather what happens at the same moment before deciding.</summary>
     public TimeSpan Settle { get; init; } = TimeSpan.FromMilliseconds(300);
 
@@ -115,8 +118,8 @@ public sealed class AgentRunner
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var tools = await RetryTableAsync(_table.GetToolsAsync, stop.Token);
         var desk = new ProposalDesk(_table, OnOutcome, _pace.ProposalPatience, stop.Token);
-        // The agent does the waiting itself
-        var decider = new Decider(_systemPrompt, [.. tools.Where(t => t.Definition.Name != WaitTool)], desk, _spend, _log);
+        // The agent waits and follows plans itself
+        var decider = new Decider(_systemPrompt, [.. tools.Where(t => t.Definition.Name is not (WaitTool or PlanPlay.FollowTool))], desk, _spend, _log);
         _log($"At the table, playing with {string.Join(", then ", Models.Select(m => m.Name))}.");
 
         var watching = WatchAsync(stop.Token);
@@ -239,6 +242,15 @@ public sealed class AgentRunner
             var refused = false;
             try
             {
+                desk.FollowsInstruction = false;
+                await PlanPlay.PlayAsync(inbox, desk, _table, tools, _pace.PlanPatience, _log, cancellationToken);
+                TakeArrivals();
+                if (!inbox.CallsForDecision)
+                {
+                    NothingLeft();
+                    continue;
+                }
+
                 var decided = false;
                 HashSet<ChatModel> asked = [];
                 while (inbox.CallsForDecision && _models.Available.FirstOrDefault(m => !asked.Contains(m)) is { } model)
@@ -376,7 +388,7 @@ public sealed class AgentRunner
         Section("Your notes from your last turn", _notes.Length > 0 ? [_notes] : []);
         Section("What just happened or needs an answer", inbox.News.Select(Describe));
         Section("Open since before (you may have answered these already)", inbox.StillOpen.Select(Describe));
-        Section("What the program did for the NPCs while you couldn't be asked", inbox.SafePlays);
+        Section("What the program did for the NPCs without asking you", inbox.Plays);
         Section("What came of your proposals", inbox.Outcomes.Select(o => $"{o.Tool} {o.Arguments}: {o.Result.Text}"));
         Section("Your proposals the GM hasn't answered", desk.Waiting.Select(w => $"{w.Tool} {w.Arguments}"));
 
