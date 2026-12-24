@@ -4,7 +4,9 @@
 @using Radzen
 
 @inject IDataPortal<SkillList> skillListPortal
+@inject IDataPortal<GameMechanics.Magic.MagicSchoolInfoList> schoolListPortal
 @inject DialogService DialogService
+@inject ILogger<SkillMultiPickerModal> Logger
 
 <div class="skill-multi-picker-modal">
     <!-- Search box -->
@@ -55,7 +57,7 @@
                     class="btn btn-sm @(sortBy == SortOption.Category ? "btn-secondary" : "btn-outline-secondary")"
                     aria-pressed="@(sortBy == SortOption.Category ? "true" : "false")"
                     @onclick="() => sortBy = SortOption.Category">
-                Category
+                @(MagicSkillsOnly ? "School" : "Category")
             </button>
         </div>
     </div>
@@ -76,10 +78,14 @@
             </div>
         </div>
     }
+    else if (loadError != null)
+    {
+        <div class="alert alert-danger py-2 small">@loadError</div>
+    }
     else if (filteredSkills.Any())
     {
         <!-- Skills list with checkboxes -->
-        <div class="skill-list" style="max-height: 350px; overflow-y: auto;">
+        <div class="skill-list">
             @foreach (var skill in sortedSkills)
             {
                 var isSelected = selectedSkillIds.Contains(skill.Id);
@@ -91,13 +97,31 @@
                            checked="@isSelected"
                            @onclick:stopPropagation="true"
                            @onchange="() => ToggleSkillSelection(skill)" />
-                    <span class="flex-grow-1 small" title="@skill.Description">@skill.Name</span>
+                    @if (MagicSkillsOnly)
+                    {
+                        @* Shown, not a tooltip: a phone has no hover, and there are too many spells to know by name *@
+                        <span class="flex-grow-1 small" style="min-width: 0;">
+                            @skill.Name
+                            @if (!string.IsNullOrWhiteSpace(skill.Description))
+                            {
+                                <span class="d-block text-muted" style="font-size: 0.75rem;">@skill.Description</span>
+                            }
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="flex-grow-1 small" title="@skill.Description">@skill.Name</span>
+                    }
                     <span class="text-muted small" style="min-width: 65px; text-align: center; flex-shrink: 0; white-space: nowrap;">@skill.PrimaryAttribute</span>
                     @if (skill.IsSpecialized)
                     {
                         <span class="badge bg-info" style="font-size: 0.65rem;" title="Specialized skill">Spec</span>
                     }
-                    @if (skill.IsMagic || skill.IsTheology || skill.IsPsionic)
+                    @if (MagicSkillsOnly)
+                    {
+                        <span class="badge badge-purple" style="font-size: 0.65rem;">@string.Join(", ", GetCategories(skill))</span>
+                    }
+                    else if (skill.IsMagic || skill.IsTheology || skill.IsPsionic)
                     {
                         var magicType = skill.IsMagic ? "Magic" : skill.IsTheology ? "Theology" : "Psionic";
                         <span class="badge badge-purple" style="font-size: 0.65rem;" title="@magicType skill">@magicType</span>
@@ -139,8 +163,20 @@
     .skill-picker-row.selected {
         background-color: var(--bs-primary-bg-subtle);
     }
+    /* The list takes what height the dialog has left, so the buttons below it stay in view */
+    .skill-multi-picker-modal {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+    }
+    .skill-multi-picker-modal .skill-list {
+        flex: 1 1 auto;
+        min-height: 150px;
+        overflow-y: auto;
+    }
     .skill-multi-picker-modal .form-check-input {
         margin-top: 0;
+        flex-shrink: 0;
     }
 </style>
 
@@ -157,40 +193,59 @@
     [Parameter]
     public bool ExcludeMagicSkills { get; set; } = true;
 
+    /// <summary>
+    /// If true, offer only magic skills (mana and spells), filtered by magic school and with their
+    /// descriptions shown. <see cref="ExcludeMagicSkills"/> is then ignored.
+    /// </summary>
+    [Parameter]
+    public bool MagicSkillsOnly { get; set; }
+
+    private const string ManaCategory = "Mana";
+    private const string AnySchoolCategory = "Any school";
+    private const string NoSchoolCategory = "Other";
+
     private enum SortOption { Name, Attribute, Category }
 
     private bool isLoading = true;
+    private string? loadError;
     private List<SkillInfo> allSkills = new();
+    private List<GameMechanics.Magic.MagicSchoolInfo> schools = new();
     private string searchText = "";
     private string? selectedCategory;
     private SortOption sortBy = SortOption.Name;
     private HashSet<string> selectedSkillIds = new();
 
-    private IEnumerable<SkillInfo> filteredSkills => allSkills
+    private IEnumerable<SkillInfo> offeredSkills => allSkills
         .Where(s => !ExistingSkillNames.Contains(s.Name))
         .Where(s => !s.IsStandard)
-        .Where(s => !ExcludeMagicSkills || (!s.IsMagic && !s.IsTheology && !s.IsPsionic))
+        .Where(s => MagicSkillsOnly
+            ? s.IsMagic
+            : !ExcludeMagicSkills || (!s.IsMagic && !s.IsTheology && !s.IsPsionic));
+
+    private IEnumerable<SkillInfo> filteredSkills => offeredSkills
         .Where(s => string.IsNullOrEmpty(searchText) ||
                     s.Name.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
                     s.PrimaryAttribute.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
-                    (!string.IsNullOrEmpty(s.Description) && s.Description.Contains(searchText, StringComparison.OrdinalIgnoreCase)))
-        .Where(s => selectedCategory == null || GetCategoryDisplay(s) == selectedCategory);
+                    (!string.IsNullOrEmpty(s.Description) && s.Description.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
+                    (MagicSkillsOnly && GetCategories(s).Any(c => c.Contains(searchText, StringComparison.OrdinalIgnoreCase))))
+        .Where(s => selectedCategory == null || GetCategories(s).Contains(selectedCategory));
 
     private IEnumerable<SkillInfo> sortedSkills => sortBy switch
     {
         SortOption.Name => filteredSkills.OrderBy(s => s.Name),
         SortOption.Attribute => filteredSkills.OrderBy(s => s.PrimaryAttribute).ThenBy(s => s.Name),
-        SortOption.Category => filteredSkills.OrderBy(s => GetCategoryDisplay(s)).ThenBy(s => s.Name),
+        SortOption.Category => filteredSkills.OrderBy(s => CategoryOrder(SortCategory(s))).ThenBy(SortCategory).ThenBy(s => s.Name),
         _ => filteredSkills.OrderBy(s => s.Name)
     };
 
-    private IEnumerable<string> availableCategories => allSkills
-        .Where(s => !ExistingSkillNames.Contains(s.Name))
-        .Where(s => !s.IsStandard)
-        .Where(s => !ExcludeMagicSkills || (!s.IsMagic && !s.IsTheology && !s.IsPsionic))
-        .Select(GetCategoryDisplay)
+    // With a filter on, every skill shown is in that category, so sorting by it is sorting by name
+    private string SortCategory(SkillInfo skill) => selectedCategory ?? GetCategories(skill)[0];
+
+    private IEnumerable<string> availableCategories => offeredSkills
+        .SelectMany(GetCategories)
         .Distinct()
-        .OrderBy(c => c);
+        .OrderBy(CategoryOrder)
+        .ThenBy(c => c);
 
     protected override async Task OnInitializedAsync()
     {
@@ -198,6 +253,13 @@
         {
             var skillList = await skillListPortal.FetchAsync();
             allSkills = skillList.ToList();
+            if (MagicSkillsOnly)
+                await LoadSchoolsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Error loading skills");
+            loadError = Threa.Services.UserErrors.Describe(ex);
         }
         finally
         {
@@ -205,13 +267,49 @@
         }
     }
 
-    private string GetCategoryDisplay(SkillInfo skill)
+    // The schools are only names and an order: without them the list still works, by school id
+    private async Task LoadSchoolsAsync()
     {
-        if (skill.IsMagic) return "Magic";
-        if (skill.IsTheology) return "Theology";
-        if (skill.IsPsionic) return "Psionic";
-        if (skill.IsSpecialized) return "Specialized";
-        return "General";
+        try
+        {
+            schools = (await schoolListPortal.FetchAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Error loading magic schools");
+        }
+    }
+
+    // Never empty. A spell that costs mana of two schools is in both, in the schools' order.
+    private IReadOnlyList<string> GetCategories(SkillInfo skill)
+    {
+        if (MagicSkillsOnly)
+        {
+            if (skill.Category == Threa.Dal.Dto.SkillCategory.Mana) return [ManaCategory];
+            return skill.ManaSchools.Count > 0 ? skill.ManaSchools.Select(SchoolName).OrderBy(CategoryOrder).ThenBy(c => c).ToList() : [NoSchoolCategory];
+        }
+
+        if (skill.IsMagic) return ["Magic"];
+        if (skill.IsTheology) return ["Theology"];
+        if (skill.IsPsionic) return ["Psionic"];
+        if (skill.IsSpecialized) return ["Specialized"];
+        return ["General"];
+    }
+
+    private string SchoolName(string schoolId) =>
+        schoolId == GameMechanics.Powers.PowerPools.AnySchoolId
+            ? AnySchoolCategory
+            : schools.FirstOrDefault(s => s.Id == schoolId)?.Name ?? schoolId;
+
+    // Magic: mana first, then the schools in their own order, then the rest. Other categories are alphabetical.
+    private int CategoryOrder(string category)
+    {
+        if (!MagicSkillsOnly) return 0;
+        if (category == ManaCategory) return -1;
+        if (category == AnySchoolCategory) return schools.Count + 1;
+        if (category == NoSchoolCategory) return schools.Count + 2;
+        var index = schools.FindIndex(s => s.Name == category);
+        return index >= 0 ? index : schools.Count;
     }
 
     private void ToggleSkillSelection(SkillInfo skill)

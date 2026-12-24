@@ -1,5 +1,9 @@
+@using Threa.Client.Components.Shared
+@using Radzen
+
 @inject IDataPortal<GameMechanics.Reference.SkillList> skillListPortal
 @inject IChildDataPortal<GameMechanics.SkillEdit> skillPortal
+@inject DialogService DialogService
 @inject ILogger<TabMagic> Logger
 
 @if (vm == null || vm.Model == null)
@@ -316,33 +320,17 @@ else
 }
 
 <h4 style="margin-top: 2rem;">Add New Magic Skill</h4>
-@if (availableMagicSkills != null && availableMagicSkills.Any())
-{
-    <div style="margin-bottom: 1rem;">
-        <select class="form-select" @bind="selectedSkillId" style="width: 400px; display: inline-block;">
-            <option value="">-- Select a magic skill to add --</option>
-            @foreach (var availableSkill in availableMagicSkills)
-            {
-                <option value="@availableSkill.Name">@availableSkill.Name @(availableSkill.Category != Threa.Dal.Dto.SkillCategory.Other ? $"({availableSkill.Category})" : "")</option>
-            }
-        </select>
-        <button class="btn btn-primary" @onclick="AddNewSkillAsync" disabled="@(string.IsNullOrEmpty(selectedSkillId))">
-            Add Magic Skill
-        </button>
-    </div>
-}
-else
-{
-    <p>Loading available magic skills...</p>
-}
+<div style="margin-bottom: 1rem;">
+    <button class="btn btn-primary" @onclick="OpenSkillPickerAsync" disabled="@(allSkills == null)">
+        <i class="bi bi-plus-circle me-1"></i> Add Magic Skills...
+    </button>
+</div>
 
 @code {
     [Parameter]
     public ViewModel<GameMechanics.CharacterEdit>? vm { get; set; }
 
     private GameMechanics.Reference.SkillList? allSkills;
-    private IEnumerable<GameMechanics.Reference.SkillInfo>? availableMagicSkills;
-    private string? selectedSkillId;
     private string? errorMessage;
     private string? initError;
 
@@ -354,8 +342,6 @@ else
             {
                 // Load all skills
                 allSkills = await skillListPortal.FetchAsync();
-                
-                UpdateAvailableMagicSkills();
             }
         }
         catch (Exception ex)
@@ -368,15 +354,6 @@ else
     {
         if (vm?.Model?.Skills == null) return 0;
         return vm.Model.Skills.Sum(s => s.XPSpent);
-    }
-
-    private void UpdateAvailableMagicSkills()
-    {
-        if (allSkills == null) return;
-        
-        // Filter to show only magic skills that are not already in the character's skill list
-        var existingSkillNames = vm!.Model!.Skills.Select(s => s.Name).ToHashSet();
-        availableMagicSkills = allSkills.Where(s => !existingSkillNames.Contains(s.Name) && !s.IsStandard && s.IsMagic);
     }
 
     private bool IsSkillMagic(GameMechanics.SkillEdit skill)
@@ -415,51 +392,43 @@ else
         StateHasChanged();
     }
 
-    private async Task AddNewSkillAsync()
+    private async Task OpenSkillPickerAsync()
     {
         errorMessage = null;
-        
-        if (string.IsNullOrEmpty(selectedSkillId))
-        {
-            errorMessage = "Please select a magic skill to add.";
-            return;
-        }
 
-        try
-        {
-            // selectedSkillId is actually the skill name
-            // Find the skill by name
-            var skillInfo = allSkills?.FirstOrDefault(s => s.Name == selectedSkillId);
-            if (skillInfo == null)
+        // Get existing skill names to exclude from picker
+        var existingSkillNames = vm!.Model!.Skills.Select(s => s.Name).ToHashSet();
+
+        var result = await DialogService.OpenAsync<SkillMultiPickerModal>(
+            "Add Magic Skills",
+            new Dictionary<string, object>
             {
-                errorMessage = "Selected skill not found.";
-                return;
-            }
+                { "ExistingSkillNames", existingSkillNames },
+                { "MagicSkillsOnly", true }
+            },
+            new DialogOptions { Width = "600px", Height = "600px", CloseDialogOnOverlayClick = false });
 
-            // Add the skill using the SkillEditList method
-            // Use the Id if available, otherwise use the Name
-            string skillIdentifier = !string.IsNullOrEmpty(skillInfo.Id) ? skillInfo.Id : skillInfo.Name;
-            await vm!.Model!.Skills.AddSkillAsync(skillIdentifier, skillListPortal, skillPortal);
-            
-            UpdateAvailableMagicSkills();
-            selectedSkillId = null;
-            StateHasChanged();
-        }
-        catch (Exception ex)
+        if (result is List<string> selectedSkillIdentifiers && selectedSkillIdentifiers.Count > 0)
         {
-            Logger.LogWarning(ex, "Error adding skill");
-            errorMessage = $"Error adding skill: {Threa.Services.UserErrors.Describe(ex)}";
+            try
+            {
+                foreach (var skillIdentifier in selectedSkillIdentifiers)
+                {
+                    await vm!.Model!.Skills.AddSkillAsync(skillIdentifier, skillListPortal, skillPortal);
+                }
+                StateHasChanged();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "Error adding magic skills");
+                errorMessage = $"Error adding magic skills: {Threa.Services.UserErrors.Describe(ex)}";
+            }
         }
     }
 
     private void RemoveSkill(GameMechanics.SkillEdit skill)
     {
         errorMessage = GameMechanics.SkillAdvancement.Remove(vm!.Model!, skill);
-        if (errorMessage == null)
-        {
-            UpdateAvailableMagicSkills();
-            selectedSkillId = null;
-        }
         StateHasChanged();
     }
 }

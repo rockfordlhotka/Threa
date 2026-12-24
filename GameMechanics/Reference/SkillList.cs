@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Csla;
+using Csla.Core;
+using GameMechanics.Powers;
 using Threa.Dal;
 using Threa.Dal.Dto;
 
@@ -161,9 +164,18 @@ namespace GameMechanics.Reference
       private set => LoadProperty(PostUseInterruptionPenaltyRoundsProperty, value);
     }
 
+    public static readonly PropertyInfo<MobileList<string>> ManaSchoolsProperty = RegisterProperty<MobileList<string>>(nameof(ManaSchools));
+    /// <summary>
+    /// The ids of the magic schools whose mana the skill's power costs, <see cref="PowerPools.AnySchoolId"/>
+    /// for mana of any one school. Empty for a skill that costs no mana.
+    /// </summary>
+    public IReadOnlyList<string> ManaSchools => GetProperty(ManaSchoolsProperty)!;
+
     [FetchChild]
     private void Fetch(Skill skill)
     {
+      LoadProperty(ManaSchoolsProperty, new MobileList<string>(
+        (skill.Power?.PoolCosts ?? []).Select(c => PowerPools.SchoolOf(c.Pool)).OfType<string>().Distinct()));
       Id = skill.Id;
       Name = skill.Name;
       Description = skill.Description;
