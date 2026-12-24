@@ -1,6 +1,7 @@
 # NPC Agents over MCP
 
-AI agents (built with RockBot) can run a table's NPCs through an MCP endpoint in the Threa web app.
+AI agents can run a table's NPCs through an MCP endpoint in the Threa web app. Threa has its own agent for
+this, `Threa.NpcAgent` (stage 14).
 The game master stays in charge: agents read the table freely, but every action an NPC takes is a
 **proposal the GM approves** before it happens, except moving and turning on the battle map (stage 6),
 which the agent does at once and the GM watches.
@@ -11,7 +12,7 @@ which the agent does at once and the GM watches.
 |-------|----------|
 | Auth | One **agent key per table**, issued by the GM on the GM table page |
 | Control | Agents **propose**; the GM **approves or rejects** each NPC action. No editing a proposal: with buy-back timing in play there's no simple edit UI. **Except `move`, `turn` and `set_posture`** on the battle map: done at once (Rocky 2026-12-07: "an agent should be able to move an npc it controls"); the GM sees them on the map, gets a notice of each move, and moves or turns the token back by hand |
-| Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). RockBot is the client, so use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
+| Protocol | MCP **2026-07-28**, stateless streamable HTTP (SDK 2.2.0). Use MRTR for mid-call choices and the Tasks extension for anything that waits on people |
 | Turn order | The round timeline, see [Round Phases](TIME_SYSTEM.md#round-phases): phases around a primary phase P. Every character has a regular action at P (or held later, free); in phase 0 everyone declares at once how far they buy back for an extra earlier action (n phases = n × (1 AP + 1 FAT), at P−n); actions after the regular one go in later phases for 1 AP + 1 FAT extra. An NPC's buy-back is a proposal like any other action |
 | Player characters | Agents see what can be **observed**: appearance (height, weight, skin, hair, description, portrait), visible wounds (wounded locations and the wounds themselves apart), the condition anyone at the table could see (dead / passed out / unable to act), worn or held gear. Not the sheet, not implants, not exact FAT/VIT |
 | Powers | Stage 7: the NPC agent casts, counters, gathers and works extended actions **through the same services a player uses**, as proposals the GM approves (no second casting path). The agent acts for the GM on visibility, and a refusal that stops a proposal comes back at once, before anything is queued **(default)** |
@@ -344,7 +345,7 @@ or an attribute and no name.
   activity log (a GM announcement, stage 9) and the table's map updates (an out-of-combat wait, stage 10), checks attacks on NPCs (in memory) every 0.5 s, and reads the
   table again every 15 s. It waits up to `waitMinutes` (default 30, at most 110, under the task
   store's 2 h TTL), then returns `TimedOut`.
-- The guide for the NPC agent (a dedicated agent built on the RockBot framework) is `Threa/Threa/Mcp/SKILL.md`: conventions, the tools, the loop (orient,
+- The guide for the NPC agent (`Threa.NpcAgent`, or any other) is `Threa/Threa/Mcp/SKILL.md`: conventions, the tools, the loop (orient,
   wait, decide and propose, wait again) with what to do for each need, and defaults for playing
   the NPCs. The server's `initialize` instructions are its short version.
 
@@ -734,3 +735,30 @@ ambush. Five findings, five fixes:
   reference to `general-comp` first - character skills, item templates' `RelatedSkill`/skill
   bonuses, character items, opposed skills, extended actions (whatever casing) - it removes the
   duplicate. Idempotent; a no-op where neither exists. See `Threa.Dal.SqlLite/MIGRATIONS.md`.
+
+### 14. The table agent: `Threa.NpcAgent` (in progress)
+
+The program that plays a table's NPCs (Rocky, 2026-12-23: a small .NET program here, not on RockBot;
+it runs on the GM's PC first; `Threa.NpcAgent/README.md` says how to use it). Its own stages: the
+playable agent (done), outages and spending, the GM page, and a container on the cluster if wanted.
+
+- **The model is a setting.** Named models, each `OpenAICompatible` (a local server, Azure Foundry) or
+  `Anthropic`, behind `IChatClient`; chosen at the start and changeable between any two decisions.
+- **The program waits, the model decides.** `AgentRunner` calls `wait_for_npc_turn` itself; the model
+  isn't offered it. News that needs no decision (an attack resolved, combat started) is kept for the
+  next decision instead of asking the model (`Inbox`).
+- **Each decision is a new conversation**: the prompt and `SKILL.md` (embedded from the server's copy),
+  the GM's instructions, the model's notes from last time, what happened, `get_table_state`, and the
+  sheet and surroundings of the NPCs concerned. Nothing piles up over a long fight, and a model that
+  takes over needs no history.
+- **`end_turn`** is the agent's own tool: it ends the decision and leaves the notes. Called along with
+  the last actions it saves asking the model once more; if one of those was refused, the model sees
+  why first.
+- **A proposal doesn't hold the agent.** Calls are plain calls, not tasks. One that isn't answered
+  within 2 seconds goes on in the background (`ProposalDesk`); its outcome goes into the next decision,
+  and a rejection or a failure calls for one.
+- **Calls in one answer** run side by side for different NPCs and in order for one NPC (move, then
+  attack). Calls from an answer that was cut off never run.
+- **When something fails**: the model is asked again every 15 seconds with nothing lost; a lost
+  connection to Threa starts the wait over without its cursor; a refused key ends the run. Falling back
+  from the local model to Azure Foundry, and playing safe when no model answers, are the next stage.

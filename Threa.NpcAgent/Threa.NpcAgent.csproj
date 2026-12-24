@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The NPC table agent: plays one table's agent-run NPCs over Threa's MCP endpoint, with a local
+       (OpenAI-compatible), Azure Foundry or Anthropic model. See README.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <UserSecretsId>threa-npc-agent</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.25.0" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.CommandLine" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.UserSecrets" Version="10.0.15" />
+    <!-- The same version as the server's (Threa.csproj) -->
+    <PackageReference Include="ModelContextProtocol" Version="2.2.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Not appsettings.json: a project that references this one and the web app would copy one over the other -->
+    <None Update="npcagent.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The guide's one source is the server's -->
+    <EmbeddedResource Include="..\Threa\Threa\Mcp\SKILL.md" LogicalName="SKILL.md" />
+    <EmbeddedResource Include="Prompt.md" LogicalName="Prompt.md" />
+  </ItemGroup>
+
+</Project>

@@ -38,6 +38,7 @@
     <ProjectReference Include="..\GameMechanics.Messaging.InMemory\GameMechanics.Messaging.InMemory.csproj" />
     <ProjectReference Include="..\Threa.Dal.SqlLite\Threa.Dal.Sqlite.csproj" />
     <ProjectReference Include="..\Threa\Threa\Threa.csproj" />
+    <ProjectReference Include="..\Threa.NpcAgent\Threa.NpcAgent.csproj" />
   </ItemGroup>
 
 </Project>

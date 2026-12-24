@@ -1,0 +1,24 @@
+using System.Text.Json;
+
+namespace Threa.NpcAgent;
+
+/// <summary>What <c>wait_for_npc_turn</c> returned: the parts the agent itself reads.</summary>
+public sealed record TurnResult(string Status, string? Cursor, IReadOnlyList<TurnNeed>? Needs)
+{
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+
+    public static TurnResult Parse(string json) =>
+        JsonSerializer.Deserialize<TurnResult>(json, Web) ?? throw new JsonException("wait_for_npc_turn returned nothing.");
+}
+
+/// <summary>Something open at the table (the server's AgentTurnNeed). <see cref="Exchange"/> stays as the server sent it.</summary>
+public sealed record TurnNeed(
+    string Kind,
+    string Message,
+    IReadOnlyList<int>? NpcIds = null,
+    string? Phase = null,
+    string? InteractionId = null,
+    bool IsNew = false,
+    string? CallId = null,
+    string? OfferId = null,
+    JsonElement? Exchange = null);
