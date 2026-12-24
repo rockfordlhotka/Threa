@@ -66,6 +66,9 @@ public sealed class AgentRunner
     private readonly ModelLine _models;
     private readonly Channel<Action<Inbox>> _arrivals = Channel.CreateUnbounded<Action<Inbox>>();
     private readonly List<(int Number, string Text)> _instructions = [];
+
+    /// <summary>What the model followed and the GM took back since: its notes may still say it.</summary>
+    private readonly List<(int Number, string Text)> _takenBack = [];
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> _pageInstructions = [];
     private readonly StatusReporter _status;
     private int _lastInstruction;
@@ -82,7 +85,7 @@ public sealed class AgentRunner
         _pace = pace ?? new AgentPace();
         _spend = spend ?? new SpendMeter(null);
         _models = new ModelLine(models, _spend, _pace, log, Wake);
-        _status = new StatusReporter(table, new AgentStatus(models[0].Name, Waiting, null, 0, _spend.Limit), _pace.TableWait);
+        _status = new StatusReporter(table, new AgentStatus(models[0].Label, Waiting, null, 0, _spend.Limit), _pace.TableWait);
     }
 
     /// <summary>The model to ask, then the ones to fall back to.</summary>
@@ -92,7 +95,7 @@ public sealed class AgentRunner
         set
         {
             _models.Use(value);
-            _status.Update(s => s with { Model = value[0].Name });
+            _status.Update(s => s with { Model = value[0].Label });
         }
     }
 
@@ -253,6 +256,7 @@ public sealed class AgentRunner
             _arrivals.Writer.TryWrite(inbox =>
             {
                 inbox.RemoveInstructions(gone);
+                _takenBack.AddRange(_instructions.Where(i => gone.Contains(i.Number)));
                 _instructions.RemoveAll(i => gone.Contains(i.Number));
             });
         }
@@ -296,7 +300,7 @@ public sealed class AgentRunner
                 while (inbox.CallsForDecision && _models.Available.FirstOrDefault(m => !asked.Contains(m)) is { } model)
                 {
                     asked.Add(model);
-                    _status.Update(s => s with { Model = model.Name, Doing = "Deciding what the NPCs do" });
+                    _status.Update(s => s with { Model = model.Label, Doing = "Deciding what the NPCs do" });
                     // The GM's word may take several steps, each waiting for the one before to be approved
                     desk.FollowsInstruction = inbox.Instructions.Count > 0 || inbox.Outcomes.Any(o => o.FollowUp);
                     try
@@ -417,6 +421,7 @@ public sealed class AgentRunner
             _notes = notes;
             _log($"  notes: {notes.ReplaceLineEndings(" ")}");
         }
+        _takenBack.Clear();
         _instructions.AddRange(inbox.Instructions);
         _instructions.RemoveAll(i => decision.DoneInstructions.Contains(i.Number));
         foreach (var number in decision.DoneInstructions)
@@ -458,6 +463,8 @@ public sealed class AgentRunner
         var text = new StringBuilder();
         Section("The GM's earlier instructions to you, by number (name in end_turn those that are done)",
             _instructions.Select(i => $"{i.Number}: {i.Text}"));
+        Section("No longer in force, whatever your notes say: the GM took these instructions back",
+            _takenBack.Select(i => $"{i.Number}: {i.Text}"));
         Section("The GM's NEW instructions to you, by number", inbox.Instructions.Select(i => $"{i.Number}: {i.Text}"));
         Section("What you already did about the below, before you were interrupted: don't do it twice",
             desk.Settled.Select(o => $"{o.Tool} {o.Arguments}: {o.Result.Text}"));

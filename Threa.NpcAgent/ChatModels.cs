@@ -9,7 +9,11 @@ namespace Threa.NpcAgent;
 
 /// <summary>A model the agent can ask: its name in the settings and its client.</summary>
 /// <param name="Prices">What it costs; null when it is free.</param>
-public sealed record ChatModel(string Name, IChatClient Client, int? MaxOutputTokens, TimeSpan Timeout, ModelPrices? Prices = null);
+public sealed record ChatModel(string Name, IChatClient Client, int? MaxOutputTokens, TimeSpan Timeout, ModelPrices? Prices = null)
+{
+    /// <summary>What the GM is shown: the name in the settings and the model it stands for.</summary>
+    public string Label => Client.GetService<ChatClientMetadata>()?.DefaultModelId is { } id && id != Name ? $"{Name} ({id})" : Name;
+}
 
 /// <summary>Creates the clients for the models in the settings.</summary>
 public static class ChatModels

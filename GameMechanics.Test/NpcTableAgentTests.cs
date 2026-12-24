@@ -308,7 +308,7 @@ public class NpcTableAgentTests
     }
 
     [TestMethod]
-    public async Task Run_InstructionRemovedFromTheGmPage_IsForgotten()
+    public async Task Run_InstructionRemovedFromTheGmPage_IsTakenBackThenForgotten()
     {
         var table = new FakeTable();
         var model = new ScriptedModel(_ => Calls(("end_turn", new { })));
@@ -322,7 +322,11 @@ public class NpcTableAgentTests
         await run.UntilAsync(() => model.Asked.Count == 3);
 
         StringAssert.Contains(model.Asked[1].Last().Text, "Attack on sight!");
-        Assert.IsFalse(model.Asked[2].Last().Text.Contains("Attack on sight!"));
+        StringAssert.Matches(model.Asked[2].Last().Text, new("No longer in force.*\\s+- 1: Attack on sight!"));
+
+        table.Turn("""{"status":"Decide","cursor":"c4","needs":[{"kind":"Announcement","message":"Snow.","isNew":true}]}""");
+        await run.UntilAsync(() => model.Asked.Count == 4);
+        Assert.IsFalse(model.Asked[3].Last().Text.Contains("Attack on sight!"));
     }
 
     [TestMethod]

@@ -50,7 +50,7 @@ public sealed class Decider(string systemPrompt, IReadOnlyList<TableTool> tools,
                     description = "The numbers of the GM's instructions that are fully carried out; you won't see them again. " +
                                   "One the GM still has to approve something for, or that goes on (\"guard the gate\"), isn't done.",
                 },
-                message = new { type = "string", description = "Something the GM should know, shown on their page only: what came of an instruction, a question. Usually left out." },
+                message = new { type = "string", description = "Something the GM should know, shown on their page only: what came of an instruction (they don't see its number), a question. Usually left out." },
             },
         }));
 
