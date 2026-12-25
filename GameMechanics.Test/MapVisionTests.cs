@@ -437,6 +437,86 @@ public class MapVisionTests : TestBase
         Assert.AreEqual(1, gm.Lights!.Count);
     }
 
+    // Whether a glow is drawn at (x, y) squares, by the polygons it is cut to
+    private static bool GlowsAt(SceneLightGlow glow, double x, double y) =>
+        glow.Lit!.Any(p => MapGeometry.InPolygon(p.Chunk(2).Select(c => new MapPoint(c[0], c[1])).ToList(), new MapPoint(x, y)));
+
+    [TestMethod]
+    public async Task Lights_NextToAWall_GlowStopsAtIt()
+    {
+        // Rocky 2026-12-24: a light by a wall, in daylight; its glow was drawn as a whole circle, through the wall
+        var w = await SetupRoomsAsync();
+        var door = await SplitWithDoorAsync(w);
+        await ChangeDocumentAsync(w, d =>
+            d.Lights.Add(new MapLightDto { Id = Guid.NewGuid(), Position = new MapPointDto { X = 7, Y = 5.5 }, BrightRadius = 2, DimRadius = 4 }));
+
+        var closed = (await ViewAsync()).Lights!.Single();
+        await Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Open);
+        var open = (await ViewAsync()).Lights!.Single();
+
+        Assert.IsTrue(GlowsAt(closed, 9, 5.5), "its own side");
+        Assert.IsFalse(GlowsAt(closed, 5, 5.5), "through the closed door");
+        Assert.IsFalse(GlowsAt(closed, 5.5, 3), "through the wall");
+        Assert.IsTrue(GlowsAt(open, 5, 5.5), "through the open door");
+        Assert.IsFalse(GlowsAt(open, 5.5, 3), "through the wall beside it");
+    }
+
+    [TestMethod]
+    public async Task Lights_NothingInTheWayOrIgnoringWalls_GlowIsWhole()
+    {
+        var w = await SetupRoomsAsync();
+        await SplitWithDoorAsync(w);
+        await ChangeDocumentAsync(w, d =>
+        {
+            d.Lights.Add(new MapLightDto { Id = Guid.NewGuid(), Position = new MapPointDto { X = 14, Y = 5 }, BrightRadius = 2, DimRadius = 4 });
+            d.Lights.Add(new MapLightDto { Id = Guid.NewGuid(), Position = new MapPointDto { X = 14, Y = 5 }, BrightRadius = 2, DimRadius = 4, Angle = 90, Rotation = 30 });
+            d.Lights.Add(new MapLightDto { Id = Guid.NewGuid(), Position = new MapPointDto { X = 7, Y = 5 }, BrightRadius = 2, DimRadius = 4, BlockedByWalls = false });
+        });
+
+        var gm = await ViewAsync();
+
+        Assert.AreEqual(3, gm.Lights!.Count);
+        Assert.IsTrue(gm.Lights.All(l => l.Lit == null));
+    }
+
+    [TestMethod]
+    public async Task Lights_CutByAWall_ThePlayerIsSentOnlyThePartInSight()
+    {
+        var w = await SetupRoomsAsync();
+        var door = await SplitWithDoorAsync(w);
+        await ChangeDocumentAsync(w, d =>
+            d.Lights.Add(new MapLightDto { Id = Guid.NewGuid(), Position = new MapPointDto { X = 8, Y = 5.5 }, BrightRadius = 2, DimRadius = 5 }));
+        await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
+        await Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Open);
+
+        var alice = (await ViewAsync(Alice)).Lights!.Single();
+        var gm = (await ViewAsync()).Lights!.Single();
+
+        Assert.IsTrue(GlowsAt(alice, 8, 5.5), "the light, through the door");
+        Assert.IsTrue(GlowsAt(alice, 5, 5.5), "what comes through the door");
+        Assert.IsTrue(GlowsAt(gm, 8, 3), "lit, on the other side");
+        Assert.IsFalse(GlowsAt(alice, 8, 3), "the lit room round the corner isn't hers to know");
+        // Everything she is sent is lit and in her sight
+        foreach (var (x, y) in alice.Lit!.SelectMany(p => p.Chunk(2)).Select(c => (c[0], c[1])))
+            Assert.IsLessThanOrEqualTo(5.01, Math.Sqrt((x - 8) * (x - 8) + (y - 5.5) * (y - 5.5)));
+    }
+
+    [TestMethod]
+    public async Task Lights_WholeMapShown_GlowStopsAtTheWall()
+    {
+        var w = await SetupRoomsAsync();
+        await SplitWithDoorAsync(w);
+        await ChangeDocumentAsync(w, d =>
+            d.Lights.Add(new MapLightDto { Id = Guid.NewGuid(), Position = new MapPointDto { X = 7, Y = 5.5 }, BrightRadius = 2, DimRadius = 4 }));
+        await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
+        await SceneDal.SetPlayersSeeAllAsync(w.SceneId, true);
+
+        var alice = (await ViewAsync(Alice)).Lights!.Single();
+
+        Assert.IsTrue(GlowsAt(alice, 9, 3));
+        Assert.IsFalse(GlowsAt(alice, 5, 5.5));
+    }
+
     [TestMethod]
     public async Task Lights_BakedLighting_LightForVisionButAreNotDrawn()
     {

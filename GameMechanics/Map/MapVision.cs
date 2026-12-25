@@ -553,6 +553,9 @@ public sealed class MapLightField
         return MapGeometry.Cone(light.Position, full, blocking, WallSense.Light, light.Reach, light.RotationDegrees, light.AngleDegrees);
     }
 
+    /// <summary>The area <paramref name="light"/> would light with no walls: its circle (of straight pieces) or cone.</summary>
+    internal static IReadOnlyList<MapPoint> Unblocked(MapLight light) => Area(light, []);
+
     /// <summary>A stored light (grid squares; rotation clockwise from up) in meters for the geometry.</summary>
     public static MapLight ToGeometry(MapLightDto light, double metersPerSquare) =>
         new(new MapPoint(light.Position.X * metersPerSquare, light.Position.Y * metersPerSquare),
