@@ -553,6 +553,13 @@ public sealed class MapLightField
         return MapGeometry.Cone(light.Position, full, blocking, WallSense.Light, light.Reach, light.RotationDegrees, light.AngleDegrees);
     }
 
+    /// <summary>
+    /// Whether something stops <paramref name="light"/> short of its reach somewhere in the
+    /// <paramref name="area"/> it lights (a cone's area starts at the light itself).
+    /// </summary>
+    internal static bool IsCut(MapLight light, IReadOnlyList<MapPoint> area) =>
+        area.Any(p => light.Position.DistanceTo(p) is var d && d > MapGeometry.Epsilon && d < light.Reach * (1 - 1e-6));
+
     /// <summary>A stored light (grid squares; rotation clockwise from up) in meters for the geometry.</summary>
     public static MapLight ToGeometry(MapLightDto light, double metersPerSquare) =>
         new(new MapPoint(light.Position.X * metersPerSquare, light.Position.Y * metersPerSquare),

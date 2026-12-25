@@ -2213,9 +2213,9 @@ class ThreaMap {
         return this.editLights ? this.mapLights.map(l => ({ ...l })) : [];
     }
 
-    /** The glows drawn now (for browser tests): { x, y, dimRadius, flicker }. */
+    /** The glows drawn now (for browser tests): { x, y, dimRadius, flicker, lit }. */
     shownGlows() {
-        return ((this.vision && this.vision.lights) || []).map(l => ({ x: l.x, y: l.y, dimRadius: l.dimRadius, flicker: !!l.flicker }));
+        return ((this.vision && this.vision.lights) || []).map(l => ({ x: l.x, y: l.y, dimRadius: l.dimRadius, flicker: !!l.flicker, lit: l.lit || null }));
     }
 
     /** Where a light's marker (or, with `handle`, its cone's handle) is on the canvas, in CSS pixels (for browser tests). */
@@ -2770,7 +2770,8 @@ class ThreaMap {
     }
 
     // Lights as soft glows: a radial gradient out to the dim radius (brighter inside the bright
-    // radius), added onto the art; a cone light's cut to its wedge. Fire flickers (stage 12, cosmetic:
+    // radius), added onto the art; cut to what it lights where walls stop it (`lit`: polygons in squares),
+    // else a cone light's to its wedge. Fire flickers (stage 12, cosmetic:
     // its glow's strength and size waver a little; still with reduced motion)
     drawLights() {
         const layer = this.layers.lights;
@@ -2784,7 +2785,7 @@ class ThreaMap {
         for (const light of lights) {
             const color = String(light.color || '#ffffff').replace('#', '').substring(0, 6);
             const dim = Math.max(light.dimRadius, light.brightRadius);
-            if (!(dim > 0)) continue;
+            if (!(dim > 0) || (light.lit && light.lit.length === 0)) continue;
             const ratio = Math.round(Math.min(1, Math.max(0, light.brightRadius / dim)) * 20) / 20;
             const sprite = new Sprite(this.glowTexture(color, ratio));
             sprite.anchor.set(0.5);
@@ -2793,7 +2794,12 @@ class ThreaMap {
             sprite.blendMode = 'add';
             const glow = new Container();
             glow.addChild(sprite);
-            if (light.angleDegrees < 360) {
+            if (light.lit) {
+                const lit = new Graphics();
+                for (const piece of light.lit) lit.poly(piece.map(v => v * BASE)).fill({ color: 0xffffff });
+                glow.addChild(lit);
+                sprite.mask = lit;
+            } else if (light.angleDegrees < 360) {
                 const start = (light.rotationDegrees - light.angleDegrees / 2) * Math.PI / 180;
                 const end = (light.rotationDegrees + light.angleDegrees / 2) * Math.PI / 180;
                 const cx = light.x * BASE, cy = light.y * BASE;

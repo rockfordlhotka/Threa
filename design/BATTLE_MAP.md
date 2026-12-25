@@ -632,7 +632,11 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
   or all of it); black
   where unexplored, 60 % where explored, clear where seen; the GM's tint is 45 % / 18 %; outside the
   grid counts as unexplored. Markers are faded, dashed tokens with the name and "2 rounds ago". Lights
-  are radial-gradient glows added onto the art (a cone light's cut to its wedge). Nothing animates
+  are radial-gradient glows added onto the art, cut to what they light where walls stop them
+  (`SceneLightGlow.Lit`; for a player only the part in their sight, so it outlines no room they can't
+  see), a cone light's to its wedge. **Changed (Rocky 2026-12-24):** the glow was a whole circle, so in the
+  GM's view and in daylight a light next to a wall seemed to shine through it. A light exactly on a wall's
+  line (the Light tool snaps to grid corners, as walls do) lights both sides. Nothing animates
   (reduced motion has nothing to stop). Any `TokenMoved` makes a fogged view fetch again, and a
   fogged view never applies the move's coordinates itself (the token may have left sight: where it
   went isn't the player's to know); only the GM's own view moves the token at once. Pings carry a
@@ -649,8 +653,8 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
   rules still go by each character's sight): "Built (stage 23)".
 - Known limits: a player hears that some token moved (their view fetches again) even when they see
   no change; a light counts as reaching what they see when its area and an eye's sight polygon
-  overlap (a corner inside the other, or crossing edges), and its glow (position, radii, colour) is
-  then sent whole, though the fog covers what of it they don't see; lit areas are sent as half-square
+  overlap (a corner inside the other, or crossing edges), and its glow's position, radii and colour are
+  then sent, but where walls cut it only the part of its lit area they see; lit areas are sent as half-square
   cells (the canvas cuts their outer edge to the glows' circles, so only shadow edges cast inside
   sight are soft, and with baked lighting, which sends no glows, the outer edge too); a light's polygon is cut
   to the straight pieces of its reach, so a point at the very edge of its radius may read as dark.

@@ -88,6 +88,13 @@ public sealed record SceneLightGlow(double X, double Y, double BrightRadius, dou
 {
     /// <summary>Fire: drawn flickering (stage 12, cosmetic).</summary>
     public bool Flicker { get; init; }
+
+    /// <summary>
+    /// Where walls stop the light: what it lights, as polygons (flat x, y lists in squares, within its cone) the
+    /// glow is cut to. A player is sent only the part in their sight, so it shows no room they can't see. Null when
+    /// nothing stops it: the glow is its whole circle or cone.
+    /// </summary>
+    public IReadOnlyList<double[]>? Lit { get; init; }
 }
 
 /// <summary>
@@ -294,11 +301,10 @@ public static class SceneFogs
     {
         if (doc.BakedLighting)
             return [];
-        var mps = vision.MetersPerSquare;
-        var lights = all ? vision.Light.Lights : RelevantLights(vision, Eyes(vision, characterIds).ToList(), false);
-        return lights.Select(l => new SceneLightGlow(l.Light.Position.X / mps, l.Light.Position.Y / mps,
-            l.Light.BrightRadius / mps, l.Light.DimRadius / mps, "#" + (l.Light.Color ?? "FFFFFF"),
-            l.Light.AngleDegrees, l.Light.RotationDegrees) { Flicker = l.Light.Flicker }).ToList();
+        if (all)
+            return vision.Light.Lights.Select(l => Glow(vision.Light, l.Light, l.Area, vision.MetersPerSquare, null)).ToList();
+        var eyes = Eyes(vision, characterIds).ToList();
+        return RelevantLights(vision, eyes, false).Select(l => Glow(vision.Light, l.Light, l.Area, vision.MetersPerSquare, eyes)).ToList();
     }
 
     /// <summary>
@@ -321,9 +327,24 @@ public static class SceneFogs
             .Concat(RelevantLights(vision, Eyes(vision, characterIds).ToList(), false).Select(l => l.Light.Id))
             .ToHashSet();
         return vision.Light.Lights.Where(l => shown.Contains(l.Light.Id))
-            .Select(l => new SceneLightGlow(l.Light.Position.X / mps, l.Light.Position.Y / mps,
-                l.Light.BrightRadius / mps, l.Light.DimRadius / mps, "#" + (l.Light.Color ?? "FFFFFF"),
-                l.Light.AngleDegrees, l.Light.RotationDegrees) { Flicker = l.Light.Flicker }).ToList();
+            .Select(l => Glow(vision.Light, l.Light, l.Area, mps, null)).ToList();
+    }
+
+    // A light's glow, cut to what it lights where walls stop it (only the part in sight of the eyes, when given)
+    private static SceneLightGlow Glow(MapLightField field, MapLight light, IReadOnlyList<MapPoint> area, double mps, IReadOnlyList<SceneEye>? eyes)
+    {
+        IReadOnlyList<double[]>? lit = null;
+        if (MapLightField.IsCut(light, area))
+        {
+            var outline = MapGeometry.WithoutStraightPoints(area);
+            var pieces = eyes == null
+                ? [outline]
+                : eyes.SelectMany(e => e.SightShapes(field).SelectMany(sight => MapGeometry.Seen(outline, e.Center, sight)));
+            lit = pieces.Select(p => Flat(p, mps)).ToList();
+        }
+        return new SceneLightGlow(light.Position.X / mps, light.Position.Y / mps,
+            light.BrightRadius / mps, light.DimRadius / mps, "#" + (light.Color ?? "FFFFFF"),
+            light.AngleDegrees, light.RotationDegrees) { Flicker = light.Flicker, Lit = lit };
     }
 
     /// <summary>

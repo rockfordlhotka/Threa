@@ -338,6 +338,82 @@ public static class MapGeometry
         return cone;
     }
 
+    /// <summary>
+    /// The part of polygon <paramref name="area"/> inside <paramref name="sight"/>, a polygon seen whole from
+    /// <paramref name="eye"/> (<see cref="Visibility"/>'s or <see cref="Cone"/>'s): a piece for each of the
+    /// triangles from the eye to one of its edges that meets the area. Pieces side by side share an edge; slivers
+    /// are left out. Empty when they don't overlap.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<MapPoint>> Seen(IReadOnlyList<MapPoint> area, MapPoint eye, IReadOnlyList<MapPoint> sight)
+    {
+        const double sliver = 1e-4; // square meters
+        var pieces = new List<IReadOnlyList<MapPoint>>();
+        if (area.Count < 3 || sight.Count < 3)
+            return pieces;
+        // Fewer triangles: a wall's many rays end on one straight line
+        sight = WithoutStraightPoints(sight);
+        var (left, right) = (area.Min(p => p.X), area.Max(p => p.X));
+        var (top, bottom) = (area.Min(p => p.Y), area.Max(p => p.Y));
+        for (int i = 0, j = sight.Count - 1; i < sight.Count; j = i++)
+        {
+            var (a, b) = (sight[j], sight[i]);
+            if (Math.Max(eye.X, Math.Max(a.X, b.X)) < left || Math.Min(eye.X, Math.Min(a.X, b.X)) > right
+                || Math.Max(eye.Y, Math.Max(a.Y, b.Y)) < top || Math.Min(eye.Y, Math.Min(a.Y, b.Y)) > bottom)
+                continue;
+            var turn = MapPoint.Cross(a - eye, b - eye);
+            if (Math.Abs(turn) / 2 < sliver)
+                continue;
+            if (turn < 0)
+                (a, b) = (b, a);
+            // Clipped to one side of the triangle after another (Sutherland-Hodgman: it only needs the
+            // triangle to be convex, not the area)
+            var piece = ClipToRightOf(ClipToRightOf(ClipToRightOf(area, eye, a), a, b), b, eye);
+            if (PolygonArea(piece) >= sliver)
+                pieces.Add(piece);
+        }
+        return pieces;
+    }
+
+    /// <summary>The same polygon without the points that lie on a straight line between their neighbors.</summary>
+    public static IReadOnlyList<MapPoint> WithoutStraightPoints(IReadOnlyList<MapPoint> polygon)
+    {
+        var kept = new List<MapPoint>(polygon.Count);
+        for (var i = 0; i < polygon.Count; i++)
+        {
+            var before = kept.Count > 0 ? kept[^1] : polygon[^1];
+            var after = polygon[(i + 1) % polygon.Count];
+            // On the line, and between them: a spike's tip is kept
+            if (DistanceToSegment(polygon[i], before, after) > 1e-6)
+                kept.Add(polygon[i]);
+        }
+        return kept.Count < 3 ? polygon : kept;
+    }
+
+    /// <summary>A polygon's area in square meters, whichever way round its points go.</summary>
+    public static double PolygonArea(IReadOnlyList<MapPoint> polygon)
+    {
+        double twice = 0;
+        for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            twice += MapPoint.Cross(polygon[j] - polygon[0], polygon[i] - polygon[0]);
+        return Math.Abs(twice) / 2;
+    }
+
+    // The part of the polygon on the right of the line from a to b (the map's Y grows downwards), the line included
+    private static IReadOnlyList<MapPoint> ClipToRightOf(IReadOnlyList<MapPoint> polygon, MapPoint a, MapPoint b)
+    {
+        var kept = new List<MapPoint>(polygon.Count + 2);
+        for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+        {
+            var (p, q) = (polygon[j], polygon[i]);
+            var (sideP, sideQ) = (MapPoint.Cross(b - a, p - a), MapPoint.Cross(b - a, q - a));
+            if ((sideP >= 0) != (sideQ >= 0))
+                kept.Add(p + (q - p) * (sideP / (sideP - sideQ)));
+            if (sideQ >= 0)
+                kept.Add(q);
+        }
+        return kept;
+    }
+
     /// <summary>The walls that restrict <paramref name="sense"/> for something at
     /// <paramref name="origin"/> (one-way walls only from their restricting side).</summary>
     internal static IEnumerable<MapWall> Restricting(IEnumerable<MapWall> walls, WallSense sense, MapPoint origin) =>
