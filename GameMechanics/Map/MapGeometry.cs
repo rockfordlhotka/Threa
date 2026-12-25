@@ -350,9 +350,16 @@ public static class MapGeometry
         var pieces = new List<IReadOnlyList<MapPoint>>();
         if (area.Count < 3 || sight.Count < 3)
             return pieces;
+        // Fewer triangles: a wall's many rays end on one straight line
+        sight = WithoutStraightPoints(sight);
+        var (left, right) = (area.Min(p => p.X), area.Max(p => p.X));
+        var (top, bottom) = (area.Min(p => p.Y), area.Max(p => p.Y));
         for (int i = 0, j = sight.Count - 1; i < sight.Count; j = i++)
         {
             var (a, b) = (sight[j], sight[i]);
+            if (Math.Max(eye.X, Math.Max(a.X, b.X)) < left || Math.Min(eye.X, Math.Min(a.X, b.X)) > right
+                || Math.Max(eye.Y, Math.Max(a.Y, b.Y)) < top || Math.Min(eye.Y, Math.Min(a.Y, b.Y)) > bottom)
+                continue;
             var turn = MapPoint.Cross(a - eye, b - eye);
             if (Math.Abs(turn) / 2 < sliver)
                 continue;
@@ -365,6 +372,21 @@ public static class MapGeometry
                 pieces.Add(piece);
         }
         return pieces;
+    }
+
+    /// <summary>The same polygon without the points that lie on a straight line between their neighbors.</summary>
+    public static IReadOnlyList<MapPoint> WithoutStraightPoints(IReadOnlyList<MapPoint> polygon)
+    {
+        var kept = new List<MapPoint>(polygon.Count);
+        for (var i = 0; i < polygon.Count; i++)
+        {
+            var before = kept.Count > 0 ? kept[^1] : polygon[^1];
+            var after = polygon[(i + 1) % polygon.Count];
+            // On the line, and between them: a spike's tip is kept
+            if (DistanceToSegment(polygon[i], before, after) > 1e-6)
+                kept.Add(polygon[i]);
+        }
+        return kept.Count < 3 ? polygon : kept;
     }
 
     /// <summary>A polygon's area in square meters, whichever way round its points go.</summary>

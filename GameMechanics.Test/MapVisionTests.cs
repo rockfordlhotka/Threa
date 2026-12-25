@@ -489,7 +489,8 @@ public class MapVisionTests : TestBase
         await PlaceAsync(w, w.AlicePc, 2.5, 5.5);
         await Portal<DoorSetter>().ExecuteAsync(w.TableId, door, MapDoorState.Open);
 
-        var alice = (await ViewAsync(Alice)).Lights!.Single();
+        var view = await ViewAsync(Alice);
+        var alice = view.Lights!.Single();
         var gm = (await ViewAsync()).Lights!.Single();
 
         Assert.IsTrue(GlowsAt(alice, 8, 5.5), "the light, through the door");
@@ -497,8 +498,28 @@ public class MapVisionTests : TestBase
         Assert.IsTrue(GlowsAt(gm, 8, 3), "lit, on the other side");
         Assert.IsFalse(GlowsAt(alice, 8, 3), "the lit room round the corner isn't hers to know");
         // Everything she is sent is lit and in her sight
+        var eye = view.Fog!.Eyes.Single();
+        var sight = eye.Polygon.Chunk(2).Select(c => new MapPoint(c[0], c[1])).ToList();
         foreach (var (x, y) in alice.Lit!.SelectMany(p => p.Chunk(2)).Select(c => (c[0], c[1])))
+        {
             Assert.IsLessThanOrEqualTo(5.01, Math.Sqrt((x - 8) * (x - 8) + (y - 5.5) * (y - 5.5)));
+            // A hair nearer her (rounding)
+            Assert.IsTrue(MapGeometry.InPolygon(sight, new MapPoint(x + (eye.X - x) * 0.001, y + (eye.Y - y) * 0.001)), $"({x}, {y}) in sight");
+        }
+    }
+
+    [TestMethod]
+    public async Task Lights_SmallPillarNearTheEdgeOfALargeLight_StillCutsItsGlow()
+    {
+        var w = await SetupRoomsAsync();
+        await Portal<SceneWallEditor>().ExecuteAsync(w.TableId, w.SceneId, new[] { 19.0, 4.9, 19, 5.1 }, WallKind.Wall);
+        await ChangeDocumentAsync(w, d =>
+            d.Lights.Add(new MapLightDto { Id = Guid.NewGuid(), Position = new MapPointDto { X = 1, Y = 5 }, BrightRadius = 10, DimRadius = 20 }));
+
+        var glow = (await ViewAsync()).Lights!.Single();
+
+        Assert.IsTrue(GlowsAt(glow, 18, 5));
+        Assert.IsFalse(GlowsAt(glow, 20, 5), "its shadow");
     }
 
     [TestMethod]

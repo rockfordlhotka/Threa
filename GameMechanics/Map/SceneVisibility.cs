@@ -166,6 +166,22 @@ public sealed class SceneEye
         Math.Min(Senses.PiercingDarkvisionMeters, MapVision.SeenOutTo(LightLevel.Dim, light.VisibilityMeters)) + MapGeometry.Epsilon;
 
     /// <summary>
+    /// The polygons it has in sight, each seen whole from <see cref="Center"/>: its <see cref="Sight"/>, its
+    /// <see cref="PiercingSight"/> only as far as the senses that pierce darkness reach, and its far sights' cones.
+    /// </summary>
+    internal IEnumerable<IReadOnlyList<MapPoint>> SightShapes(MapLightField light)
+    {
+        yield return Sight;
+        if (PiercingSight is { } piercing)
+        {
+            var reach = PiercingReach(light);
+            yield return piercing.Select(p => Center.DistanceTo(p) is var d && d > reach ? Center + (p - Center) * (reach / d) : p).ToList();
+        }
+        foreach (var cone in FarSight)
+            yield return cone.Polygon;
+    }
+
+    /// <summary>
     /// Whether it sees light <paramref name="source"/> itself (Allard's law: <see cref="MapLightField.SeesSource"/>):
     /// in its <see cref="Sight"/> (magical darkness's edges stop it) within the scene's visibility, or, with senses
     /// that pierce darkness, in its <see cref="PiercingSight"/> only within those senses' reach.

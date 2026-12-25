@@ -302,9 +302,9 @@ public static class SceneFogs
         if (doc.BakedLighting)
             return [];
         if (all)
-            return vision.Light.Lights.Select(l => Glow(l.Light, l.Area, vision.MetersPerSquare, null)).ToList();
+            return vision.Light.Lights.Select(l => Glow(vision.Light, l.Light, l.Area, vision.MetersPerSquare, null)).ToList();
         var eyes = Eyes(vision, characterIds).ToList();
-        return RelevantLights(vision, eyes, false).Select(l => Glow(l.Light, l.Area, vision.MetersPerSquare, eyes)).ToList();
+        return RelevantLights(vision, eyes, false).Select(l => Glow(vision.Light, l.Light, l.Area, vision.MetersPerSquare, eyes)).ToList();
     }
 
     /// <summary>
@@ -327,22 +327,19 @@ public static class SceneFogs
             .Concat(RelevantLights(vision, Eyes(vision, characterIds).ToList(), false).Select(l => l.Light.Id))
             .ToHashSet();
         return vision.Light.Lights.Where(l => shown.Contains(l.Light.Id))
-            .Select(l => Glow(l.Light, l.Area, mps, null)).ToList();
+            .Select(l => Glow(vision.Light, l.Light, l.Area, mps, null)).ToList();
     }
 
-    // How much of its circle or cone (a share) walls must take from a light before its glow is cut to what is left
-    private const double GlowCut = 0.001;
-
     // A light's glow, cut to what it lights where walls stop it (only the part in sight of the eyes, when given)
-    private static SceneLightGlow Glow(MapLight light, IReadOnlyList<MapPoint> area, double mps, IReadOnlyList<SceneEye>? eyes)
+    private static SceneLightGlow Glow(MapLightField field, MapLight light, IReadOnlyList<MapPoint> area, double mps, IReadOnlyList<SceneEye>? eyes)
     {
         IReadOnlyList<double[]>? lit = null;
-        if (MapGeometry.PolygonArea(area) < MapGeometry.PolygonArea(MapLightField.Unblocked(light)) * (1 - GlowCut))
+        if (MapLightField.IsCut(light, area))
         {
+            var outline = MapGeometry.WithoutStraightPoints(area);
             var pieces = eyes == null
-                ? [area]
-                : eyes.SelectMany(e => e.FarSight.Select(cone => cone.Polygon).Prepend(e.DrawnSight)
-                    .SelectMany(sight => MapGeometry.Seen(area, e.Center, sight)));
+                ? [outline]
+                : eyes.SelectMany(e => e.SightShapes(field).SelectMany(sight => MapGeometry.Seen(outline, e.Center, sight)));
             lit = pieces.Select(p => Flat(p, mps)).ToList();
         }
         return new SceneLightGlow(light.Position.X / mps, light.Position.Y / mps,
