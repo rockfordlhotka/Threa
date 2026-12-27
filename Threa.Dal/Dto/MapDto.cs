@@ -324,6 +324,11 @@ public class MapRegionDto
     /// <summary>Came from a map file (a Foundry VTT scene's regions): a re-import replaces it;
     /// regions drawn in Threa are kept.</summary>
     public bool Imported { get; set; }
+
+    /// <summary>Whether the GM changed an imported region's terrain: a re-import keeps it then, and
+    /// otherwise takes the file's. Null for a region drawn in Threa, or imported before the import read
+    /// terrain (a file gave no terrain then, so a difficult one was set by the GM).</summary>
+    public bool? TerrainSetByGm { get; set; }
 }
 
 /// <summary>What a region drawn by a power on a place came from (design/POWERS.md "Built (stage 7)").</summary>

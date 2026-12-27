@@ -144,7 +144,11 @@ public static class MapRegionChanges
             throw new InvalidOperationException(RegionMessages.TooManyTriggers);
         region.Name = Text(settings.Name, MaxNameLength) is { Length: > 0 } name ? name : region.Name;
         region.Notes = Text(settings.Notes, MaxNotesLength) ?? string.Empty;
-        region.Terrain = Enum.IsDefined(settings.Terrain) ? settings.Terrain : MapTerrain.Normal;
+        var terrain = Enum.IsDefined(settings.Terrain) ? settings.Terrain : MapTerrain.Normal;
+        // A re-import keeps a terrain the GM changed on an imported region
+        if (region.Imported && region.Terrain != terrain)
+            region.TerrainSetByGm = true;
+        region.Terrain = terrain;
         region.Darkness = settings.Darkness;
         // Stage 22: the TV a search must reach to find it (null: only the GM knows of it)
         region.NoticeTV = MapSearch.CleanNoticeTV(settings.NoticeTV);

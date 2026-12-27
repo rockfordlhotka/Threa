@@ -151,7 +151,10 @@ In the Dark, a character without special senses sees only what a light reaches a
 ## Regions
 
 A region is an area with a meaning: difficult ground, a hazard, a way out. The import brings its **name and
-shapes** (rectangle, circle, ellipse, polygon). The GM then sets its terrain, notice TV and triggers.
+shapes** (rectangle, circle, ellipse, polygon), and the terrain Foundry marks with a Modify Movement Cost
+behavior: walking above 1 is difficult ground, and a `null` cost (impassable) comes in as difficult
+terrain and is reported. The GM then sets the rest: notice TV, triggers, and any terrain the file
+doesn't mark.
 
 - **The name is for the GM to read**: "Rubble, south breach", "Coolant leak", "Elevator to level 12". The
   import never takes meaning from a name, so renaming a region breaks nothing.
@@ -172,11 +175,20 @@ each level the other's name ("Stairs down to crypt"). The GM links them with a t
 
 ## Marking Meaning in the File
 
-**Proposed.** Today the import counts behaviors as left out and ignores flags. Files may carry both already: they do
-no harm, and a later import can read them.
+**Partly built.** The import reads Foundry's Modify Movement Cost behavior (item 1) and counts the behaviors it
+doesn't read as left out; `flags.threa` (item 2) is still proposed. Files may carry both already: they do no
+harm, and a later import can read them.
 
 1. **Use Foundry's own data where it exists.** Difficult ground is Foundry's Modify Movement Cost behavior on
-   the region ([#445](https://github.com/rockfordlhotka/Threa/issues/445)).
+   the region ([#445](https://github.com/rockfordlhotka/Threa/issues/445)). The import reads its `walk`
+   cost, and only walking counts: several behaviors multiply, a cost above 1 makes the ground difficult,
+   and a `null` cost is impassable, which comes in as difficult terrain and is reported. Don't cut dry ground
+   out with a hole: holes are left out, so draw the difficult ground around it as several shapes.
+
+   ```json
+   { "name": "Modify Movement Cost", "type": "modifyMovementCost",
+     "system": { "difficulties": { "walk": 2, "fly": 1, "swim": 1, "burrow": 1 } }, "disabled": false }
+   ```
 2. **For the rest, use `flags.threa`** on the scene, wall, light or region. The keys are the names Threa's own map uses:
 
 | On | Key | Value |
@@ -231,7 +243,8 @@ The import can't bring these, so list the ones that matter in the hand-over:
 
 - **Cover on low objects.** Imported walls aren't object outlines, so a Barrier or one See-over wall gives no cover
   by itself. For automatic cover, make it an object outline and set its cover. A re-import keeps this.
-- Terrain, notice TVs and triggers on regions, including any effect the file names.
+- Terrain the file doesn't mark (the import reads Foundry's Modify Movement Cost for difficult ground),
+  notice TVs and triggers on regions, including any effect the file names.
 - Shuttered windows.
 - Fog, smoke or rain (the scene's visibility).
 - Tokens and hidden enemies.
