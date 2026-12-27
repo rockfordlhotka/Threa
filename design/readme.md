@@ -14,6 +14,7 @@ This folder contains the game rules and design specifications for the Threa tabl
 | [Actions](ACTIONS.md) | **Universal action framework** - The core action resolution flow that all skill uses follow |
 | [Combat System](COMBAT_SYSTEM.md) | Combat resolution with AP integration, round phases, defense options, melee/ranged attacks, and damage |
 | [Movement](MOVEMENT.md) | Movement categories, distances, and battlefield positioning |
+| [Map Authoring Guide](MAP_AUTHORING.md) | How to make importable battle maps for fantasy, cyberpunk and sci-fi: files, grid, art, walls, lights, regions |
 | [Action Points](ACTION_POINTS.md) | Action economy system - AP calculation, costs, recovery, and interaction with Fatigue |
 | [Time System](TIME_SYSTEM.md) | Rounds and round phases, cooldowns, and long-term time events (minute, hour, day, week) |
 | [Skill Progression](SKILL_PROGRESSION.md) | Usage-based skill advancement system with base costs, multipliers, and level meanings |
