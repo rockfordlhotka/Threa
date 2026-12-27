@@ -308,8 +308,8 @@ public class MapLightTests : TestBase
     }
 
     [TestMethod]
-    [DataRow(0.5)]
-    [DataRow(1.0)]
+    [DataRow(0.25)]
+    [DataRow(0.75)]
     public void LightOnAThickWallDrawnAsTwoLines_LightsTheRoomNotTheInsideOfTheWall(double thick)
     {
         var doc = Walled(40, 1, [.. Box(10, 10, 20, 20), .. Box(10 - thick, 10 - thick, 20 + thick, 20 + thick)]);
@@ -343,6 +343,59 @@ public class MapLightTests : TestBase
 
         Assert.IsTrue(field.IsLit(new MapPoint(5.8, 5.3)));
         Assert.IsFalse(field.IsLit(new MapPoint(4.5, 5)));
+    }
+
+    [TestMethod]
+    public void LightOnANarrowCorridorsWall_LightsTheCorridor()
+    {
+        var field = FieldWith(Walled(20, 1.5, [2, 5, 18, 5], [2, 6, 18, 6]), Lamp(8, 5, 2, 4));
+
+        Assert.IsTrue(field.IsLit(new MapPoint(9 * 1.5, 5.5 * 1.5)), "the corridor, one square wide");
+        Assert.IsFalse(field.IsLit(new MapPoint(8 * 1.5, 4 * 1.5)), "the rock");
+    }
+
+    [TestMethod]
+    public void LightOnAnObjectsOutline_ShinesOutward()
+    {
+        var doc = Walled(30, 1, [.. Box(2, 2, 22, 22), .. Box(7, 7, 10, 10)]);
+        foreach (var wall in doc.Walls.Skip(4))
+            wall.IsObject = true;
+
+        var field = FieldWith(doc, Lamp(8, 7, 3, 6));
+
+        Assert.IsTrue(field.IsLit(new MapPoint(8, 5)), "the hall");
+        Assert.IsFalse(field.IsLit(new MapPoint(8, 8)), "inside the block");
+    }
+
+    [TestMethod]
+    public void LightOnAWall_LayerShownElsewhere_StaysOnItsSide()
+    {
+        // A house, and a smaller yard against its wall on an overlay
+        var doc = Walled(40, 1, [.. Box(10, 10, 20, 20), .. Box(13, 6, 17, 10)]);
+        var overlay = new MapLayerDto { Id = Guid.NewGuid(), Name = "Yard", Kind = MapLayerKind.Overlay };
+        foreach (var wall in doc.Walls.Skip(4))
+            wall.LayerId = overlay.Id;
+        doc.Lights.Add(Lamp(15, 10, 3, 6));
+        doc.Layers.Add(overlay);
+
+        bool LightsTheHouse(bool shown)
+        {
+            overlay.VisibleToPlayers = shown;
+            Assert.AreEqual(shown ? 8 : 4, MapWallMapping.ToGeometry(doc).Count);
+            return MapLightField.For(doc, MapWallMapping.ToGeometry(doc)).IsLit(new MapPoint(15, 12));
+        }
+
+        Assert.AreEqual(LightsTheHouse(false), LightsTheHouse(true));
+    }
+
+    [TestMethod]
+    public void LightWhereAWallEndsJustShortOfAnother_LightsOneRoom()
+    {
+        var doc = Walled(20, 1, [.. Box(2, 5, 14, 11), [8, 5.01, 8, 11]]);
+
+        var field = FieldWith(doc, Lamp(8, 5, 3, 6));
+
+        Assert.IsTrue(field.IsLit(new MapPoint(6, 7)) ^ field.IsLit(new MapPoint(10, 7)));
     }
 
     [TestMethod]

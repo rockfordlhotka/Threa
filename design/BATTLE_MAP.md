@@ -806,10 +806,13 @@ those outside see in: no rule needed, the geometry does it.
   lights both sides when they stand astride a wall, as they see both.
 - **Which side** (a default, for Rocky to confirm): a cone's is the side it points to. A round light's is the
   more enclosed side, however far it reaches: a lamp on a room's wall lights the room, not the open ground
-  or rock outside. Spaces under 1.5 squares deep (the inside of a pillar or of a thick wall drawn as two
-  lines) don't count. Where the sides are much alike (a free-standing wall) it is the one towards the middle
+  or rock outside. Spaces under 0.9 squares deep or 2.5 square squares in all (the inside of a pillar or of
+  a thick wall drawn as two lines) don't count, a corridor one square wide does; on an object's outline
+  (`IsObject`) it shines outward. It is a guess, and can be wrong between two rooms or on a large pillar drawn
+  with plain walls: moving the light a little off the wall chooses. Where the sides are much alike (a free-standing wall) it is the one towards the middle
   of the map: drag the light a little to the other side to change it.
-- Doors count as closed in picking the side, so opening one never makes a light change sides. A light on
+- Doors count as closed in picking the side, and walls on hidden layers count, so opening a door or showing a
+  layer never makes a light change sides. A light on
   a door or window that lets light through still lights both sides. At the free end of a wall it lights all round.
 
 ### Facing (stage 13)

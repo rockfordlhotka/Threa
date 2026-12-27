@@ -9,7 +9,8 @@ namespace GameMechanics.Map;
 /// one side of the wall: it is put just off the wall on that side, so that everything that asks what it lights
 /// finds the wall in the way of the other side. A cone shines on the side it points to. A round light shines on
 /// the more enclosed side (a room rather than the open ground or the rock outside it), leaving out spaces too
-/// shallow to be a room (the inside of a pillar, or of a thick wall drawn as two lines).
+/// small to be a room or a corridor (the inside of a pillar, or of a thick wall drawn as two lines), and on an
+/// object's outline outward. That is a guess: the GM moves the light a little off the wall to choose.
 /// </summary>
 public static class MapWallLights
 {
@@ -28,8 +29,14 @@ public static class MapWallLights
     /// <summary>A gap between two walls narrower than this isn't a side to shine on.</summary>
     private const double NarrowestDegrees = 12;
 
-    /// <summary>A side less deep than this straight ahead (within <see cref="AheadDegrees"/>) is no room, in squares.</summary>
-    private const double RoomDepth = 1.5;
+    /// <summary>
+    /// A side less deep than this straight ahead (within <see cref="AheadDegrees"/>) is no room, in squares: a
+    /// corridor one square wide is one, the inside of a thinner wall isn't.
+    /// </summary>
+    private const double RoomDepth = 0.9;
+
+    /// <summary>Nor is a place smaller than this, in square squares (the inside of a pillar of one square).</summary>
+    private const double RoomArea = 2.5;
 
     private const double AheadDegrees = 30;
 
@@ -45,20 +52,27 @@ public static class MapWallLights
     /// nor on doors (they count as closed), so neither ever makes it change sides.
     /// </summary>
     /// <param name="walls">The scene's walls in play, in meters.</param>
+    /// <param name="allWalls">
+    /// All its walls, in play or not: what the sides are compared by, so showing or hiding a layer elsewhere
+    /// doesn't make it change sides either.
+    /// </param>
     /// <param name="width">The map's width in meters.</param>
     /// <param name="height">The map's height in meters.</param>
-    public static MapLight OffTheWall(MapLight light, IReadOnlyList<MapWall> walls, double metersPerSquare, double width, double height)
+    public static MapLight OffTheWall(MapLight light, IReadOnlyList<MapWall> walls, IReadOnlyList<MapWall> allWalls,
+        double metersPerSquare, double width, double height)
     {
         if (!light.BlockedByWalls)
             return light;
         var at = light.Position;
         var near = OnTheLine * metersPerSquare;
-        if (!walls.Any(w => w.Light != WallRestriction.None && MapGeometry.DistanceToSegment(at, w.A, w.B) <= near))
+        var on = walls.Where(w => w.Light != WallRestriction.None && MapGeometry.DistanceToSegment(at, w.A, w.B) <= near).ToList();
+        if (on.Count == 0)
             return light;
 
-        var closed = walls.Where(w => w.Light != WallRestriction.None)
-            .Select(w => w with { DoorState = DoorState.Closed, Direction = WallDirection.Both }).ToList();
-        var sides = Sides(at, closed, near);
+        // A wall that ends as near as the light is put off the wall meets it there too: the light mustn't land on it
+        var ends = 1.5 * Off * metersPerSquare;
+        var sides = Sides(at, on.Concat(walls.Where(w => w.Light != WallRestriction.None
+            && Math.Min(at.DistanceTo(w.A), at.DistanceTo(w.B)) <= ends)), ends);
         if (sides.Count == 0)
             return light;
         MapLight On((double From, double Width) side) =>
@@ -74,11 +88,15 @@ public static class MapWallLights
             }
         }
 
+        var closed = allWalls.Where(w => w.Light != WallRestriction.None)
+            .Select(w => w with { DoorState = DoorState.Closed, Direction = WallDirection.Both }).ToList();
         var far = Math.Sqrt(width * width + height * height);
         var looks = sides.Select(s => (Light: On(s), Look: Look(On(s).Position, s, closed, far))).ToList();
-        var rooms = looks.Where(l => l.Look.Depth >= RoomDepth * metersPerSquare).ToList();
-        if (rooms.Count == 0)
-            return looks.MaxBy(l => l.Look.Depth).Light;
+        var rooms = looks.Where(l => l.Look.Depth >= RoomDepth * metersPerSquare
+            && l.Look.Area >= RoomArea * metersPerSquare * metersPerSquare).ToList();
+        // On an object's outline (a pillar, furniture): outward
+        if (rooms.Count == 0 || on.Any(w => w.IsObject))
+            return looks.MaxBy(l => l.Look.Area).Light;
         // The smallest; of sides alike, the one towards the middle of the map (never off its edge)
         var smallest = rooms.Min(l => l.Look.Area);
         var middle = new MapPoint(width / 2, height / 2);
@@ -102,10 +120,10 @@ public static class MapWallLights
 
     // The gaps between the walls that meet at the point, going round: where each starts and how wide it is (degrees).
     // None when fewer than two walls lead away from it (the free end of one)
-    private static List<(double From, double Width)> Sides(MapPoint at, IEnumerable<MapWall> walls, double near)
+    private static List<(double From, double Width)> Sides(MapPoint at, IEnumerable<MapWall> meeting, double near)
     {
         var angles = new List<double>();
-        foreach (var wall in walls.Where(w => MapGeometry.DistanceToSegment(at, w.A, w.B) <= near))
+        foreach (var wall in meeting)
         {
             foreach (var end in new[] { wall.A, wall.B })
             {
