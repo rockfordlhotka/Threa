@@ -188,6 +188,111 @@ public class MapLightTests : TestBase
         Assert.IsTrue(MapGeometry.PathBlocked([new MapPoint(2, 5), new MapPoint(8, 5)], walls).Blocked);
     }
 
+    // ----- A light on a wall's line -----
+
+    // 20 × 20 squares of 1 m: a 6 × 6 room from (5, 5) to (11, 11), and a wall between
+    private static MapDocumentDto Room(params double[][] more)
+    {
+        var doc = new MapDocumentDto { Grid = new MapGridDto { WidthSquares = 20, HeightSquares = 20, MetersPerSquare = 1 }, AmbientLight = 0 };
+        foreach (var w in new[] { new[] { 5.0, 5, 11, 5 }, [11.0, 5, 11, 11], [11.0, 11, 5, 11], [5.0, 11, 5, 5] }.Concat(more))
+            doc.Walls.Add(new MapWallDto { Id = Guid.NewGuid(), A = new MapPointDto { X = w[0], Y = w[1] }, B = new MapPointDto { X = w[2], Y = w[3] } });
+        return doc;
+    }
+
+    private static MapLightField FieldWith(MapDocumentDto doc, MapLightDto light)
+    {
+        doc.Layers.Clear();
+        doc.Lights.Clear();
+        doc.Lights.Add(light);
+        return MapLightField.For(doc, MapWallMapping.ToGeometry(doc));
+    }
+
+    [TestMethod]
+    [DataRow(8.0, 5.0, DisplayName = "in the middle of a wall")]
+    [DataRow(5.0, 5.0, DisplayName = "in a corner")]
+    [DataRow(11.0, 8.0, DisplayName = "on the wall across")]
+    public void LightOnAWall_LightsTheRoomNotTheOutside(double x, double y)
+    {
+        var field = FieldWith(Room(), Lamp(x, y, 4, 8));
+
+        Assert.IsTrue(field.IsLit(new MapPoint(8, 8)), "the room");
+        foreach (var outside in new[] { new MapPoint(8, 4), new MapPoint(4, 8), new MapPoint(4, 4), new MapPoint(12, 8) })
+            Assert.IsFalse(field.IsLit(outside), $"outside at {outside}");
+    }
+
+    [TestMethod]
+    [DataRow(0.0, 4.0, 6.0)]
+    [DataRow(180.0, 6.0, 4.0)]
+    public void ConeOnAWall_LightsTheSideItPointsTo(double rotation, double litY, double darkY)
+    {
+        var light = Lamp(8, 5, 4, 8);
+        light.Angle = 90;
+        light.Rotation = rotation;
+
+        var field = FieldWith(Room(), light);
+
+        Assert.IsTrue(field.IsLit(new MapPoint(8, litY)));
+        Assert.IsFalse(field.IsLit(new MapPoint(8, darkY)));
+    }
+
+    [TestMethod]
+    public void LightOnAPillarsEdge_ShinesOutward()
+    {
+        // A pillar of one square in the room
+        var field = FieldWith(Room([7, 7, 8, 7], [8, 7, 8, 8], [8, 8, 7, 8], [7, 8, 7, 7]), Lamp(7.5, 7, 4, 8));
+
+        Assert.IsTrue(field.IsLit(new MapPoint(7.5, 6)));
+        Assert.IsFalse(field.IsLit(new MapPoint(7.5, 7.5)), "inside the pillar");
+        Assert.IsFalse(field.IsLit(new MapPoint(7.5, 10)), "its shadow");
+    }
+
+    [TestMethod]
+    public void LightOnAWall_DoorOpened_StaysOnItsSide_OnAnOpenDoorLightsBoth()
+    {
+        var doc = Room();
+        var door = doc.Walls[0];
+        door.Door = MapDoorKind.Door;
+        door.DoorState = MapDoorState.Open;
+
+        var field = FieldWith(doc, Lamp(11, 8, 4, 8));
+        Assert.IsTrue(field.IsLit(new MapPoint(8, 8)));
+        Assert.IsFalse(field.IsLit(new MapPoint(12, 8)));
+
+        field = FieldWith(doc, Lamp(8, 5, 4, 8));
+        Assert.IsTrue(field.IsLit(new MapPoint(8, 4)));
+        Assert.IsTrue(field.IsLit(new MapPoint(8, 6)));
+    }
+
+    [TestMethod]
+    public void LightAtAWallsFreeEndOrIgnoringWallsOrOnGlass_LightsAllRound()
+    {
+        var doc = Room([15, 0, 15, 4]);
+        var field = FieldWith(doc, Lamp(15, 4, 1, 2));
+        Assert.IsTrue(field.IsLit(new MapPoint(14, 3)));
+        Assert.IsTrue(field.IsLit(new MapPoint(16, 3)));
+
+        var ghost = Lamp(8, 5, 4, 8);
+        ghost.BlockedByWalls = false;
+        field = FieldWith(doc, ghost);
+        Assert.IsTrue(field.IsLit(new MapPoint(8, 4)) && field.IsLit(new MapPoint(8, 6)));
+
+        doc.Walls[0].Light = MapWallRestriction.None;
+        field = FieldWith(doc, Lamp(8, 5, 4, 8));
+        Assert.IsTrue(field.IsLit(new MapPoint(8, 4)) && field.IsLit(new MapPoint(8, 6)));
+    }
+
+    [TestMethod]
+    public void LightOnADiagonalWall_StoredToAThousandth_LightsOneSide()
+    {
+        var doc = Room();
+        doc.Walls.Clear();
+        doc.Walls.Add(new MapWallDto { Id = Guid.NewGuid(), A = new MapPointDto { X = 0, Y = 0 }, B = new MapPointDto { X = 20, Y = 7 } });
+
+        var field = FieldWith(doc, Lamp(10.001, 3.5, 3, 6));
+
+        Assert.IsTrue(field.IsLit(new MapPoint(10, 2)) ^ field.IsLit(new MapPoint(10, 5)));
+    }
+
     // ----- MapLightChanges -----
 
     [TestMethod]

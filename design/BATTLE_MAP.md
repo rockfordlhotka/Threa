@@ -635,8 +635,7 @@ recent last-seen wins), so switching either way loses nothing and nothing has to
   are radial-gradient glows added onto the art, cut to what they light where walls stop them
   (`SceneLightGlow.Lit`; for a player only the part in their sight, so it outlines no room they can't
   see), a cone light's to its wedge. **Changed (Rocky 2026-12-24):** the glow was a whole circle, so in the
-  GM's view and in daylight a light next to a wall seemed to shine through it. A light exactly on a wall's
-  line (the Light tool snaps to grid corners, as walls do) lights both sides. Nothing animates
+  GM's view and in daylight a light next to a wall seemed to shine through it ("A light on a wall" for one exactly on its line). Nothing animates
   (reduced motion has nothing to stop). Any `TokenMoved` makes a fogged view fetch again, and a
   fogged view never applies the move's coordinates itself (the token may have left sight: where it
   went isn't the player's to know); only the GM's own view moves the token at once. Pings carry a
@@ -786,7 +785,7 @@ those outside see in: no rule needed, the geometry does it.
   `threa-map.js` (`setLights`, `setLightOptions`; drawn only in the `light-edit` tool): a marker per
   light (its color, hollow when off, faded on a layer out of play; the picked one with its dim and
   bright circles or its cone's wedge), a cone's line ends in a handle; dragging a marker moves it
-  (`LightMoved`; snapped as the wall tool's points are: to grid corners with snapping on, Shift the other way), dragging a handle aims the cone (`LightAimed`, in
+  (`LightMoved`; snapped as the wall tool's points are: to grid corners with snapping on, Shift the other way; but never onto a wall's line: there it stays where it is dropped), dragging a handle aims the cone (`LightAimed`, in
   15° steps, Shift for any angle), a click picks (`LightClicked`), a click on the empty map places
   (`LightPlaced`). Flicker is cosmetic and on the client only: a flickering glow's strength (±14 %) and
   size (±3.5 %) waver with a few unrelated sines; still with `prefers-reduced-motion`. Shutters are drawn
@@ -798,6 +797,20 @@ those outside see in: no rule needed, the geometry does it.
 - Questions for Rocky (defaults taken): an imported light the GM changed stays imported (a re-import
   replaces it, keeping the GM's settings and position for the one the file puts in the same place); the preset radii; a move into
   shutters says "A wall is in the way."; only the GM switches map lights (a player's lamp is stage 14's).
+
+### A light on a wall (2026-12-26)
+
+- A light placed exactly on a wall's line lit both sides. It is now a fixture on one side
+  (`MapWallLights.OffTheWall`): for vision, glows and the rules it stands 2 cm off the wall; the stored
+  position doesn't change. Document lights and object tokens' lights; a light a character carries still
+  lights both sides when they stand astride a wall, as they see both.
+- **Which side** (a default, for Rocky to confirm): a cone's is the side it points to. A round light's is the
+  more enclosed side, where it would light less: a lamp on a room's wall lights the room, not the open ground
+  or rock outside. Places too small for a room (under 4 squares, or under a fifth of a small light's circle:
+  the inside of a pillar or of a thick wall drawn as two lines) don't count. Along a free-standing wall the
+  sides are much alike and it takes one: drag the light a little to the side wanted.
+- Doors count as closed in picking the side, so opening one never makes a light change sides. A light on
+  a door or window that lets light through still lights both sides. At the free end of a wall it lights all round.
 
 ### Facing (stage 13)
 
