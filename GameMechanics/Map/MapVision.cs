@@ -594,8 +594,15 @@ public sealed class MapLightField
         IReadOnlyList<MapPolygon> darkness, double? visibilityMeters = null)
     {
         var mps = MapWallMapping.MetersPerSquare(doc);
+        // Placed lights on a wall's line shine on one side of it; a carried one goes where its carrier stands (a
+        // character astride a wall sees both sides too)
+        var realWalls = MapWallMapping.ToGeometry(doc);
+        var allWalls = doc.Walls.Select(w => MapWallMapping.ToGeometry(w, mps)).ToList();
+        var onScene = tokens.ToList();
         var lights = MapLayers.LightsInPlay(doc).Select(l => ToGeometry(l, mps))
-            .Concat(tokens.SelectMany(t => TokenLights(doc, t)));
+            .Concat(onScene.Select(t => TokenLight(doc, t)).OfType<MapLight>())
+            .Select(l => MapWallLights.OffTheWall(l, realWalls, allWalls, mps, doc.Grid.WidthSquares * mps, doc.Grid.HeightSquares * mps))
+            .Concat(onScene.SelectMany(t => CarriedLights.For(doc, t)));
         return new MapLightField(doc.AmbientLight, lights, walls, darkness) { VisibilityMeters = visibilityMeters };
     }
 
