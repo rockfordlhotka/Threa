@@ -325,10 +325,10 @@ public class MapRegionDto
     /// regions drawn in Threa are kept.</summary>
     public bool Imported { get; set; }
 
-    /// <summary>The terrain the map file gave an imported region (null for one drawn in Threa, or
-    /// imported before the import read terrain): a re-import tells by it whether the GM changed the
-    /// terrain.</summary>
-    public MapTerrain? ImportedTerrain { get; set; }
+    /// <summary>Whether the GM changed an imported region's terrain: a re-import keeps it then, and
+    /// otherwise takes the file's. Null for a region drawn in Threa, or imported before the import read
+    /// terrain (a file gave no terrain then, so a difficult one was set by the GM).</summary>
+    public bool? TerrainSetByGm { get; set; }
 }
 
 /// <summary>What a region drawn by a power on a place came from (design/POWERS.md "Built (stage 7)").</summary>

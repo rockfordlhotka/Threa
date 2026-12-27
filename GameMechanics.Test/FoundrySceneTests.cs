@@ -574,6 +574,18 @@ public class FoundrySceneTests : TestBase
         return Apply(scene, width: 1000, height: 1000);
     }
 
+    // The GM sets the only region's terrain, as the region editor does
+    private static void SetTerrain(MapDocumentDto doc, MapTerrain terrain)
+    {
+        var region = doc.Regions.Single();
+        MapRegionChanges.Update(doc, new MapRegionDto { Id = region.Id, Name = region.Name, Notes = region.Notes, Terrain = terrain, Triggers = region.Triggers }, isScene: false);
+    }
+
+    private static object[] WalkCost(double? walk) => [new { type = "modifyMovementCost", system = new { difficulties = new { walk } } }];
+
+    private static FoundryImportSummary ReImport(MapDocumentDto doc, FoundryScene scene) =>
+        FoundryScene.ApplyTo(doc, scene, 7, 7200, 5800, true, merged: true);
+
     // The Scene() map with its Mud region carrying these behaviors, for the terrain re-import tests
     private static FoundryScene MudScene(object? behaviors) => Parse(Scene(overrides: new
     {
@@ -808,7 +820,6 @@ public class FoundrySceneTests : TestBase
             """);
 
         Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().Terrain, "walking is what counts, fly, swim and burrow are ignored");
-        Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().ImportedTerrain);
     }
 
     [TestMethod]
@@ -1000,7 +1011,7 @@ public class FoundrySceneTests : TestBase
         var region = doc.Regions.Single();
         var id = region.Id;
         region.Name = "The Mud";
-        region.Terrain = MapTerrain.Difficult;
+        SetTerrain(doc, MapTerrain.Difficult);
         region.Notes = "sticky";
         region.Darkness = true;
         region.NoticeTV = 2;
@@ -1018,43 +1029,68 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ApplyTo_ReImportedRegionTerrain_TheFilesTerrainStandsUnlessTheGmChangedIt()
+    public void ApplyTo_ReImportedRegionTerrain_TheFilesTerrainStandsUnlessTheGmChangedIt()
     {
-        var difficult = MudScene(new object[] { new { type = "modifyMovementCost", system = new { difficulties = new { walk = 2 } } } });
+        var difficult = MudScene(WalkCost(2));
         var normal = MudScene(null);
 
-        // Imported before the import read terrain and the GM set nothing: the file's Difficult comes in
+        // Imported before the import read terrain, and never set by the GM
         var doc = Apply(normal);
-        doc.Regions.Single().ImportedTerrain = null;
-        FoundryScene.ApplyTo(doc, difficult, 7, 7200, 5800, true, merged: true);
+        doc.Regions.Single().TerrainSetByGm = null;
+        ReImport(doc, difficult);
         Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().Terrain);
-        Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().ImportedTerrain);
 
-        // The file changed from Difficult to Normal and the GM changed nothing: the file's Normal stands
-        var kept = Apply(difficult);
-        FoundryScene.ApplyTo(kept, normal, 7, 7200, 5800, true, merged: true);
-        Assert.AreEqual(MapTerrain.Normal, kept.Regions.Single().Terrain);
-        Assert.AreEqual(MapTerrain.Normal, kept.Regions.Single().ImportedTerrain);
+        // The file changed and the GM didn't, whatever else the GM set
+        doc.Regions.Single().Notes = "sticky";
+        SetTerrain(doc, MapTerrain.Difficult);
+        var summary = ReImport(doc, normal);
+        Assert.AreEqual(MapTerrain.Normal, doc.Regions.Single().Terrain);
+        Assert.AreEqual(0, summary.KeptTerrain);
+
+        // Imported before the import read terrain and difficult: only the GM can have set that
+        var old = Apply(normal);
+        old.Regions.Single().Terrain = MapTerrain.Difficult;
+        old.Regions.Single().TerrainSetByGm = null;
+        ReImport(old, normal);
+        Assert.AreEqual(MapTerrain.Difficult, old.Regions.Single().Terrain);
     }
 
     [TestMethod]
-    public async Task ApplyTo_ReImportedRegionTerrain_KeepsWhatTheGmChanged()
+    [DataRow(2.0, MapTerrain.Normal)]
+    [DataRow(1.0, MapTerrain.Difficult)]
+    public void ApplyTo_ReImportedRegionTerrain_KeepsWhatTheGmChanged(double walk, MapTerrain gms)
     {
-        var difficult = MudScene(new object[] { new { type = "modifyMovementCost", system = new { difficulties = new { walk = 2 } } } });
-        var normal = MudScene(null);
+        var scene = MudScene(WalkCost(walk));
+        var other = MudScene(WalkCost(walk > 1 ? 1 : 2));
+        var doc = Apply(scene);
+        SetTerrain(doc, gms);
 
-        // The GM set the file's Difficult ground back to Normal: it stays Normal
-        var doc = Apply(difficult);
-        doc.Regions.Single().Terrain = MapTerrain.Normal;
-        FoundryScene.ApplyTo(doc, difficult, 7, 7200, 5800, true, merged: true);
-        Assert.AreEqual(MapTerrain.Normal, doc.Regions.Single().Terrain);
+        var summary = ReImport(doc, scene);
+        Assert.AreEqual(gms, doc.Regions.Single().Terrain);
+        Assert.AreEqual(1, summary.KeptTerrain);
+        StringAssert.Contains(summary.Describe(), "1 region kept the terrain it has in Threa, which isn't the file's.");
 
-        // The GM set Normal ground to Difficult: it stays Difficult although the file says Normal
-        var changed = Apply(normal);
-        changed.Regions.Single().Terrain = MapTerrain.Difficult;
-        FoundryScene.ApplyTo(changed, normal, 7, 7200, 5800, true, merged: true);
-        Assert.AreEqual(MapTerrain.Difficult, changed.Regions.Single().Terrain);
-        Assert.AreEqual(MapTerrain.Normal, changed.Regions.Single().ImportedTerrain, "ImportedTerrain is always the file's");
+        // The file agreeing with the GM for a while doesn't make the terrain the file's
+        Assert.AreEqual(0, ReImport(doc, other).KeptTerrain);
+        ReImport(doc, scene);
+        Assert.AreEqual(gms, doc.Regions.Single().Terrain);
+    }
+
+    [TestMethod]
+    public void Describe_HoleInDifficultTerrain_SaysItIsDifficultToo()
+    {
+        static FoundryScene Swamp(string walk) => Parse($$$"""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
+             "regions":[{"name":"Swamp","shapes":[{"type":"rectangle","x":0,"y":0,"width":500,"height":500},
+                                                  {"type":"rectangle","x":100,"y":100,"width":100,"height":100,"hole":true}],
+              "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":{{{walk}}} } } }]}]}
+            """);
+
+        var text = FoundryScene.ApplyTo(MapEdit.NewDocument(), Swamp("2"), 7, 1000, 1000, true, false).Describe();
+        StringAssert.Contains(text, "1 region of difficult terrain has a hole, which was left out: the ground inside it is difficult too.");
+
+        text = FoundryScene.ApplyTo(MapEdit.NewDocument(), Swamp("1"), 7, 1000, 1000, true, false).Describe();
+        Assert.IsFalse(text.Contains("hole"), "a hole in normal ground changes nothing");
     }
 
     [TestMethod]

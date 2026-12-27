@@ -176,7 +176,9 @@ image file. Decisions:
   replaces, as for walls and lights. A Modify Movement Cost behavior makes the region difficult
   terrain when its `walk` cost is above 1 (walking is what counts; several behaviors multiply), and a
   `null` cost is impassable, which comes in as difficult terrain too and is reported in the summary.
-  On a re-import the file's terrain stands, unless the GM changed it since, which is kept.
+  On a re-import the file's terrain stands, unless the GM changed it in Threa (`TerrainSetByGm`), which
+  is kept and counted in the message. A hole is left out, so the ground inside it is difficult too; the
+  message says so.
 - Meters per square come from the scene's distance and units for a new map (ft ×0.3, m ×1, yd
   ×0.9, mi ×1500, km ×1000; a result outside 0.1..1000 keeps the default); an existing map keeps
   its own. Ambient light is 1 - darkness; a re-import keeps the map's, and so does an

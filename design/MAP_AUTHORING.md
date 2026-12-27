@@ -182,7 +182,8 @@ harm, and a later import can read them.
 1. **Use Foundry's own data where it exists.** Difficult ground is Foundry's Modify Movement Cost behavior on
    the region ([#445](https://github.com/rockfordlhotka/Threa/issues/445)). The import reads its `walk`
    cost, and only walking counts: several behaviors multiply, a cost above 1 makes the ground difficult,
-   and a `null` cost is impassable, which comes in as difficult terrain and is reported.
+   and a `null` cost is impassable, which comes in as difficult terrain and is reported. Don't cut dry ground
+   out with a hole: holes are left out, so draw the difficult ground around it as several shapes.
 
    ```json
    { "name": "Modify Movement Cost", "type": "modifyMovementCost",
