@@ -544,7 +544,7 @@ public class NpcAgentActions
             attack = options.AimBlind(attack, blind, spot, fillRange: choices.Range == null,
                 fillMoving: choices.MovingFromMap && !choices.IsMoving);
             if (attack.IsRefusedByMap)
-                throw new AgentActionException($"{attack.MapRefusal} (The GM can allow it from the GM table.)");
+                throw new AgentActionException($"{attack.MapRefusal}{ShootInstead(true, blind.Facts)} (The GM can allow it from the GM table.)");
             facts = blind.Facts;
             if (blind.TargetCharacterId is { } there)
                 target = new AttackTarget(there, blind.TargetName ?? characters.FirstOrDefault(c => c.CharacterId == there)?.CharacterName ?? "someone");
@@ -561,7 +561,7 @@ public class NpcAgentActions
             attack = options.WithMap(attack, facts, target!.CharacterName, fillRange: choices.Range == null,
                 fillMoving: choices.MovingFromMap && !choices.IsMoving);
             if (attack.IsRefusedByMap)
-                throw new AgentActionException($"{attack.MapRefusal} (The GM can allow it from the GM table.)");
+                throw new AgentActionException($"{attack.MapRefusal}{ShootInstead(facts.CanSee, facts)} (The GM can allow it from the GM table.)");
             // Stage 10: an NPC sees for itself, and can't target what it doesn't see (in the dark, say);
             // stage 16: it fires blind at a spot instead (where it last saw it). One it only senses within
             // 1.5 m in the dark it attacks at +2 TV (melee) or +4 (ranged, firing blind at where it senses it)
@@ -573,6 +573,17 @@ public class NpcAgentActions
                     $"(attack with atX/atY{(last is { } l ? $"; it last saw {target.CharacterName} at {Map.MapQueries.SpotText(l)}" : "")}). " +
                     "(The GM can allow it from the GM table.)");
             }
+        }
+
+        // An archer whose bow wasn't named swings it: say so, or its reach (1 m) is a riddle. Only when a shot would do better
+        string ShootInstead(bool canAim, Map.MapTargetFacts f)
+        {
+            if (!string.IsNullOrWhiteSpace(weapon) || !canAim || !f.HasLineOfSight)
+                return "";
+            var inRange = options.RangedWeapons.Where(r => Map.MapTargeting.RangeCategory(f, r) != RangeCategory.OutOfRange)
+                .Select(r => r.Name).Distinct().ToList();
+            return inRange.Count == 0 ? ""
+                : $" With no weapon named, this is a melee attack; to shoot, name the weapon: {string.Join(", ", inRange)}.";
         }
 
         var cost = CombatService.GetAttackCost(attack);

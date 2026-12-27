@@ -58,6 +58,9 @@ public sealed class AgentRunner
         "NpcPhase", "Attacked", "PowerOffer", "CalledStep", "Sighted", "AttackCancelled", "SideChanged",
     };
 
+    /// <summary>What is read of each such NPC, and what each tool calls the NPC's id.</summary>
+    public static readonly IReadOnlyList<(string Tool, string IdName)> NpcReads = [("get_npc", "characterId"), ("get_surroundings", "npcId")];
+
     private readonly ITable _table;
     private readonly string _systemPrompt;
     private readonly Action<string> _log;
@@ -478,11 +481,11 @@ public sealed class AgentRunner
         var npcs = inbox.News.Where(n => ReadAhead.Contains(n.Kind)).SelectMany(n => n.NpcIds ?? []).Distinct()
             .Take(MaxNpcsReadAhead).ToList();
         var state = ReadAsync("get_table_state", null);
-        var sheets = npcs.Select(id => (Id: id, Sheet: ReadAsync("get_npc", id), Sees: ReadAsync("get_surroundings", id))).ToList();
-        await Task.WhenAll([state, .. sheets.Select(s => s.Sheet), .. sheets.Select(s => s.Sees)]);
+        var sheets = npcs.Select(id => (Id: id, Reads: NpcReads.Select(r => ReadAsync(r.Tool, new Dictionary<string, object?> { [r.IdName] = id })).ToList())).ToList();
+        await Task.WhenAll([state, .. sheets.SelectMany(s => s.Reads)]);
         Section("The table now (get_table_state; it is newer than anything above)", [await state]);
-        foreach (var (id, sheet, sees) in sheets)
-            Section($"NPC {id} now (get_npc, then get_surroundings)", [await sheet, await sees]);
+        foreach (var (id, reads) in sheets)
+            Section($"NPC {id} now ({string.Join(", then ", NpcReads.Select(r => r.Tool))})", await Task.WhenAll(reads));
         return text.ToString();
 
         void Section(string title, IEnumerable<string> lines)
@@ -496,10 +499,9 @@ public sealed class AgentRunner
             text.AppendLine();
         }
 
-        async Task<string> ReadAsync(string tool, int? npcId)
+        async Task<string> ReadAsync(string tool, IDictionary<string, object?>? arguments)
         {
-            var result = await _table.CallAsync(tool,
-                npcId is { } id ? new Dictionary<string, object?> { ["npcId"] = id } : null, cancellationToken);
+            var result = await _table.CallAsync(tool, arguments, cancellationToken);
             return result.IsError ? $"{tool} was refused: {result.Text}" : result.Text;
         }
     }
