@@ -184,6 +184,7 @@ no harm, and a later import can read them.
 | Scene | `version` | `1` |
 | Region | `darkness` | `true`: magical darkness |
 | Region | `noticeTV` | Number: what a Search has to beat to find it |
+| Region | `effect` | The **name** of an effect template to put on whoever enters: see below |
 | Region | `notes` | Text for the GM |
 | Wall | `isObject` | `true`: an object's outline, which can give cover |
 | Wall | `cover` | `"half"` or `"threeQuarters"` |
@@ -195,7 +196,34 @@ no harm, and a later import can read them.
 { "name": "Turret arc", "flags": { "threa": { "noticeTV": 10, "notes": "Fires on anyone without a badge" } } }
 ```
 
-Add a key only for something Threa's map already has. Never put meaning in a name ("difficult: mud").
+Add a key only for something Threa's map already has. Never put meaning in a region's name ("difficult: mud").
+
+### Naming an effect
+
+`effect` is a suggestion for the GM, who confirms it on the import's region screen
+([#448](https://github.com/rockfordlhotka/Threa/issues/448)). Nothing takes effect without that.
+
+```json
+{ "name": "Coolant leak", "flags": { "threa": { "effect": "Poisoned", "notes": "Until the valve is shut" } } }
+```
+
+- Use the template's **name**, never its id: ids differ between databases. Case doesn't matter.
+- **Prefer a built-in name.** These come with Threa and suit a trap or hazard:
+
+| Name | What it does | Fantasy | Cyberpunk | Sci-fi |
+|------|--------------|---------|-----------|--------|
+| `Poisoned` | FAT and VIT damage each round, 5 rounds | Poison gas, venomous spores | Toxic spill, nerve gas | Coolant leak, bad air |
+| `Stunned` | -4 AS, 1 round | Thunder rune | Live cable, stun mine | Stun field, power surge |
+| `Blinded` | -6 AS, 3 rounds | Sunburst glyph | Flash mine, strobe | Arc flash, unshielded glare |
+| `Weakened` | STR -2, 5 rounds | Draining curse | Sedative gas | Radiation, suppression field |
+
+- A GM can edit or add templates (GM menu: Effect Templates), so ask for the table's own names when they matter. A
+  copy of the starter spells' templates (`Terror`, `Cloud kill`, ...) may be there too, but a GM can delete those.
+- **Don't invent a name** and expect it to work. If nothing fits, leave `effect` out and say what should happen in
+  `notes`; the GM picks or makes a template.
+- One effect a region. For a trap that does damage, an alarm, a door that shuts or a fall to another level, use
+  `notes`: whether the file can carry damage is still to be decided (#448).
+- Say in the hand-over which regions name an effect. Until the screen is built, the GM sets each by hand.
 
 ## What the GM Sets After Importing
 
@@ -203,7 +231,7 @@ The import can't bring these, so list the ones that matter in the hand-over:
 
 - **Cover on low objects.** Imported walls aren't object outlines, so a Barrier or one See-over wall gives no cover
   by itself. For automatic cover, make it an object outline and set its cover. A re-import keeps this.
-- Terrain, notice TVs and triggers on regions.
+- Terrain, notice TVs and triggers on regions, including any effect the file names.
 - Shuttered windows.
 - Fog, smoke or rain (the scene's visibility).
 - Tokens and hidden enemies.
