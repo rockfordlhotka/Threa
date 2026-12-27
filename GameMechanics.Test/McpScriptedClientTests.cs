@@ -129,6 +129,12 @@ public class McpScriptedClientTests
             {
                 Assert.IsTrue(names.Contains(expected), $"tools/list is missing {expected}: {string.Join(", ", names)}");
             }
+            // What Threa.NpcAgent reads of an NPC before it asks its model
+            foreach (var (tool, idName) in Threa.NpcAgent.AgentRunner.NpcReads)
+            {
+                var required = tools.Single(t => t.Name == tool).JsonSchema.GetProperty("required").EnumerateArray().Select(r => r.GetString());
+                CollectionAssert.AreEqual(new[] { idName }, required.ToList(), $"{tool} takes the NPC's id as {idName}");
+            }
             await LoadToolSchemasAsync(tools);
         }
 

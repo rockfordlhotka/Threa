@@ -1065,7 +1065,21 @@ public class MapAgentTests : TestBase
         await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = w.Goblin, Name = "g", X = 1.5, Y = 1.5 });
         await SceneDal.AddTokenAsync(new SceneTokenDto { SceneId = scene.Id, CharacterId = w.Alia, Name = "a", X = 4.5, Y = 1.5 });
         await TableDal.SetActiveSceneAsync(w.TableId, scene.Id);
-        // A loaded bow: in range, in line of sight
+        // In range, in line of sight
+        await GiveGoblinBowAsync(w);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() => Actions.AttackAsync(w.TableId, w.Goblin, w.Alia, "Straight bow", null));
+
+        StringAssert.Contains(ex.Message, "Goblin can't see Alia");
+        StringAssert.Contains(ex.Message, "GM can allow it");
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
+    }
+
+    // ----- Stage 17: reach (Rocky 2026-12-08) -----
+
+    /// <summary>Gives the Goblin a loaded bow.</summary>
+    private async Task GiveGoblinBowAsync(World w)
+    {
         var bow = await Services!.GetRequiredService<IItemTemplateDal>().SaveTemplateAsync(new ItemTemplate
         {
             Name = "Straight bow", ItemType = ItemType.Weapon, WeaponType = WeaponType.Bow, EquipmentSlot = EquipmentSlot.MainHand,
@@ -1078,15 +1092,7 @@ public class MapAgentTests : TestBase
             Id = Guid.NewGuid(), ItemTemplateId = bow.Id, OwnerCharacterId = w.Goblin, StackSize = 1, CustomProperties = "{\"loadedAmmo\":1}"
         });
         await itemDal.EquipItemAsync(item.Id, [EquipmentSlot.MainHand]);
-
-        var ex = await Assert.ThrowsAsync<AgentActionException>(() => Actions.AttackAsync(w.TableId, w.Goblin, w.Alia, "Straight bow", null));
-
-        StringAssert.Contains(ex.Message, "Goblin can't see Alia");
-        StringAssert.Contains(ex.Message, "GM can allow it");
-        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
     }
-
-    // ----- Stage 17: reach (Rocky 2026-12-08) -----
 
     /// <summary>Gives the Goblin a melee weapon in <paramref name="slot"/> (a spear reaches Range 2).</summary>
     private async Task GiveGoblinAsync(World w, string name, int reach, EquipmentSlot slot = EquipmentSlot.MainHand)
@@ -1275,6 +1281,19 @@ public class MapAgentTests : TestBase
 
         Assert.AreEqual("Alia is out of reach: 3.5 m away; the Short sword reaches Range 1 (1 m). (The GM can allow it from the GM table.)", ex.Message);
         Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
+    }
+
+    [TestMethod]
+    public async Task Attack_ArcherWithNoWeaponNamed_RefusalSaysToNameTheBow()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 4.5, 1.5));
+        await GiveGoblinBowAsync(w);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() => Actions.AttackAsync(w.TableId, w.Goblin, w.Alia, null, null));
+
+        StringAssert.Contains(ex.Message, "out of reach");
+        StringAssert.Contains(ex.Message, "to shoot, name the weapon: Straight bow.");
     }
 
     private async Task TeachGoblinFirstAidAsync(World w)

@@ -561,7 +561,13 @@ public class NpcAgentActions
             attack = options.WithMap(attack, facts, target!.CharacterName, fillRange: choices.Range == null,
                 fillMoving: choices.MovingFromMap && !choices.IsMoving);
             if (attack.IsRefusedByMap)
-                throw new AgentActionException($"{attack.MapRefusal} (The GM can allow it from the GM table.)");
+            {
+                // An archer whose bow wasn't named swings it: say so, or its reach (1 m) is a riddle
+                var shoot = string.IsNullOrWhiteSpace(weapon) && options.RangedWeapons.Count > 0
+                    ? $" With no weapon named, this is a melee attack; to shoot, name the weapon: {string.Join(", ", options.RangedWeapons.Select(r => r.Name).Distinct())}."
+                    : "";
+                throw new AgentActionException($"{attack.MapRefusal}{shoot} (The GM can allow it from the GM table.)");
+            }
             // Stage 10: an NPC sees for itself, and can't target what it doesn't see (in the dark, say);
             // stage 16: it fires blind at a spot instead (where it last saw it). One it only senses within
             // 1.5 m in the dark it attacks at +2 TV (melee) or +4 (ranged, firing blind at where it senses it)
