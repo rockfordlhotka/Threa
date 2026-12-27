@@ -1294,6 +1294,25 @@ public class MapAgentTests : TestBase
 
         StringAssert.Contains(ex.Message, "out of reach");
         StringAssert.Contains(ex.Message, "to shoot, name the weapon: Straight bow.");
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
+
+        // The same when it fires blind at a spot
+        ex = await Assert.ThrowsAsync<AgentActionException>(
+            () => Actions.AttackAsync(w.TableId, w.Goblin, 0, null, null, at: new MapPoint(4.5, 1.5)));
+        StringAssert.Contains(ex.Message, "to shoot, name the weapon: Straight bow.");
+    }
+
+    [TestMethod]
+    public async Task Attack_ArcherWithNoWeaponNamedAndNoShot_RefusalDoesNotSuggestTheBow()
+    {
+        var w = await SetupAsync();
+        await SceneAsync(w.TableId, [Wall(3, 0, 3, 4)], (w.Goblin, 1.5, 1.5), (w.Alia, 4.5, 1.5));
+        await GiveGoblinBowAsync(w);
+
+        var ex = await Assert.ThrowsAsync<AgentActionException>(() => Actions.AttackAsync(w.TableId, w.Goblin, w.Alia, null, null));
+
+        Assert.IsFalse(ex.Message.Contains("to shoot"), ex.Message);
+        Assert.AreEqual(0, Queue.GetPending(w.TableId).Count);
     }
 
     private async Task TeachGoblinFirstAidAsync(World w)
