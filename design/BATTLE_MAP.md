@@ -129,8 +129,9 @@ model follows it where Universal VTT is silent:
 A scene is exported from Foundry's UI (right-click, Export Data); Dungeon Alchemist also writes
 this JSON. It references its image by path (the imported level's `background.src`, else
 `background.src` in v10-v13, else `img` in v9) and does not carry it, so the GM picks the `.json`
-and the image file together. Only geometry, doors, lights and region shapes are imported; Foundry
-behaviors, tokens and module data are ignored (reported in an import summary).
+and the image file together. Only geometry, doors, lights, region shapes and a region's Modify
+Movement Cost behavior are imported; other Foundry behaviors, tokens and module data are ignored
+(reported in an import summary).
 Foundry v14 is current; only ONE of its `levels` is imported: the one `initialLevel` names, else
 the first. What is on every level (a wall, light or region whose `levels` is empty or missing) comes
 in; what is only on the other levels is left out and reported in the import summary.
@@ -172,7 +173,10 @@ image file. Decisions:
   shape that crosses the map's edge is cut off there (a circle whose middle is off the map becomes a
   polygon, so every region's middle is on the map), and one that never reaches the map is left out
   and counted. A re-import replaces imported regions and keeps what the GM set on the one it
-  replaces, as for walls and lights.
+  replaces, as for walls and lights. A Modify Movement Cost behavior makes the region difficult
+  terrain when its `walk` cost is above 1 (walking is what counts; several behaviors multiply), and a
+  `null` cost is impassable, which comes in as difficult terrain too and is reported in the summary.
+  On a re-import the file's terrain stands, unless the GM changed it since, which is kept.
 - Meters per square come from the scene's distance and units for a new map (ft ×0.3, m ×1, yd
   ×0.9, mi ×1500, km ×1000; a result outside 0.1..1000 keeps the default); an existing map keeps
   its own. Ambient light is 1 - darkness; a re-import keeps the map's, and so does an
@@ -180,8 +184,9 @@ image file. Decisions:
   image" is left as it is, and the import message says so when it hides the lights.
 - As with Universal VTT, a wall that was imported before keeps its settings from Threa even where the
   file has changed; the import message counts those.
-- Left out and reported: Foundry behaviors, tokens, tiles, drawings, notes and sounds; a scene's
-  global light being off is reported while the map's ambient light is above 0.5.
+- Left out and reported: the Foundry behaviors the import doesn't read (another type, disabled or
+  malformed), tokens, tiles, drawings, notes and sounds; a scene's global light being off is
+  reported while the map's ambient light is above 0.5.
 
 ### Not formats
 

@@ -26,8 +26,10 @@ public sealed record FoundryLight(double X, double Y, double Rotation, double Di
 /// shape name (rectangle, circle, ellipse, polygon; anything else is left out).</summary>
 public sealed record FoundryRegionShape(string Kind, double X, double Y, double Width, double Height, double Radius, double RadiusY, double Rotation, double AnchorX, double AnchorY, bool HasAnchor, IReadOnlyList<double> Points, bool Hole);
 
-/// <summary>A region in a Foundry scene: its name and its shapes (its behaviors are not imported).</summary>
-public sealed record FoundryRegion(string Name, IReadOnlyList<FoundryRegionShape> Shapes);
+/// <summary>A region in a Foundry scene: its name, its shapes and the terrain its Modify Movement
+/// Cost behaviors give walking (<see cref="Terrain"/> is Difficult when the walk costs multiply to
+/// more than 1 or one is null, which <see cref="Impassable"/> tells); the other behaviors are not read.</summary>
+public sealed record FoundryRegion(string Name, IReadOnlyList<FoundryRegionShape> Shapes, MapTerrain Terrain = MapTerrain.Normal, bool Impassable = false);
 
 /// <summary>What a Foundry VTT scene export (right-click the scene, Export Data) holds. Parsed,
 /// immutable, plain data; <see cref="ApplyTo"/> puts it on a map's document.</summary>
@@ -87,7 +89,8 @@ public sealed class FoundryScene
     public int NoteCount { get; private init; }
     public int SoundCount { get; private init; }
 
-    /// <summary>The behaviors of the imported regions (left out; the summary counts them).</summary>
+    /// <summary>The behaviors of the imported regions the import did not read: another type,
+    /// disabled, malformed, or an entry that isn't an object (left out; the summary counts them).</summary>
     public int RegionBehaviorCount { get; private init; }
 
     /// <summary>Walls that restrict nothing (sound only) and lights that are darkness sources.</summary>
@@ -334,9 +337,9 @@ public sealed class FoundryScene
                                 PointsOf(shape), false));
                         }
                     }
-                    if (region.TryGetProperty("behaviors", out var behaviorList) && behaviorList.ValueKind == JsonValueKind.Array)
-                        behaviors += behaviorList.EnumerateArray().Count();
-                    parsedRegions.Add(new FoundryRegion(MapImporting.String(region, "name") ?? string.Empty, shapes));
+                    var (terrain, impassable, behaviorsLeftOut) = TerrainOf(region);
+                    behaviors += behaviorsLeftOut;
+                    parsedRegions.Add(new FoundryRegion(MapImporting.String(region, "name") ?? string.Empty, shapes, terrain, impassable));
                 }
             }
 
@@ -375,6 +378,41 @@ public sealed class FoundryScene
                 ProximityWalls = proximity
             };
         }
+    }
+
+    // The terrain a region's behaviors give walking: the walk costs of its Modify Movement Cost
+    // behaviors multiply, and a null cost is impassable (Foundry reads it as infinite). A behavior
+    // is read when it is an object of that type, not disabled, and its system.difficulties.walk is
+    // there as null or a number of 0 or more; anything else (another type, disabled, malformed, an
+    // entry that isn't an object) is left out and counted, never thrown on
+    private static (MapTerrain Terrain, bool Impassable, int LeftOut) TerrainOf(JsonElement region)
+    {
+        var cost = 1.0;
+        var impassable = false;
+        var leftOut = 0;
+        if (region.TryGetProperty("behaviors", out var behaviorList) && behaviorList.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var behavior in behaviorList.EnumerateArray())
+            {
+                if (behavior.ValueKind != JsonValueKind.Object
+                    || MapImporting.String(behavior, "type") != "modifyMovementCost"
+                    || behavior.TryGetProperty("disabled", out var disabled) && disabled.ValueKind == JsonValueKind.True
+                    || !behavior.TryGetProperty("system", out var system) || system.ValueKind != JsonValueKind.Object
+                    || !system.TryGetProperty("difficulties", out var difficulties) || difficulties.ValueKind != JsonValueKind.Object
+                    || !difficulties.TryGetProperty("walk", out var walk))
+                {
+                    leftOut++;
+                    continue;
+                }
+                if (walk.ValueKind == JsonValueKind.Null)
+                    impassable = true;
+                else if (MapImporting.Number(walk) is { } number && number >= 0)
+                    cost *= number;
+                else
+                    leftOut++;
+            }
+        }
+        return (cost > 1 || impassable ? MapTerrain.Difficult : MapTerrain.Normal, impassable, leftOut);
     }
 
     private static int ArrayCount(JsonElement parent, string name) =>
@@ -553,7 +591,7 @@ public sealed class FoundryScene
             MapImporting.KeepGmSettings(added, previousLights, document);
             document.Lights.Add(added);
         }
-        var (regions, refusedRegions) = AddRegions(document, scene, sceneX, sceneY, offsetX, offsetY, size, previousRegions);
+        var (regions, refusedRegions, impassableRegions) = AddRegions(document, scene, sceneX, sceneY, offsetX, offsetY, size, previousRegions);
 
         // After the kept imported regions are back on the document, so a trigger of one can still name a light that is gone
         MapImporting.ClearTriggersForGoneLights(document, replacedLightIds);
@@ -577,7 +615,9 @@ public sealed class FoundryScene
             KeptImage: hasImage && keptImage, KeptAmbientLight: Math.Abs(document.AmbientLight - sceneAmbient) > 0.001,
             BakedLighting: document.BakedLighting, KeptWalls: keptWalls,
             Cut: squaresWide > MapEdit.MaxSquares || squaresHigh > MapEdit.MaxSquares,
-            UnusedScale: !merged && scaleFromScene == null ? $"{scene.GridDistance.ToString(CultureInfo.InvariantCulture)} {scene.GridUnits.Trim()}".Trim() : null);
+            UnusedScale: !merged && scaleFromScene == null ? $"{scene.GridDistance.ToString(CultureInfo.InvariantCulture)} {scene.GridUnits.Trim()}".Trim() : null,
+            DifficultRegions: document.Regions.Count(r => r.Imported && r.Terrain == MapTerrain.Difficult),
+            ImpassableRegions: impassableRegions);
     }
 
     // A Foundry restriction: 0 none, 10 limited, anything else normal (30 and 40 are proximity walls)
@@ -629,13 +669,15 @@ public sealed class FoundryScene
     }
 
     // The Foundry regions on the document after the grid is set, each shape one region named from
-    // the Foundry region's name; a shape the map refuses (no area, too many regions), one that never
-    // reaches the map and a hole are left out and counted
-    private static (int Added, int Refused) AddRegions(MapDocumentDto document, FoundryScene scene, double sceneX, double sceneY, double offsetX, double offsetY, double size,
+    // the Foundry region's name and carrying its terrain; a shape the map refuses (no area, too
+    // many regions), one that never reaches the map and a hole are left out and counted. Also the
+    // number of regions placed from an impassable Foundry region that are difficult after it
+    private static (int Added, int Refused, int Impassable) AddRegions(MapDocumentDto document, FoundryScene scene, double sceneX, double sceneY, double offsetX, double offsetY, double size,
         Dictionary<string, Queue<MapRegionDto>> previous)
     {
         var added = 0;
         var refused = 0;
+        var impassable = 0;
         foreach (var region in scene.Regions)
         {
             var baseName = region.Name.Trim();
@@ -688,6 +730,8 @@ public sealed class FoundryScene
                         placed.Radius = Math.Round(radius, 3);
                 }
                 placed.Imported = true;
+                placed.Terrain = region.Terrain;
+                placed.ImportedTerrain = region.Terrain;
                 if (name.Length > 0)
                     placed.Name = name;
                 if (previous.TryGetValue(MapImporting.ShapeKey(placed), out var matches) && matches.TryDequeue(out var old))
@@ -696,16 +740,21 @@ public sealed class FoundryScene
                     placed.LayerId = old.LayerId;
                     placed.Name = old.Name;
                     placed.Notes = old.Notes;
-                    placed.Terrain = old.Terrain;
+                    // The GM's terrain stays only when the GM changed it from what the file gave;
+                    // otherwise the file's terrain stands. ImportedTerrain is always the file's
+                    if (old.Terrain != (old.ImportedTerrain ?? MapTerrain.Normal))
+                        placed.Terrain = old.Terrain;
                     placed.Darkness = old.Darkness;
                     placed.NoticeTV = old.NoticeTV;
                     placed.Triggers = old.Triggers;
                     placed.Power = old.Power;
                 }
+                if (region.Impassable && placed.Terrain == MapTerrain.Difficult)
+                    impassable++;
                 added++;
             }
         }
-        return (added, refused);
+        return (added, refused, impassable);
     }
 
     // Whether a shape touches the map at all: a circle's distance from its middle to the map's
@@ -888,7 +937,8 @@ public sealed record FoundryImportSummary(
     int SoundOnlyWalls, int DarknessSources, int RegionShapes, int RegionBehaviors,
     int Tokens, int Tiles, int Drawings, int Notes, int Sounds,
     bool KeptImage = false, bool KeptAmbientLight = false, bool BakedLighting = false,
-    int KeptWalls = 0, bool Cut = false, string? UnusedScale = null) : IMapImportSummary
+    int KeptWalls = 0, bool Cut = false, string? UnusedScale = null,
+    int DifficultRegions = 0, int ImpassableRegions = 0) : IMapImportSummary
 {
     /// <summary>The summary as the map pages show it.</summary>
     public string Describe()
@@ -903,7 +953,7 @@ public sealed record FoundryImportSummary(
         if (Lights > 0)
             parts.Add($"{Lights} light{(Lights == 1 ? "" : "s")}");
         if (Regions > 0)
-            parts.Add($"{Regions} region{(Regions == 1 ? "" : "s")}");
+            parts.Add($"{Regions} region{(Regions == 1 ? "" : "s")}{(DifficultRegions > 0 ? $" ({DifficultRegions} difficult terrain)" : string.Empty)}");
 
         var text = "Imported the " + (HasImage && !KeptImage ? "image, " : string.Empty) + "grid"
             + (parts.Count > 0 ? ", " + JoinWithAnd(parts) : string.Empty) + ".";
@@ -953,6 +1003,11 @@ public sealed record FoundryImportSummary(
 
         if (ProximityWalls > 0)
             text += $" {ProximityWalls} wall{(ProximityWalls == 1 ? "" : "s")} that {(ProximityWalls == 1 ? "is" : "are")} seen through from close by came in as solid.";
+
+        if (ImpassableRegions > 0)
+            text += ImpassableRegions == 1
+                ? " 1 region that can't be walked through came in as difficult terrain: draw walls around it if nobody should cross it."
+                : $" {ImpassableRegions} regions that can't be walked through came in as difficult terrain: draw walls around them if nobody should cross them.";
 
         if (GlobalLightOff)
             text += " The scene's global light was off: lower the ambient light if places without a light should be dark.";

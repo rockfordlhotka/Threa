@@ -574,6 +574,12 @@ public class FoundrySceneTests : TestBase
         return Apply(scene, width: 1000, height: 1000);
     }
 
+    // The Scene() map with its Mud region carrying these behaviors, for the terrain re-import tests
+    private static FoundryScene MudScene(object? behaviors) => Parse(Scene(overrides: new
+    {
+        regions = new object[] { new { name = "Mud", shapes = new object[] { new { type = "rectangle", x = 900, y = 800, width = 500, height = 300 } }, behaviors } }
+    }));
+
     [TestMethod]
     public async Task ApplyTo_RegionShapes_MapToThreaShapes()
     {
@@ -791,6 +797,100 @@ public class FoundrySceneTests : TestBase
         Assert.AreEqual("Region 3", doc.Regions[2].Name);
     }
 
+    [TestMethod]
+    public async Task ParseAsync_RegionModifyMovementCostWalk2_IsDifficult()
+    {
+        // The behavior a real Foundry 13.348 export carries, whole
+        var doc = RegionsDoc("""
+            {"name":"Rubble","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
+             "behaviors":[{"name":"Modify Movement Cost","type":"modifyMovementCost","_id":"rbmEKZgPCHu0XJeo",
+              "system":{"difficulties":{"walk":2,"fly":1,"swim":1,"burrow":1}},"disabled":false,"flags":{}}]}
+            """);
+
+        Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().Terrain, "walking is what counts, fly, swim and burrow are ignored");
+        Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().ImportedTerrain);
+    }
+
+    [TestMethod]
+    public async Task ParseAsync_RegionBehaviorsThatDoNotMakeGroundDifficult_LeaveItNormal()
+    {
+        // None of these throws, whatever the file holds
+        var scene = Parse("""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
+             "regions":[
+              {"name":"Walk1","shapes":[{"type":"rectangle","x":0,"y":0,"width":80,"height":50}],
+               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":1}}}]},
+              {"name":"Half","shapes":[{"type":"rectangle","x":120,"y":0,"width":80,"height":50}],
+               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":0.5}}}]},
+              {"name":"Disabled","shapes":[{"type":"rectangle","x":240,"y":0,"width":80,"height":50}],
+               "behaviors":[{"type":"modifyMovementCost","disabled":true,"system":{"difficulties":{"walk":5}}}]},
+              {"name":"NoSystem","shapes":[{"type":"rectangle","x":360,"y":0,"width":80,"height":50}],
+               "behaviors":[{"type":"modifyMovementCost"}]},
+              {"name":"BadDifficulties","shapes":[{"type":"rectangle","x":480,"y":0,"width":80,"height":50}],
+               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":5}}]},
+              {"name":"WalkText","shapes":[{"type":"rectangle","x":600,"y":0,"width":80,"height":50}],
+               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":"abc"}}}]},
+              {"name":"WalkNegative","shapes":[{"type":"rectangle","x":720,"y":0,"width":80,"height":50}],
+               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":-1}}}]},
+              {"name":"WalkMissing","shapes":[{"type":"rectangle","x":840,"y":0,"width":80,"height":50}],
+               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"fly":2}}}]},
+              {"name":"Teleport","shapes":[{"type":"rectangle","x":0,"y":500,"width":80,"height":50}],
+               "behaviors":[{"name":"Teleport","type":"teleportToken","system":{"target":{"x":0}}}]},
+              {"name":"Fly3Walk1","shapes":[{"type":"rectangle","x":120,"y":500,"width":80,"height":50}],
+               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":1,"fly":3}}}]}
+             ]}
+            """);
+        var doc = Apply(scene, width: 1000, height: 1000);
+
+        foreach (var region in doc.Regions)
+            Assert.AreEqual(MapTerrain.Normal, region.Terrain, $"{region.Name} stays Normal");
+        Assert.AreEqual(7, scene.RegionBehaviorCount, "the disabled, malformed and other-type behaviors are counted as left out");
+    }
+
+    [TestMethod]
+    public async Task ParseAsync_RegionSeveralBehaviors_TheWalkCostsMultiply()
+    {
+        var doc = RegionsDoc("""
+            {"name":"Shallows","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
+             "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":2}}},
+                          {"type":"modifyMovementCost","system":{"difficulties":{"walk":0.5}}}]},
+            {"name":"Mud","shapes":[{"type":"rectangle","x":200,"y":0,"width":100,"height":100}],
+             "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":1.5}}},
+                          {"type":"modifyMovementCost","system":{"difficulties":{"walk":1}}}]}
+            """);
+
+        Assert.AreEqual(MapTerrain.Normal, doc.Regions.Single(r => r.Name == "Shallows").Terrain, "2 × 0.5 is not above 1");
+        Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single(r => r.Name == "Mud").Terrain);
+    }
+
+    [TestMethod]
+    public async Task ParseAsync_RegionWalkNull_IsDifficultAndImpassable()
+    {
+        var scene = Parse("""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
+             "regions":[{"name":"Pit","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
+              "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":null}},"disabled":false,"flags":{}}]}]}
+            """);
+        var doc = Apply(scene, width: 1000, height: 1000);
+
+        Assert.IsTrue(scene.Regions.Single().Impassable, "a null walk cost is impassable, as Foundry reads it");
+        Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().Terrain);
+    }
+
+    [TestMethod]
+    public async Task ApplyTo_RegionWithSeveralShapes_EachGetsTheTerrain()
+    {
+        var doc = RegionsDoc("""
+            {"name":"Rubble","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100},
+                                       {"type":"circle","x":500,"y":500,"radius":50}],
+             "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":2}}}]}
+            """);
+
+        Assert.AreEqual(2, doc.Regions.Count);
+        foreach (var region in doc.Regions)
+            Assert.AreEqual(MapTerrain.Difficult, region.Terrain, $"{region.Name} got its Foundry region's terrain");
+    }
+
     // ----- Re-import: what the GM set stays -----
 
     [TestMethod]
@@ -915,6 +1015,46 @@ public class FoundrySceneTests : TestBase
         Assert.IsTrue(kept.Darkness);
         Assert.AreEqual(2, kept.NoticeTV);
         Assert.AreEqual(1, summary.ReplacedRegions);
+    }
+
+    [TestMethod]
+    public async Task ApplyTo_ReImportedRegionTerrain_TheFilesTerrainStandsUnlessTheGmChangedIt()
+    {
+        var difficult = MudScene(new object[] { new { type = "modifyMovementCost", system = new { difficulties = new { walk = 2 } } } });
+        var normal = MudScene(null);
+
+        // Imported before the import read terrain and the GM set nothing: the file's Difficult comes in
+        var doc = Apply(normal);
+        doc.Regions.Single().ImportedTerrain = null;
+        FoundryScene.ApplyTo(doc, difficult, 7, 7200, 5800, true, merged: true);
+        Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().Terrain);
+        Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().ImportedTerrain);
+
+        // The file changed from Difficult to Normal and the GM changed nothing: the file's Normal stands
+        var kept = Apply(difficult);
+        FoundryScene.ApplyTo(kept, normal, 7, 7200, 5800, true, merged: true);
+        Assert.AreEqual(MapTerrain.Normal, kept.Regions.Single().Terrain);
+        Assert.AreEqual(MapTerrain.Normal, kept.Regions.Single().ImportedTerrain);
+    }
+
+    [TestMethod]
+    public async Task ApplyTo_ReImportedRegionTerrain_KeepsWhatTheGmChanged()
+    {
+        var difficult = MudScene(new object[] { new { type = "modifyMovementCost", system = new { difficulties = new { walk = 2 } } } });
+        var normal = MudScene(null);
+
+        // The GM set the file's Difficult ground back to Normal: it stays Normal
+        var doc = Apply(difficult);
+        doc.Regions.Single().Terrain = MapTerrain.Normal;
+        FoundryScene.ApplyTo(doc, difficult, 7, 7200, 5800, true, merged: true);
+        Assert.AreEqual(MapTerrain.Normal, doc.Regions.Single().Terrain);
+
+        // The GM set Normal ground to Difficult: it stays Difficult although the file says Normal
+        var changed = Apply(normal);
+        changed.Regions.Single().Terrain = MapTerrain.Difficult;
+        FoundryScene.ApplyTo(changed, normal, 7, 7200, 5800, true, merged: true);
+        Assert.AreEqual(MapTerrain.Difficult, changed.Regions.Single().Terrain);
+        Assert.AreEqual(MapTerrain.Normal, changed.Regions.Single().ImportedTerrain, "ImportedTerrain is always the file's");
     }
 
     [TestMethod]
@@ -1120,6 +1260,63 @@ public class FoundrySceneTests : TestBase
             """);
         var text = FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 7, 1000, 1000, true, false).Describe();
         StringAssert.Contains(text, "5 walls that are seen through from close by came in as solid.");
+    }
+
+    [TestMethod]
+    public void Describe_DifficultRegion_SaysHowMany()
+    {
+        var scene = Parse("""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
+             "regions":[{"name":"Rubble","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
+              "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":2}}}]}]}
+            """);
+        var summary = FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 7, 1000, 1000, true, false);
+
+        StringAssert.Contains(summary.Describe(), "1 region (1 difficult terrain).");
+        Assert.AreEqual(1, summary.DifficultRegions);
+        Assert.AreEqual(0, summary.ImpassableRegions);
+    }
+
+    [TestMethod]
+    public void Describe_ImpassableRegions_SayToDrawWallsAroundThem()
+    {
+        var one = Parse("""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
+             "regions":[{"name":"Pit","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
+              "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":null}}}]}]}
+            """);
+        var summary = FoundryScene.ApplyTo(MapEdit.NewDocument(), one, 7, 1000, 1000, true, false);
+
+        StringAssert.Contains(summary.Describe(), "1 region that can't be walked through came in as difficult terrain: draw walls around it if nobody should cross it.");
+        Assert.AreEqual(1, summary.ImpassableRegions);
+
+        var two = Parse("""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
+             "regions":[{"name":"Pit","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
+              "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":null}}}]},
+              {"name":"Chasm","shapes":[{"type":"rectangle","x":200,"y":0,"width":100,"height":100}],
+              "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":null}}}]}]}
+            """);
+        summary = FoundryScene.ApplyTo(MapEdit.NewDocument(), two, 7, 1000, 1000, true, false);
+
+        StringAssert.Contains(summary.Describe(), "2 regions that can't be walked through came in as difficult terrain: draw walls around them if nobody should cross them.");
+        Assert.AreEqual(2, summary.ImpassableRegions);
+    }
+
+    [TestMethod]
+    public void Describe_RegionBehaviors_CountsTheOnesTheImportDidNotRead()
+    {
+        var scene = Parse("""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
+             "regions":[{"name":"Rubble","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
+              "behaviors":[{"name":"Modify Movement Cost","type":"modifyMovementCost","system":{"difficulties":{"walk":2}}},
+                           {"name":"Teleport","type":"teleportToken"},
+                           {"name":"Modify Movement Cost","type":"modifyMovementCost","disabled":true,"system":{"difficulties":{"walk":5}}}]}]}
+            """);
+        var summary = FoundryScene.ApplyTo(MapEdit.NewDocument(), scene, 7, 1000, 1000, true, false);
+
+        Assert.AreEqual(2, summary.RegionBehaviors, "the read behavior is not counted; the other two are");
+        StringAssert.Contains(summary.Describe(), "2 region behaviors");
     }
 
     [TestMethod]
