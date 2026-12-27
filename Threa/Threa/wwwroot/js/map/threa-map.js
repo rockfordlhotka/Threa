@@ -1401,12 +1401,13 @@ class ThreaMap {
         return { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
     }
 
-    /** Whether a point (squares) is on a wall's line. */
+    /** Whether a point (squares) is on the line of a wall that stops light (as MapWallLights has it). */
     onWall(p) {
         return this.walls.some(w => {
+            if (w.light === 'None' || w.inPlay === false) return false;
             const dx = w.bx - w.ax, dy = w.by - w.ay, length = dx * dx + dy * dy;
             const t = length > 0 ? Math.min(1, Math.max(0, ((p.x - w.ax) * dx + (p.y - w.ay) * dy) / length)) : 0;
-            return Math.hypot(p.x - w.ax - t * dx, p.y - w.ay - t * dy) < 0.001;
+            return Math.hypot(p.x - w.ax - t * dx, p.y - w.ay - t * dy) <= 0.002;
         });
     }
 
@@ -2191,7 +2192,7 @@ class ThreaMap {
     // (LightPlaced), a marker is picked (LightClicked) or dragged (LightMoved), a handle dragged aims the
     // cone (LightAimed, degrees clockwise from up; 15° steps, Shift for any). Drawn in the tool only.
 
-    /** The GM's document lights: [{ id, name, x, y, brightRadius, dimRadius, color, angle, rotation, on, flicker, inPlay }] (squares). */
+    /** The GM's document lights: [{ id, name, x, y, brightRadius, dimRadius, color, angle, rotation, on, flicker, blockedByWalls, inPlay }] (squares). */
     setLights(lights) {
         if (this.destroyed || !this.app) return;
         this.mapLights = (lights || []).map(l => ({ ...l }));
@@ -2344,7 +2345,7 @@ class ThreaMap {
             const to = { x: at.x + g.offset.x, y: at.y + g.offset.y };
             let p = this.snapPoint(to, e.shiftKey);
             // Never snapped onto a wall: it stays on the side of it where it is dropped
-            if (this.onWall(p)) p = this.freePoint(to);
+            if (l.blockedByWalls !== false && this.onWall(p)) p = this.freePoint(to);
             l.x = p.x;
             l.y = p.y;
         }

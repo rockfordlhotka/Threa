@@ -801,14 +801,14 @@ those outside see in: no rule needed, the geometry does it.
 ### A light on a wall (2026-12-26)
 
 - A light placed exactly on a wall's line lit both sides. It is now a fixture on one side
-  (`MapWallLights.OffTheWall`): for vision, glows and the rules it stands 2 cm off the wall; the stored
+  (`MapWallLights.OffTheWall`): for vision, glows and the rules it stands a fiftieth of a square off the wall; the stored
   position doesn't change. Document lights and object tokens' lights; a light a character carries still
   lights both sides when they stand astride a wall, as they see both.
 - **Which side** (a default, for Rocky to confirm): a cone's is the side it points to. A round light's is the
-  more enclosed side, where it would light less: a lamp on a room's wall lights the room, not the open ground
-  or rock outside. Places too small for a room (under 4 squares, or under a fifth of a small light's circle:
-  the inside of a pillar or of a thick wall drawn as two lines) don't count. Along a free-standing wall the
-  sides are much alike and it takes one: drag the light a little to the side wanted.
+  more enclosed side, however far it reaches: a lamp on a room's wall lights the room, not the open ground
+  or rock outside. Spaces under 1.5 squares deep (the inside of a pillar or of a thick wall drawn as two
+  lines) don't count. Where the sides are much alike (a free-standing wall) it is the one towards the middle
+  of the map: drag the light a little to the other side to change it.
 - Doors count as closed in picking the side, so opening one never makes a light change sides. A light on
   a door or window that lets light through still lights both sides. At the free end of a wall it lights all round.
 

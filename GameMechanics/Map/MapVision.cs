@@ -600,7 +600,7 @@ public sealed class MapLightField
         var onScene = tokens.ToList();
         var lights = MapLayers.LightsInPlay(doc).Select(l => ToGeometry(l, mps))
             .Concat(onScene.Select(t => TokenLight(doc, t)).OfType<MapLight>())
-            .Select(l => MapWallLights.OffTheWall(l, realWalls, mps))
+            .Select(l => MapWallLights.OffTheWall(l, realWalls, mps, doc.Grid.WidthSquares * mps, doc.Grid.HeightSquares * mps))
             .Concat(onScene.SelectMany(t => CarriedLights.For(doc, t)));
         return new MapLightField(doc.AmbientLight, lights, walls, darkness) { VisibilityMeters = visibilityMeters };
     }

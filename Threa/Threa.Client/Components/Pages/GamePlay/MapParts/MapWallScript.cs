@@ -55,6 +55,7 @@ internal static class MapWallScript
             rotation = l.Rotation,
             on = l.On,
             flicker = l.Flicker,
+            blockedByWalls = l.BlockedByWalls,
             inPlay = l.InPlay
         }).ToArray();
 
