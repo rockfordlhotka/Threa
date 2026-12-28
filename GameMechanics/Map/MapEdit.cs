@@ -438,6 +438,9 @@ public class MapEdit : BusinessBase<MapEdit>
             || stored.PixelsPerSquare != PixelsPerSquare
             || stored.OffsetX != OffsetX
             || stored.OffsetY != OffsetY;
+        // The file's grid was made for the image this one replaces
+        if (stored != null && stored.ImageId != imageId)
+            doc.GridFromFile = false;
         var (x, y, width, height) = BackgroundPlacement;
         background.ImageId = imageId;
         background.X = recomputed ? x : stored!.X;

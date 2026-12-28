@@ -1489,6 +1489,13 @@ public class FoundrySceneTests : TestBase
         imported.Name = "Renamed";
         imported = await imported.SaveAsync();
         Assert.IsTrue((await MapPortal.FetchAsync(map.Id)).IsImported, "a save keeps it");
+
+        // Another image is lined up by hand, as on a map made here
+        var upload = await Services!.GetRequiredService<MapImageService>().UploadAsync(Png(800, 600));
+        imported = await MapPortal.FetchAsync(map.Id);
+        imported.SetBackgroundImage(upload.Image!.Id, 800, 600);
+        imported = await imported.SaveAsync();
+        Assert.IsFalse((await MapPortal.FetchAsync(map.Id)).IsImported);
     }
 
     [TestMethod]

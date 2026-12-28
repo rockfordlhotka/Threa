@@ -125,8 +125,8 @@ else
                             @if (map.IsImported)
                             {
                                 <div class="alert alert-warning small py-2" data-testid="adjust-grid-warning">
-                                    The grid came from the map file. Changing the pixels per square or the offset moves the image, but not the
-                                    walls, doors, lights and regions, so they stop lining up with it. Importing the file again puts it back.
+                                    A map file was imported here. Changing the pixels per square or the offset moves the image, but not the walls,
+                                    doors, lights and regions from the file, so they stop lining up with it. Importing the file again brings its grid back.
                                 </div>
                             }
                             <div class="mb-2">
@@ -247,7 +247,7 @@ else
                     <div class="form-text mt-2">
                         @(GridSizingShown(map)
                             ? "Line the red grid up with the squares drawn on the image: set the pixels per square first, then the offset."
-                            : "The red grid came from the map file. If it doesn't line up with the image, use Adjust grid.")
+                            : "A map file was imported here with its grid. If the red grid doesn't line up with the image, use Adjust grid.")
                     </div>
                 </div>
             </div>
@@ -378,7 +378,6 @@ else
     {
         if (result.Summary is { } summary)
         {
-            adjustGrid = false;
             await ReloadAsync();
             message = summary.Describe();
             messageIsError = false;
@@ -493,6 +492,8 @@ else
     {
         message = null;
         await FetchMapAsync();
+        // Opened for a value that can't be saved, the boxes stay open once it is put right
+        adjustGrid = vm.Model?.HasGridSizingError ?? false;
         if (wallCanvas != null)
             await wallCanvas.ReloadAsync();
     }
