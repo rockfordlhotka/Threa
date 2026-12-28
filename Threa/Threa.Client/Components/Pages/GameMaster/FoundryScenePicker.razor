@@ -1,0 +1,45 @@
+@* The GM's pick from a zip holding several Foundry VTT scenes (design/BATTLE_MAP.md "Foundry VTT
+   scene JSON"): the scenes by name and path, each with an Import button, plus Cancel. The page
+   keeps the open zip while this is shown. *@
+
+@using GameMechanics.Map
+
+<div class="mt-2" data-testid="foundry-scene-picker">
+    <div class="form-text mb-1">The zip holds several Foundry scenes: pick the one to import.</div>
+    @foreach (var scene in Scenes)
+    {
+        <div class="d-flex gap-2 align-items-center mt-1" data-testid="foundry-scene-row">
+            <div class="flex-grow-1">
+                <div>@scene.Name</div>
+                <div class="item-meta">@scene.Path</div>
+            </div>
+            <button type="button" class="btn btn-outline-primary btn-sm" disabled="@Busy"
+                    @onclick="() => PickAsync(scene)" data-testid="import-foundry-scene">Import</button>
+        </div>
+    }
+    <div class="mt-2">
+        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@Busy" @onclick="CancelAsync" data-testid="cancel-foundry-scene-picker">Cancel</button>
+    </div>
+</div>
+
+@code {
+    /// <summary>The zip's scenes, listed by name and path.</summary>
+    [Parameter]
+    public IReadOnlyList<FoundryZipScene> Scenes { get; set; } = [];
+
+    /// <summary>True while an import is running: the buttons are held (Cancel too: it closes the zip being read).</summary>
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>The GM picked a scene's Import.</summary>
+    [Parameter]
+    public EventCallback<FoundryZipScene> OnPick { get; set; }
+
+    /// <summary>The GM canceled the pick.</summary>
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private Task PickAsync(FoundryZipScene scene) => OnPick.InvokeAsync(scene);
+
+    private Task CancelAsync() => OnCancel.InvokeAsync();
+}

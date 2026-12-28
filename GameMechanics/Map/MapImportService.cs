@@ -27,12 +27,22 @@ public sealed record MapImportResult(int? MapId, string? Error, IMapImportSummar
     internal static MapImportResult Refused(string error) => new(null, error, null);
 }
 
+/// <summary>The outcome of <see cref="MapImportService.OpenFoundryZipAsync"/>: the open zip, or
+/// why not. Dispose the zip when done with it.</summary>
+public sealed record FoundryZipOpenResult(FoundryZip? Zip, string? Error)
+{
+    public bool Success => Zip != null;
+
+    internal static FoundryZipOpenResult Refused(string error) => new(null, error);
+}
+
 /// <summary>
 /// Imports map files (design/BATTLE_MAP.md "Formats"): a Universal VTT file ("Universal VTT") or a
 /// Foundry VTT scene ("Foundry VTT scene JSON"), as a new map in the caller's library or into one
 /// of their maps, where the import replaces the image, the grid and the imported walls, doors,
 /// lights and regions and keeps what was added in Threa. A Foundry scene names its image by path
-/// and does not carry it, so its image is chosen and uploaded alongside it.
+/// and does not carry it, so its image is chosen and uploaded alongside it, or the two come
+/// together in one zip (<see cref="FoundryZip"/>, opened by <see cref="OpenFoundryZipAsync"/>).
 /// </summary>
 public class MapImportService
 {
@@ -161,6 +171,50 @@ public class MapImportService
         });
     }
 
+    /// <summary>
+    /// Opens a zip the GM picked that holds Foundry VTT scenes and their images
+    /// (<see cref="FoundryZip.OpenAsync"/>); the zip stays open until it is disposed. Staff only.
+    /// </summary>
+    public async Task<FoundryZipOpenResult> OpenFoundryZipAsync(Stream zip, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(zip);
+        var user = _applicationContext.User;
+        if (!ThreaPrincipal.IsStaff(user) || ThreaPrincipal.PlayerId(user) is null)
+            return FoundryZipOpenResult.Refused(NotAllowedMessage);
+        try
+        {
+            return new FoundryZipOpenResult(await FoundryZip.OpenAsync(zip, cancellationToken), null);
+        }
+        catch (FoundryZipFormatException ex)
+        {
+            return FoundryZipOpenResult.Refused(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Imports one scene of an open <see cref="FoundryZip"/>: the scene's error when it has
+    /// one, else the same import as the loose .json and image files (<see cref="ImportFoundryAsync"/>,
+    /// read from the zip's entries). A zip entry that can't be read becomes the "can't be read"
+    /// result.
+    /// </summary>
+    public async Task<MapImportResult> ImportFoundryZipAsync(FoundryZip zip, FoundryZipScene scene, int? intoMapId, string? newMapName, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(zip);
+        ArgumentNullException.ThrowIfNull(scene);
+        if (scene.Error is { } error)
+            return MapImportResult.Refused(error);
+        try
+        {
+            await using var sceneStream = zip.Open(scene.Path);
+            Func<Stream>? openImage = scene.ImagePath is { } imagePath ? () => zip.Open(imagePath) : null;
+            return await ImportFoundryAsync(sceneStream, openImage, intoMapId, newMapName, FoundryZip.FileBaseName(scene.Path), cancellationToken);
+        }
+        catch (InvalidDataException)
+        {
+            return MapImportResult.Refused(FoundryZip.NotReadableMessage);
+        }
+    }
+
     // The caller and the map: a null caller with the error for the user when they may not import there
     private async Task<(int? Me, string? Error)> AuthorizeAsync(int? intoMapId)
     {
@@ -186,38 +240,4 @@ public class MapImportService
         return new MapDto { OwnerPlayerId = me, Name = name.Length > 100 ? name[..100] : name, Document = MapEdit.NewDocument() };
     }
 
-    private sealed class FileTooLargeException : Exception;
-
-    /// <summary>Reads through to another stream, refusing to go past a byte count.</summary>
-    private sealed class LimitedStream(Stream inner, long limit) : Stream
-    {
-        private long _read;
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => _read; set => throw new NotSupportedException(); }
-
-        public override int Read(byte[] buffer, int offset, int count) => Count(inner.Read(buffer, offset, count));
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-            Count(await inner.ReadAsync(buffer, cancellationToken));
-
-        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            Count(await inner.ReadAsync(buffer.AsMemory(offset, count), cancellationToken));
-
-        private int Count(int n)
-        {
-            _read += n;
-            if (_read > limit)
-                throw new FileTooLargeException();
-            return n;
-        }
-
-        public override void Flush() { }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    }
 }

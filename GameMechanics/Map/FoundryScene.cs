@@ -67,6 +67,10 @@ public sealed class FoundryScene
     /// URL-decoded), for the messages; null when the scene names no image.</summary>
     public string? ImageName { get; private init; }
 
+    /// <summary>The image's whole path as the scene gives it (without a query string, URL-decoded):
+    /// tells images with the same file name apart. Null when the scene names no image.</summary>
+    public string? ImagePath { get; private init; }
+
     /// <summary>0 dark .. 1 daylight (<c>environment.darknessLevel</c>, else <c>darkness</c>; default 0, clamped 0..1).</summary>
     public double Darkness { get; private init; }
 
@@ -361,6 +365,7 @@ public sealed class FoundryScene
                 Levels = levels,
                 Level = level,
                 ImageName = ImageFileName(imagePath),
+                ImagePath = DecodedPath(imagePath),
                 Darkness = darkness,
                 GlobalLight = globalLight,
                 Walls = parsedWalls,
@@ -437,6 +442,25 @@ public sealed class FoundryScene
         if (!shape.TryGetProperty("points", out var points) || points.ValueKind != JsonValueKind.Array)
             return [];
         return points.EnumerateArray().Select(e => MapImporting.Number(e)).Where(n => n != null).Select(n => n!.Value).ToList();
+    }
+
+    // An image path without its query string, URL-decoded
+    private static string? DecodedPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return null;
+        var query = path.IndexOf('?');
+        if (query >= 0)
+            path = path[..query];
+        try
+        {
+            path = Uri.UnescapeDataString(path);
+        }
+        catch (Exception)
+        {
+            // A path that isn't validly escaped stays as it is
+        }
+        return path.Length == 0 ? null : path;
     }
 
     // The file name of an image path (after the last '/', without a query string, URL-decoded)
