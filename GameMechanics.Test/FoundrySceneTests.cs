@@ -893,6 +893,7 @@ public class FoundrySceneTests : TestBase
     [DataRow("""{"threa":{"terrain":" Clear "}}""", MapTerrain.Clear, 0)]
     [DataRow("""{"threa":{"terrain":"lava"}}""", MapTerrain.Impassable, 1)]
     [DataRow("""{"threa":{"terrain":5}}""", MapTerrain.Impassable, 1)]
+    [DataRow("""{"threa":{"terrain":"\ud800"}}""", MapTerrain.Impassable, 1)]
     [DataRow("""{"threa":{"terrain":["clear"]}}""", MapTerrain.Impassable, 1)]
     [DataRow("""{"threa":{"terrain":null}}""", MapTerrain.Impassable, 0)]
     [DataRow("""{"threa":{"notes":"x"}}""", MapTerrain.Impassable, 0)]

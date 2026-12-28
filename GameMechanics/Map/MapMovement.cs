@@ -187,7 +187,8 @@ public static class MapMovement
     {
         var mps = MapWallMapping.MetersPerSquare(doc);
         var meters = path.Select(p => new MapPoint(p.X * mps, p.Y * mps)).ToList();
-        var length = MapGeometry.PathLength(meters, RegionsOf(doc, MapTerrain.Difficult, MapTerrain.Clear));
+        var length = MapGeometry.PathLength(meters, RegionsOf(doc, MapTerrain.Difficult, MapTerrain.Clear),
+            MapGround.CrackMeters(mps));
         return (length.Meters, length.DifficultMeters > MapGeometry.Epsilon);
     }
 

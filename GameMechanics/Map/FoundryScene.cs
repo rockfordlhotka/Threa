@@ -352,7 +352,7 @@ public sealed class FoundryScene
                     behaviors += behaviorsLeftOut;
                     if (ThreaFlag(region, "terrain") is { } own)
                     {
-                        if (own.ValueKind == JsonValueKind.String && string.Equals(own.GetString()!.Trim(), "clear", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(MapImporting.Text(own)?.Trim(), "clear", StringComparison.OrdinalIgnoreCase))
                             terrain = MapTerrain.Clear;
                         else
                             unknownTerrains++;

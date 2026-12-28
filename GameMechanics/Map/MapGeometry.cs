@@ -209,9 +209,10 @@ public static class MapGeometry
     /// <summary>
     /// The length of <paramref name="path"/> in meters, and how many of them lie in each of
     /// <paramref name="regions"/> (difficult terrain, a fog cloud). Regions the path doesn't
-    /// enter aren't listed; running along a region's edge isn't entering it.
+    /// enter aren't listed; running along a region's edge isn't entering it. Less than
+    /// <paramref name="crackMeters"/> of difficult terrain next to clear ground doesn't count (<see cref="MapGround.CrackMeters"/>).
     /// </summary>
-    public static MapPathLength PathLength(IReadOnlyList<MapPoint> path, IEnumerable<MapRegion> regions)
+    public static MapPathLength PathLength(IReadOnlyList<MapPoint> path, IEnumerable<MapRegion> regions, double crackMeters = 0)
     {
         var regionList = regions.ToList();
         var difficult = regionList.Where(r => r.Terrain == TerrainKind.Difficult).Select(r => r.Shape).ToList();
@@ -241,7 +242,7 @@ public static class MapGeometry
                         inside[r] += span * length;
                 }
             }
-            difficultMeters += MetersInAny(a, b, difficult, clear);
+            difficultMeters += MetersInAny(a, b, difficult, clear, crackMeters);
         }
         var crossed = new List<MapRegionCrossing>();
         for (int r = 0; r < regionList.Count; r++)
@@ -255,8 +256,10 @@ public static class MapGeometry
     // Strictly inside: a path running along a region's edge isn't in it.
     private static bool Inside(IMapShape shape, MapPoint point) => shape.Contains(point) && !shape.IsOnEdge(point);
 
-    // The meters of segment a-b inside any of the shapes (overlaps counted once) and in none of `except`, edges included.
-    private static double MetersInAny(MapPoint a, MapPoint b, IReadOnlyList<IMapShape> shapes, IReadOnlyList<IMapShape> except)
+    // The meters of segment a-b inside any of the shapes (overlaps counted once) and in none of `except`, edges
+    // included; a piece shorter than the crack beside one of `except` counts as in it.
+    private static double MetersInAny(MapPoint a, MapPoint b, IReadOnlyList<IMapShape> shapes, IReadOnlyList<IMapShape> except,
+        double crackMeters)
     {
         if (shapes.Count == 0)
             return 0;
@@ -269,8 +272,17 @@ public static class MapGeometry
             if (span < Epsilon)
                 continue;
             var middle = a + (b - a) * ((cuts[c] + cuts[c - 1]) / 2);
-            if (shapes.Any(s => Inside(s, middle)) && !except.Any(s => s.Contains(middle)))
-                meters += span * length;
+            if (!shapes.Any(s => Inside(s, middle)) || except.Any(s => s.Contains(middle)))
+                continue;
+            if (span * length < crackMeters)
+            {
+                const double Hair = 1e-4;
+                var along = (b - a) * (Hair / length);
+                MapPoint before = a + (b - a) * cuts[c - 1] - along, after = a + (b - a) * cuts[c] + along;
+                if (except.Any(s => s.Contains(before) || s.Contains(after)))
+                    continue;
+            }
+            meters += span * length;
         }
         return meters;
     }

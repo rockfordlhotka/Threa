@@ -1762,13 +1762,19 @@ people").
   - A player's move, and an NPC agent's, ends `WallStandoff` (0.05 m) short of the edge with "The ground there
     can't be crossed.", in and out of combat; a wall that comes first says so instead (`MapMoves.Walk`). Only
     the way walked is metered. The whole way across has to be clear, not only the edge: stepping
-    off the side of a bridge is stopped too. Moving along an edge isn't entering, and a gap under 1 cm
-    along the way (a bridge drawn a hair short) is stepped over.
+    off the side of a bridge is stopped too. Moving along an edge isn't entering. Impassable (or difficult)
+    ground narrower than a crack beside clear ground (a bridge drawn a hair short: 1 cm, or 0.3% of a square when
+    that is more) is stepped over; between two impassable regions a crack, or a corner they share, is no way through.
   - The GM's moves are never stopped, and a trigger or a power that moves a token can put it inside. From inside
     a token walks out, or nearer to the nearest way out when that is all the round allows, but never farther in than
-    it stands: someone pushed over the near edge can't walk across to the far one. The map's border is no way out.
+    it stands: someone pushed over the near edge can't walk across to the far one. The map's border is no way out, nor is
+    an edge with a wall or a closed door along it.
+  - **A chasm's own triggers don't fire on someone on the bridge**: a token on clear ground isn't in an impassable
+    region under it (`RegionTriggers.Inside`, `Crossings`), so "falls in: 2d6" waits for someone who does. Any other
+    region under or on a bridge (a trap on its planks) fires as ever.
   - An NPC agent's way goes round it or over the bridge (`MapPathfinding` with a `MapGround`); with none it
-    is told "the ground in the way can't be crossed".
+    is told "the ground in the way can't be crossed" (or that a closed door is in the way too). A chasm with a
+    trigger isn't gone round as a trap is: the ground keeps the NPC out of it, and the bridge stays open.
   - Meters in clear ground don't count as difficult terrain.
   - Flying, swimming and climbing are out of scope: the GM moves those tokens.
 - A character who can't act (dead, passed out, no FAT, VIT 1 or less:

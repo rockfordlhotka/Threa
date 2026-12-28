@@ -94,6 +94,52 @@ public class MapGroundTests
     }
 
     [TestMethod]
+    public void Walk_WaypointWhereImpassableRegionsTouch_Stopped()
+    {
+        // They share the corner (5, 5): there is no way through it by stopping on it either
+        var doc = Doc(Area(MapTerrain.Impassable, 5, 0, 10, 5), Area(MapTerrain.Impassable, 0, 5, 5, 10));
+
+        Stops(doc, 5, 5 + Short, (5, 8), (5, 5), (5, 2));
+        Stops(doc, 5, 5 + Short, (5, 8), (5, 5));
+        Stops(doc, 5, 5 + Short, (5, 8), (5, 2));
+        // The corner of one is just a corner
+        Goes(Doc(Area(MapTerrain.Impassable, 5, 0, 10, 5)), (5, 8), (5, 5), (5, 2));
+    }
+
+    [TestMethod]
+    public void Walk_ACrackBetweenImpassableRegions_NoWayThrough()
+    {
+        var doc = Doc(Area(MapTerrain.Impassable, 5, 0, 10, 4.998), Area(MapTerrain.Impassable, 5, 5.002, 10, 20));
+        Assert.AreEqual(WallMessages.GroundInTheWay, MapMoves.Walk(doc, [(1, 5), (15, 5)]).Reason);
+
+        // Only a bridge's hair is stepped over, not a narrow chasm
+        Assert.AreEqual(WallMessages.GroundInTheWay,
+            MapMoves.Walk(Doc(Area(MapTerrain.Impassable, 5, 0, 5.005, 20)), [(1, 5), (15, 5)]).Reason);
+    }
+
+    [TestMethod]
+    public void Walk_LargeSquares_AHairShortIsAHairOfASquare()
+    {
+        // 10 m squares: a thousandth of a square is 1 cm
+        var doc = Doc(Area(MapTerrain.Impassable, 5, 0, 10, 20), Area(MapTerrain.Clear, 5.002, 4, 9.998, 6));
+        doc.Grid.MetersPerSquare = 10;
+
+        Goes(doc, (1, 5), (15, 5));
+    }
+
+    [TestMethod]
+    public void Walk_FromInsideAPitAgainstAWall_TheWallIsNoWayOut()
+    {
+        // The wall runs along the pit's west edge, so the way out is east
+        var doc = Doc(Area(MapTerrain.Impassable, 5, 1, 11, 19));
+        Goes(doc, (6, 10), (5.5, 10));
+        doc.Walls.Add(new MapWallDto { Id = Guid.NewGuid(), A = new() { X = 5, Y = 0 }, B = new() { X = 5, Y = 20 } });
+
+        Stops(doc, 6, 10, (6, 10), (5.5, 10));
+        Goes(doc, (6, 10), (15, 10));
+    }
+
+    [TestMethod]
     public void Walk_SeveralLegs_StopsOnTheOneThatEntersIt()
     {
         var (walked, reason) = MapMoves.Walk(Doc(Chasm()), [(1, 1), (4, 1), (4, 8), (12, 8), (12, 12)]);
@@ -160,7 +206,7 @@ public class MapGroundTests
             Goes(doc, (1, 5), (15, 5));
             // Along its edge too
             Goes(doc, (1, 4), (15, 4));
-            Assert.IsFalse(MapMovement.Measure(Doc(regions[0], regions[1]), [(4.5, 5), (5, 5)]).Difficult);
+            Assert.IsFalse(MapMovement.Measure(doc, [(1, 5), (15, 5)]).Difficult);
         }
     }
 
@@ -234,6 +280,48 @@ public class MapGroundTests
         Assert.IsTrue(MapGeometry.HasLineOfSight(here, there, walls));
         Assert.IsTrue(MapGeometry.IsClear(here.Center, there.Center, walls, WallSense.Light));
         Assert.AreEqual(1.0, MapGeometry.Exposure(here, there, walls).Fraction);
+    }
+
+    // ----- Triggers -----
+
+    private static MapRegionDto Falls(MapRegionDto region)
+    {
+        region.Triggers.Add(new MapRegionTriggerDto { Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEnters });
+        region.Triggers.Add(new MapRegionTriggerDto { Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEndsRoundInside });
+        return region;
+    }
+
+    [TestMethod]
+    [DataRow(5, 10)]
+    [DataRow(5.002, 9.998)]
+    [DataRow(4, 11)]
+    public void Triggers_OnABridge_TheChasmBelowDoesNotFire(double from, double to)
+    {
+        var chasm = Falls(Chasm());
+        var doc = Doc(chasm, Area(MapTerrain.Clear, from, 4, to, 6));
+        var token = new SceneTokenDto { Id = Guid.NewGuid(), Kind = SceneTokenKind.Character, Character = new(), X = 7, Y = 5 };
+
+        Assert.IsFalse(RegionTriggers.Inside(doc, chasm, 7, 5));
+        Assert.IsFalse(RegionTriggers.Crossings(doc, [(1, 5), (15, 5)]).Any(c => c.Region == chasm));
+        Assert.HasCount(0, RegionTriggers.RoundEnd(doc, [token]));
+
+        // Over the side
+        Assert.IsTrue(RegionTriggers.Inside(doc, chasm, 7, 8));
+        var fall = RegionTriggers.Crossings(doc, [(7, 5), (7, 8)]).Single(c => c.Region == chasm);
+        Assert.IsTrue(fall.Enters);
+        Assert.AreEqual(1, fall.Meters, 1e-6);
+        token.Y = 8;
+        Assert.HasCount(1, RegionTriggers.RoundEnd(doc, [token]));
+    }
+
+    [TestMethod]
+    public void Triggers_TrapOnABridge_Fires()
+    {
+        var trap = Falls(Area(MapTerrain.Normal, 6, 4, 8, 6));
+        var doc = Doc(Chasm(), Area(MapTerrain.Clear, 5, 4, 10, 6), trap);
+
+        Assert.IsTrue(RegionTriggers.Inside(doc, trap, 7, 5));
+        Assert.AreEqual(2, RegionTriggers.Crossings(doc, [(1, 5), (15, 5)]).Count(c => c.Region == trap));
     }
 
     // ----- Finding a way -----

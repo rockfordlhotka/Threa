@@ -1294,6 +1294,44 @@ public class MapAgentTests : TestBase
     }
 
     [TestMethod]
+    public async Task Move_ImpassableGroundAndAClosedDoor_NamesBoth()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId,
+            [Wall(2.5, 0, 2.5, 1), Door(2.5, 1, 2.5, 2, MapDoorState.Closed), Wall(2.5, 2, 2.5, 20)], (w.Goblin, 1.5, 1.5));
+        await ChasmAsync(sceneId, 3, 0, 5, 20);
+
+        var refused = await Assert.ThrowsAsync<AgentActionException>(() => MoveNowAsync(w, new NpcMoveRequest { ToX = 7.5, ToY = 5.5 }));
+
+        Assert.AreEqual("Goblin can't get there: there is ground that can't be crossed and a closed door in the way.", refused.Message);
+    }
+
+    [TestMethod]
+    public async Task Move_ChasmThatHurtsNpcsWithABridge_GoesOverTheBridge()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
+        await ChasmAsync(sceneId, 3, 0, 5, 20);
+        var scene = await SceneDal.GetSceneAsync(sceneId);
+        scene.Document.Regions[^1].Triggers.Add(new MapRegionTriggerDto
+        {
+            Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEnters, Automatic = true, StopToken = true, Message = "Falls"
+        });
+        scene.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Shape = MapRegionShape.Rectangle, Terrain = MapTerrain.Clear,
+            Points = [new() { X = 3, Y = 5 }, new() { X = 5, Y = 6 }]
+        });
+        await SceneDal.SaveSceneDocumentAsync(scene);
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 7.5, ToY = 1.5 });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((7.5, 1.5), (token.X, token.Y));
+    }
+
+    [TestMethod]
     public async Task Attack_AcrossANarrowGap_ASpearReachesAndNothingElseChanges()
     {
         var w = await SetupAsync();

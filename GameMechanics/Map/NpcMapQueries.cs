@@ -872,11 +872,13 @@ public sealed class NpcMapQueries
         // it in, so a token on the trap's edge counts as in) or one an exact-point goal is in (it has to go
         // there); a toward goal's point is the target's own middle and the NPC stops within reach, so its
         // traps keep blocking and it stops at an edge square within reach - if no way is left, the refusal
-        // below says so. One that fires only on PCs is the NPCs' side's trap, safe for them.
+        // below says so. One that fires only on PCs is the NPCs' side's trap, safe for them. An impassable
+        // region (a chasm that hurts who falls in) needs no going round: the ground below keeps it out, and
+        // its outline would close the bridge over it.
         var traps = request.ThroughTraps
             ? []
             : MapHazards.InPlay(ctx.Scene.Document)
-                .Where(r => MapHazards.HurtsNpcs(r)
+                .Where(r => MapHazards.HurtsNpcs(r) && r.Terrain != MapTerrain.Impassable
                     && !RegionTriggers.InsideOrEdge(ctx.Scene.Document, r, me.X, me.Y)
                     && (goal.Accept != null
                         || !RegionTriggers.Inside(ctx.Scene.Document, r, goal.Point.X / mps, goal.Point.Y / mps)))
@@ -922,14 +924,21 @@ public sealed class NpcMapQueries
             var opened = ctx.Walls.Select(w => w.Door != DoorKind.None && eye != null && SeesDoor(eye, w, mps)
                 ? w with { DoorState = DoorState.Open } : w).ToList();
             var throughDoor = MapPathfinding.FindPath(self.Center, goal, opened, mps, ctx.Width, ctx.Height, ground: ground) != null;
-            if (!throughDoor && !ground.IsOpen
-                && MapPathfinding.FindPath(self.Center, goal, ctx.Walls, mps, ctx.Width, ctx.Height) != null)
-                return new NpcMovePlan
-                {
-                    Refusal = towardSeen
-                        ? $"{npcName} can't get within reach of {targetName}: the ground in the way can't be crossed."
-                        : $"{npcName} can't get there: the ground in the way can't be crossed."
-                };
+            if (!throughDoor && !ground.IsOpen)
+            {
+                bool OverIt(IReadOnlyList<MapWall> walls) =>
+                    MapPathfinding.FindPath(self.Center, goal, walls, mps, ctx.Width, ctx.Height) != null;
+                var why = OverIt(ctx.Walls) ? "the ground in the way can't be crossed"
+                    : OverIt(opened) ? "there is ground that can't be crossed and a closed door in the way"
+                    : null;
+                if (why != null)
+                    return new NpcMovePlan
+                    {
+                        Refusal = towardSeen
+                            ? $"{npcName} can't get within reach of {targetName}: {why}."
+                            : $"{npcName} can't get there: {why}."
+                    };
+            }
             return new NpcMovePlan
             {
                 Refusal = throughDoor
