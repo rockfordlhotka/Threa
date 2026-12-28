@@ -298,6 +298,7 @@ public class UniversalVttTests : TestBase
         SignIn(Gm, Roles.GameMaster);
 
         var result = await Import.ImportAsync(StreamOf(File()), null, "Chirfa level 1");
+        Assert.IsTrue((await MapDal.GetMapAsync(result.MapId!.Value)).Document.GridFromFile);
 
         Assert.IsTrue(result.Success, result.Error);
         var stored = await MapDal.GetMapAsync(result.MapId!.Value);

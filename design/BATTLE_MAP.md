@@ -499,7 +499,11 @@ long cache headers.
 - Pages: Game Master → Maps (`/gamemaster/maps`: create, rename, delete) and the setup page
   (`/gamemaster/maps/{id}`: upload, an SVG grid over the image, pixels per square and offset with
   nudge buttons, size in squares fitted to the image and editable, meters per square, ambient light,
-  baked lighting).
+  baked lighting). On a map a file was imported into (`MapEdit.IsImported`, kept as the document's
+  `GridFromFile`; an older import is known by its imported walls, lights and regions) the boxes that line
+  the grid up (scale, offset, size, Fit to image) wait behind **Adjust grid**, which warns that changing the
+  scale or offset moves the image but not what the file placed. They open by themselves for a new image and
+  for a value that can't be saved.
 
 ## Geometry (GameMechanics/Map)
 
