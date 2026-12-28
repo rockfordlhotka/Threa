@@ -215,6 +215,7 @@ public static class MapGeometry
     {
         var regionList = regions.ToList();
         var difficult = regionList.Where(r => r.Terrain == TerrainKind.Difficult).Select(r => r.Shape).ToList();
+        var clear = regionList.Where(r => r.Terrain == TerrainKind.Clear).Select(r => r.Shape).ToList();
         var inside = new double[regionList.Count];
         double total = 0;
         double difficultMeters = 0;
@@ -240,7 +241,7 @@ public static class MapGeometry
                         inside[r] += span * length;
                 }
             }
-            difficultMeters += MetersInAny(a, b, difficult);
+            difficultMeters += MetersInAny(a, b, difficult, clear);
         }
         var crossed = new List<MapRegionCrossing>();
         for (int r = 0; r < regionList.Count; r++)
@@ -254,13 +255,13 @@ public static class MapGeometry
     // Strictly inside: a path running along a region's edge isn't in it.
     private static bool Inside(IMapShape shape, MapPoint point) => shape.Contains(point) && !shape.IsOnEdge(point);
 
-    // The meters of segment a-b inside any of the shapes (overlaps counted once).
-    private static double MetersInAny(MapPoint a, MapPoint b, IReadOnlyList<IMapShape> shapes)
+    // The meters of segment a-b inside any of the shapes (overlaps counted once) and in none of `except`, edges included.
+    private static double MetersInAny(MapPoint a, MapPoint b, IReadOnlyList<IMapShape> shapes, IReadOnlyList<IMapShape> except)
     {
         if (shapes.Count == 0)
             return 0;
         var length = a.DistanceTo(b);
-        var cuts = shapes.SelectMany(s => s.EdgeCrossings(a, b)).Append(0).Append(1).Order().ToList();
+        var cuts = shapes.Concat(except).SelectMany(s => s.EdgeCrossings(a, b)).Append(0).Append(1).Order().ToList();
         double meters = 0;
         for (int c = 1; c < cuts.Count; c++)
         {
@@ -268,7 +269,7 @@ public static class MapGeometry
             if (span < Epsilon)
                 continue;
             var middle = a + (b - a) * ((cuts[c] + cuts[c - 1]) / 2);
-            if (shapes.Any(s => Inside(s, middle)))
+            if (shapes.Any(s => Inside(s, middle)) && !except.Any(s => s.Contains(middle)))
                 meters += span * length;
         }
         return meters;
@@ -480,11 +481,14 @@ public sealed record MapExposure(double Fraction, int Arrived, int Samples, IRea
 /// <param name="ReachableMeters">How far the token gets along the path.</param>
 public sealed record MapPathCheck(bool Blocked, MapWall? Wall, MapPoint Reachable, int SegmentIndex, double ReachableMeters);
 
-/// <summary>The kind of ground a region is, for movement (MOVEMENT.md "Terrain").</summary>
+/// <summary>The kind of ground a region is, for movement (MOVEMENT.md "Terrain"). Impassable ground stops a move
+/// (<see cref="MapGround"/>); clear ground is a way over the rest.</summary>
 public enum TerrainKind
 {
     Normal,
-    Difficult
+    Difficult,
+    Impassable,
+    Clear
 }
 
 /// <summary>A region of the map, as far as geometry cares: its shape and its terrain.</summary>
@@ -500,5 +504,5 @@ public sealed record MapRegionCrossing(MapRegion Region, double Meters);
 /// <summary>What <see cref="MapGeometry.PathLength"/> found.</summary>
 /// <param name="Meters">The path's length.</param>
 /// <param name="Regions">The regions the path enters, with the meters in each.</param>
-/// <param name="DifficultMeters">The meters in difficult terrain (where difficult regions overlap, once).</param>
+/// <param name="DifficultMeters">The meters in difficult terrain (where difficult regions overlap, once), those in clear ground left out.</param>
 public sealed record MapPathLength(double Meters, IReadOnlyList<MapRegionCrossing> Regions, double DifficultMeters);

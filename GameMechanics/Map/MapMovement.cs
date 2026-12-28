@@ -132,17 +132,37 @@ public static class MapMovement
     /// The difficult-terrain regions of a document in meters (the geometry's <see cref="MapRegion"/>s),
     /// for <see cref="MapGeometry.PathLength"/>. The regions in play count (<see cref="MapLayers.RegionsInPlay"/>). A region with too few points for its shape is skipped.
     /// </summary>
-    public static IReadOnlyList<MapRegion> DifficultRegions(MapDocumentDto doc)
+    public static IReadOnlyList<MapRegion> DifficultRegions(MapDocumentDto doc) => RegionsOf(doc, MapTerrain.Difficult);
+
+    /// <summary>The regions of a document in play that have one of the <paramref name="terrains"/>, in meters.</summary>
+    internal static IReadOnlyList<MapRegion> RegionsOf(MapDocumentDto doc, params MapTerrain[] terrains)
     {
         var mps = MapWallMapping.MetersPerSquare(doc);
         var result = new List<MapRegion>();
-        foreach (var region in MapLayers.RegionsInPlay(doc).Where(r => r.Terrain == MapTerrain.Difficult))
+        foreach (var region in MapLayers.RegionsInPlay(doc).Where(r => terrains.Contains(r.Terrain)))
         {
             if (Shape(region, mps) is { } shape)
-                result.Add(new MapRegion(shape) { Id = region.Id.ToString(), Terrain = TerrainKind.Difficult });
+                result.Add(new MapRegion(shape) { Id = region.Id.ToString(), Terrain = KindOf(region.Terrain) });
         }
         return result;
     }
+
+    private static TerrainKind KindOf(MapTerrain terrain) => terrain switch
+    {
+        MapTerrain.Difficult => TerrainKind.Difficult,
+        MapTerrain.Impassable => TerrainKind.Impassable,
+        MapTerrain.Clear => TerrainKind.Clear,
+        _ => TerrainKind.Normal
+    };
+
+    /// <summary>"difficult terrain", "impassable ground", "clear ground"; null for normal ground.</summary>
+    public static string? Describe(MapTerrain terrain) => terrain switch
+    {
+        MapTerrain.Difficult => "difficult terrain",
+        MapTerrain.Impassable => "impassable ground",
+        MapTerrain.Clear => "clear ground",
+        _ => null
+    };
 
     /// <summary>A stored region's shape in meters, or null when it has too few points.</summary>
     public static IMapShape? Shape(MapRegionDto region, double metersPerSquare)
@@ -162,12 +182,12 @@ public static class MapMovement
         }
     }
 
-    /// <summary>A path's length in meters and whether it crosses difficult terrain (squares in, meters out).</summary>
+    /// <summary>A path's length in meters and whether it crosses difficult terrain that no clear region covers (squares in, meters out).</summary>
     public static (double Meters, bool Difficult) Measure(MapDocumentDto doc, IReadOnlyList<(double X, double Y)> path)
     {
         var mps = MapWallMapping.MetersPerSquare(doc);
         var meters = path.Select(p => new MapPoint(p.X * mps, p.Y * mps)).ToList();
-        var length = MapGeometry.PathLength(meters, DifficultRegions(doc));
+        var length = MapGeometry.PathLength(meters, RegionsOf(doc, MapTerrain.Difficult, MapTerrain.Clear));
         return (length.Meters, length.DifficultMeters > MapGeometry.Epsilon);
     }
 

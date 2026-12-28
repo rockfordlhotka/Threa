@@ -157,6 +157,13 @@ For extended travel over time, movement rates are measured per round but calcula
 | Water (shallow) | -1 Range category |
 | Water (deep) | Special rules (swimming) |
 
+### Impassable and Clear Ground
+
+A chasm, lava or deep water can't be walked into, in or out of combat; it doesn't get in the way of sight, light,
+cover, ranged attacks or a melee weapon's reach. A bridge or a plank is clear ground: a way over whatever is
+under it, difficult or impassable. A character who falls or is pushed in can climb back out the nearest way, but not
+cross. Flying, swimming and climbing across are the GM's to move for now.
+
 ### Species Differences
 
 *To be documented: movement rate modifiers for non-human species*
@@ -209,7 +216,8 @@ full-round sprint, the highest taken (sprints don't add up; Rocky 2026-12-08). A
 it is refused and the map offers the sprint that would allow it, paid through
 `CombatService.Sprint` and moved in one go (`TokenMover`); the Sprint tile raises the map's limit
 too (`TokenSprintRecorder`). A move whose path crosses difficult terrain has a limit one range
-category lower (4 m → 1 m, 9 m → 4 m, 25 m → 16 m). Leaving an opponent's melee reach (the longest
+category lower (4 m → 1 m, 9 m → 4 m, 25 m → 16 m). Impassable ground stops a move at its edge, and clear
+ground is a way over it (`MapGround`). Leaving an opponent's melee reach (the longest
 reach of its equipped melee weapons, Range 1 or 2, by distance: BATTLE_MAP.md "Built (stage 17)") is logged
 for the GM ("may allow an opportunity attack, GM's call"); a character who has moved this round
 gets "moving" filled in on attack and defense. Round end, time skips and combat's start and end

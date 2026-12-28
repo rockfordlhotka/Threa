@@ -208,6 +208,39 @@ public class PowerPlaceTests : TestBase
     }
 
     [TestMethod]
+    public async Task Cast_PlaceOfDifficultTerrainWithDamage_DoesBoth()
+    {
+        var (alia, bo, _) = await FieldAsync(p => p.Delivery.PlaceTerrain = MapTerrain.Difficult);
+        CastTotal(alia, 12);
+
+        await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
+
+        bo = await Characters.FetchAsync(bo.Id);
+        Assert.IsTrue(bo.Fatigue.PendingDamage + bo.Vitality.PendingDamage > 0);
+        Assert.IsTrue(MapMovement.Measure((await Scenes.GetSceneAsync(_sceneId)).Document, [(2, 2), (5, 2)]).Difficult);
+    }
+
+    [TestMethod]
+    public async Task Cast_PlaceOfImpassableGround_StopsMovesUntilItEndsAndLetsOutWhoIsIn()
+    {
+        var (alia, bo, _) = await FieldAsync(p => p.Delivery.PlaceTerrain = MapTerrain.Impassable);
+        CastTotal(alia, 12);
+
+        var outcome = await Casting.CastAsync(alia.Id, Field(new CastArea(AtCharacterId: bo.Id)));
+
+        StringAssert.Contains(outcome.Message, "impassable ground");
+        var doc = (await Scenes.GetSceneAsync(_sceneId)).Document;
+        Assert.AreEqual(WallMessages.GroundInTheWay, MapMoves.Walk(doc, [(1, 2), (9, 2)]).Reason);
+        Assert.IsNull(MapMoves.Walk(doc, [(5, 2), (9, 2)]).Reason, "Bo, caught in the middle of it, walks out");
+        Assert.IsTrue((await Characters.FetchAsync(bo.Id)).Effects.Any(e => e.Name == "Scorched"), "it acts on Bo at once");
+
+        await Clock.AdvanceTimeAsync(_tableId, 60);
+
+        doc = (await Scenes.GetSceneAsync(_sceneId)).Document;
+        Assert.IsNull(MapMoves.Walk(doc, [(1, 2), (9, 2)]).Reason);
+    }
+
+    [TestMethod]
     public async Task Cast_PlaceActingOnlyAtARoundsEnd_ActsWhenTheRoundEnds()
     {
         var (alia, bo, _) = await FieldAsync(p => p.Delivery.PlaceWhen = PowerPlaceWhen.EndsRoundInside);

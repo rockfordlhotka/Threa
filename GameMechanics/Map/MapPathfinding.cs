@@ -36,8 +36,8 @@ public sealed record MapPathGoal
 }
 
 /// <summary>
-/// The way a token's middle can go from one place to another past the walls and closed doors that
-/// stop movement (design/BATTLE_MAP.md "Built (stage 10)": an NPC agent's <c>move</c>): a straight
+/// The way a token's middle can go from one place to another past the walls, closed doors and impassable
+/// ground (<see cref="MapGround"/>) that stop movement (design/BATTLE_MAP.md "Built (stage 10)": an NPC agent's <c>move</c>): a straight
 /// line when nothing is in the way, else the shortest way over the grid's squares (A* through the
 /// middles of the squares, eight ways, each step checked as <see cref="MapGeometry.PathBlocked"/>
 /// checks a move), straightened where a straight line will do. Pure; meters in and out.
@@ -59,19 +59,19 @@ public static class MapPathfinding
     /// Other tokens are no obstacle (moving through them isn't checked anywhere).
     /// </summary>
     public static IReadOnlyList<MapPoint>? FindPath(MapPoint start, MapPathGoal goal, IReadOnlyList<MapWall> walls,
-        double metersPerSquare, int widthSquares, int heightSquares, int maxExpanded = MaxExpanded) =>
-        Search(start, goal, walls, metersPerSquare, widthSquares, heightSquares, maxExpanded).Path;
+        double metersPerSquare, int widthSquares, int heightSquares, int maxExpanded = MaxExpanded, MapGround? ground = null) =>
+        Search(start, goal, walls, metersPerSquare, widthSquares, heightSquares, maxExpanded, ground).Path;
 
     /// <summary>
     /// <see cref="FindPath"/>, saying whether a search that found nothing gave up (it looked at
     /// <paramref name="maxExpanded"/> squares, fewer than the map has) rather than ran out of places to go.
     /// </summary>
     public static MapPathSearch Search(MapPoint start, MapPathGoal goal, IReadOnlyList<MapWall> walls,
-        double metersPerSquare, int widthSquares, int heightSquares, int maxExpanded = MaxExpanded)
+        double metersPerSquare, int widthSquares, int heightSquares, int maxExpanded = MaxExpanded, MapGround? ground = null)
     {
         if (metersPerSquare <= 0 || widthSquares <= 0 || heightSquares <= 0)
             return new MapPathSearch(null, false);
-        var index = new WallIndex(walls, metersPerSquare, widthSquares, heightSquares);
+        var index = new WallIndex(walls, metersPerSquare, widthSquares, heightSquares, ground);
         if (goal.Accept == null)
         {
             if (index.IsClear(start, goal.Point))
@@ -201,7 +201,7 @@ public static class MapPathfinding
     /// will do, it ends at the last point kept.
     /// </summary>
     public static IReadOnlyList<MapPoint> Cut(IReadOnlyList<MapPoint> path, double meters, IReadOnlyList<MapWall> walls,
-        double metersPerSquare, int widthSquares, int heightSquares, Func<MapPoint, bool>? free = null)
+        double metersPerSquare, int widthSquares, int heightSquares, Func<MapPoint, bool>? free = null, MapGround? ground = null)
     {
         free ??= _ => true;
         if (path.Count < 2 || meters >= Length(path) - MapGeometry.Epsilon)
@@ -220,7 +220,7 @@ public static class MapPathfinding
             var cut = path[i - 1] + (path[i] - path[i - 1]) * ((meters - travelled) / step);
             var last = kept[^1];
             var left = meters - travelled;
-            var index = new WallIndex(walls, metersPerSquare, widthSquares, heightSquares);
+            var index = new WallIndex(walls, metersPerSquare, widthSquares, heightSquares, ground);
             var mps = metersPerSquare;
             int c0 = (int)Math.Floor(cut.X / mps), r0 = (int)Math.Floor(cut.Y / mps);
             MapPoint? best = null;
@@ -266,7 +266,8 @@ public static class MapPathfinding
     /// <summary>A path search's result: the path (null: none found), and whether the search gave up.</summary>
     public sealed record MapPathSearch(IReadOnlyList<MapPoint>? Path, bool GaveUp);
 
-    /// <summary>The walls in the squares their boxes touch, so a short step checks only the walls near it.</summary>
+    /// <summary>The walls in the squares their boxes touch, so a short step checks only the walls near it, and the
+    /// squares near an edge of the impassable ground, so the rest are looked at once.</summary>
     private sealed class WallIndex
     {
         private readonly IReadOnlyList<MapWall> _walls;
@@ -275,8 +276,12 @@ public static class MapPathfinding
         private int _generation;
         private readonly double _mps;
         private readonly int _w, _h;
+        private readonly MapGround? _ground;
+        private readonly GroundCell[] _groundCells = [];
 
-        public WallIndex(IReadOnlyList<MapWall> walls, double mps, int w, int h)
+        private enum GroundCell : byte { Unknown, Edge, Open, Impassable }
+
+        public WallIndex(IReadOnlyList<MapWall> walls, double mps, int w, int h, MapGround? ground = null)
         {
             _walls = walls;
             _mps = mps;
@@ -290,6 +295,23 @@ public static class MapPathfinding
                 for (var r = r0; r <= r1; r++)
                     for (var c = c0; c <= c1; c++)
                         (_cells[r * w + c] ??= []).Add(i);
+            }
+            if (ground is not { IsOpen: false })
+                return;
+            _ground = ground;
+            _groundCells = new GroundCell[w * h];
+            var half = new MapPoint(mps / 2, mps / 2);
+            foreach (var (a, b) in ground.Edges())
+            {
+                var steps = Math.Max(1, (int)Math.Ceiling(a.DistanceTo(b) / half.X));
+                for (var s = 0; s <= steps; s++)
+                {
+                    var p = a + (b - a) * ((double)s / steps);
+                    var (c0, r0, c1, r1) = Box(p - half, p + half);
+                    for (var r = r0; r <= r1; r++)
+                        for (var c = c0; c <= c1; c++)
+                            _groundCells[r * w + c] = GroundCell.Edge;
+                }
             }
         }
 
@@ -322,7 +344,24 @@ public static class MapPathfinding
                         near.Add(_walls[i]);
                     }
                 }
-            return near.Count == 0 || !MapGeometry.PathBlocked([a, b], near).Blocked;
+            if (near.Count > 0 && MapGeometry.PathBlocked([a, b], near).Blocked)
+                return false;
+            return _ground == null || AllOpen(c0, r0, c1, r1) || !_ground.Check([a, b]).Blocked;
+        }
+
+        // Whether none of these squares has impassable ground in it or an edge near it
+        private bool AllOpen(int c0, int r0, int c1, int r1)
+        {
+            for (var r = r0; r <= r1; r++)
+                for (var c = c0; c <= c1; c++)
+                {
+                    ref var cell = ref _groundCells[r * _w + c];
+                    if (cell == GroundCell.Unknown)
+                        cell = _ground!.Contains(new MapPoint((c + 0.5) * _mps, (r + 0.5) * _mps)) ? GroundCell.Impassable : GroundCell.Open;
+                    if (cell != GroundCell.Open)
+                        return false;
+                }
+            return true;
         }
     }
 }

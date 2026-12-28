@@ -278,11 +278,20 @@ public enum MapRegionShape
     Rectangle = 2
 }
 
-/// <summary>Passive ground a region gives.</summary>
+/// <summary>Passive ground a region gives. Where regions overlap, Clear counts before Impassable, Impassable
+/// before Difficult, and Difficult before Normal.</summary>
 public enum MapTerrain
 {
     Normal = 0,
-    Difficult = 1
+
+    /// <summary>A move across it has a limit one range category lower.</summary>
+    Difficult = 1,
+
+    /// <summary>It can't be walked into (a chasm, lava, deep water). It stops nothing but movement.</summary>
+    Impassable = 2,
+
+    /// <summary>A way over whatever it overlaps (a bridge, a plank).</summary>
+    Clear = 3
 }
 
 /// <summary>

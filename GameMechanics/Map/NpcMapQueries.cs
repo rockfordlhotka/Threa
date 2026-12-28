@@ -886,7 +886,9 @@ public sealed class NpcMapQueries
             ? ctx.Walls
             : [.. ctx.Walls, .. traps.SelectMany(t => MapHazards.Outline(t, mps))];
 
-        var search = MapPathfinding.Search(self.Center, goal, pathWalls, mps, ctx.Width, ctx.Height);
+        // Impassable ground stops the NPC as it stops a player's token: the way goes round it
+        var ground = MapGround.Of(ctx.Scene.Document);
+        var search = MapPathfinding.Search(self.Center, goal, pathWalls, mps, ctx.Width, ctx.Height, ground: ground);
         if (search.Path is not { } path)
         {
             // The search gave up (the map is too big for it to look round): "no way" isn't certain, and the
@@ -896,7 +898,7 @@ public sealed class NpcMapQueries
             // Through the traps: is there a way at all? Then the traps are what's in the way, and saying so
             // is better than "walls are in the way"
             var through = traps.Count > 0
-                ? MapPathfinding.FindPath(self.Center, goal, ctx.Walls, mps, ctx.Width, ctx.Height)
+                ? MapPathfinding.FindPath(self.Center, goal, ctx.Walls, mps, ctx.Width, ctx.Height, ground: ground)
                 : null;
             if (through != null)
             {
@@ -919,7 +921,15 @@ public sealed class NpcMapQueries
             var eye = (await SightAsync(ctx, npcId))?.Eye;
             var opened = ctx.Walls.Select(w => w.Door != DoorKind.None && eye != null && SeesDoor(eye, w, mps)
                 ? w with { DoorState = DoorState.Open } : w).ToList();
-            var throughDoor = MapPathfinding.FindPath(self.Center, goal, opened, mps, ctx.Width, ctx.Height) != null;
+            var throughDoor = MapPathfinding.FindPath(self.Center, goal, opened, mps, ctx.Width, ctx.Height, ground: ground) != null;
+            if (!throughDoor && !ground.IsOpen
+                && MapPathfinding.FindPath(self.Center, goal, ctx.Walls, mps, ctx.Width, ctx.Height) != null)
+                return new NpcMovePlan
+                {
+                    Refusal = towardSeen
+                        ? $"{npcName} can't get within reach of {targetName}: the ground in the way can't be crossed."
+                        : $"{npcName} can't get there: the ground in the way can't be crossed."
+                };
             return new NpcMovePlan
             {
                 Refusal = throughDoor
@@ -994,11 +1004,11 @@ public sealed class NpcMapQueries
         IReadOnlyList<MapPoint> way = path;
         var stopsShort = allowed.Budget < wanted - MapMovement.ToleranceMeters;
         if (stopsShort)
-            way = MapPathfinding.Cut(path, allowed.Budget, pathWalls, mps, ctx.Width, ctx.Height, Free);
+            way = MapPathfinding.Cut(path, allowed.Budget, pathWalls, mps, ctx.Width, ctx.Height, Free, ground);
         else if (!Free(path[^1]))
         {
             // The spot it heads for is taken (where it last saw someone): the nearest free square short of it
-            way = MapPathfinding.Cut(path, wanted - mps / 2, pathWalls, mps, ctx.Width, ctx.Height, Free);
+            way = MapPathfinding.Cut(path, wanted - mps / 2, pathWalls, mps, ctx.Width, ctx.Height, Free, ground);
             stopsShort = true;
         }
         var (meters, difficultPart) = MapMovement.Measure(ctx.Scene.Document, ToSquares(way, mps));
@@ -1008,7 +1018,7 @@ public sealed class NpcMapQueries
             var easier = Allow(difficult: false);
             if (easier.Budget > allowed.Budget + MapMovement.ToleranceMeters)
             {
-                var longer = MapPathfinding.Cut(path, easier.Budget, pathWalls, mps, ctx.Width, ctx.Height, Free);
+                var longer = MapPathfinding.Cut(path, easier.Budget, pathWalls, mps, ctx.Width, ctx.Height, Free, ground);
                 var measured = MapMovement.Measure(ctx.Scene.Document, ToSquares(longer, mps));
                 if (!measured.Difficult && measured.Meters > meters + MapMovement.ToleranceMeters)
                 {

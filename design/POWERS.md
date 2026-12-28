@@ -1249,7 +1249,7 @@ rule open, the simplest reading is taken and marked **(default)** for Rocky to c
   placed within the power's range, or a cone or line from the caster; `AreaMeters`), and three new settings:
   `PlaceWhen` (when it acts on someone: as they come in, as a round ends with them inside, or both; both by default),
   `PlaceSeconds` (how long a place with a duration lasts) and the place's own map traits, `PlaceTerrain` (difficult
-  terrain: a web, a bog) and `PlaceDarkness` (magical darkness, stage 15 of the battle map). **(default)** A place
+  terrain: a web, a bog; impassable ground: a pit; clear ground: a bridge; issue #450) and `PlaceDarkness` (magical darkness, stage 15 of the battle map). **(default)** A place
   lasts for `PlaceSeconds` (Lasting: Duration) or while the caster sustains it (Lasting: Sustained, the drain tier
   as any sustained power's); an instant place is refused (a moment's blast is an area, stage 6), as is a toggle.
 - **Casting it:** paid and rolled once, as any cast, aimed as an area is (`CastRequest.Area`: a spot, or a
@@ -1315,6 +1315,10 @@ rule open, the simplest reading is taken and marked **(default)** for Rocky to c
 - **Not yet:** a place that moves with its caster; healing in a
   place; a place that its targets defend against or resist; a place
   cast as a ritual (stage 8). A place that takes a full round or longer to cast is cast as any full-round cast is (stage 10c).
+
+- **Impassable ground** (#450): nobody can walk into it, so the power acts when it is cast (on whoever is there, who can
+  walk out), on anyone pushed in, and at a round's end if it does that; the skill editor says so when "coming in" is the
+  only moment chosen. When the place ends the ground is what it was.
 
 ## Built (stage 8a): extended actions
 

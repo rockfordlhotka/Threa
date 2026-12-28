@@ -875,7 +875,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ParseAsync_RegionWalkNull_IsDifficultAndImpassable()
+    public async Task ParseAsync_RegionWalkNull_IsImpassable()
     {
         var scene = Parse("""
             {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
@@ -884,8 +884,35 @@ public class FoundrySceneTests : TestBase
             """);
         var doc = Apply(scene, width: 1000, height: 1000);
 
-        Assert.IsTrue(scene.Regions.Single().Impassable, "a null walk cost is impassable, as Foundry reads it");
-        Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().Terrain);
+        Assert.AreEqual(MapTerrain.Impassable, scene.Regions.Single().Terrain, "a null walk cost is impassable, as Foundry reads it");
+        Assert.AreEqual(MapTerrain.Impassable, doc.Regions.Single().Terrain);
+    }
+
+    [TestMethod]
+    [DataRow("""{"threa":{"terrain":"clear"}}""", MapTerrain.Clear, 0)]
+    [DataRow("""{"threa":{"terrain":" Clear "}}""", MapTerrain.Clear, 0)]
+    [DataRow("""{"threa":{"terrain":"lava"}}""", MapTerrain.Impassable, 1)]
+    [DataRow("""{"threa":{"terrain":5}}""", MapTerrain.Impassable, 1)]
+    [DataRow("""{"threa":{"terrain":["clear"]}}""", MapTerrain.Impassable, 1)]
+    [DataRow("""{"threa":{"terrain":null}}""", MapTerrain.Impassable, 0)]
+    [DataRow("""{"threa":{"notes":"x"}}""", MapTerrain.Impassable, 0)]
+    [DataRow("""{"threa":"clear"}""", MapTerrain.Impassable, 0)]
+    [DataRow("""{"other":{"terrain":"clear"}}""", MapTerrain.Impassable, 0)]
+    [DataRow("""[]""", MapTerrain.Impassable, 0)]
+    public void ApplyTo_RegionThreaTerrain_ClearOnlyAndABadValueIsReported(string flags, MapTerrain expected, int unknown)
+    {
+        var scene = Parse("""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
+             "regions":[{"name":"Bridge","flags":FLAGS,"shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
+              "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":null}}}]}]}
+            """.Replace("FLAGS", flags));
+        var doc = MapEdit.NewDocument();
+        var summary = FoundryScene.ApplyTo(doc, scene, 7, 1000, 1000, true, false);
+
+        Assert.AreEqual(expected, doc.Regions.Single().Terrain);
+        Assert.AreEqual(unknown, summary.UnknownTerrains);
+        Assert.AreEqual(unknown > 0, summary.Describe().Contains("1 region has a flags.threa.terrain that isn't \"clear\", which was ignored."));
+        StringAssert.Contains(summary.Describe(), expected == MapTerrain.Clear ? "1 region (1 clear)." : "1 region (1 impassable).");
     }
 
     [TestMethod]
@@ -1077,7 +1104,21 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public void Describe_HoleInDifficultTerrain_SaysItIsDifficultToo()
+    [DataRow(null, MapTerrain.Difficult)]
+    [DataRow(1.0, MapTerrain.Impassable)]
+    [DataRow(2.0, MapTerrain.Clear)]
+    public void ApplyTo_ReImportedImpassableOrClearTerrain_TheGmsStays(double? walk, MapTerrain gms)
+    {
+        var scene = MudScene(WalkCost(walk));
+        var doc = Apply(scene);
+        SetTerrain(doc, gms);
+
+        Assert.AreEqual(1, ReImport(doc, scene).KeptTerrain);
+        Assert.AreEqual(gms, doc.Regions.Single().Terrain);
+    }
+
+    [TestMethod]
+    public void Describe_HoleInARegionWithTerrain_SaysItIsTheSame()
     {
         static FoundryScene Swamp(string walk) => Parse($$$"""
             {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
@@ -1087,7 +1128,10 @@ public class FoundrySceneTests : TestBase
             """);
 
         var text = FoundryScene.ApplyTo(MapEdit.NewDocument(), Swamp("2"), 7, 1000, 1000, true, false).Describe();
-        StringAssert.Contains(text, "1 region of difficult terrain has a hole, which was left out: the ground inside it is difficult too.");
+        StringAssert.Contains(text, "1 region with its own terrain has a hole, which was left out: the ground inside it is the same.");
+
+        text = FoundryScene.ApplyTo(MapEdit.NewDocument(), Swamp("null"), 7, 1000, 1000, true, false).Describe();
+        StringAssert.Contains(text, "1 region with its own terrain has a hole");
 
         text = FoundryScene.ApplyTo(MapEdit.NewDocument(), Swamp("1"), 7, 1000, 1000, true, false).Describe();
         Assert.IsFalse(text.Contains("hole"), "a hole in normal ground changes nothing");
@@ -1314,7 +1358,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public void Describe_ImpassableRegions_SayToDrawWallsAroundThem()
+    public void Describe_ImpassableRegions_AreCounted()
     {
         var one = Parse("""
             {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
@@ -1323,19 +1367,22 @@ public class FoundrySceneTests : TestBase
             """);
         var summary = FoundryScene.ApplyTo(MapEdit.NewDocument(), one, 7, 1000, 1000, true, false);
 
-        StringAssert.Contains(summary.Describe(), "1 region that can't be walked through came in as difficult terrain: draw walls around it if nobody should cross it.");
+        StringAssert.Contains(summary.Describe(), "1 region (1 impassable).");
+        Assert.IsFalse(summary.Describe().Contains("draw walls"));
         Assert.AreEqual(1, summary.ImpassableRegions);
 
         var two = Parse("""
             {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
              "regions":[{"name":"Pit","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":null}}}]},
+              {"name":"Mud","shapes":[{"type":"rectangle","x":400,"y":0,"width":100,"height":100}],
+              "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":2}}}]},
               {"name":"Chasm","shapes":[{"type":"rectangle","x":200,"y":0,"width":100,"height":100}],
               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":null}}}]}]}
             """);
         summary = FoundryScene.ApplyTo(MapEdit.NewDocument(), two, 7, 1000, 1000, true, false);
 
-        StringAssert.Contains(summary.Describe(), "2 regions that can't be walked through came in as difficult terrain: draw walls around them if nobody should cross them.");
+        StringAssert.Contains(summary.Describe(), "3 regions (1 difficult terrain, 2 impassable).");
         Assert.AreEqual(2, summary.ImpassableRegions);
     }
 
