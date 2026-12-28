@@ -49,6 +49,7 @@ public static class WallMessages
 {
     public const string WallInTheWay = "A wall is in the way.";
     public const string DoorClosed = "The door is closed.";
+    public const string GroundInTheWay = "The ground there can't be crossed.";
     public const string DoorLocked = "The door is locked.";
     public const string ShuttersBarred = "The shutters are barred.";
     public const string DoorGone = "That door is no longer there.";
@@ -272,40 +273,37 @@ public static class MapWallChanges
     }
 }
 
-/// <summary>Where a move ends after the walls, and why it stopped short.</summary>
+/// <summary>Where a move ends after the walls and the impassable ground, and why it stopped short.</summary>
 /// <param name="X">Where the token's middle ends, in squares.</param>
 /// <param name="Y">Where the token's middle ends, in squares.</param>
-/// <param name="Blocked">A wall or closed door stopped it.</param>
-/// <param name="Reason">Why, for the player (<see cref="WallMessages.WallInTheWay"/> or <see cref="WallMessages.DoorClosed"/>).</param>
+/// <param name="Blocked">A wall, a closed door or impassable ground stopped it.</param>
+/// <param name="Reason">Why, for the player (<see cref="WallMessages.WallInTheWay"/>, <see cref="WallMessages.DoorClosed"/> or
+/// <see cref="WallMessages.GroundInTheWay"/>).</param>
 public sealed record MapMoveResult(double X, double Y, bool Blocked, string? Reason);
 
-/// <summary>A token's move checked against a document's walls (design/BATTLE_MAP.md "Movement").</summary>
+/// <summary>A token's move checked against a document's walls and impassable ground (design/BATTLE_MAP.md "Movement").</summary>
 public static class MapMoves
 {
     /// <summary>
     /// Checks a move along <paramref name="path"/> (squares, from where the token stands) against
     /// the walls and closed doors of <paramref name="doc"/> that stop movement
     /// (<see cref="MapGeometry.PathBlocked"/>, in meters): it ends <see cref="MapGeometry.WallStandoff"/>
-    /// short of the first. A closed or locked door says the door is closed; anything else (a
-    /// secret door too: players don't know it's a door) that a wall is in the way.
+    /// short of the first, or of the first impassable ground (<see cref="MapGround"/>) when that comes sooner. A closed
+    /// or locked door says the door is closed; any other wall (a secret door too: players don't know it's a door)
+    /// that a wall is in the way.
     /// </summary>
     public static MapMoveResult Check(MapDocumentDto doc, IReadOnlyList<(double X, double Y)> path)
     {
         if (path.Count == 0)
             return new MapMoveResult(0, 0, false, null);
-        var mps = MapWallMapping.MetersPerSquare(doc);
-        var meters = path.Select(p => new MapPoint(p.X * mps, p.Y * mps)).ToList();
-        var check = MapGeometry.PathBlocked(meters, MapWallMapping.ToGeometry(doc));
-        if (!check.Blocked)
-            return new MapMoveResult(path[^1].X, path[^1].Y, false, null);
-        var reason = check.Wall?.Door == DoorKind.Door ? WallMessages.DoorClosed : WallMessages.WallInTheWay;
-        return new MapMoveResult(check.Reachable.X / mps, check.Reachable.Y / mps, true, reason);
+        var (walked, reason) = Walk(doc, path);
+        return new MapMoveResult(walked[^1].X, walked[^1].Y, reason != null, reason);
     }
 
     /// <summary>
     /// <see cref="Check"/> for a path of several legs (stage 10: an NPC agent's move round walls): the
-    /// part of <paramref name="path"/> (squares) walked, its points up to where the first wall or closed
-    /// door stops it (<see cref="MapGeometry.WallStandoff"/> short), and why it stopped (null: it didn't).
+    /// part of <paramref name="path"/> (squares) walked, its points up to where the first wall, closed
+    /// door or impassable ground stops it (<see cref="MapGeometry.WallStandoff"/> short), and why it stopped (null: it didn't).
     /// </summary>
     public static (List<(double X, double Y)> Walked, string? Reason) Walk(MapDocumentDto doc, IReadOnlyList<(double X, double Y)> path)
     {
@@ -314,6 +312,13 @@ public static class MapMoves
         var mps = MapWallMapping.MetersPerSquare(doc);
         var meters = path.Select(p => new MapPoint(p.X * mps, p.Y * mps)).ToList();
         var check = MapGeometry.PathBlocked(meters, MapWallMapping.ToGeometry(doc));
+        var ground = MapGround.Of(doc).Check(meters);
+        if (ground.Blocked && (!check.Blocked || ground.ReachableMeters < check.ReachableMeters))
+        {
+            var upTo = path.Take(ground.SegmentIndex + 1).ToList();
+            upTo.Add((ground.Reachable.X / mps, ground.Reachable.Y / mps));
+            return (upTo, WallMessages.GroundInTheWay);
+        }
         if (!check.Blocked)
             return (path.ToList(), null);
         var walked = path.Take(check.SegmentIndex + 1).ToList();

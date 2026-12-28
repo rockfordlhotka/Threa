@@ -231,8 +231,20 @@
                         <option value="@terrain">@terrain</option>
                     }
                 </select>
-                <span class="small text-muted">a web, a bog</span>
+                <span class="small text-muted">@(Power.PlaceTerrain switch
+                {
+                    MapTerrain.Impassable => "a pit, a chasm: nobody can walk into it",
+                    MapTerrain.Clear => "a bridge: a way over difficult and impassable ground",
+                    _ => "a web, a bog"
+                })</span>
             </div>
+            @if (Power.ActsOnlyOnThePushed)
+            {
+                <div class="small text-warning" data-testid="power-place-pushed">
+                    Nobody can walk into impassable ground, so this acts only when it is cast, on whoever is there, and on anyone pushed in later.
+                    Choose ending a round inside as well to act on them each round.
+                </div>
+            }
             <label class="mb-0 d-block mt-1"><input type="checkbox" @bind="Power.PlaceDarkness" @bind:after="Changed" /> Magical darkness</label>
         }
     </td>

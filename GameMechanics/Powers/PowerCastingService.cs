@@ -1845,8 +1845,8 @@ public class PowerCastingService
             }}");
         if (settings.Delivery.PlaceDarkness)
             what.Add("magical darkness");
-        if (settings.Delivery.PlaceTerrain == MapTerrain.Difficult)
-            what.Add("difficult terrain");
+        if (Map.MapMovement.Describe(settings.Delivery.PlaceTerrain) is { } terrain)
+            what.Add(terrain);
         return what.Count > 0 ? string.Join(", ", what) : "nothing to see";
     }
 

@@ -163,12 +163,17 @@ public class PowerSettingsEdit : BusinessBase<PowerSettingsEdit>
     }
 
     public static readonly PropertyInfo<MapTerrain> PlaceTerrainProperty = RegisterProperty<MapTerrain>(nameof(PlaceTerrain));
-    /// <summary>A place: the terrain it makes difficult (a web, a bog).</summary>
+    /// <summary>A place: the terrain it makes: difficult (a web, a bog), impassable (a pit) or clear (a bridge).</summary>
     public MapTerrain PlaceTerrain
     {
         get => GetProperty(PlaceTerrainProperty);
         set => SetProperty(PlaceTerrainProperty, value);
     }
+
+    /// <summary>Whether a place acts only on someone coming in, on ground nobody can walk into: then it acts when it is
+    /// cast and on anyone pushed in, which the skill editor says.</summary>
+    public bool ActsOnlyOnThePushed =>
+        Delivery == PowerDeliveryKind.Place && PlaceTerrain == MapTerrain.Impassable && PlaceWhen == PowerPlaceWhen.Enters;
 
     public static readonly PropertyInfo<bool> PlaceDarknessProperty = RegisterProperty<bool>(nameof(PlaceDarkness));
     /// <summary>A place: whether it is magical darkness.</summary>

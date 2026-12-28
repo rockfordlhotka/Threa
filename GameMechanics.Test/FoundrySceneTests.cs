@@ -875,7 +875,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public async Task ParseAsync_RegionWalkNull_IsDifficultAndImpassable()
+    public async Task ParseAsync_RegionWalkNull_IsImpassable()
     {
         var scene = Parse("""
             {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
@@ -884,8 +884,36 @@ public class FoundrySceneTests : TestBase
             """);
         var doc = Apply(scene, width: 1000, height: 1000);
 
-        Assert.IsTrue(scene.Regions.Single().Impassable, "a null walk cost is impassable, as Foundry reads it");
-        Assert.AreEqual(MapTerrain.Difficult, doc.Regions.Single().Terrain);
+        Assert.AreEqual(MapTerrain.Impassable, scene.Regions.Single().Terrain, "a null walk cost is impassable, as Foundry reads it");
+        Assert.AreEqual(MapTerrain.Impassable, doc.Regions.Single().Terrain);
+    }
+
+    [TestMethod]
+    [DataRow("""{"threa":{"terrain":"clear"}}""", MapTerrain.Clear, 0)]
+    [DataRow("""{"threa":{"terrain":" Clear "}}""", MapTerrain.Clear, 0)]
+    [DataRow("""{"threa":{"terrain":"lava"}}""", MapTerrain.Impassable, 1)]
+    [DataRow("""{"threa":{"terrain":5}}""", MapTerrain.Impassable, 1)]
+    [DataRow("""{"threa":{"terrain":"\ud800"}}""", MapTerrain.Impassable, 1)]
+    [DataRow("""{"threa":{"terrain":["clear"]}}""", MapTerrain.Impassable, 1)]
+    [DataRow("""{"threa":{"terrain":null}}""", MapTerrain.Impassable, 0)]
+    [DataRow("""{"threa":{"notes":"x"}}""", MapTerrain.Impassable, 0)]
+    [DataRow("""{"threa":"clear"}""", MapTerrain.Impassable, 0)]
+    [DataRow("""{"other":{"terrain":"clear"}}""", MapTerrain.Impassable, 0)]
+    [DataRow("""[]""", MapTerrain.Impassable, 0)]
+    public void ApplyTo_RegionThreaTerrain_ClearOnlyAndABadValueIsReported(string flags, MapTerrain expected, int unknown)
+    {
+        var scene = Parse("""
+            {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
+             "regions":[{"name":"Bridge","flags":FLAGS,"shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
+              "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":null}}}]}]}
+            """.Replace("FLAGS", flags));
+        var doc = MapEdit.NewDocument();
+        var summary = FoundryScene.ApplyTo(doc, scene, 7, 1000, 1000, true, false);
+
+        Assert.AreEqual(expected, doc.Regions.Single().Terrain);
+        Assert.AreEqual(unknown, summary.UnknownTerrains);
+        Assert.AreEqual(unknown > 0, summary.Describe().Contains("1 region has a flags.threa.terrain that isn't \"clear\", which was ignored."));
+        StringAssert.Contains(summary.Describe(), expected == MapTerrain.Clear ? "1 region (1 clear)." : "1 region (1 impassable).");
     }
 
     [TestMethod]
@@ -1077,7 +1105,21 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public void Describe_HoleInDifficultTerrain_SaysItIsDifficultToo()
+    [DataRow(null, MapTerrain.Difficult)]
+    [DataRow(1.0, MapTerrain.Impassable)]
+    [DataRow(2.0, MapTerrain.Clear)]
+    public void ApplyTo_ReImportedImpassableOrClearTerrain_TheGmsStays(double? walk, MapTerrain gms)
+    {
+        var scene = MudScene(WalkCost(walk));
+        var doc = Apply(scene);
+        SetTerrain(doc, gms);
+
+        Assert.AreEqual(1, ReImport(doc, scene).KeptTerrain);
+        Assert.AreEqual(gms, doc.Regions.Single().Terrain);
+    }
+
+    [TestMethod]
+    public void Describe_HoleInARegionWithTerrain_SaysItIsTheSame()
     {
         static FoundryScene Swamp(string walk) => Parse($$$"""
             {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
@@ -1087,7 +1129,10 @@ public class FoundrySceneTests : TestBase
             """);
 
         var text = FoundryScene.ApplyTo(MapEdit.NewDocument(), Swamp("2"), 7, 1000, 1000, true, false).Describe();
-        StringAssert.Contains(text, "1 region of difficult terrain has a hole, which was left out: the ground inside it is difficult too.");
+        StringAssert.Contains(text, "1 region with its own terrain has a hole, which was left out: the ground inside it is the same.");
+
+        text = FoundryScene.ApplyTo(MapEdit.NewDocument(), Swamp("null"), 7, 1000, 1000, true, false).Describe();
+        StringAssert.Contains(text, "1 region with its own terrain has a hole");
 
         text = FoundryScene.ApplyTo(MapEdit.NewDocument(), Swamp("1"), 7, 1000, 1000, true, false).Describe();
         Assert.IsFalse(text.Contains("hole"), "a hole in normal ground changes nothing");
@@ -1314,7 +1359,7 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
-    public void Describe_ImpassableRegions_SayToDrawWallsAroundThem()
+    public void Describe_ImpassableRegions_AreCounted()
     {
         var one = Parse("""
             {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
@@ -1323,19 +1368,22 @@ public class FoundrySceneTests : TestBase
             """);
         var summary = FoundryScene.ApplyTo(MapEdit.NewDocument(), one, 7, 1000, 1000, true, false);
 
-        StringAssert.Contains(summary.Describe(), "1 region that can't be walked through came in as difficult terrain: draw walls around it if nobody should cross it.");
+        StringAssert.Contains(summary.Describe(), "1 region (1 impassable).");
+        Assert.IsFalse(summary.Describe().Contains("draw walls"));
         Assert.AreEqual(1, summary.ImpassableRegions);
 
         var two = Parse("""
             {"width":1000,"height":1000,"padding":0,"grid":{"size":100},"walls":[],"lights":[],
              "regions":[{"name":"Pit","shapes":[{"type":"rectangle","x":0,"y":0,"width":100,"height":100}],
               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":null}}}]},
+              {"name":"Mud","shapes":[{"type":"rectangle","x":400,"y":0,"width":100,"height":100}],
+              "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":2}}}]},
               {"name":"Chasm","shapes":[{"type":"rectangle","x":200,"y":0,"width":100,"height":100}],
               "behaviors":[{"type":"modifyMovementCost","system":{"difficulties":{"walk":null}}}]}]}
             """);
         summary = FoundryScene.ApplyTo(MapEdit.NewDocument(), two, 7, 1000, 1000, true, false);
 
-        StringAssert.Contains(summary.Describe(), "2 regions that can't be walked through came in as difficult terrain: draw walls around them if nobody should cross them.");
+        StringAssert.Contains(summary.Describe(), "3 regions (1 difficult terrain, 2 impassable).");
         Assert.AreEqual(2, summary.ImpassableRegions);
     }
 
@@ -1467,6 +1515,63 @@ public class FoundrySceneTests : TestBase
         var map = await MapPortal.FetchAsync(result.MapId.Value);
         Assert.AreEqual(7200, map.BackgroundPixelWidth);
         Assert.IsTrue(map.SizeFitsImage);
+    }
+
+    [TestMethod]
+    public async Task ImportFoundryAsync_PlainImageMap_IsImportedFromThenOn()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+        var map = await MapPortal.CreateAsync();
+        map.Name = "Plain";
+        map = await map.SaveAsync();
+        Assert.IsFalse((await MapPortal.FetchAsync(map.Id)).IsImported, "a map made here has its own grid");
+
+        // Nothing but the grid: no wall, light or region marks the map as imported
+        var bare = Scene(overrides: new { walls = Array.Empty<object>(), lights = Array.Empty<object>(), regions = Array.Empty<object>() });
+        var result = await Import.ImportFoundryAsync(StreamOf(bare), () => Png(3600, 2900), map.Id, null, null);
+
+        Assert.IsTrue(result.Success, result.Error);
+        var imported = await MapPortal.FetchAsync(map.Id);
+        Assert.IsTrue(imported.IsImported);
+        imported.Name = "Renamed";
+        imported = await imported.SaveAsync();
+        Assert.IsTrue((await MapPortal.FetchAsync(map.Id)).IsImported, "a save keeps it");
+
+        // Another image is lined up by hand, as on a map made here
+        var upload = await Services!.GetRequiredService<MapImageService>().UploadAsync(Png(800, 600));
+        imported = await MapPortal.FetchAsync(map.Id);
+        imported.SetBackgroundImage(upload.Image!.Id, 800, 600);
+        imported = await imported.SaveAsync();
+        Assert.IsFalse((await MapPortal.FetchAsync(map.Id)).IsImported);
+    }
+
+    [TestMethod]
+    public async Task FetchAsync_MapImportedBeforeTheGridWasMarked_IsImported()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+        var result = await Import.ImportFoundryAsync(StreamOf(Scene()), () => Png(3600, 2900), null, null, null);
+        var stored = await MapDal.GetMapAsync(result.MapId!.Value);
+        stored.Document.GridFromFile = false;
+        await MapDal.SaveMapAsync(stored);
+
+        Assert.IsTrue((await MapPortal.FetchAsync(stored.Id)).IsImported);
+    }
+
+    [TestMethod]
+    public async Task HasGridSizingError_OnlyForTheBoxesThatLineTheGridUp()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+        var map = await MapPortal.CreateAsync();
+        map.MetersPerSquare = 0;
+        Assert.IsFalse(map.IsValid);
+        Assert.IsFalse(map.HasGridSizingError, "no name and no scale aren't the sizing boxes'");
+
+        map.PixelsPerSquare = 1;
+
+        Assert.IsTrue(map.HasGridSizingError);
     }
 
     [TestMethod]

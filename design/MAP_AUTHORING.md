@@ -152,13 +152,15 @@ In the Dark, a character without special senses sees only what a light reaches a
 
 A region is an area with a meaning: difficult ground, a hazard, a way out. The import brings its **name and
 shapes** (rectangle, circle, ellipse, polygon), and the terrain Foundry marks with a Modify Movement Cost
-behavior: walking above 1 is difficult ground, and a `null` cost (impassable) comes in as difficult
-terrain and is reported. The GM then sets the rest: notice TV, triggers, and any terrain the file
-doesn't mark.
+behavior: walking above 1 is difficult ground, and a `null` cost is impassable ground, which nobody can walk
+into but everyone sees and shoots across (a chasm, lava, open space). The GM then sets the rest: notice TV,
+triggers, and any terrain the file doesn't mark.
 
 - **The name is for the GM to read**: "Rubble, south breach", "Coolant leak", "Elevator to level 12". The
   import never takes meaning from a name, so renaming a region breaks nothing.
-- One region for one meaning. Draw each shape simply, and leave out bridges and other safe ground.
+- One region for one meaning. Draw each shape simply. A bridge over difficult or impassable ground is its own
+  region over it, marked clear (below): it opens a way across, so draw it from firm ground to firm ground.
+- Use impassable ground, not walls, for what stops only movement.
 - Players never see regions. Paint in the art what characters would see.
 
 | Use | Fantasy | Cyberpunk | Sci-fi |
@@ -176,14 +178,14 @@ each level the other's name ("Stairs down to crypt"). The GM links them with a t
 ## Marking Meaning in the File
 
 **Partly built.** The import reads Foundry's Modify Movement Cost behavior (item 1). Of `flags.threa` (item 2) it
-reads a region's `effect`, `damage` and `notes`, and shows them to the GM on the "Set up regions" screen; the other
-keys are still proposed. Files may carry them already: they do no harm, and a later import can read them.
+reads a region's `terrain`, and its `effect`, `damage` and `notes`, which it shows to the GM on the "Set up regions"
+screen; the other keys are still proposed. Files may carry them already: they do no harm, and a later import can read them.
 
 1. **Use Foundry's own data where it exists.** Difficult ground is Foundry's Modify Movement Cost behavior on
    the region ([#445](https://github.com/rockfordlhotka/Threa/issues/445)). The import reads its `walk`
    cost, and only walking counts: several behaviors multiply, a cost above 1 makes the ground difficult,
-   and a `null` cost is impassable, which comes in as difficult terrain and is reported. Don't cut dry ground
-   out with a hole: holes are left out, so draw the difficult ground around it as several shapes.
+   and a `null` cost makes it impassable. Don't cut dry ground out with a hole: holes are left out, so draw
+   the ground around it as several shapes, or put a clear region over it.
 
    ```json
    { "name": "Modify Movement Cost", "type": "modifyMovementCost",
@@ -194,6 +196,7 @@ keys are still proposed. Files may carry them already: they do no harm, and a la
 | On | Key | Value |
 |----|-----|-------|
 | Scene | `version` | `1` |
+| Region | `terrain` | `"clear"` (read by the import): a bridge, a way over difficult or impassable ground. Its only value: difficult and impassable are Foundry's own |
 | Region | `darkness` | `true`: magical darkness |
 | Region | `noticeTV` | Number: what a Search has to beat to find it |
 | Region | `effect` | The **name** of an effect template to put on whoever enters: see below |
@@ -257,7 +260,7 @@ The import can't bring these, so list the ones that matter in the hand-over:
 
 - **Cover on low objects.** Imported walls aren't object outlines, so a Barrier or one See-over wall gives no cover
   by itself. For automatic cover, make it an object outline and set its cover. A re-import keeps this.
-- Terrain the file doesn't mark (the import reads Foundry's Modify Movement Cost for difficult ground),
+- Terrain the file doesn't mark (the import reads Foundry's Modify Movement Cost and `flags.threa.terrain`),
   notice TVs and triggers on regions, including any effect the file names.
 - Shuttered windows.
 - Fog, smoke or rain (the scene's visibility).

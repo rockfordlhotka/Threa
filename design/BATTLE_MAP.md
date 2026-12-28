@@ -177,10 +177,10 @@ Decisions:
   and counted. A re-import replaces imported regions and keeps what the GM set on the one it
   replaces, as for walls and lights. A Modify Movement Cost behavior makes the region difficult
   terrain when its `walk` cost is above 1 (walking is what counts; several behaviors multiply), and a
-  `null` cost is impassable, which comes in as difficult terrain too and is reported in the summary.
-  On a re-import the file's terrain stands, unless the GM changed it in Threa (`TerrainSetByGm`), which
-  is kept and counted in the message. A hole is left out, so the ground inside it is difficult too; the
-  message says so.
+  `null` cost makes it impassable. A region with `flags.threa.terrain: "clear"` is clear ground whatever its
+  behaviors say; that is the key's only value, and any other is ignored and counted in the message. On a re-import the file's terrain stands, unless the GM changed it in Threa (`TerrainSetByGm`), which
+  is kept and counted in the message. A hole is left out, so the ground inside it is the same as the
+  region's; the message says so.
 - Meters per square come from the scene's distance and units for a new map (ft ×0.3, m ×1, yd
   ×0.9, mi ×1500, km ×1000; a result outside 0.1..1000 keeps the default); an existing map keeps
   its own. Ambient light is 1 - darkness; a re-import keeps the map's, and so does an
@@ -296,7 +296,7 @@ can also be hidden on their own.
   its art, object tokens, walls, lights and regions into play together, hiding it takes them out.
   Out of play counts for **everybody**, not only players (the geometry is one): its walls block no
   one's movement, sight, light, door reach or line of sight and cover in attacks, its lights light
-  nothing, its regions don't count (difficult terrain; stage 9's triggers read
+  nothing, its regions don't count (their terrain; stage 9's triggers read
   `MapLayers.RegionsInPlay`), its object tokens aren't sent to players and its art is neither sent
   nor downloadable. The GM still sees it all, faded (walls at 35 %, art at 45 % in a violet frame,
   tokens as hidden ones). The structural layers (Background, Tokens, Walls, Lights, Regions) and
@@ -519,7 +519,11 @@ long cache headers.
 - Pages: Game Master → Maps (`/gamemaster/maps`: create, rename, delete) and the setup page
   (`/gamemaster/maps/{id}`: upload, an SVG grid over the image, pixels per square and offset with
   nudge buttons, size in squares fitted to the image and editable, meters per square, ambient light,
-  baked lighting).
+  baked lighting). On a map a file was imported into (`MapEdit.IsImported`, kept as the document's
+  `GridFromFile`; an older import is known by its imported walls, lights and regions) the boxes that line
+  the grid up (scale, offset, size, Fit to image) wait behind **Adjust grid**, which warns that changing the
+  scale or offset moves the image but not what the file placed. They open by themselves for a new image and
+  for a value that can't be saved.
 
 ## Geometry (GameMechanics/Map)
 
@@ -1773,6 +1777,30 @@ people").
   same migration, cleared with the rest), so every later move that round has the lower limit and
   splitting a move doesn't get round it; the crossing move is checked against the round's total so
   far. Regions are drawn with the region editor (stage 9).
+- **Impassable and clear ground** (Rocky 2026-12-27, issue #450; `MapGround`). An impassable region (a
+  chasm, lava, deep water) stops movement and nothing else: sight, light, cover, ranged attacks and
+  reach go across it. A clear region (a bridge, a plank) is a way over whatever it overlaps. Where regions
+  overlap the order is fixed: Clear, Impassable, Difficult, Normal; a trap or an alarm drawn over a chasm
+  (normal ground) opens nothing. Regions in play count, so hiding a collapsed bridge's layer closes the
+  way again.
+  - A player's move, and an NPC agent's, ends `WallStandoff` (0.05 m) short of the edge with "The ground there
+    can't be crossed.", in and out of combat; a wall that comes first says so instead (`MapMoves.Walk`). Only
+    the way walked is metered. The whole way across has to be clear, not only the edge: stepping
+    off the side of a bridge is stopped too. Moving along an edge isn't entering. Impassable (or difficult)
+    ground narrower than a crack beside clear ground (a bridge drawn a hair short: 1 cm, or 0.3% of a square when
+    that is more) is stepped over; between two impassable regions a crack, or a corner they share, is no way through.
+  - The GM's moves are never stopped, and a trigger or a power that moves a token can put it inside. From inside
+    a token walks out, or nearer to the nearest way out when that is all the round allows, but never farther in than
+    it stands: someone pushed over the near edge can't walk across to the far one. The map's border is no way out, nor is
+    an edge with a wall or a closed door along it.
+  - **A chasm's own triggers don't fire on someone on the bridge**: a token on clear ground isn't in an impassable
+    region under it (`RegionTriggers.Inside`, `Crossings`), so "falls in: 2d6" waits for someone who does. Any other
+    region under or on a bridge (a trap on its planks) fires as ever.
+  - An NPC agent's way goes round it or over the bridge (`MapPathfinding` with a `MapGround`); with none it
+    is told "the ground in the way can't be crossed" (or that a closed door is in the way too). A chasm with a
+    trigger isn't gone round as a trap is: the ground keeps the NPC out of it, and the bridge stays open.
+  - Meters in clear ground don't count as difficult terrain.
+  - Flying, swimming and climbing are out of scope: the GM moves those tokens.
 - A character who can't act (dead, passed out, no FAT, VIT 1 or less:
   `CharacterEdit.CannotActReasonFor`, read from the token's character as stored) can't be moved by
   its player in combat; the GM still can.
@@ -2119,7 +2147,7 @@ card style as NPC proposals) showing what it would do. Recommended default is **
 check tells the GM, who calls for it.
 
 Regions also carry passive properties: difficult terrain, darkness or light, "obscured" (fog
-cloud). (Built: difficult terrain, stage 9; magical darkness, stage 15, `MapRegionDto.Darkness`.) Whether a trap is noticed: a region's notice TV and the Search action (stage 22, "Built (stage 22)" under "Decisions on #293"); a passive check on approach stays the GM's.
+cloud). (Built: difficult terrain, stage 9; impassable and clear ground, "Impassable and clear ground" under "Movement"; magical darkness, stage 15, `MapRegionDto.Darkness`.) Whether a trap is noticed: a region's notice TV and the Search action (stage 22, "Built (stage 22)" under "Decisions on #293"); a passive check on approach stays the GM's.
 
 **Built (stage 9): regions and triggers.**
 

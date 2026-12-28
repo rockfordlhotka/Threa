@@ -62,6 +62,12 @@ const WALL_COLORS = {
     selected: 0xffeb3b,
     draft: 0x76ff03
 };
+// A region's color by its terrain (normal ground: the plain blue)
+const TERRAIN_COLORS = {
+    Difficult: 0x8d6e63,
+    Impassable: 0x455a64,
+    Clear: 0x66bb6a
+};
 const WALL_HIT_PX = 8; // how near (screen pixels) a click must be to pick a wall or door
 const LIGHT_HIT_PX = 12; // how near (screen pixels) a click must be to a light's marker or cone handle (stage 12)
 /** What opens and closes: a door, a secret door, a shuttered window's shutters (stage 12). */
@@ -1859,7 +1865,7 @@ class ThreaMap {
 
     // ----- Regions (stage 9) -----
     // The GM's regions (players are never sent any): drawn under the tokens, filled faintly, red when
-    // a trigger is armed, deep violet for magical darkness (stage 15), brown for difficult terrain. With
+    // a trigger is armed, deep violet for magical darkness (stage 15), by terrain (TERRAIN_COLORS). With
     // editRegions on, the 'region-draw' tool draws a rectangle (press and drag from corner to corner), a circle (press at the middle, drag
     // out the radius) or a polygon (click its corners: a click on the first or last point, Enter or
     // Finish ends it; Esc drops it; Backspace takes a point back) and calls RegionDrawn(shape, points,
@@ -1997,7 +2003,7 @@ class ThreaMap {
         if (!this.scene) return;
         for (const r of this.regions || []) {
             // Stage 22: a trap a player found by searching: an amber outline, nothing more
-            const color = r.found ? 0xffb300 : r.armed > 0 ? 0xe53935 : r.darkness ? 0x311b92 : r.terrain === 'Difficult' ? 0x8d6e63 : 0x42a5f5;
+            const color = r.found ? 0xffb300 : r.armed > 0 ? 0xe53935 : r.darkness ? 0x311b92 : TERRAIN_COLORS[r.terrain] ?? 0x42a5f5;
             const selected = r.id === this.selectedRegionId;
             const g = new Graphics();
             this.tracePath(g, r);

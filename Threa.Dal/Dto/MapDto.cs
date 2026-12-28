@@ -53,6 +53,11 @@ public class MapDocumentDto
 {
     public MapGridDto Grid { get; set; } = new();
 
+    /// <summary>The grid came from a map file (Universal VTT or a Foundry VTT scene), so it seldom needs lining
+    /// up by hand. False once the image is replaced by another one, and for a map imported before this was kept:
+    /// <c>MapEdit.IsImported</c> reads both.</summary>
+    public bool GridFromFile { get; set; }
+
     /// <summary>Scene light where no light reaches: 0 dark .. 1 daylight.</summary>
     public double AmbientLight { get; set; } = 1.0;
 
@@ -278,11 +283,20 @@ public enum MapRegionShape
     Rectangle = 2
 }
 
-/// <summary>Passive ground a region gives.</summary>
+/// <summary>Passive ground a region gives. Where regions overlap, Clear counts before Impassable, Impassable
+/// before Difficult, and Difficult before Normal.</summary>
 public enum MapTerrain
 {
     Normal = 0,
-    Difficult = 1
+
+    /// <summary>A move across it has a limit one range category lower.</summary>
+    Difficult = 1,
+
+    /// <summary>It can't be walked into (a chasm, lava, deep water). It stops nothing but movement.</summary>
+    Impassable = 2,
+
+    /// <summary>A way over whatever it overlaps (a bridge, a plank).</summary>
+    Clear = 3
 }
 
 /// <summary>

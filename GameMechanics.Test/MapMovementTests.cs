@@ -603,6 +603,96 @@ public class MapMovementTests : TestBase
         Assert.IsTrue(firm.Moved);
     }
 
+    // ----- Impassable ground -----
+
+    private async Task<Guid> ChasmAsync(World w, params MapRegionTriggerDto[] triggers)
+    {
+        var scene = await SceneDal.GetSceneAsync(w.SceneId);
+        var chasm = new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Name = "Chasm", Shape = MapRegionShape.Rectangle, Terrain = MapTerrain.Impassable,
+            Points = [new() { X = 4, Y = 0 }, new() { X = 8, Y = 10 }], Triggers = [.. triggers]
+        };
+        scene.Document.Regions.Add(chasm);
+        await SceneDal.SaveSceneDocumentAsync(scene);
+        return chasm.Id;
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task TokenMover_IntoImpassableGround_StopsAtTheEdgeAndSaysWhy(bool combat)
+    {
+        var w = await SetupAsync(combat);
+        await ChasmAsync(w, new MapRegionTriggerDto { Id = Guid.NewGuid(), Automatic = true, RevealLayerId = null, Message = "You fall." });
+        SignInAsPlayer(Alice);
+
+        // A 15 m drag, but only the 2.2 m to the edge are walked and metered
+        var moved = await MoveAsync(w, w.AliceToken, 12.5, 2.5);
+
+        Assert.IsTrue(moved.Moved, moved.Refusal);
+        Assert.AreEqual("The ground there can't be crossed.", moved.BlockedReason);
+        Assert.AreEqual(4 - MapGeometry.WallStandoff / 1.5, moved.X, 0.001);
+        if (combat)
+            Assert.AreEqual(2.2, moved.MovedThisRound, 0.01);
+    }
+
+    [TestMethod]
+    [DataRow(MapTerrain.Impassable)]
+    [DataRow(MapTerrain.Difficult)]
+    public async Task TokenMover_TheGmsMove_IntoAnyGround(MapTerrain terrain)
+    {
+        var w = await SetupAsync();
+        var id = await ChasmAsync(w);
+        var scene = await SceneDal.GetSceneAsync(w.SceneId);
+        scene.Document.Regions.Single(r => r.Id == id).Terrain = terrain;
+        await SceneDal.SaveSceneDocumentAsync(scene);
+
+        var moved = await MoveAsync(w, w.AliceToken, 6.5, 2.5);
+
+        Assert.AreEqual((6.5, 2.5), (moved.X, moved.Y));
+        Assert.AreEqual(string.Empty, moved.BlockedReason);
+
+        // And its player can walk it out
+        SignInAsPlayer(Alice);
+        var stay = await MoveAsync(w, w.AliceToken, 6.0, 2.5);
+        Assert.AreEqual(terrain == MapTerrain.Impassable ? "The ground there can't be crossed." : string.Empty, stay.BlockedReason);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_InsideImpassableGround_WalksOut()
+    {
+        var w = await SetupAsync();
+        await ChasmAsync(w);
+        await MoveAsync(w, w.AliceToken, 5.0, 2.5);
+        SignInAsPlayer(Alice);
+
+        var moved = await MoveAsync(w, w.AliceToken, 3.0, 2.5);
+
+        Assert.AreEqual((3.0, 2.5), (moved.X, moved.Y));
+        Assert.AreEqual(string.Empty, moved.BlockedReason);
+    }
+
+    [TestMethod]
+    public async Task TokenMover_TriggerThatMovesTheToken_PutsItInside()
+    {
+        var w = await SetupAsync(combat: false);
+        var chasm = await ChasmAsync(w);
+        var scene = await SceneDal.GetSceneAsync(w.SceneId);
+        scene.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Name = "Loose rock", Shape = MapRegionShape.Rectangle, Points = [new() { X = 3, Y = 2 }, new() { X = 4, Y = 3 }],
+            Triggers = [new MapRegionTriggerDto { Id = Guid.NewGuid(), Automatic = true, MoveToRegionId = chasm }]
+        });
+        await SceneDal.SaveSceneDocumentAsync(scene);
+        SignInAsPlayer(Alice);
+
+        await MoveAsync(w, w.AliceToken, 3.5, 2.5);
+
+        var token = await TokenAsync(w.AliceToken);
+        Assert.IsTrue(token.X is > 4 and < 8, $"in the chasm, at ({token.X}, {token.Y})");
+    }
+
     // ----- Leaving reach -----
 
     [TestMethod]

@@ -591,8 +591,8 @@ public class TokenMover : CommandBase<TokenMover>
             var way = new List<(double X, double Y)> { (token.X, token.Y) };
             way.AddRange(path.Select(p => SceneCommand.Clamp(scene, p.X, p.Y)));
             var (cx, cy) = way[^1];
-            // A player's move stops at the first wall or closed door on the way; the GM moves
-            // tokens anywhere
+            // A player's move stops at the first wall, closed door or impassable ground on the way;
+            // the GM moves tokens anywhere
             if (!isGm)
             {
                 var move = MapMoves.Walk(scene.Document, way);

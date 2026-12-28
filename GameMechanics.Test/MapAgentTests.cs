@@ -1253,6 +1253,104 @@ public class MapAgentTests : TestBase
         Assert.AreEqual(0, NpcMapQueries.ReachPoints(new MapPoint(9, 0), 0.5, target, 1).Count(), "Already that near");
     }
 
+    /// <summary>Impassable ground on the scene, from (<paramref name="x0"/>, <paramref name="y0"/>) to the other corner (squares).</summary>
+    private async Task ChasmAsync(int sceneId, double x0, double y0, double x1, double y1)
+    {
+        var scene = await SceneDal.GetSceneAsync(sceneId);
+        scene.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Shape = MapRegionShape.Rectangle, Terrain = MapTerrain.Impassable,
+            Points = [new() { X = x0, Y = y0 }, new() { X = x1, Y = y1 }]
+        });
+        await SceneDal.SaveSceneDocumentAsync(scene);
+    }
+
+    [TestMethod]
+    public async Task Move_ImpassableGroundInTheWay_GoesRoundIt()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
+        await ChasmAsync(sceneId, 3, 0, 5, 6);
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 7.5, ToY = 1.5 });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((7.5, 1.5), (token.X, token.Y));
+    }
+
+    [TestMethod]
+    public async Task Move_NoWayOverImpassableGround_SaysTheGroundCantBeCrossed()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 7.5, 1.5));
+        await ChasmAsync(sceneId, 3, 0, 5, 20);
+
+        var to = await Assert.ThrowsAsync<AgentActionException>(() => MoveNowAsync(w, new NpcMoveRequest { ToX = 7.5, ToY = 5.5 }));
+        Assert.AreEqual("Goblin can't get there: the ground in the way can't be crossed.", to.Message);
+
+        var toward = await Assert.ThrowsAsync<AgentActionException>(() => MoveNowAsync(w, new NpcMoveRequest { TowardCharacterId = w.Alia }));
+        Assert.AreEqual("Goblin can't get within reach of Alia: the ground in the way can't be crossed.", toward.Message);
+    }
+
+    [TestMethod]
+    public async Task Move_ImpassableGroundAndAClosedDoor_NamesBoth()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId,
+            [Wall(2.5, 0, 2.5, 1), Door(2.5, 1, 2.5, 2, MapDoorState.Closed), Wall(2.5, 2, 2.5, 20)], (w.Goblin, 1.5, 1.5));
+        await ChasmAsync(sceneId, 3, 0, 5, 20);
+
+        var refused = await Assert.ThrowsAsync<AgentActionException>(() => MoveNowAsync(w, new NpcMoveRequest { ToX = 7.5, ToY = 5.5 }));
+
+        Assert.AreEqual("Goblin can't get there: there is ground that can't be crossed and a closed door in the way.", refused.Message);
+    }
+
+    [TestMethod]
+    public async Task Move_ChasmThatHurtsNpcsWithABridge_GoesOverTheBridge()
+    {
+        var w = await SetupAsync(combat: false);
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5));
+        await ChasmAsync(sceneId, 3, 0, 5, 20);
+        var scene = await SceneDal.GetSceneAsync(sceneId);
+        scene.Document.Regions[^1].Triggers.Add(new MapRegionTriggerDto
+        {
+            Id = Guid.NewGuid(), When = MapTriggerWhen.TokenEnters, Automatic = true, StopToken = true, Message = "Falls"
+        });
+        scene.Document.Regions.Add(new MapRegionDto
+        {
+            Id = Guid.NewGuid(), Shape = MapRegionShape.Rectangle, Terrain = MapTerrain.Clear,
+            Points = [new() { X = 3, Y = 5 }, new() { X = 5, Y = 6 }]
+        });
+        await SceneDal.SaveSceneDocumentAsync(scene);
+
+        var result = await MoveNowAsync(w, new NpcMoveRequest { ToX = 7.5, ToY = 1.5 });
+
+        Assert.AreEqual("Done", result.Outcome, result.Message);
+        var token = await TokenOfAsync(sceneId, w.Goblin);
+        Assert.AreEqual((7.5, 1.5), (token.X, token.Y));
+    }
+
+    [TestMethod]
+    public async Task Attack_AcrossANarrowGap_ASpearReachesAndNothingElseChanges()
+    {
+        var w = await SetupAsync();
+        var sceneId = await SceneAsync(w.TableId, [], (w.Goblin, 1.5, 1.5), (w.Alia, 4.5, 1.5));
+        await GiveGoblinAsync(w, "Spear", 2);
+        var queries = Services!.GetRequiredService<MapQueries>();
+        var before = await queries.GetFactsAsync(w.TableId, w.Goblin, w.Alia);
+        await ChasmAsync(sceneId, 2.2, 0, 3.8, 20);
+
+        var after = await queries.GetFactsAsync(w.TableId, w.Goblin, w.Alia);
+        Assert.IsTrue(after.InReach(2));
+        Assert.AreEqual(before, after);
+        var attack = Actions.AttackAsync(w.TableId, w.Goblin, w.Alia, null, new AttackChoices { UsePhysicality = false });
+        var proposal = await ProposalAsync(w, attack);
+        StringAssert.Contains(proposal.Summary, "Goblin attacks Alia with Spear");
+        Queue.Reject(proposal.Id);
+        await attack;
+    }
+
     [TestMethod]
     public async Task Attack_NoWeaponNamed_TheOneThatReaches()
     {

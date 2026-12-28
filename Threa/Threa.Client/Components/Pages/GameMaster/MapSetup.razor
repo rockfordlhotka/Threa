@@ -117,55 +117,75 @@ else
                         </select>
                     </div>
 
-                    <div class="mb-2">
-                        <label class="form-label" for="grid-pps">Pixels per square</label>
-                        <div class="input-group input-group-sm">
-                            <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, -1)">-1</button>
-                            <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, -0.1)">-.1</button>
-                            <input id="grid-pps" type="number" class="form-control" step="0.1" min="4"
-                                   @bind="map.PixelsPerSquare" @bind:after="GridMoved" data-testid="grid-pps" />
-                            <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, 0.1)">+.1</button>
-                            <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, 1)">+1</button>
-                        </div>
-                    </div>
-
-                    <div class="row g-2 mb-2">
-                        <div class="col-6">
-                            <label class="form-label" for="grid-ox">Offset X (px)</label>
-                            <div class="input-group input-group-sm">
-                                <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetX, -1)">-</button>
-                                <input id="grid-ox" type="number" class="form-control" step="0.5"
-                                       @bind="map.OffsetX" @bind:after="GridMoved" data-testid="grid-offset-x" />
-                                <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetX, 1)">+</button>
-                            </div>
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label" for="grid-oy">Offset Y (px)</label>
-                            <div class="input-group input-group-sm">
-                                <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetY, -1)">-</button>
-                                <input id="grid-oy" type="number" class="form-control" step="0.5"
-                                       @bind="map.OffsetY" @bind:after="GridMoved" data-testid="grid-offset-y" />
-                                <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetY, 1)">+</button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="row g-2 mb-2">
-                        <div class="col-6">
-                            <label class="form-label" for="grid-w">Width (squares)</label>
-                            <input id="grid-w" type="number" class="form-control form-control-sm" min="1" max="@MapEdit.MaxSquares"
-                                   @bind="map.WidthSquares" @bind:after="SizeEdited" data-testid="grid-width" />
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label" for="grid-h">Height (squares)</label>
-                            <input id="grid-h" type="number" class="form-control form-control-sm" min="1" max="@MapEdit.MaxSquares"
-                                   @bind="map.HeightSquares" @bind:after="SizeEdited" data-testid="grid-height" />
-                        </div>
-                    </div>
-                    @if (map.BackgroundImageId != null)
+                    @* A map file supplies the grid, so its sizing boxes wait behind a button *@
+                    @if (map.IsImported)
                     {
-                        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" @onclick="FitToImage">Fit to image</button>
-                        <div class="form-text mb-2">Width and height follow the image as you change the scale or offset; set them by hand afterwards if the map is smaller.</div>
+                        <button type="button" class="btn btn-outline-secondary btn-sm mb-2" @onclick="() => adjustGrid = !GridSizingShown(map)"
+                                disabled="@map.HasGridSizingError" aria-expanded="@(GridSizingShown(map) ? "true" : "false")" aria-controls="grid-sizing" data-testid="adjust-grid">
+                            <i class="bi bi-chevron-@(GridSizingShown(map) ? "down" : "right")"></i> Adjust grid
+                        </button>
+                    }
+                    @if (GridSizingShown(map))
+                    {
+                        <div id="grid-sizing" data-testid="grid-sizing">
+                            @if (map.IsImported)
+                            {
+                                <div class="alert alert-warning small py-2" data-testid="adjust-grid-warning">
+                                    A map file was imported here. Changing the pixels per square or the offset moves the image, but not the walls,
+                                    doors, lights and regions from the file, so they stop lining up with it. Importing the file again brings its grid back.
+                                </div>
+                            }
+                            <div class="mb-2">
+                                <label class="form-label" for="grid-pps">Pixels per square</label>
+                                <div class="input-group input-group-sm">
+                                    <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, -1)">-1</button>
+                                    <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, -0.1)">-.1</button>
+                                    <input id="grid-pps" type="number" class="form-control" step="0.1" min="4"
+                                           @bind="map.PixelsPerSquare" @bind:after="GridMoved" data-testid="grid-pps" />
+                                    <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, 0.1)">+.1</button>
+                                    <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.Pps, 1)">+1</button>
+                                </div>
+                            </div>
+
+                            <div class="row g-2 mb-2">
+                                <div class="col-6">
+                                    <label class="form-label" for="grid-ox">Offset X (px)</label>
+                                    <div class="input-group input-group-sm">
+                                        <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetX, -1)">-</button>
+                                        <input id="grid-ox" type="number" class="form-control" step="0.5"
+                                               @bind="map.OffsetX" @bind:after="GridMoved" data-testid="grid-offset-x" />
+                                        <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetX, 1)">+</button>
+                                    </div>
+                                </div>
+                                <div class="col-6">
+                                    <label class="form-label" for="grid-oy">Offset Y (px)</label>
+                                    <div class="input-group input-group-sm">
+                                        <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetY, -1)">-</button>
+                                        <input id="grid-oy" type="number" class="form-control" step="0.5"
+                                               @bind="map.OffsetY" @bind:after="GridMoved" data-testid="grid-offset-y" />
+                                        <button type="button" class="btn btn-outline-secondary" @onclick="() => Nudge(Field.OffsetY, 1)">+</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="row g-2 mb-2">
+                                <div class="col-6">
+                                    <label class="form-label" for="grid-w">Width (squares)</label>
+                                    <input id="grid-w" type="number" class="form-control form-control-sm" min="1" max="@MapEdit.MaxSquares"
+                                           @bind="map.WidthSquares" @bind:after="SizeEdited" data-testid="grid-width" />
+                                </div>
+                                <div class="col-6">
+                                    <label class="form-label" for="grid-h">Height (squares)</label>
+                                    <input id="grid-h" type="number" class="form-control form-control-sm" min="1" max="@MapEdit.MaxSquares"
+                                           @bind="map.HeightSquares" @bind:after="SizeEdited" data-testid="grid-height" />
+                                </div>
+                            </div>
+                            @if (map.BackgroundImageId != null)
+                            {
+                                <button type="button" class="btn btn-outline-secondary btn-sm mb-2" @onclick="FitToImage">Fit to image</button>
+                                <div class="form-text mb-2">Width and height follow the image as you change the scale or offset; set them by hand afterwards if the map is smaller.</div>
+                            }
+                        </div>
                     }
 
                     <div class="mb-2">
@@ -231,7 +251,9 @@ else
                         </svg>
                     </div>
                     <div class="form-text mt-2">
-                        Line the red grid up with the squares drawn on the image: set the pixels per square first, then the offset.
+                        @(GridSizingShown(map)
+                            ? "Line the red grid up with the squares drawn on the image: set the pixels per square first, then the offset."
+                            : "A map file was imported here with its grid. If the red grid doesn't line up with the image, use Adjust grid.")
                     </div>
                 </div>
             </div>
@@ -477,6 +499,8 @@ else
     {
         message = null;
         await FetchMapAsync();
+        // Opened for a value that can't be saved, the boxes stay open once it is put right
+        adjustGrid = vm.Model?.HasGridSizingError ?? false;
         if (wallCanvas != null)
             await wallCanvas.ReloadAsync();
     }
@@ -548,6 +572,8 @@ else
             {
                 map.SetBackgroundImage(image.Id, image.Width, image.Height);
                 sizeSetByHand = false;
+                // The file's grid was made for the image it came with, not this one
+                adjustGrid = true;
                 message = result.AlreadyStored
                     ? "That image was already stored; it's the background now. Save to keep it."
                     : "Image uploaded. Line up the grid, then save.";
@@ -587,6 +613,12 @@ else
         }
         GridMoved();
     }
+
+    // Whether the GM opened the grid's sizing boxes on an imported map (a map made from a plain image
+    // always shows them, and a value there that can't be saved is never hidden)
+    private bool adjustGrid;
+
+    private bool GridSizingShown(MapEdit map) => !map.IsImported || adjustGrid || map.HasGridSizingError;
 
     // The map's size follows the image while the grid is being lined up, until the GM sets the
     // size by hand (Fit to image hands it back to the image)
