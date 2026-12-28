@@ -397,6 +397,51 @@ public class MapRegionSetupTests : TestBase
     }
 
     [TestMethod]
+    public void Import_AMovementCostItDoesNotRead_IsNamed()
+    {
+        var file = FileOf("""
+            "name":"Bog","behaviors":[{"name":"Mud","type":"modifyMovementCost","disabled":true,"system":{"difficulties":{"walk":2}}},
+                {"name":"Ice","type":"modifyMovementCost","system":{"difficulties":{"swim":2}}},
+                {"name":"Reeds","type":"modifyMovementCost","system":{"difficulties":{"walk":2}}}]
+            """);
+
+        CollectionAssert.AreEqual(new[] { "Mud (off)", "Ice" }, file.Behaviors);
+        Assert.AreEqual(MapTerrain.Difficult, file.Terrain);
+    }
+
+    [TestMethod]
+    public void LookUpEffect_AddedSince_IsTaken_AndAChosenOneStays()
+    {
+        var waiting = new RegionSetupSettings { Action = RegionSetupAction.Effect, EffectName = "poisoned" };
+        var chosen = new RegionSetupSettings { Action = RegionSetupAction.Effect, EffectTemplateId = 9, EffectName = "Poisoned" };
+
+        waiting.LookUpEffect(Effects((1, "Stunned", null)));
+        Assert.IsNull(waiting.EffectTemplateId);
+
+        var effects = Effects((1, "Stunned", null), (3, "Poisoned", null));
+        waiting.LookUpEffect(effects);
+        chosen.LookUpEffect(effects);
+
+        Assert.AreEqual(3, waiting.EffectTemplateId);
+        Assert.IsNull(waiting.Missing(effects));
+        Assert.AreEqual(9, chosen.EffectTemplateId);
+    }
+
+    [TestMethod]
+    public void Row_TriggerNote_SaysWhatTheScreenDoesNotChange()
+    {
+        var trigger = new MapRegionTriggerDto { Id = Guid.NewGuid(), DamageSV = 4 };
+        var region = new MapRegionDto { Id = Guid.NewGuid(), Name = "Spikes", Imported = true, Triggers = [trigger] };
+        Assert.IsNull(new RegionSetupRow(region, []).TriggerNote);
+
+        trigger.Armed = false;
+        trigger.OnceOnly = true;
+        trigger.Who = MapTriggerWho.PcsOnly;
+
+        Assert.AreEqual("Set in the region editor, and kept: switched off, once only, player characters only.", new RegionSetupRow(region, []).TriggerNote);
+    }
+
+    [TestMethod]
     public async Task Save_OnlyTheOwnerOrAnAdministrator()
     {
         var mapId = await SetupMapAsync(Plain);

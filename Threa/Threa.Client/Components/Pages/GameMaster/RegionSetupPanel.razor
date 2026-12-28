@@ -48,7 +48,7 @@
             @if (Waiting > 0 && Waiting < rows.Count)
             {
                 <div class="form-check mb-0">
-                    <input id="region-setup-all" type="checkbox" class="form-check-input" @bind="showAll" @bind:after="DropHiddenSelection" data-testid="region-setup-show-all" />
+                    <input id="region-setup-all" type="checkbox" class="form-check-input" checked="@showAll" @onchange="e => SetShowAll((bool)e.Value!)" data-testid="region-setup-show-all" />
                     <label class="form-check-label" for="region-setup-all">Show regions already set up</label>
                 </div>
             }
@@ -141,11 +141,18 @@
                     {
                         <div class="text-danger mt-1" data-testid="setup-missing">@missing</div>
                     }
+                    @if (row.TriggerNote is { } note)
+                    {
+                        <div class="item-meta mt-1" data-testid="setup-trigger-note">@note</div>
+                    }
                 </div>
             }
             @if (Listed.Count > shown.Count)
             {
-                <p class="item-meta">The first @shown.Count of @Listed.Count regions. Save them to see the next ones.</p>
+                <p class="item-meta">
+                    The first @shown.Count of @Listed.Count regions. Save changes only the ones shown.
+                    <button type="button" class="btn btn-sm btn-outline-secondary ms-1" @onclick="() => limit += PageSize" data-testid="region-setup-more">Show more</button>
+                </p>
             }
 
             <div class="d-flex flex-wrap align-items-center gap-2">
@@ -183,8 +190,9 @@
 
     private const string EffectListId = "region-setup-effects";
 
-    // As many rows as the page handles at once
-    private const int MaxShown = 50;
+    // Rows shown at first, and more at a time: a big map's regions at once would be slow
+    private const int PageSize = 50;
+    private int limit = PageSize;
 
     private List<RegionSetupRow> rows = [];
     private List<RegionSetupEffect> effects = [];
@@ -201,9 +209,9 @@
 
     private int Waiting => rows.Count(r => r.IsWaiting);
 
-    // The regions waiting to be set up; all of them when asked for or when none is waiting
-    private List<RegionSetupRow> Listed => showAll || Waiting == 0 ? rows : rows.Where(r => r.IsWaiting).ToList();
-    private List<RegionSetupRow> Shown => Listed.Take(MaxShown).ToList();
+    // The regions waiting to be set up, and others with a change to save; all of them when asked for or when none is waiting
+    private List<RegionSetupRow> Listed => showAll || Waiting == 0 ? rows : rows.Where(r => r.IsWaiting || r.IsChanged).ToList();
+    private List<RegionSetupRow> Shown => Listed.Take(limit).ToList();
     private List<RegionSetupRow> Selected => Shown.Where(r => r.Selected).ToList();
 
     // What Save stores: what the GM (or a suggestion) changed, and that the rest were looked at. A row that still
@@ -222,21 +230,26 @@
         }
     }
 
-    protected override Task OnInitializedAsync() => ReloadAsync();
+    protected override Task OnInitializedAsync() => LoadAsync(withEffects: false);
 
     /// <summary>Reads the regions again (after an import or an edit on the map). What the GM chose here for a region
     /// that is still as it was is kept.</summary>
-    public async Task ReloadAsync()
+    public Task ReloadAsync() => LoadAsync(withEffects: open);
+
+    // fresh: what was chosen here before is dropped. False when they couldn't be read (the rows stay as they are)
+    private async Task<bool> LoadAsync(bool withEffects, bool fresh = false)
     {
+        var loaded = false;
         try
         {
             // The effects first: a row looks its suggestion up in them
-            if (open)
+            if (withEffects)
                 await LoadEffectsAsync();
             var regions = (await RegionsPortal.FetchAsync(MapId)).Regions().Where(r => r.Imported).ToList();
-            var before = rows.ToDictionary(r => r.Region.Id);
+            var before = fresh ? [] : rows.ToDictionary(r => r.Region.Id);
             rows = regions.Select(r => before.TryGetValue(r.Id, out var row) && MapRegionJson.Serialize(row.Region) == MapRegionJson.Serialize(r)
                 ? row : new RegionSetupRow(r, effects)).ToList();
+            loaded = true;
         }
         catch (Exception ex)
         {
@@ -244,18 +257,23 @@
             ShowNotice($"The regions couldn't be loaded: {UserErrors.Describe(ex)}", isError: true);
         }
         StateHasChanged();
+        return loaded;
     }
 
-    private async Task LoadEffectsAsync() =>
+    // An effect a row names may be there by now (added for another row, or elsewhere)
+    private async Task LoadEffectsAsync()
+    {
         effects = RegionSetupEffects.Choices((await TemplatePortal.FetchAsync()).Select(t => (t.Id, t.Name, t.Description)));
+        foreach (var settings in rows.Select(r => r.Settings).Append(several))
+            settings.LookUpEffect(effects);
+    }
 
     private async Task OpenAsync()
     {
         notice = null;
         // Fresh rows, with the effects there are now
-        rows = [];
-        open = true;
-        await ReloadAsync();
+        limit = PageSize;
+        open = await LoadAsync(withEffects: true, fresh: true);
     }
 
     // Nothing was stored, so there is nothing to undo
@@ -275,8 +293,12 @@
             row.Selected = selected;
     }
 
-    private void DropHiddenSelection()
+    private void SetShowAll(bool all)
     {
+        // The rows shown until now stay among those shown: they may hold choices to save
+        if (all && Shown.LastOrDefault() is { } last)
+            limit = Math.Max(limit, rows.IndexOf(last) + 1);
+        showAll = all;
         foreach (var row in rows.Except(Shown))
             row.Selected = false;
     }
@@ -331,15 +353,17 @@
             await OnChanged.InvokeAsync();
             await ReloadAsync();
             ShowNotice(changed == 0 ? "The regions stay as they are." : $"Set up {changed} region{(changed == 1 ? "" : "s")}.", isError: false);
-            if (Waiting == 0)
+            // Open while a row still has something to choose or save
+            if (Waiting == 0 && !rows.Any(r => r.IsChanged))
                 open = showAll = false;
         }
         catch (Exception ex)
         {
+            // A region changed or deleted meanwhile is read again, so the next try can work; the other choices stay
+            await ReloadAsync();
             ShowNotice($"The regions weren't set up: {UserErrors.Describe(ex)}", isError: true);
             // An effect deleted meanwhile is still to be chosen
-            await TryLoadEffectsAsync();
-            foreach (var settings in saving.Where(r => r.TriggersChanged).Select(r => r.Settings))
+            foreach (var settings in rows.Where(r => r.TriggersChanged).Select(r => r.Settings))
                 if (settings.EffectTemplateId is { } id && effects.All(e => e.Id != id))
                     settings.EffectTemplateId = null;
         }

@@ -33,6 +33,7 @@ public partial class LibraryMapCanvas
 
     private async Task LoadRegionsAsync()
     {
+        var before = regions;
         try
         {
             var set = await RegionsPortal.FetchAsync(MapId);
@@ -44,8 +45,15 @@ public partial class LibraryMapCanvas
             Logger.LogWarning(ex, "Loading map {MapId}'s regions failed", MapId);
             error = $"The regions couldn't be loaded: {UserErrors.Describe(ex)}";
         }
-        if (selectedRegion != null && regions.All(r => r.Id != selectedRegion.Id))
+        if (selectedRegion is not { } selected)
+            return;
+        // Stored differently meanwhile (the setup screen, another page): the editor shows what is stored now.
+        // Otherwise what the GM is typing there stays
+        var stored = regions.FirstOrDefault(r => r.Id == selected.Id);
+        if (stored == null)
             selectedRegion = null;
+        else if (before.FirstOrDefault(r => r.Id == selected.Id) is not { } old || MapRegionJson.Serialize(old) != MapRegionJson.Serialize(stored))
+            selectedRegion = MapRegionJson.Copy(stored);
     }
 
     private async Task PushRegionsAsync()
@@ -93,7 +101,7 @@ public partial class LibraryMapCanvas
     /// <summary>Shows a region on the map, with the region editor open on it (from the setup screen).</summary>
     public async Task ShowRegionAsync(Guid id)
     {
-        if (Disabled || busy)
+        if (Disabled || Held || busy)
             return;
         await SetToolAsync("region-select");
         await SelectRegionAsync(id);

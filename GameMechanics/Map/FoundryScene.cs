@@ -409,25 +409,32 @@ public sealed class FoundryScene
         {
             foreach (var behavior in behaviorList.EnumerateArray())
             {
-                if (behavior.ValueKind != JsonValueKind.Object
-                    || MapImporting.String(behavior, "type") != "modifyMovementCost"
-                    || behavior.TryGetProperty("disabled", out var disabled) && disabled.ValueKind == JsonValueKind.True
-                    || !behavior.TryGetProperty("system", out var system) || system.ValueKind != JsonValueKind.Object
-                    || !system.TryGetProperty("difficulties", out var difficulties) || difficulties.ValueKind != JsonValueKind.Object
-                    || !difficulties.TryGetProperty("walk", out var walk))
-                {
+                if (!IsWalkCost(behavior, out var walk))
                     leftOut++;
-                    continue;
-                }
-                if (walk.ValueKind == JsonValueKind.Null)
-                    impassable = true;
-                else if (MapImporting.Number(walk) is { } number && number >= 0)
+                else if (walk is { } number)
                     cost *= number;
                 else
-                    leftOut++;
+                    impassable = true;
             }
         }
         return (cost > 1 || impassable ? MapTerrain.Difficult : MapTerrain.Normal, impassable, leftOut);
+    }
+
+    // Whether the import reads a behavior: a movement cost that is on and says what walking costs (null: it can't be walked)
+    private static bool IsWalkCost(JsonElement behavior, out double? cost)
+    {
+        cost = null;
+        if (behavior.ValueKind != JsonValueKind.Object
+            || MapImporting.String(behavior, "type") != "modifyMovementCost"
+            || behavior.TryGetProperty("disabled", out var disabled) && disabled.ValueKind == JsonValueKind.True
+            || !behavior.TryGetProperty("system", out var system) || system.ValueKind != JsonValueKind.Object
+            || !system.TryGetProperty("difficulties", out var difficulties) || difficulties.ValueKind != JsonValueKind.Object
+            || !difficulties.TryGetProperty("walk", out var walk))
+            return false;
+        if (walk.ValueKind == JsonValueKind.Null)
+            return true;
+        cost = MapImporting.Number(walk);
+        return cost >= 0;
     }
 
     private static int ArrayCount(JsonElement parent, string name) =>
@@ -444,7 +451,7 @@ public sealed class FoundryScene
         var says = new MapRegionFileDto { Terrain = terrain };
         if (region.TryGetProperty("behaviors", out var behaviors) && behaviors.ValueKind == JsonValueKind.Array)
         {
-            foreach (var behavior in behaviors.EnumerateArray().Where(b => MapImporting.String(b, "type") != "modifyMovementCost").Take(MaxBehaviorsNamed))
+            foreach (var behavior in behaviors.EnumerateArray().Where(b => !IsWalkCost(b, out _)).Take(MaxBehaviorsNamed))
             {
                 var name = Said(MapImporting.String(behavior, "name")) ?? Said(MapImporting.String(behavior, "type"));
                 if (name == null)

@@ -52,7 +52,7 @@
     @if (!Disabled && activeTool is "wall-draw" or "wall-select")
     {
         <WallEditorPanel Tool="@activeTool" @bind-DrawKind="drawKind" Snap="snap" SnapChanged="SetSnapAsync" OnFinish="FinishWallAsync"
-                         Selected="selectedWall" OnApply="ApplyAsync" OnDelete="DeleteAsync" OnClose="CloseWallAsync" Busy="busy" />
+                         Selected="selectedWall" OnApply="ApplyAsync" OnDelete="DeleteAsync" OnClose="CloseWallAsync" Busy="busy || Held" />
     }
     @if (!Disabled && activeTool == "wall-draw" && view?.Layers?.Any(l => MapLayers.HoldsWalls(l.Kind) && l.Kind != MapLayerKind.Walls) == true)
     {
@@ -72,7 +72,7 @@
     @if (!Disabled && activeTool == "layer-edit" && view != null)
     {
         @* Stage 6: the map's layers, pictures and the GM's notes *@
-        <MapLayerPanel @ref="layerPanel" Layers="view.Layers" Overlays="view.Overlays" Notes="view.Notes" Busy="busy"
+        <MapLayerPanel @ref="layerPanel" Layers="view.Layers" Overlays="view.Overlays" Notes="view.Notes" Busy="busy || Held"
                        Apply="ApplyLayerChangeAsync" @bind-NewLayerId="placeLayerId" @bind-PlaceMode="placeMode" @bind-PlaceMode:after="PushLayerOptionsAsync"
                        @bind-SelectedOverlayId="selectedOverlayId" @bind-SelectedOverlayId:after="PushLayerOptionsAsync"
                        @bind-SelectedNoteId="selectedNoteId" @bind-SelectedNoteId:after="PushLayerOptionsAsync" />
@@ -81,7 +81,7 @@
     @if (!Disabled && activeTool == "light-edit" && view != null)
     {
         @* Stage 12: the Light tool *@
-        <LightEditorPanel @ref="lightPanel" Lights="view.Lights" Layers="view.Layers" Selected="selectedLight" Busy="busy"
+        <LightEditorPanel @ref="lightPanel" Lights="view.Lights" Layers="view.Layers" Selected="selectedLight" Busy="busy || Held"
                           OnApply="ApplyLightAsync" OnDelete="DeleteLightAsync" OnClose="CloseLightAsync" OnSwitch="SwitchLightAsync"
                           OnPick="id => SelectLightAsync(id)" />
     }
@@ -90,7 +90,7 @@
         <RegionEditorPanel Tool="@activeTool" DrawShape="regionShape" DrawShapeChanged="SetRegionShapeAsync" Snap="snap" SnapChanged="SetSnapAsync"
                            OnFinish="FinishRegionAsync" Regions="regions" Layers="regionLayers" Doors="MapDoors" Lights="MapLights" Selected="selectedRegion"
                            OnSelect="id => SelectRegionAsync(id)" OnApply="ApplyRegionAsync" OnDelete="DeleteRegionAsync"
-                           OnClose="CloseRegionAsync" Busy="busy" />
+                           OnClose="CloseRegionAsync" Busy="busy || Held" />
     }
 
     <div @ref="host" class="threa-map-host" style="height: @Height;" data-testid="map-canvas-host"></div>
@@ -103,6 +103,10 @@
     /// <summary>The wall tools are off (the page has unsaved changes to the map).</summary>
     [Parameter]
     public bool Disabled { get; set; }
+
+    /// <summary>The page is saving the map some other way: no change is made here until it's done.</summary>
+    [Parameter]
+    public bool Held { get; set; }
 
     [Parameter]
     public string Height { get; set; } = "60vh";
@@ -335,6 +339,11 @@
 
     private async Task<bool> RunAsync(Func<Task> command, string failed)
     {
+        if (Held)
+        {
+            error = $"{failed}: the map is being saved. Try again.";
+            return false;
+        }
         busy = true;
         error = null;
         await OnBusyChanged.InvokeAsync(true);
@@ -424,6 +433,8 @@
     {
         if (Disabled)
             return "Save or discard the map's other changes first.";
+        if (Held)
+            return "The map is being saved. Try again.";
         busy = true;
         await OnBusyChanged.InvokeAsync(true);
         try

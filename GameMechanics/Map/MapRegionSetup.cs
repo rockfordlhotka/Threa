@@ -87,6 +87,15 @@ public sealed class RegionSetupSettings
     public bool HasEffect => Action is RegionSetupAction.Effect or RegionSetupAction.EffectAndDamage;
     public bool HasDamage => Action is RegionSetupAction.Damage or RegionSetupAction.EffectAndDamage;
 
+    /// <summary>Takes the template <see cref="EffectName"/> names when it isn't chosen yet and there is exactly one now.</summary>
+    public void LookUpEffect(IReadOnlyList<RegionSetupEffect> effects)
+    {
+        if (EffectTemplateId != null || RegionSetupEffects.Find(EffectName, effects) is not [var one])
+            return;
+        EffectTemplateId = one.Id;
+        EffectName = one.Name;
+    }
+
     /// <summary>What still has to be chosen, for the user; null when nothing does.</summary>
     public string? Missing(IReadOnlyList<RegionSetupEffect> effects)
     {
@@ -209,11 +218,7 @@ public sealed class RegionSetupRow
         if (effect)
         {
             Settings.EffectName = file.Effect;
-            if (RegionSetupEffects.Find(file.Effect, effects) is [var one])
-            {
-                Settings.EffectTemplateId = one.Id;
-                Settings.EffectName = one.Name;
-            }
+            Settings.LookUpEffect(effects);
         }
         if (file.DamageSV != null)
         {
@@ -239,6 +244,24 @@ public sealed class RegionSetupRow
 
     /// <summary>Its triggers do more than the screen shows: only its terrain is changed here.</summary>
     public bool HasOwnTriggers => _stored == null;
+
+    /// <summary>What its stored trigger is set to that the screen doesn't change, for the user; null when nothing is.</summary>
+    public string? TriggerNote
+    {
+        get
+        {
+            if (HasOwnTriggers || Settings.Action == RegionSetupAction.Nothing || Region.Triggers is not [var trigger])
+                return null;
+            var says = new List<string>();
+            if (!trigger.Armed)
+                says.Add("switched off");
+            if (trigger.OnceOnly)
+                says.Add("once only");
+            if (trigger.Who != MapTriggerWho.Anyone)
+                says.Add(trigger.Who == MapTriggerWho.PcsOnly ? "player characters only" : "NPCs only");
+            return says.Count == 0 ? null : $"Set in the region editor, and kept: {string.Join(", ", says)}.";
+        }
+    }
 
     public bool TriggersChanged => _stored != null && !Settings.Same(_stored);
     public bool IsChanged => Terrain != Region.Terrain || TriggersChanged;
