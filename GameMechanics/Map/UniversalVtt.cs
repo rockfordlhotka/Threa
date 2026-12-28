@@ -159,6 +159,7 @@ public static class UniversalVtt
             OffsetY = 0,
             MetersPerSquare = document.Grid?.MetersPerSquare is > 0 ? document.Grid.MetersPerSquare : new MapGridDto().MetersPerSquare
         };
+        document.GridFromFile = true;
         document.BakedLighting = file.BakedLighting;
         if (file.AmbientLight is { } ambient && AmbientFromHex(ambient) is { } level)
             document.AmbientLight = level;

@@ -53,6 +53,11 @@ public class MapDocumentDto
 {
     public MapGridDto Grid { get; set; } = new();
 
+    /// <summary>The grid came from a map file (Universal VTT or a Foundry VTT scene), so it seldom needs lining
+    /// up by hand. False once the image is replaced by another one, and for a map imported before this was kept:
+    /// <c>MapEdit.IsImported</c> reads both.</summary>
+    public bool GridFromFile { get; set; }
+
     /// <summary>Scene light where no light reaches: 0 dark .. 1 daylight.</summary>
     public double AmbientLight { get; set; } = 1.0;
 

@@ -303,6 +303,7 @@ public class UniversalVttTests : TestBase
         var stored = await MapDal.GetMapAsync(result.MapId!.Value);
         Assert.AreEqual(Gm, stored.OwnerPlayerId);
         Assert.AreEqual("Chirfa level 1", stored.Name);
+        Assert.IsTrue(stored.Document.GridFromFile);
         Assert.AreEqual(8, stored.Document.Walls.Count);
         var map = await MapPortal.FetchAsync(result.MapId.Value);
         Assert.AreEqual(400, map.BackgroundPixelWidth);

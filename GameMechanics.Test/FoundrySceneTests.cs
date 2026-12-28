@@ -1470,6 +1470,63 @@ public class FoundrySceneTests : TestBase
     }
 
     [TestMethod]
+    public async Task ImportFoundryAsync_PlainImageMap_IsImportedFromThenOn()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+        var map = await MapPortal.CreateAsync();
+        map.Name = "Plain";
+        map = await map.SaveAsync();
+        Assert.IsFalse((await MapPortal.FetchAsync(map.Id)).IsImported, "a map made here has its own grid");
+
+        // Nothing but the grid: no wall, light or region marks the map as imported
+        var bare = Scene(overrides: new { walls = Array.Empty<object>(), lights = Array.Empty<object>(), regions = Array.Empty<object>() });
+        var result = await Import.ImportFoundryAsync(StreamOf(bare), () => Png(3600, 2900), map.Id, null, null);
+
+        Assert.IsTrue(result.Success, result.Error);
+        var imported = await MapPortal.FetchAsync(map.Id);
+        Assert.IsTrue(imported.IsImported);
+        imported.Name = "Renamed";
+        imported = await imported.SaveAsync();
+        Assert.IsTrue((await MapPortal.FetchAsync(map.Id)).IsImported, "a save keeps it");
+
+        // Another image is lined up by hand, as on a map made here
+        var upload = await Services!.GetRequiredService<MapImageService>().UploadAsync(Png(800, 600));
+        imported = await MapPortal.FetchAsync(map.Id);
+        imported.SetBackgroundImage(upload.Image!.Id, 800, 600);
+        imported = await imported.SaveAsync();
+        Assert.IsFalse((await MapPortal.FetchAsync(map.Id)).IsImported);
+    }
+
+    [TestMethod]
+    public async Task FetchAsync_MapImportedBeforeTheGridWasMarked_IsImported()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+        var result = await Import.ImportFoundryAsync(StreamOf(Scene()), () => Png(3600, 2900), null, null, null);
+        var stored = await MapDal.GetMapAsync(result.MapId!.Value);
+        stored.Document.GridFromFile = false;
+        await MapDal.SaveMapAsync(stored);
+
+        Assert.IsTrue((await MapPortal.FetchAsync(stored.Id)).IsImported);
+    }
+
+    [TestMethod]
+    public async Task HasGridSizingError_OnlyForTheBoxesThatLineTheGridUp()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+        var map = await MapPortal.CreateAsync();
+        map.MetersPerSquare = 0;
+        Assert.IsFalse(map.IsValid);
+        Assert.IsFalse(map.HasGridSizingError, "no name and no scale aren't the sizing boxes'");
+
+        map.PixelsPerSquare = 1;
+
+        Assert.IsTrue(map.HasGridSizingError);
+    }
+
+    [TestMethod]
     public async Task ImportFoundryAsync_IntoMap_KeepsWallsDrawnInThreaAndBumpsVersion()
     {
         Init();

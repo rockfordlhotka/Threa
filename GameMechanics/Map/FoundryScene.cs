@@ -538,6 +538,7 @@ public sealed class FoundryScene
                 ? document.Grid.MetersPerSquare
                 : scaleFromScene ?? new MapGridDto().MetersPerSquare
         };
+        document.GridFromFile = true;
         // A re-import keeps the map's ambient light, and so does an import into a map where the GM set
         // one: the summary tells the GM to lower it when the scene's global light was off, and
         // importing again (for the image) must not undo that

@@ -175,6 +175,21 @@ public class MapEdit : BusinessBase<MapEdit>
         private set => LoadProperty(BackgroundPixelHeightProperty, value);
     }
 
+    public static readonly PropertyInfo<bool> IsImportedProperty = RegisterProperty<bool>(nameof(IsImported));
+    /// <summary>Whether a map file was imported into this map, which set its grid: the setup page keeps the
+    /// grid's sizing boxes out of the way then.</summary>
+    public bool IsImported
+    {
+        get => GetProperty(IsImportedProperty);
+        private set => LoadProperty(IsImportedProperty, value);
+    }
+
+    /// <summary>Whether a value that lines the grid up on the image (its scale, offset or size) breaks a
+    /// rule, so the map can't be saved until it is changed.</summary>
+    public bool HasGridSizingError =>
+        BrokenRulesCollection.Any(r => r.Severity == Csla.Rules.RuleSeverity.Error
+            && r.Property is nameof(PixelsPerSquare) or nameof(OffsetX) or nameof(OffsetY) or nameof(WidthSquares) or nameof(HeightSquares));
+
     /// <summary>
     /// Puts a stored image (from <see cref="MapImageService.UploadAsync"/>) on the Background
     /// layer, and sizes the grid to cover it (<see cref="FitGridToImage"/>).
@@ -286,6 +301,8 @@ public class MapEdit : BusinessBase<MapEdit>
             MetersPerSquare = doc.Grid.MetersPerSquare;
             AmbientLight = doc.AmbientLight;
             BakedLighting = doc.BakedLighting;
+            // Maps imported before GridFromFile was kept are known by what the file put on them
+            IsImported = doc.GridFromFile || doc.Walls.Any(w => w.Imported) || doc.Lights.Any(l => l.Imported) || doc.Regions.Any(r => r.Imported);
             // An image row deleted since leaves no background
             BackgroundImageId = image?.Id;
             BackgroundPixelWidth = image?.Width ?? 0;
@@ -421,6 +438,9 @@ public class MapEdit : BusinessBase<MapEdit>
             || stored.PixelsPerSquare != PixelsPerSquare
             || stored.OffsetX != OffsetX
             || stored.OffsetY != OffsetY;
+        // The file's grid was made for the image this one replaces
+        if (stored != null && stored.ImageId != imageId)
+            doc.GridFromFile = false;
         var (x, y, width, height) = BackgroundPlacement;
         background.ImageId = imageId;
         background.X = recomputed ? x : stored!.X;
