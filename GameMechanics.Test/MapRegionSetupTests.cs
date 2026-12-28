@@ -442,6 +442,88 @@ public class MapRegionSetupTests : TestBase
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SuggestedDamage_ChangedByTheGm_StaysAfterAReimport(bool inTheRegionEditor)
+    {
+        var mapId = await SetupMapAsync(Spikes);
+        var row = new RegionSetupRow((await RegionsAsync(mapId)).Single(), []);
+        Assert.AreEqual(4, row.Settings.DamageSV);
+        if (!inTheRegionEditor)
+        {
+            row.Settings.DamageSV = 9;
+            row.Settings.DamageType = "Energy";
+        }
+        await SaveAsync(mapId, row.ToChoice());
+        if (inTheRegionEditor)
+        {
+            var region = (await RegionsAsync(mapId)).Single();
+            region.Triggers[0].DamageSV = 9;
+            region.Triggers[0].DamageType = "Energy";
+            await Portal<MapRegionEditor>().ExecuteAsync(mapId, MapRegionJson.Serialize(region));
+        }
+
+        var doc = (await MapDal.GetMapAsync(mapId)).Document;
+        // The same file, then one that suggests something else
+        foreach (var file in new[] { Spikes, Spikes.Replace("4", "6") })
+        {
+            Document(Scene(file), doc);
+
+            var trigger = doc.Regions.Single().Triggers.Single();
+            Assert.AreEqual(9, trigger.DamageSV);
+            Assert.AreEqual("Energy", trigger.DamageType);
+            var again = new RegionSetupRow(doc.Regions.Single(), []);
+            Assert.AreEqual(9, again.Settings.DamageSV);
+            Assert.IsFalse(again.IsChanged);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SuggestedDamage_TakenOffByTheGm_StaysOffAfterReimports(bool inTheRegionEditor)
+    {
+        var mapId = await SetupMapAsync(Spikes);
+        var row = new RegionSetupRow((await RegionsAsync(mapId)).Single(), []);
+        if (!inTheRegionEditor)
+            row.Settings.Action = RegionSetupAction.Nothing;
+        await SaveAsync(mapId, row.ToChoice());
+        if (inTheRegionEditor)
+        {
+            var region = (await RegionsAsync(mapId)).Single();
+            region.Triggers.Clear();
+            await Portal<MapRegionEditor>().ExecuteAsync(mapId, MapRegionJson.Serialize(region));
+        }
+
+        var doc = (await MapDal.GetMapAsync(mapId)).Document;
+        Document(Scene(Spikes), doc);
+        Assert.IsFalse(RegionSetupRow.NeedsSetup(doc.Regions.Single()));
+
+        // Files that suggest something else: offered with the file's words, but one Save doesn't put it back
+        foreach (var sv in new[] { "6", "7" })
+        {
+            Document(Scene(Spikes.Replace("4", sv)), doc);
+            var again = new RegionSetupRow(doc.Regions.Single(), []);
+            Assert.IsTrue(again.IsWaiting);
+            Assert.IsFalse(again.IsSuggested);
+            Assert.AreEqual(RegionSetupAction.Nothing, again.Settings.Action);
+            Assert.IsFalse(again.IsChanged);
+            StringAssert.Contains(string.Join("; ", RegionSetupRow.FileSays(again.Region)), $"damage: SV {sv}");
+        }
+    }
+
+    [TestMethod]
+    public void Reimport_FirstSuggestionForARegionLeftAlone_IsFilledIn()
+    {
+        var doc = Document(Scene(Plain));
+        MapRegionChanges.Update(doc, MapRegionJson.Copy(doc.Regions.Single()), isScene: false);
+
+        Document(Scene("""  "name":"Ledge","flags":{"threa":{"damage":{"sv":4}}} """), doc);
+
+        Assert.IsTrue(new RegionSetupRow(doc.Regions.Single(), []).IsSuggested);
+    }
+
+    [TestMethod]
     public async Task Save_OnlyTheOwnerOrAnAdministrator()
     {
         var mapId = await SetupMapAsync(Plain);

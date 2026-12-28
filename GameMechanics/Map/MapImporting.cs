@@ -270,21 +270,23 @@ internal static class MapImporting
     /// <summary>
     /// What the file says about a region just placed (its own copy: several shapes share one Foundry region). It
     /// waits for the GM to set it up unless it replaces <paramref name="old"/>, which the GM set up, and the file
-    /// still says the same; one imported before this was kept counts as set up when it has triggers.
+    /// still says the same; one imported before this was kept counts as set up when it has triggers. A suggestion the
+    /// GM took off stays declined, whatever the file suggests now.
     /// </summary>
     internal static MapRegionFileDto? FileSays(MapRegionFileDto? says, MapRegionDto? old)
     {
         if (says == null)
             return null;
-        string Key(MapRegionFileDto file, bool setUp) => JsonSerializer.Serialize(new MapRegionFileDto
+        string Key(MapRegionFileDto file, bool setUp, bool declined = false) => JsonSerializer.Serialize(new MapRegionFileDto
         {
             Terrain = file.Terrain, Behaviors = [.. file.Behaviors], Effect = file.Effect, DamageSV = file.DamageSV,
-            DamageType = file.DamageType, DamageLocation = file.DamageLocation, Notes = file.Notes, SetUp = setUp
+            DamageType = file.DamageType, DamageLocation = file.DamageLocation, Notes = file.Notes, SetUp = setUp, Declined = declined
         });
         var setUp = old != null && (old.File is { } before
             ? before.SetUp && Key(before, false) == Key(says, false)
             : old.Triggers.Count > 0);
-        return JsonSerializer.Deserialize<MapRegionFileDto>(Key(says, setUp));
+        var declined = old is { Triggers.Count: 0, File: { } was } && (was.Declined || was.SetUp && (was.Effect != null || was.DamageSV != null));
+        return JsonSerializer.Deserialize<MapRegionFileDto>(Key(says, setUp, declined));
     }
 
     // A region's shape to a thousandth: its kind, its points and its radius, for matching an

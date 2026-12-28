@@ -210,6 +210,10 @@ and whether the GM is asked first (the default). Rows can be selected and given 
 - Saving a region here, or in the region editor, marks it set up (`File.SetUp`). A re-import keeps that and the
   region's triggers while the shape is the same and the file says the same about it, so the screen lists only new and changed regions
   the second time ("Show regions already set up" lists all). Closing the screen changes nothing.
+- The GM's word is the last one (Rocky 2026-12-28): what a file suggests, damage included, can be changed or taken off
+  on the screen before saving and in the region editor afterwards, and a re-import keeps either. When the file suggests
+  something else by then, the row shows the file's new values beside what the GM set; a suggestion the GM took off
+  isn't filled in again (`MapRegionFileDto.Declined`).
 - A scene already at a table isn't changed: it has its own regions.
 
 **Built (Foundry zip):** `FoundryZip` copies the picked zip to a temporary file (at most 100 MB,

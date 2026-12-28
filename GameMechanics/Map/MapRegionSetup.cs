@@ -195,8 +195,8 @@ public sealed class RegionSetupChoice
 
 /// <summary>
 /// One region on the setup screen: what is stored, and what the GM chooses. It opens filled in with what the
-/// file suggests when the region is waiting to be set up and does nothing yet; nothing is stored until the
-/// GM saves.
+/// file suggests when the region is waiting to be set up and does nothing yet, unless the GM took an earlier
+/// suggestion off; nothing is stored until the GM saves.
 /// </summary>
 public sealed class RegionSetupRow
 {
@@ -208,7 +208,7 @@ public sealed class RegionSetupRow
         Terrain = region.Terrain;
         _stored = RegionSetupSettings.From(region.Triggers);
         Settings = _stored?.Copy() ?? new RegionSetupSettings();
-        if (!IsWaiting || region.Triggers.Count > 0 || region.File is not { } file)
+        if (!IsWaiting || region.Triggers.Count > 0 || region.File is not { Declined: false } file)
             return;
         var effect = !string.IsNullOrWhiteSpace(file.Effect);
         if (!effect && file.DamageSV == null)

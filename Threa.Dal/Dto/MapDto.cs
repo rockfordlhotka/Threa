@@ -372,6 +372,9 @@ public class MapRegionFileDto
 
     /// <summary>The GM has set the region up (or edited it) since the file said this.</summary>
     public bool SetUp { get; set; }
+
+    /// <summary>The GM took off what an earlier import of the file suggested: what it suggests now isn't filled in.</summary>
+    public bool Declined { get; set; }
 }
 
 /// <summary>What a region drawn by a power on a place came from (design/POWERS.md "Built (stage 7)").</summary>
