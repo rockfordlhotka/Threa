@@ -40,6 +40,12 @@
     <div class="alert alert-@(messageIsError ? "danger" : "success")" data-testid="map-message">@message</div>
 }
 
+@if (!loadFailed && RenderModeProvider.GetRenderMode(this).IsInteractive())
+{
+    <RegionSetupPanel @ref="regionSetup" MapId="Id" Disabled="@(wallsBusy || uploading || (vm.Model?.IsDirty ?? false))"
+                      OnChanged="RegionsSetUpAsync" OnBusyChanged="busy => wallsBusy = busy" OnShow="ShowRegionAsync" />
+}
+
 @if (vm.Model == null)
 {
     <div class="card">
@@ -357,6 +363,7 @@ else
         if (result.Summary is { } summary)
         {
             await ReloadAsync();
+            await ReloadRegionSetupAsync();
             message = summary.Describe();
             messageIsError = false;
         }
@@ -498,7 +505,23 @@ else
             return;
         }
         await FetchMapAsync();
+        await ReloadRegionSetupAsync();
     }
+
+    // The screen that sets up the regions a file brought (above the settings)
+    private RegionSetupPanel? regionSetup;
+
+    private Task ReloadRegionSetupAsync() => regionSetup?.ReloadAsync() ?? Task.CompletedTask;
+
+    // The regions were set up: the map was saved, so it and the canvas are read again
+    private async Task RegionsSetUpAsync()
+    {
+        await FetchMapAsync();
+        if (wallCanvas != null)
+            await wallCanvas.ReloadAsync();
+    }
+
+    private Task ShowRegionAsync(Guid regionId) => wallCanvas?.ShowRegionAsync(regionId) ?? Task.CompletedTask;
 
     private async Task UploadAsync(InputFileChangeEventArgs e)
     {

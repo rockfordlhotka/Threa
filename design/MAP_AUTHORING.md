@@ -175,9 +175,9 @@ each level the other's name ("Stairs down to crypt"). The GM links them with a t
 
 ## Marking Meaning in the File
 
-**Partly built.** The import reads Foundry's Modify Movement Cost behavior (item 1) and counts the behaviors it
-doesn't read as left out; `flags.threa` (item 2) is still proposed. Files may carry both already: they do no
-harm, and a later import can read them.
+**Partly built.** The import reads Foundry's Modify Movement Cost behavior (item 1). Of `flags.threa` (item 2) it
+reads a region's `effect`, `damage` and `notes`, and shows them to the GM on the "Set up regions" screen; the other
+keys are still proposed. Files may carry them already: they do no harm, and a later import can read them.
 
 1. **Use Foundry's own data where it exists.** Difficult ground is Foundry's Modify Movement Cost behavior on
    the region ([#445](https://github.com/rockfordlhotka/Threa/issues/445)). The import reads its `walk`
@@ -197,7 +197,8 @@ harm, and a later import can read them.
 | Region | `darkness` | `true`: magical darkness |
 | Region | `noticeTV` | Number: what a Search has to beat to find it |
 | Region | `effect` | The **name** of an effect template to put on whoever enters: see below |
-| Region | `notes` | Text for the GM |
+| Region | `damage` | Damage to whoever enters: see below |
+| Region | `notes` | Text for the GM, shown on the "Set up regions" screen |
 | Wall | `isObject` | `true`: an object's outline, which can give cover |
 | Wall | `cover` | `"half"` or `"threeQuarters"` |
 | Wall | `noticeTV` | Number, for a secret door |
@@ -212,8 +213,8 @@ Add a key only for something Threa's map already has. Never put meaning in a reg
 
 ### Naming an effect
 
-`effect` is a suggestion for the GM, who confirms it on the import's region screen
-([#448](https://github.com/rockfordlhotka/Threa/issues/448)). Nothing takes effect without that.
+`effect` is a suggestion for the GM, who confirms it on the map's setup page ("Set up regions", offered when an
+import brought regions). Nothing takes effect without that.
 
 ```json
 { "name": "Coolant leak", "flags": { "threa": { "effect": "Poisoned", "notes": "Until the valve is shut" } } }
@@ -233,9 +234,22 @@ Add a key only for something Threa's map already has. Never put meaning in a reg
   copy of the starter spells' templates (`Terror`, `Cloud kill`, ...) may be there too, but a GM can delete those.
 - **Don't invent a name** and expect it to work. If nothing fits, leave `effect` out and say what should happen in
   `notes`; the GM picks or makes a template.
-- One effect a region. For a trap that does damage, an alarm, a door that shuts or a fall to another level, use
-  `notes`: whether the file can carry damage is still to be decided (#448).
-- Say in the hand-over which regions name an effect. Until the screen is built, the GM sets each by hand.
+- One effect a region, with or without `damage`. For an alarm, a door that shuts or a fall to another level, use
+  `notes`.
+- Say in the hand-over which regions name an effect or damage.
+
+### Suggesting damage
+
+`damage` is a suggestion too, confirmed the same way:
+
+```json
+{ "name": "Spike pit", "flags": { "threa": { "damage": { "sv": 4, "type": "Piercing", "location": "LeftLeg" } } } }
+```
+
+- `sv`: a whole number from 1 to 30. Without one the rest is ignored.
+- `type`: `Bashing` (when left out), `Cutting`, `Piercing`, `Projectile` or `Energy`.
+- `location`: `Torso` (when left out), `Head`, `LeftArm`, `RightArm`, `LeftLeg` or `RightLeg`.
+- Case doesn't matter. The GM is asked to pick when a type or location isn't one of these.
 
 ## What the GM Sets After Importing
 

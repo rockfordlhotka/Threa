@@ -17,7 +17,7 @@
 @inject RenderModeProvider RenderModeProvider
 @inject ILogger<LibraryMapCanvas> Logger
 
-<div data-testid="library-map-canvas">
+<div @ref="root" tabindex="-1" style="outline: none" data-testid="library-map-canvas">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
         <div class="btn-group btn-group-sm" role="group" aria-label="Wall tools">
             @foreach (var (tool, icon, label) in Tools)
@@ -135,6 +135,7 @@
     private Guid? selectedOverlayId;
     private Guid? selectedNoteId;
 
+    private ElementReference root;
     private ElementReference host;
     private IJSObjectReference? module;
     private IJSObjectReference? map;

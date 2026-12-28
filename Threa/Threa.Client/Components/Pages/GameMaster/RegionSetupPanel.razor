@@ -1,0 +1,358 @@
+@* "Set up regions" on a map's setup page (design/BATTLE_MAP.md "Built (region setup)"): the regions a map file
+   brought, a row each, with what the file says about it and what it does in Threa. Offered while there are
+   some the GM hasn't set up, and there to open again afterwards. Nothing is stored until Save, a
+   MapRegionSetup command on the stored map. *@
+
+@using GameMechanics
+@using GameMechanics.Map
+@using Microsoft.Extensions.Logging
+@using Threa.Client.Components.Shared
+@using Threa.Dal.Dto
+@using Threa.Services
+
+@inject IDataPortal<LibraryMapRegions> RegionsPortal
+@inject IDataPortal<EffectTemplateList> TemplatePortal
+@inject IDataPortal<MapRegionSetup> SetupPortal
+@inject Radzen.DialogService DialogService
+@inject ILogger<RegionSetupPanel> Logger
+
+@if (rows.Count > 0 && !open)
+{
+    @if (Waiting > 0)
+    {
+        <div class="alert alert-info d-flex flex-wrap align-items-center gap-2" data-testid="region-setup-offer">
+            <span class="flex-grow-1">
+                @(Waiting == 1 ? "1 region from the map file isn't set up yet" : $"{Waiting} regions from the map file aren't set up yet"):
+                say what each one does, or leave them as they are.
+            </span>
+            <button type="button" class="btn btn-sm btn-primary" @onclick="OpenAsync" data-testid="region-setup-open">Set up regions</button>
+        </div>
+    }
+    else
+    {
+        <div class="mb-3">
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="OpenAsync" data-testid="region-setup-open">Set up regions</button>
+        </div>
+    }
+}
+@if (notice != null)
+{
+    <div class="alert alert-@(noticeIsError ? "danger" : "success")" data-testid="region-setup-message">@notice</div>
+}
+@if (rows.Count > 0 && open)
+{
+    var shown = Shown;
+    <div class="card mb-3 small" data-testid="region-setup">
+        <div class="card-header d-flex flex-wrap align-items-center gap-3">
+            <strong class="flex-grow-1"><i class="bi bi-pentagon"></i> Set up regions</strong>
+            @if (Waiting > 0 && Waiting < rows.Count)
+            {
+                <div class="form-check mb-0">
+                    <input id="region-setup-all" type="checkbox" class="form-check-input" @bind="showAll" @bind:after="DropHiddenSelection" data-testid="region-setup-show-all" />
+                    <label class="form-check-label" for="region-setup-all">Show regions already set up</label>
+                </div>
+            }
+            <button type="button" class="btn-close btn-sm" aria-label="Close" @onclick="Close" data-testid="region-setup-close"></button>
+        </div>
+        <div class="card-body">
+            <datalist id="@EffectListId">
+                @foreach (var effect in effects)
+                {
+                    <option value="@effect.Label"></option>
+                }
+            </datalist>
+
+            <div class="border rounded p-2 mb-2">
+                <div class="form-check">
+                    <input id="region-setup-select-all" type="checkbox" class="form-check-input" checked="@(shown.All(r => r.Selected))"
+                           @onchange="e => SelectAll((bool)e.Value!)" data-testid="region-setup-select-all" />
+                    <label class="form-check-label" for="region-setup-select-all">
+                        @(Selected.Count == 0 ? "Select regions to give them the same settings" : $"{Selected.Count} selected")
+                    </label>
+                </div>
+                @if (Selected.Count > 0)
+                {
+                    <div class="d-flex flex-wrap align-items-end gap-2 mt-1" data-testid="region-setup-several">
+                        <div>
+                            <label class="form-label mb-0" for="region-setup-several-terrain">Terrain</label>
+                            <select id="region-setup-several-terrain" class="form-select form-select-sm" @bind="severalTerrain" data-testid="setup-several-terrain">
+                                <option value="">Leave as it is</option>
+                                @foreach (var terrain in Enum.GetValues<MapTerrain>())
+                                {
+                                    <option value="@terrain">@terrain</option>
+                                }
+                            </select>
+                        </div>
+                        <RegionSetupFields Id="region-setup-several" Settings="several" @bind-Leave="severalLeave" Effects="effects" EffectListId="@EffectListId" Disabled="busy"
+                                           OnNewEffect="NewEffectAsync" />
+                        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="GiveSelected" disabled="@(busy || severalLeave == true && severalTerrain == null)" data-testid="setup-several-give">
+                            Give to the @(Selected.Count == 1 ? "selected region" : $"{Selected.Count} selected")
+                        </button>
+                    </div>
+                }
+            </div>
+
+            @foreach (var row in shown)
+            {
+                var id = $"region-setup-{row.Region.Id}";
+                var missing = row.Missing(effects);
+                <div @key="row.Region.Id" class="border rounded p-2 mb-2" data-testid="region-setup-row">
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                        <input id="@(id)-select" type="checkbox" class="form-check-input mt-0" @bind="row.Selected" aria-label="@($"Select {row.Region.Name}")" data-testid="setup-select" />
+                        <label for="@(id)-select"><strong>@row.Region.Name</strong></label>
+                        @if (row.IsSuggested)
+                        {
+                            <span class="badge bg-info text-dark" title="Filled in from the map file; Save confirms it" data-testid="setup-suggested">Suggested by the file</span>
+                        }
+                        @if (row.IsChanged)
+                        {
+                            <span class="badge bg-secondary">Not saved yet</span>
+                        }
+                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-auto" @onclick="() => OnShow.InvokeAsync(row.Region.Id)"
+                                disabled="@(Disabled || busy)" title="Shows it on the map below, with the region editor for everything else" data-testid="setup-show">
+                            <i class="bi bi-geo-alt"></i> Show on map and edit
+                        </button>
+                    </div>
+                    @if (RegionSetupRow.FileSays(row.Region) is { Count: > 0 } says)
+                    {
+                        <div class="item-meta mb-1" data-testid="setup-file-says">The file says: @string.Join("; ", says)</div>
+                    }
+                    <div class="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                            <label class="form-label mb-0" for="@(id)-terrain">Terrain</label>
+                            <select id="@(id)-terrain" class="form-select form-select-sm" @bind="row.Terrain" disabled="@busy" data-testid="setup-terrain">
+                                @foreach (var terrain in Enum.GetValues<MapTerrain>())
+                                {
+                                    <option value="@terrain">@terrain</option>
+                                }
+                            </select>
+                        </div>
+                        @if (row.HasOwnTriggers)
+                        {
+                            <span class="item-meta mb-1" data-testid="setup-own-triggers">Its triggers do more than fits here: use the region editor for them.</span>
+                        }
+                        else
+                        {
+                            <RegionSetupFields Id="@id" Settings="row.Settings" Effects="effects" EffectListId="@EffectListId" Disabled="busy"
+                                               OnChanged="row.Touched" OnNewEffect="settings => NewEffectAsync(settings, row)" />
+                        }
+                    </div>
+                    @if (missing != null)
+                    {
+                        <div class="text-danger mt-1" data-testid="setup-missing">@missing</div>
+                    }
+                </div>
+            }
+            @if (Listed.Count > shown.Count)
+            {
+                <p class="item-meta">The first @shown.Count of @Listed.Count regions. Save them to see the next ones.</p>
+            }
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <button type="button" class="btn btn-sm btn-primary" @onclick="SaveAsync" disabled="@(Disabled || busy || ToSave.Count == 0)" data-testid="region-setup-save">Save</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="Close" disabled="@busy">Not now</button>
+                <span class="item-meta">
+                    @if (Disabled)
+                    {
+                        <text>Save or discard the map's other changes first.</text>
+                    }
+                    else
+                    {
+                        @Changes
+                    }
+                </span>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public int MapId { get; set; }
+
+    /// <summary>The page has unsaved changes to the map, or is saving it: nothing is saved here meanwhile.</summary>
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>The regions were saved (the page reads the map again: its version moved on).</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    /// <summary>A save started (true) or finished (false).</summary>
+    [Parameter] public EventCallback<bool> OnBusyChanged { get; set; }
+
+    /// <summary>The GM wants to see a region on the map.</summary>
+    [Parameter] public EventCallback<Guid> OnShow { get; set; }
+
+    private const string EffectListId = "region-setup-effects";
+
+    // As many rows as the page handles at once
+    private const int MaxShown = 50;
+
+    private List<RegionSetupRow> rows = [];
+    private List<RegionSetupEffect> effects = [];
+    private bool open;
+    private bool showAll;
+    private bool busy;
+    private string? notice;
+    private bool noticeIsError;
+
+    // The settings for the selected rows
+    private RegionSetupSettings several = new();
+    private bool? severalLeave = true;
+    private MapTerrain? severalTerrain;
+
+    private int Waiting => rows.Count(r => r.IsWaiting);
+
+    // The regions waiting to be set up; all of them when asked for or when none is waiting
+    private List<RegionSetupRow> Listed => showAll || Waiting == 0 ? rows : rows.Where(r => r.IsWaiting).ToList();
+    private List<RegionSetupRow> Shown => Listed.Take(MaxShown).ToList();
+    private List<RegionSetupRow> Selected => Shown.Where(r => r.Selected).ToList();
+
+    // What Save stores: what the GM (or a suggestion) changed, and that the rest were looked at. A row that still
+    // needs a choice is left out
+    private List<RegionSetupRow> ToSave => Shown.Where(r => (r.IsChanged || r.IsWaiting) && r.Missing(effects) == null).ToList();
+
+    private string Changes
+    {
+        get
+        {
+            var changed = ToSave.Count(r => r.IsChanged);
+            var missing = Shown.Count(r => r.Missing(effects) != null);
+            return (changed == 0 ? "No region changes." : $"{changed} region{(changed == 1 ? " changes" : "s change")}.")
+                + (missing == 0 ? "" : $" {missing} still need{(missing == 1 ? "s" : "")} a choice and won't be saved.")
+                + (ToSave.Count > changed ? " The others stay as they are and aren't offered again." : "");
+        }
+    }
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    /// <summary>Reads the regions again (after an import or an edit on the map). What the GM chose here for a region
+    /// that is still as it was is kept.</summary>
+    public async Task ReloadAsync()
+    {
+        try
+        {
+            // The effects first: a row looks its suggestion up in them
+            if (open)
+                await LoadEffectsAsync();
+            var regions = (await RegionsPortal.FetchAsync(MapId)).Regions().Where(r => r.Imported).ToList();
+            var before = rows.ToDictionary(r => r.Region.Id);
+            rows = regions.Select(r => before.TryGetValue(r.Id, out var row) && MapRegionJson.Serialize(row.Region) == MapRegionJson.Serialize(r)
+                ? row : new RegionSetupRow(r, effects)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading map {MapId}'s regions to set up failed", MapId);
+            ShowNotice($"The regions couldn't be loaded: {UserErrors.Describe(ex)}", isError: true);
+        }
+        StateHasChanged();
+    }
+
+    private async Task LoadEffectsAsync() =>
+        effects = RegionSetupEffects.Choices((await TemplatePortal.FetchAsync()).Select(t => (t.Id, t.Name, t.Description)));
+
+    private async Task OpenAsync()
+    {
+        notice = null;
+        // Fresh rows, with the effects there are now
+        rows = [];
+        open = true;
+        await ReloadAsync();
+    }
+
+    // Nothing was stored, so there is nothing to undo
+    private void Close()
+    {
+        open = false;
+        showAll = false;
+        notice = null;
+        several = new();
+        severalLeave = true;
+        severalTerrain = null;
+    }
+
+    private void SelectAll(bool selected)
+    {
+        foreach (var row in Shown)
+            row.Selected = selected;
+    }
+
+    private void DropHiddenSelection()
+    {
+        foreach (var row in rows.Except(Shown))
+            row.Selected = false;
+    }
+
+    private void GiveSelected()
+    {
+        foreach (var row in Selected)
+        {
+            row.Give(severalTerrain, severalLeave == true ? null : several);
+            row.Selected = false;
+        }
+    }
+
+    private Task NewEffectAsync(RegionSetupSettings settings) => NewEffectAsync(settings, null);
+
+    private async Task NewEffectAsync(RegionSetupSettings settings, RegionSetupRow? row)
+    {
+        var result = await DialogService.OpenAsync<EffectTemplateEditModal>("New Effect Template", null,
+            new Radzen.DialogOptions { Width = "720px", CloseDialogOnOverlayClick = false });
+        if (result is not EffectTemplateEditModal.Saved saved)
+            return;
+        settings.EffectTemplateId = saved.Id;
+        settings.EffectName = saved.Name;
+        row?.Touched();
+        await TryLoadEffectsAsync();
+    }
+
+    private async Task TryLoadEffectsAsync()
+    {
+        try
+        {
+            await LoadEffectsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Loading effect templates to set up regions failed");
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        var saving = ToSave;
+        if (busy || Disabled || saving.Count == 0)
+            return;
+        busy = true;
+        notice = null;
+        await OnBusyChanged.InvokeAsync(true);
+        try
+        {
+            var changed = saving.Count(r => r.IsChanged);
+            await SetupPortal.ExecuteAsync(MapId, MapRegionSetup.ToJson(saving.Select(r => r.ToChoice())));
+            await OnChanged.InvokeAsync();
+            await ReloadAsync();
+            ShowNotice(changed == 0 ? "The regions stay as they are." : $"Set up {changed} region{(changed == 1 ? "" : "s")}.", isError: false);
+            if (Waiting == 0)
+                open = showAll = false;
+        }
+        catch (Exception ex)
+        {
+            ShowNotice($"The regions weren't set up: {UserErrors.Describe(ex)}", isError: true);
+            // An effect deleted meanwhile is still to be chosen
+            await TryLoadEffectsAsync();
+            foreach (var settings in saving.Where(r => r.TriggersChanged).Select(r => r.Settings))
+                if (settings.EffectTemplateId is { } id && effects.All(e => e.Id != id))
+                    settings.EffectTemplateId = null;
+        }
+        finally
+        {
+            busy = false;
+            await OnBusyChanged.InvokeAsync(false);
+        }
+    }
+
+    private void ShowNotice(string text, bool isError)
+    {
+        notice = text;
+        noticeIsError = isError;
+    }
+}

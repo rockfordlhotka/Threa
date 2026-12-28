@@ -1,0 +1,151 @@
+@* What a region does to a character, when, and whether the GM is asked: the settings of one region on the
+   "Set up regions" screen, or of the several selected there. *@
+
+@using GameMechanics.Combat
+@using GameMechanics.Map
+@using Threa.Dal.Dto
+
+<div class="d-flex flex-wrap align-items-end gap-2">
+    <div>
+        <label class="form-label mb-0" for="@(Id)-action">What happens</label>
+        <select id="@(Id)-action" class="form-select form-select-sm" value="@(Leaves ? "" : Settings.Action.ToString())" @onchange="SetActionAsync" disabled="@Disabled" data-testid="setup-action">
+            @if (Leave != null)
+            {
+                <option value="">Leave as it is</option>
+            }
+            <option value="@RegionSetupAction.Nothing">Nothing</option>
+            <option value="@RegionSetupAction.Effect">An effect</option>
+            <option value="@RegionSetupAction.Damage">Damage</option>
+            <option value="@RegionSetupAction.EffectAndDamage">An effect and damage</option>
+        </select>
+    </div>
+    @if (Settings.HasEffect && !Leaves)
+    {
+        <div>
+            <label class="form-label mb-0" for="@(Id)-effect">Effect</label>
+            <div class="input-group input-group-sm">
+                @* Type to search: the list is the panel's datalist of templates *@
+                <input @key="effectVersion" id="@(Id)-effect" class="form-control" style="width: 15em" list="@EffectListId" placeholder="Search effects" autocomplete="off"
+                       value="@EffectText" @onchange="SetEffectAsync" disabled="@Disabled" data-testid="setup-effect" />
+                <button type="button" class="btn btn-outline-secondary" @onclick="() => OnNewEffect.InvokeAsync(Settings)" disabled="@Disabled"
+                        title="Add an effect template" data-testid="setup-new-effect">New...</button>
+            </div>
+        </div>
+    }
+    @if (Settings.HasDamage && !Leaves)
+    {
+        <div>
+            <label class="form-label mb-0" for="@(Id)-sv" title="A fixed SV dealt as a hit is: armor absorbs it">Damage (SV)</label>
+            <div class="input-group input-group-sm">
+                <input @key="damageVersion" id="@(Id)-sv" type="number" class="form-control" style="width: 5em" min="@MapRegionChanges.MinDamageSV" max="@MapRegionChanges.MaxDamageSV"
+                       value="@Settings.DamageSV" @onchange="SetDamageAsync" disabled="@Disabled" data-testid="setup-damage-sv" />
+                <select class="form-select form-select-sm" style="min-width: 7.5em" value="@(RegionSetupSettings.Known<DamageType>(Settings.DamageType)?.ToString() ?? "")"
+                        @onchange="e => ChangeAsync(() => Settings.DamageType = (string?)e.Value)" disabled="@Disabled" aria-label="Damage type" data-testid="setup-damage-type">
+                    @if (RegionSetupSettings.Known<DamageType>(Settings.DamageType) == null)
+                    {
+                        <option value="">Type...</option>
+                    }
+                    @foreach (var type in Enum.GetValues<DamageType>())
+                    {
+                        <option value="@type">@type</option>
+                    }
+                </select>
+                <select class="form-select form-select-sm" style="min-width: 7.5em" value="@(RegionSetupSettings.Known<HitLocation>(Settings.DamageLocation)?.ToString() ?? "")"
+                        @onchange="e => ChangeAsync(() => Settings.DamageLocation = (string?)e.Value)" disabled="@Disabled" aria-label="Where the damage lands" data-testid="setup-damage-location">
+                    @if (RegionSetupSettings.Known<HitLocation>(Settings.DamageLocation) == null)
+                    {
+                        <option value="">Where...</option>
+                    }
+                    @foreach (var location in Enum.GetValues<HitLocation>())
+                    {
+                        <option value="@location">@location</option>
+                    }
+                </select>
+            </div>
+        </div>
+    }
+    @if (Settings.Action != RegionSetupAction.Nothing && !Leaves)
+    {
+        <div>
+            <label class="form-label mb-0" for="@(Id)-when">When</label>
+            <select id="@(Id)-when" class="form-select form-select-sm" value="@Settings.When" @onchange="e => ChangeAsync(() => Settings.When = Enum.Parse<MapTriggerWhen>((string)e.Value!))"
+                    disabled="@Disabled" data-testid="setup-when">
+                <option value="@MapTriggerWhen.TokenEnters">A token enters</option>
+                <option value="@MapTriggerWhen.TokenLeaves">A token leaves</option>
+                <option value="@MapTriggerWhen.TokenEndsRoundInside">A token ends a round inside</option>
+                @if (Settings.When == MapTriggerWhen.Manual)
+                {
+                    <option value="@MapTriggerWhen.Manual">Only when I fire it</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label class="form-label mb-0" for="@(Id)-mode">Then</label>
+            <select id="@(Id)-mode" class="form-select form-select-sm" value="@(Settings.Automatic ? "auto" : "confirm")"
+                    @onchange="@(e => ChangeAsync(() => Settings.Automatic = (string?)e.Value == "auto"))" disabled="@Disabled" data-testid="setup-mode">
+                <option value="confirm">Ask me first</option>
+                <option value="auto">Do it at once</option>
+            </select>
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>Starts the inputs' ids on the page.</summary>
+    [Parameter, EditorRequired] public string Id { get; set; } = string.Empty;
+
+    /// <summary>The settings, changed in place.</summary>
+    [Parameter, EditorRequired] public RegionSetupSettings Settings { get; set; } = new();
+
+    /// <summary>For several regions: "Leave as it is" is offered, and chosen when true. Null for one region.</summary>
+    [Parameter] public bool? Leave { get; set; }
+    [Parameter] public EventCallback<bool?> LeaveChanged { get; set; }
+
+    private bool Leaves => Leave == true;
+
+    [Parameter] public IReadOnlyList<RegionSetupEffect> Effects { get; set; } = [];
+
+    /// <summary>The id of the page's datalist of effect templates.</summary>
+    [Parameter] public string EffectListId { get; set; } = string.Empty;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    /// <summary>"New...": the page adds a template and puts it on these settings.</summary>
+    [Parameter] public EventCallback<RegionSetupSettings> OnNewEffect { get; set; }
+
+    private int effectVersion, damageVersion;
+
+    private string? EffectText => Effects.FirstOrDefault(e => e.Id == Settings.EffectTemplateId)?.Label ?? Settings.EffectName;
+
+    private Task ChangeAsync(Action change)
+    {
+        change();
+        return OnChanged.InvokeAsync();
+    }
+
+    private async Task SetActionAsync(ChangeEventArgs e)
+    {
+        var action = Enum.TryParse<RegionSetupAction>((string?)e.Value, out var chosen) ? chosen : (RegionSetupAction?)null;
+        if (Leave != null)
+            await LeaveChanged.InvokeAsync(action == null);
+        await ChangeAsync(() => Settings.Action = action ?? Settings.Action);
+    }
+
+    // The typed name's template; a name none or several have stays as typed, still to be chosen
+    private Task SetEffectAsync(ChangeEventArgs e) => ChangeAsync(() =>
+    {
+        effectVersion++;
+        var text = ((string?)e.Value)?.Trim();
+        var one = RegionSetupEffects.Find(text, Effects) is [var found] ? found : null;
+        Settings.EffectTemplateId = one?.Id;
+        Settings.EffectName = one?.Name ?? (string.IsNullOrEmpty(text) ? null : text);
+    });
+
+    private Task SetDamageAsync(ChangeEventArgs e) => ChangeAsync(() =>
+    {
+        // The box is drawn again with the value as kept, whatever was typed
+        damageVersion++;
+        Settings.DamageSV = int.TryParse((string?)e.Value, out var sv) && sv >= MapRegionChanges.MinDamageSV
+            ? Math.Min(sv, MapRegionChanges.MaxDamageSV) : null;
+    });
+}

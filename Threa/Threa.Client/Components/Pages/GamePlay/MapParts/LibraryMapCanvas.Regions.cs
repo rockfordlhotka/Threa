@@ -90,6 +90,16 @@ public partial class LibraryMapCanvas
     public async Task RegionClicked(string? regionId) =>
         await SelectRegionAsync(Guid.TryParse(regionId, out var id) ? id : Guid.Empty);
 
+    /// <summary>Shows a region on the map, with the region editor open on it (from the setup screen).</summary>
+    public async Task ShowRegionAsync(Guid id)
+    {
+        if (Disabled || busy)
+            return;
+        await SetToolAsync("region-select");
+        await SelectRegionAsync(id);
+        await root.FocusAsync();
+    }
+
     private async Task SelectRegionAsync(Guid id)
     {
         selectedRegion = regions.FirstOrDefault(r => r.Id == id) is { } region ? MapRegionJson.Copy(region) : null;

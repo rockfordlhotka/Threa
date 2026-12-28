@@ -267,6 +267,26 @@ internal static class MapImporting
             trigger.MoveToRegionId = null;
     }
 
+    /// <summary>
+    /// What the file says about a region just placed (its own copy: several shapes share one Foundry region). It
+    /// waits for the GM to set it up unless it replaces <paramref name="old"/>, which the GM set up, and the file
+    /// still says the same; one imported before this was kept counts as set up when it has triggers.
+    /// </summary>
+    internal static MapRegionFileDto? FileSays(MapRegionFileDto? says, MapRegionDto? old)
+    {
+        if (says == null)
+            return null;
+        string Key(MapRegionFileDto file, bool setUp) => JsonSerializer.Serialize(new MapRegionFileDto
+        {
+            Terrain = file.Terrain, Behaviors = [.. file.Behaviors], Effect = file.Effect, DamageSV = file.DamageSV,
+            DamageType = file.DamageType, DamageLocation = file.DamageLocation, Notes = file.Notes, SetUp = setUp
+        });
+        var setUp = old != null && (old.File is { } before
+            ? before.SetUp && Key(before, false) == Key(says, false)
+            : old.Triggers.Count > 0);
+        return JsonSerializer.Deserialize<MapRegionFileDto>(Key(says, setUp));
+    }
+
     // A region's shape to a thousandth: its kind, its points and its radius, for matching an
     // imported region a re-import replaces (a Foundry scene brings its regions back the same way).
     // The key compares by value (a tuple holding an array would compare the array by reference,
