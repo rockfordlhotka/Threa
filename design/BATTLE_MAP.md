@@ -129,9 +129,9 @@ model follows it where Universal VTT is silent:
 A scene is exported from Foundry's UI (right-click, Export Data); Dungeon Alchemist also writes
 this JSON. It references its image by path (the imported level's `background.src`, else
 `background.src` in v10-v13, else `img` in v9) and does not carry it, so the GM picks the `.json`
-and the image file together. Only geometry, doors, lights, region shapes and a region's Modify
-Movement Cost behavior are imported; other Foundry behaviors, tokens and module data are ignored
-(reported in an import summary).
+and the image file together, or one `.zip` holding the scenes and their images. Only geometry,
+doors, lights, region shapes and a region's Modify Movement Cost behavior are imported; other
+Foundry behaviors, tokens and module data are ignored (reported in an import summary).
 Foundry v14 is current; only ONE of its `levels` is imported: the one `initialLevel` names, else
 the first. What is on every level (a wall, light or region whose `levels` is empty or missing) comes
 in; what is only on the other levels is left out and reported in the import summary.
@@ -141,7 +141,9 @@ commas allowed; unknown keys ignored; a property that is missing, null or of the
 out, never thrown) and `FoundryScene.ApplyTo` puts it on a map's document;
 `MapImportService.ImportFoundryAsync` uploads the image the GM picks with the file and saves in one
 unit of work. The GM's Maps page and a map's setup page import a scene chosen together with its
-image file. Decisions:
+image file, or a zip of them.
+
+Decisions:
 
 - Everything in the file is scene pixels on a canvas with `padding` (default 0.25, clamped 0..0.5)
   around the scene: `padX = ceil(padding × width × (1 / size)) × size`, `sceneX = padX - shiftX`, and
@@ -189,6 +191,23 @@ image file. Decisions:
 - Left out and reported: the Foundry behaviors the import doesn't read (another type, disabled or
   malformed), tokens, tiles, drawings, notes and sounds; a scene's global light being off is
   reported while the map's ambient light is above 0.5.
+
+**Built (Foundry zip):** `FoundryZip` copies the picked zip to a temporary file (at most 100 MB,
+counting the bytes) and reads it entry by entry as streams, never extracting to a path; a corrupt
+zip or entry, an encrypted entry, a nested archive, more than 1000 entries, a scene `.json` over
+the map file limit or the `.json` files over 100 MB together are refused with a message for the GM.
+Directories, `__MACOSX`, `..` and hidden segments are ignored and `\` reads as `/`. Every `.json`
+that parses as a scene is listed in path order with its display name (the scene's name, else the
+file name without its extension) and its image: the entry the scene names (preferring its own
+folder when several share the name), else the zip's only image unless another scene names it, else
+the reason it has none (an image error is only reported when that scene is imported; a scene naming
+no image in a zip without one imports without one, as the loose `.json` does). `MapImportService.OpenFoundryZipAsync`
+opens it (staff only) and `ImportFoundryZipAsync` imports one scene through the same path as the
+two loose files, so the map is the same. One scene in the zip imports at once; several are picked
+from a list (`FoundryScenePicker`), the page keeping the open zip until one is imported, the pick
+is canceled or another file is picked. A zip holding a `module.json` says Foundry modules aren't
+supported; one holding a Universal VTT file says to unzip it and import it on its own; one holding
+no scene says so. `MapImportFiles.Choose` takes the `.zip` alone.
 
 ### Not formats
 

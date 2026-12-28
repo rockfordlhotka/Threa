@@ -1,5 +1,6 @@
 @page "/gamemaster/maps/{Id:int}"
 @rendermode InteractiveServer
+@implements IAsyncDisposable
 
 @attribute [Authorize(Roles = "GameMaster,Administrator")]
 
@@ -83,14 +84,19 @@ else
                     }
                     <div class="mt-3">
                         <label class="form-label" for="reimport">Import a map file into this map</label>
-                        <InputFile id="reimport" class="form-control form-control-sm" multiple
-                                   accept=".dd2vtt,.uvtt,.df2vtt,.json,.png,.jpg,.jpeg,.webp"
+                        <InputFile @key="picks" id="reimport" class="form-control form-control-sm" multiple
+                                   accept=".dd2vtt,.uvtt,.df2vtt,.json,.png,.jpg,.jpeg,.webp,.zip"
                                    OnChange="ReimportAsync" disabled="@uploading" data-testid="reimport-map" />
                         <div class="form-text">
                             Universal VTT, or a Foundry VTT scene (right-click the scene, Export Data) chosen together
-                            with its image file. Replaces the image, grid and the walls, doors, lights and regions that
+                            with its image file, or as one zip of both (if it holds several scenes, you pick one).
+                            Replaces the image, grid and the walls, doors, lights and regions that
                             came from a file before; what you added here is kept. Unsaved changes on this page are lost.
                         </div>
+                        @if (zip != null && zip.Scenes.Count > 1)
+                        {
+                            <FoundryScenePicker Scenes="zip.Scenes" Busy="@uploading" OnPick="ImportZipSceneAsync" OnCancel="CancelZipAsync" />
+                        }
                     </div>
                 </div>
             </div>
@@ -256,6 +262,15 @@ else
     private string? message;
     private bool messageIsError;
 
+    /// <summary>The open zip the GM picked, while its scenes are being picked from (several of
+    /// them) or until one is imported, the pick is canceled or another file is picked.</summary>
+    private FoundryZip? zip;
+    private bool disposed;
+
+    /// <summary>Keys the import chooser: a new one after each pick, since the browser says nothing
+    /// when the same file is picked again.</summary>
+    private int picks;
+
     private enum Field { Pps, OffsetX, OffsetY }
 
     protected override async Task OnInitializedAsync()
@@ -275,15 +290,34 @@ else
     }
 
     // Imports a map file into this map, then reloads it. A Foundry scene is chosen together with
-    // its image file (it names its image by path and does not carry it).
+    // its image file (it names its image by path and does not carry it), or a zip holds the
+    // scenes and their images.
     private async Task ReimportAsync(InputFileChangeEventArgs e)
     {
+        try
+        {
+            await ReimportFilesAsync(e);
+        }
+        finally
+        {
+            picks++;
+        }
+    }
+
+    private async Task ReimportFilesAsync(InputFileChangeEventArgs e)
+    {
         message = null;
+        await CloseZipAsync();
         var files = e.GetMultipleFiles(Math.Max(1, e.FileCount));
         var choice = MapImportFiles.Choose(files.Select(f => f.Name).ToList());
         if (!choice.Success)
         {
             ShowError(choice.Error!);
+            return;
+        }
+        if (choice.IsZip)
+        {
+            await ReimportZipAsync(files[choice.MapFileIndex]);
             return;
         }
         var mapFile = files[choice.MapFileIndex];
@@ -305,11 +339,83 @@ else
             var result = choice.IsFoundryScene
                 ? await importService.ImportFoundryAsync(stream, imageFile == null ? null : () => imageFile.OpenReadStream(MapImageService.MaxBytes), Id, null, null)
                 : await importService.ImportAsync(stream, Id, null);
-            if (result.Summary is { } summary)
+            await AfterImportAsync(result);
+        }
+        catch (Exception ex)
+        {
+            ShowError(UserErrors.Describe(ex) ?? UserErrors.Generic);
+        }
+        finally
+        {
+            uploading = false;
+        }
+    }
+
+    // Where every import here ends: the page reloads and says what came in, or the error
+    private async Task AfterImportAsync(MapImportResult result)
+    {
+        if (result.Summary is { } summary)
+        {
+            await ReloadAsync();
+            message = summary.Describe();
+            messageIsError = false;
+        }
+        else
+        {
+            ShowError(result.Error ?? UserErrors.Generic);
+        }
+    }
+
+    // A zip of Foundry scenes and their images imported into this map: one scene is imported at
+    // once, several are picked from the list; picking another file drops the zip this one replaces
+    private async Task ReimportZipAsync(IBrowserFile file)
+    {
+        if (file.Size > FoundryZip.MaxFileBytes)
+        {
+            ShowError(FoundryZip.TooLargeMessage);
+            return;
+        }
+        uploading = true;
+        try
+        {
+            await using var stream = file.OpenReadStream(FoundryZip.MaxFileBytes);
+            var open = await importService.OpenFoundryZipAsync(stream);
+            if (open.Zip is not { } opened)
             {
-                await ReloadAsync();
-                message = summary.Describe();
-                messageIsError = false;
+                ShowError(open.Error ?? UserErrors.Generic);
+                return;
+            }
+            if (disposed)
+            {
+                await opened.DisposeAsync();
+                return;
+            }
+            zip = opened;
+            if (opened.Scenes.Count == 1)
+                await ImportZipSceneAsync(opened.Scenes[0]);
+        }
+        catch (Exception ex)
+        {
+            ShowError(UserErrors.Describe(ex) ?? UserErrors.Generic);
+        }
+        finally
+        {
+            uploading = false;
+        }
+    }
+
+    // The scene the GM picked (or the zip's only one): a failure leaves the zip and the picker open
+    private async Task ImportZipSceneAsync(FoundryZipScene scene)
+    {
+        message = null;
+        uploading = true;
+        try
+        {
+            var result = await importService.ImportFoundryZipAsync(zip!, scene, Id, null);
+            if (result.Success)
+            {
+                await CloseZipAsync();
+                await AfterImportAsync(result);
             }
             else
             {
@@ -324,6 +430,26 @@ else
         {
             uploading = false;
         }
+    }
+
+    private async Task CancelZipAsync()
+    {
+        message = null;
+        await CloseZipAsync();
+    }
+
+    private async Task CloseZipAsync()
+    {
+        var held = zip;
+        zip = null;
+        if (held != null)
+            await held.DisposeAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        await CloseZipAsync();
     }
 
     private async Task ReloadAsync()
