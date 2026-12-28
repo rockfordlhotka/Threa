@@ -960,7 +960,8 @@ public sealed class NpcAgentActionTools(NpcAgentActions actions)
                  "character (toward: its id). Toward a character it sees, it stops within melee reach (its longest melee weapon's, " +
                  "get_surroundings' MeleeReach), on a free square it " +
                  "sees the target from; toward one it has lost sight of, it goes to where it last saw it; a character it hasn't " +
-                 "seen can't be moved toward. The server finds the way: a straight line, else round walls; it never paths " +
+                 "seen can't be moved toward. The server finds the way: a straight line, else round walls and ground " +
+                 "that can't be crossed (a chasm; over a bridge if there is one; no way across refuses the move); it never paths " +
                  "through a closed door: open it with set_door first (a closed door in the way refuses the move). In combat the move is metered as a player's: " +
                  "4 m of free positioning a round; when the move needs more, the NPC takes and pays a sprint action (1 AP + 1 " +
                  "FAT, or 2 AP: up to 9 m this round) unless it can't pay or you say sprint \"none\"; \"fullround\" also allows " +

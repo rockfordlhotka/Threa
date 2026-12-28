@@ -325,7 +325,8 @@ public sealed record RegionMovePlan(IReadOnlyList<RegionTriggerHit> Hits, (doubl
 /// <summary>
 /// The geometry of triggers (design/BATTLE_MAP.md "Built (stage 9)"): a token is in a region when its
 /// middle is strictly inside the region's shape (in meters; a token on the edge isn't, as a path
-/// along the edge isn't in it: <see cref="MapGeometry.PathLength"/>). Pure.
+/// along the edge isn't in it: <see cref="MapGeometry.PathLength"/>). On a bridge (clear ground) over an
+/// impassable region it isn't in that one, so a chasm's trigger doesn't fire on who crosses it. Pure.
 /// </summary>
 public static class RegionTriggers
 {
@@ -336,8 +337,13 @@ public static class RegionTriggers
     public static bool Inside(MapDocumentDto doc, MapRegionDto region, double x, double y)
     {
         var mps = MapWallMapping.MetersPerSquare(doc);
-        return MapMovement.Shape(region, mps) is { } shape && Inside(shape, new MapPoint(x * mps, y * mps));
+        var point = new MapPoint(x * mps, y * mps);
+        return MapMovement.Shape(region, mps) is { } shape && Inside(shape, point) && !Bridges(doc, region).Any(b => b.Contains(point));
     }
+
+    // The clear ground that keeps a token out of an impassable region (none for another: a trap on a bridge fires)
+    private static IReadOnlyList<IMapShape> Bridges(MapDocumentDto doc, MapRegionDto region) =>
+        region.Terrain == MapTerrain.Impassable ? [.. MapMovement.RegionsOf(doc, MapTerrain.Clear).Select(r => r.Shape)] : [];
 
     /// <summary>
     /// Whether the point (meters) is inside the shape: strictly inside - a point on the edge isn't, as a
@@ -375,7 +381,9 @@ public static class RegionTriggers
         {
             if (MapMovement.Shape(region, mps) is not { } shape)
                 continue;
-            var inside = Inside(shape, points[0]);
+            var bridges = Bridges(doc, region);
+            bool In(MapPoint p) => Inside(shape, p) && !bridges.Any(b => b.Contains(p));
+            var inside = In(points[0]);
             double travelled = 0;
             for (int i = 1; i < points.Count; i++)
             {
@@ -384,13 +392,18 @@ public static class RegionTriggers
                 var length = a.DistanceTo(b);
                 if (length < MapGeometry.Epsilon)
                     continue;
-                var cuts = shape.EdgeCrossings(a, b).Append(0).Append(1).Order().ToList();
+                var cuts = shape.EdgeCrossings(a, b).Concat(bridges.SelectMany(s => s.EdgeCrossings(a, b)))
+                    .Append(0).Append(1).Order().ToList();
                 for (int c = 1; c < cuts.Count; c++)
                 {
                     if (cuts[c] - cuts[c - 1] < MapGeometry.Epsilon)
                         continue;
-                    var now = Inside(shape, a + (b - a) * ((cuts[c] + cuts[c - 1]) / 2));
+                    var now = In(a + (b - a) * ((cuts[c] + cuts[c - 1]) / 2));
                     if (now == inside)
+                        continue;
+                    // A bridge drawn a hair short of the edge: stepped over, as the move does (MapGround)
+                    if (now && bridges.Count > 0 && c < cuts.Count - 1 && (cuts[c] - cuts[c - 1]) * length < MapGround.CrackMeters(mps)
+                        && !In(a + (b - a) * ((cuts[c] + cuts[c + 1]) / 2)))
                         continue;
                     var at = a + (b - a) * cuts[c - 1];
                     result.Add(new RegionCrossing(region, now, travelled + cuts[c - 1] * length, at.X / mps, at.Y / mps));
