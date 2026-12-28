@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -12,9 +13,9 @@ namespace GameMechanics.Map;
 public sealed class FoundryZipFormatException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>A scene in a Foundry zip, as the picker shows it: its display name (the scene's name,
-/// else the file name without its extension), its entry path, and its image's entry path or why the
-/// scene has no image of its own (the reason is reported when the scene is imported).</summary>
-public sealed record FoundryZipScene(string Name, string Path, string? ImagePath, string? ImageError);
+/// else the file name without its extension), its entry path, and its image's entry path; or why it
+/// can't be imported (the scene can't be used, or its image can't be told), reported when it is picked.</summary>
+public sealed record FoundryZipScene(string Name, string Path, string? ImagePath, string? Error);
 
 /// <summary>
 /// A zip the GM picked that holds Foundry VTT scene exports (.json) and their images (design/
@@ -32,6 +33,9 @@ public sealed class FoundryZip : IAsyncDisposable
 
     /// <summary>The most the zip's .json files may add up to, read together: 100 MB.</summary>
     public const long MaxSceneBytes = 100L * 1024 * 1024;
+
+    // What the zip's directory may take up (with the comment a zip can end in): plenty for MaxEntries
+    private const long MaxDirectoryBytes = 1024 * 1024 + ushort.MaxValue;
 
     public const string NotReadableMessage = "That zip can't be read.";
     public const string EncryptedMessage = "That zip is encrypted: zip its files without a password and import them again.";
@@ -83,6 +87,9 @@ public sealed class FoundryZip : IAsyncDisposable
             await file.FlushAsync(cancellationToken);
             file.Position = 0;
 
+            await CheckDirectorySizeAsync(file, cancellationToken);
+            file.Position = 0;
+
             archive = new ZipArchive(file, ZipArchiveMode.Read);
             var entries = ScanEntries(archive);
             var byPath = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
@@ -105,6 +112,28 @@ public sealed class FoundryZip : IAsyncDisposable
             file.Dispose();
             throw;
         }
+    }
+
+    // ZipArchive makes an object for every entry in the directory before it can be asked how many
+    // there are, so a zip made of directory entries is refused by the directory's size first. That
+    // is measured to the end of the file: the counts and sizes a zip states needn't be true.
+    private static async Task CheckDirectorySizeAsync(FileStream file, CancellationToken cancellationToken)
+    {
+        const int endRecordBytes = 22;
+        var tail = new byte[Math.Min(file.Length, endRecordBytes + ushort.MaxValue)];
+        file.Position = file.Length - tail.Length;
+        await file.ReadExactlyAsync(tail, cancellationToken);
+        var end = tail.AsSpan().LastIndexOf("PK\x05\x06"u8);
+        if (end < 0 || end + endRecordBytes > tail.Length)
+            throw new FoundryZipFormatException(NotReadableMessage);
+        var directoryOffset = BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(end + 16));
+        // A zip this small needs no zip64 directory, whose real offset is elsewhere
+        if (BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(end + 10)) == ushort.MaxValue
+            || BinaryPrimitives.ReadUInt32LittleEndian(tail.AsSpan(end + 12)) == uint.MaxValue
+            || directoryOffset == uint.MaxValue)
+            throw new FoundryZipFormatException(NotReadableMessage);
+        if (file.Length - directoryOffset > MaxDirectoryBytes)
+            throw new FoundryZipFormatException(TooManyEntriesMessage);
     }
 
     // The entries worth reading, in path order: directories, anything under __MACOSX and anything
@@ -137,13 +166,13 @@ public sealed class FoundryZip : IAsyncDisposable
         string.Join('/', name.Replace('\\', '/').Split('/').Where(segment => segment != "."));
 
     // Reads every .json as a scene, in path order: one that isn't a scene is skipped, one refused
-    // for another reason is remembered (shown when no scene is found), and the bytes are counted
+    // for another reason is listed with that reason (the zip is refused when it has no other), and the bytes are counted
     // as they are read, never trusted from the zip's own sizes
     private static async Task<List<FoundryZipScene>> ReadScenesAsync(List<ZipArchiveEntry> entries, CancellationToken cancellationToken)
     {
         var images = entries.Where(IsImageEntry).ToList();
         var parsed = new List<ParsedScene>();
-        string? refused = null;
+        var refused = new List<FoundryZipScene>();
         var left = MaxSceneBytes;
         foreach (var entry in entries.Where(entry => entry.FullName.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
         {
@@ -170,7 +199,8 @@ public sealed class FoundryZip : IAsyncDisposable
             }
             catch (FoundrySceneFormatException ex)
             {
-                refused ??= ex.Message;
+                var refusedPath = NormalizePath(entry.FullName);
+                refused.Add(new FoundryZipScene(FileBaseName(refusedPath), refusedPath, null, ex.Message));
                 continue;
             }
             finally
@@ -182,32 +212,39 @@ public sealed class FoundryZip : IAsyncDisposable
             var folder = FolderOf(path);
             parsed.Add(new ParsedScene(entry, path,
                 !string.IsNullOrWhiteSpace(scene.Name) ? scene.Name : FileBaseName(path),
-                scene.ImageName, folder));
+                scene.ImageName, scene.ImagePath, folder));
         }
         if (parsed.Count == 0)
-            throw new FoundryZipFormatException(NoSceneMessage(entries, refused));
+            throw new FoundryZipFormatException(NoSceneMessage(entries, refused.FirstOrDefault()?.Error));
 
         var scenes = new List<FoundryZipScene>(parsed.Count);
         foreach (var scene in parsed)
         {
-            var (imagePath, imageError) = ImageFor(scene, parsed, images);
+            var (imagePath, imageError) = ImageFor(scene, parsed, entries, images);
             scenes.Add(new FoundryZipScene(scene.Name, scene.Path, imagePath, imageError));
         }
-        return scenes;
+        return [.. scenes.Concat(refused).OrderBy(scene => scene.Path, StringComparer.Ordinal)];
     }
 
-    // The image for one scene: the one named by it (preferring its own folder when several share
-    // the name), else the zip's only image unless another scene names it, else the reason it has
+    // The image for one scene: the one named by it (when several share the name, the one whose
+    // folders agree most with the scene's path for it, then the one in the scene's own folder), else the zip's only image unless another scene names it, else the reason it has
     // none. A scene that names no image in a zip without one imports without an image, as the
     // loose .json does
-    private static (string? ImagePath, string? ImageError) ImageFor(ParsedScene scene, IReadOnlyList<ParsedScene> all, List<ZipArchiveEntry> images)
+    private static (string? ImagePath, string? ImageError) ImageFor(ParsedScene scene, IReadOnlyList<ParsedScene> all, List<ZipArchiveEntry> entries, List<ZipArchiveEntry> images)
     {
         if (scene.ImageName is { } imageName)
         {
-            var matches = images
-                .Where(image => string.Equals(FileOf(NormalizePath(image.FullName)), imageName, StringComparison.OrdinalIgnoreCase))
-                .Select(image => NormalizePath(image.FullName))
+            var named = entries
+                .Where(entry => string.Equals(FileOf(NormalizePath(entry.FullName)), imageName, StringComparison.OrdinalIgnoreCase))
                 .ToList();
+            var matches = named.Where(IsImageEntry).Select(image => NormalizePath(image.FullName)).ToList();
+            if (named.Count > 0 && matches.Count == 0)
+                return (null, $"The scene's image ({imageName}) isn't a PNG, JPEG or WebP image.");
+            if (matches.Count > 1)
+            {
+                var most = matches.Max(match => SharedSegments(match, scene.SceneImagePath));
+                matches = matches.Where(match => SharedSegments(match, scene.SceneImagePath) == most).ToList();
+            }
             if (matches.Count == 1)
                 return (matches[0], null);
             if (matches.Count > 1)
@@ -264,7 +301,13 @@ public sealed class FoundryZip : IAsyncDisposable
         return dot <= 0 ? name : name[..dot];
     }
 
-    private sealed record ParsedScene(ZipArchiveEntry Entry, string Path, string Name, string? ImageName, string Folder);
+    // How many segments two paths have in common, counted from the file name back
+    private static int SharedSegments(string path, string? other) =>
+        path.Split('/').Reverse()
+            .Zip((other ?? string.Empty).Split('/').Reverse(), (a, b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+            .TakeWhile(same => same).Count();
+
+    private sealed record ParsedScene(ZipArchiveEntry Entry, string Path, string Name, string? ImageName, string? SceneImagePath, string Folder);
 
     /// <summary>Opens one of the zip's entries, by its normalized path, to read as a stream (the
     /// importers' use).</summary>

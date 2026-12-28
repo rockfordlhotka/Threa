@@ -94,7 +94,7 @@ public class FoundryZipTests : TestBase
         Assert.AreEqual("Ground Floor", scene.Name);
         Assert.AreEqual("scene.json", scene.Path);
         Assert.AreEqual("ground floor.webp", scene.ImagePath);
-        Assert.IsNull(scene.ImageError);
+        Assert.IsNull(scene.Error);
     }
 
     [TestMethod]
@@ -112,7 +112,7 @@ public class FoundryZipTests : TestBase
         Assert.AreEqual("Ground Floor", scene.Name);
         Assert.AreEqual("scenes/ground.json", scene.Path);
         Assert.AreEqual("scenes/ground/ground floor.webp", scene.ImagePath);
-        Assert.IsNull(scene.ImageError);
+        Assert.IsNull(scene.Error);
     }
 
     [TestMethod]
@@ -128,7 +128,7 @@ public class FoundryZipTests : TestBase
         var scene = zip.Scenes.Single();
         Assert.AreEqual("ground", scene.Name, "the file name without its extension");
         Assert.IsNull(scene.ImagePath);
-        Assert.IsNull(scene.ImageError, "a scene naming no image in a zip without one imports without one");
+        Assert.IsNull(scene.Error, "a scene naming no image in a zip without one imports without one");
     }
 
     [TestMethod]
@@ -145,7 +145,7 @@ public class FoundryZipTests : TestBase
 
         var scene = zip.Scenes.Single();
         Assert.AreEqual("MAP.PNG", scene.ImagePath, "the name matches ignoring case");
-        Assert.IsNull(scene.ImageError);
+        Assert.IsNull(scene.Error);
     }
 
     [TestMethod]
@@ -161,9 +161,9 @@ public class FoundryZipTests : TestBase
 
         Assert.AreEqual(2, zip.Scenes.Count);
         Assert.AreEqual("shared.png", zip.Scenes[0].ImagePath, "the scene names no image: the zip's only one");
-        Assert.IsNull(zip.Scenes[0].ImageError);
+        Assert.IsNull(zip.Scenes[0].Error);
         Assert.AreEqual("shared.png", zip.Scenes[1].ImagePath, "the scene's own image isn't there, but the zip holds one image");
-        Assert.IsNull(zip.Scenes[1].ImageError);
+        Assert.IsNull(zip.Scenes[1].Error);
     }
 
     [TestMethod]
@@ -179,9 +179,9 @@ public class FoundryZipTests : TestBase
             ("b/map.png", Png())));
 
         Assert.AreEqual("a/map.png", zip.Scenes[0].ImagePath, "the match in the scene's own folder");
-        Assert.IsNull(zip.Scenes[0].ImageError);
+        Assert.IsNull(zip.Scenes[0].Error);
         Assert.IsNull(zip.Scenes[1].ImagePath);
-        Assert.AreEqual("The zip holds several images named map.png.", zip.Scenes[1].ImageError,
+        Assert.AreEqual("The zip holds several images named map.png.", zip.Scenes[1].Error,
             "the folder match leaves none, so there are several");
     }
 
@@ -197,9 +197,42 @@ public class FoundryZipTests : TestBase
             ("map.png", Png())));
 
         Assert.AreEqual("map.png", zip.Scenes[0].ImagePath, "the scene that names it");
-        Assert.IsNull(zip.Scenes[0].ImageError);
+        Assert.IsNull(zip.Scenes[0].Error);
         Assert.IsNull(zip.Scenes[1].ImagePath);
-        Assert.AreEqual("The scene names no image, and the zip's only image is another scene's.", zip.Scenes[1].ImageError);
+        Assert.AreEqual("The scene names no image, and the zip's only image is another scene's.", zip.Scenes[1].Error);
+    }
+
+    [TestMethod]
+    public async Task OpenFoundryZipAsync_SameImageNameInTwoFolders_TheScenesPathForItDecides()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+
+        await using var zip = await OpenAsync(Zip(
+            ("attic.json", Text(Scene("worlds/house/attic%20rooms/map.webp?v=2"))),
+            ("cellar.json", Text(Scene("worlds/house/Cellar/map.webp"))),
+            ("map.webp", Png()),
+            ("attic rooms/map.webp", Png()),
+            ("cellar/map.webp", Png())));
+
+        Assert.AreEqual("attic rooms/map.webp", zip.Scenes[0].ImagePath);
+        Assert.AreEqual("cellar/map.webp", zip.Scenes[1].ImagePath, "not the one next to the .json");
+    }
+
+    [TestMethod]
+    public async Task OpenFoundryZipAsync_ImageOfAKindThreaDoesNotTake_SaysSo()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+
+        await using var zip = await OpenAsync(Zip(
+            ("scene.json", Text(Scene("map.avif"))),
+            ("map.avif", Text("x")),
+            ("thumbnail.png", Png())));
+
+        var scene = zip.Scenes.Single();
+        Assert.IsNull(scene.ImagePath, "the thumbnail doesn't stand in for it");
+        Assert.AreEqual("The scene's image (map.avif) isn't a PNG, JPEG or WebP image.", scene.Error);
     }
 
     // ----- What the zip doesn't hold -----
@@ -222,6 +255,22 @@ public class FoundryZipTests : TestBase
 
         Assert.AreEqual("The scene has no grid size.",
             await OpenErrorAsync(Zip(("broken.json", Text("""{"walls":[],"width":100,"height":100,"grid":{"size":0}}""")))));
+    }
+
+    [TestMethod]
+    public async Task OpenFoundryZipAsync_ASceneThatCannotBeUsed_IsListedWithItsReason()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+
+        await using var zip = await OpenAsync(Zip(
+            ("broken.json", Text("""{"walls":[],"width":100,"height":100,"grid":{"size":0}}""")),
+            ("scene.json", Text(Scene()))));
+
+        Assert.AreEqual(2, zip.Scenes.Count, "so the other one isn't imported as if it were alone");
+        Assert.AreEqual("broken", zip.Scenes[0].Name);
+        var result = await Import.ImportFoundryZipAsync(zip, zip.Scenes[0], null, null);
+        Assert.AreEqual("The scene has no grid size.", result.Error);
     }
 
     [TestMethod]
@@ -251,7 +300,7 @@ public class FoundryZipTests : TestBase
 
         var scene = zip.Scenes.Single();
         Assert.IsNull(scene.ImagePath);
-        Assert.AreEqual("The zip doesn't hold the scene's image (x.webp).", scene.ImageError);
+        Assert.AreEqual("The zip doesn't hold the scene's image (x.webp).", scene.Error);
     }
 
     [TestMethod]
@@ -394,6 +443,19 @@ public class FoundryZipTests : TestBase
         var entries = Enumerable.Range(0, FoundryZip.MaxEntries + 1)
             .Select(i => ($"file{i:D4}.txt", Text("x"))).ToArray();
         Assert.AreEqual(FoundryZip.TooManyEntriesMessage, await OpenErrorAsync(Zip(entries)));
+    }
+
+    [TestMethod]
+    public async Task OpenFoundryZipAsync_HugeDirectory_IsRefusedWhateverCountItStates()
+    {
+        Init();
+        SignIn(Gm, Roles.GameMaster);
+
+        // 1.5 MB of directory, and an end record that says it holds one entry
+        var bytes = Zip([.. Enumerable.Range(0, 20_000).Select(i => ($"a-rather-long-file-name-{i:D6}.txt", Array.Empty<byte>()))]);
+        bytes[^14] = bytes[^12] = 1;
+        bytes[^13] = bytes[^11] = 0;
+        Assert.AreEqual(FoundryZip.TooManyEntriesMessage, await OpenErrorAsync(bytes));
     }
 
     [TestMethod]

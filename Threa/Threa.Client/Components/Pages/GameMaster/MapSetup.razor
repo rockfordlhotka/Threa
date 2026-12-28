@@ -392,7 +392,11 @@ else
             }
             zip = opened;
             if (opened.Scenes.Count == 1)
-                await ImportZipSceneAsync(opened.Scenes[0]);
+            {
+                await ImportSceneAsync(opened, opened.Scenes[0]);
+                // One that failed has no picker to try again from
+                await CloseZipAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -404,14 +408,22 @@ else
         }
     }
 
-    // The scene the GM picked (or the zip's only one): a failure leaves the zip and the picker open
+    // The scene the GM picked: a failure leaves the zip and the picker open. A second click can
+    // arrive before the buttons are disabled, so it is dropped here
     private async Task ImportZipSceneAsync(FoundryZipScene scene)
+    {
+        if (uploading || zip is not { } open)
+            return;
+        await ImportSceneAsync(open, scene);
+    }
+
+    private async Task ImportSceneAsync(FoundryZip open, FoundryZipScene scene)
     {
         message = null;
         uploading = true;
         try
         {
-            var result = await importService.ImportFoundryZipAsync(zip!, scene, Id, null);
+            var result = await importService.ImportFoundryZipAsync(open, scene, Id, null);
             if (result.Success)
             {
                 await CloseZipAsync();
@@ -434,6 +446,8 @@ else
 
     private async Task CancelZipAsync()
     {
+        if (uploading)
+            return;
         message = null;
         await CloseZipAsync();
     }

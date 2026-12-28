@@ -198,9 +198,10 @@ zip or entry, an encrypted entry, a nested archive, more than 1000 entries, a sc
 the map file limit or the `.json` files over 100 MB together are refused with a message for the GM.
 Directories, `__MACOSX`, `..` and hidden segments are ignored and `\` reads as `/`. Every `.json`
 that parses as a scene is listed in path order with its display name (the scene's name, else the
-file name without its extension) and its image: the entry the scene names (preferring its own
-folder when several share the name), else the zip's only image unless another scene names it, else
-the reason it has none (an image error is only reported when that scene is imported; a scene naming
+file name without its extension) and its image: the entry the scene names (when several
+share the name, the one whose folders agree most with the scene's path, then the one in its own folder), else the zip's only image unless another scene names it, else
+the reason it has none (an image error, like a scene that can't be used, is
+listed and only reported when that scene is picked; a scene naming
 no image in a zip without one imports without one, as the loose `.json` does). `MapImportService.OpenFoundryZipAsync`
 opens it (staff only) and `ImportFoundryZipAsync` imports one scene through the same path as the
 two loose files, so the map is the same. One scene in the zip imports at once; several are picked

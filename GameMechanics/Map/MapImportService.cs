@@ -192,7 +192,7 @@ public class MapImportService
     }
 
     /// <summary>
-    /// Imports one scene of an open <see cref="FoundryZip"/>: the scene's image error when it has
+    /// Imports one scene of an open <see cref="FoundryZip"/>: the scene's error when it has
     /// one, else the same import as the loose .json and image files (<see cref="ImportFoundryAsync"/>,
     /// read from the zip's entries). A zip entry that can't be read becomes the "can't be read"
     /// result.
@@ -201,8 +201,8 @@ public class MapImportService
     {
         ArgumentNullException.ThrowIfNull(zip);
         ArgumentNullException.ThrowIfNull(scene);
-        if (scene.ImageError is { } imageError)
-            return MapImportResult.Refused(imageError);
+        if (scene.Error is { } error)
+            return MapImportResult.Refused(error);
         try
         {
             await using var sceneStream = zip.Open(scene.Path);
