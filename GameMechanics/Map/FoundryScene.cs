@@ -30,7 +30,11 @@ public sealed record FoundryRegionShape(string Kind, double X, double Y, double 
 /// Cost behaviors give walking (<see cref="Terrain"/> is Difficult when the walk costs multiply to
 /// more than 1, Impassable when one is null), or Clear when its <c>flags.threa.terrain</c> says so; the other
 /// behaviors are not read. <see cref="HasHole"/>: one of its shapes is a hole, which is left out.</summary>
-public sealed record FoundryRegion(string Name, IReadOnlyList<FoundryRegionShape> Shapes, MapTerrain Terrain = MapTerrain.Normal, bool HasHole = false);
+public sealed record FoundryRegion(string Name, IReadOnlyList<FoundryRegionShape> Shapes, MapTerrain Terrain = MapTerrain.Normal, bool HasHole = false)
+{
+    /// <summary>What the file says about it for the GM who sets it up; null when it says nothing.</summary>
+    public MapRegionFileDto? File { get; init; }
+}
 
 /// <summary>What a Foundry VTT scene export (right-click the scene, Export Data) holds. Parsed,
 /// immutable, plain data; <see cref="ApplyTo"/> puts it on a map's document.</summary>
@@ -357,7 +361,10 @@ public sealed class FoundryScene
                         else
                             unknownTerrains++;
                     }
-                    parsedRegions.Add(new FoundryRegion(MapImporting.String(region, "name") ?? string.Empty, shapes, terrain, hasHole));
+                    parsedRegions.Add(new FoundryRegion(MapImporting.String(region, "name") ?? string.Empty, shapes, terrain, hasHole)
+                    {
+                        File = FileSaysOf(region, terrain)
+                    });
                 }
             }
 
@@ -414,22 +421,12 @@ public sealed class FoundryScene
         {
             foreach (var behavior in behaviorList.EnumerateArray())
             {
-                if (behavior.ValueKind != JsonValueKind.Object
-                    || MapImporting.String(behavior, "type") != "modifyMovementCost"
-                    || behavior.TryGetProperty("disabled", out var disabled) && disabled.ValueKind == JsonValueKind.True
-                    || !behavior.TryGetProperty("system", out var system) || system.ValueKind != JsonValueKind.Object
-                    || !system.TryGetProperty("difficulties", out var difficulties) || difficulties.ValueKind != JsonValueKind.Object
-                    || !difficulties.TryGetProperty("walk", out var walk))
-                {
+                if (!IsWalkCost(behavior, out var walk))
                     leftOut++;
-                    continue;
-                }
-                if (walk.ValueKind == JsonValueKind.Null)
-                    impassable = true;
-                else if (MapImporting.Number(walk) is { } number && number >= 0)
+                else if (walk is { } number)
                     cost *= number;
                 else
-                    leftOut++;
+                    impassable = true;
             }
         }
         return (impassable ? MapTerrain.Impassable : cost > 1 ? MapTerrain.Difficult : MapTerrain.Normal, leftOut);
@@ -443,10 +440,67 @@ public sealed class FoundryScene
             ? value
             : null;
 
+    // Whether the import reads a behavior: a movement cost that is on and says what walking costs (null: it can't be walked)
+    private static bool IsWalkCost(JsonElement behavior, out double? cost)
+    {
+        cost = null;
+        if (behavior.ValueKind != JsonValueKind.Object
+            || MapImporting.String(behavior, "type") != "modifyMovementCost"
+            || behavior.TryGetProperty("disabled", out var disabled) && disabled.ValueKind == JsonValueKind.True
+            || !behavior.TryGetProperty("system", out var system) || system.ValueKind != JsonValueKind.Object
+            || !system.TryGetProperty("difficulties", out var difficulties) || difficulties.ValueKind != JsonValueKind.Object
+            || !difficulties.TryGetProperty("walk", out var walk))
+            return false;
+        if (walk.ValueKind == JsonValueKind.Null)
+            return true;
+        cost = MapImporting.Number(walk);
+        return cost >= 0;
+    }
+
     private static int ArrayCount(JsonElement parent, string name) =>
         parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array
             ? value.EnumerateArray().Count()
             : 0;
+
+    private const int MaxBehaviorsNamed = 10;
+
+    // What the file says about a region for the GM who sets it up: the behaviors the import doesn't read, by name,
+    // and the suggestions in its flags.threa (design/MAP_AUTHORING.md). A value of the wrong kind says nothing
+    private static MapRegionFileDto FileSaysOf(JsonElement region, MapTerrain terrain)
+    {
+        var says = new MapRegionFileDto { Terrain = terrain };
+        if (region.TryGetProperty("behaviors", out var behaviors) && behaviors.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var behavior in behaviors.EnumerateArray().Where(b => !IsWalkCost(b, out _)).Take(MaxBehaviorsNamed))
+            {
+                var name = Said(MapImporting.String(behavior, "name")) ?? Said(MapImporting.String(behavior, "type"));
+                if (name == null)
+                    continue;
+                var off = behavior.TryGetProperty("disabled", out var disabled) && disabled.ValueKind == JsonValueKind.True;
+                says.Behaviors.Add(off ? $"{name} (off)" : name);
+            }
+        }
+        if (!region.TryGetProperty("flags", out var flags) || flags.ValueKind != JsonValueKind.Object
+            || !flags.TryGetProperty("threa", out var own) || own.ValueKind != JsonValueKind.Object)
+            return says;
+        says.Effect = Said(MapImporting.String(own, "effect"));
+        says.Notes = Said(MapImporting.String(own, "notes"), MapRegionChanges.MaxNotesLength);
+        if (own.TryGetProperty("damage", out var damage) && damage.ValueKind == JsonValueKind.Object
+            && MapImporting.Number(damage, "sv") is { } sv && sv == Math.Floor(sv)
+            && sv is >= MapRegionChanges.MinDamageSV and <= MapRegionChanges.MaxDamageSV)
+        {
+            says.DamageSV = (int)sv;
+            says.DamageType = Said(MapImporting.String(damage, "type"));
+            says.DamageLocation = Said(MapImporting.String(damage, "location"));
+        }
+        return says;
+    }
+
+    private static string? Said(string? text, int max = MapRegionChanges.MaxNameLength)
+    {
+        var trimmed = text?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed.Length > max ? trimmed[..max] : trimmed;
+    }
 
     // A wall, light or region is on every level when its levels array is empty or missing
     private static bool OnLevel(JsonElement element, string? levelId)
@@ -786,6 +840,7 @@ public sealed class FoundryScene
                 placed.Imported = true;
                 placed.Terrain = region.Terrain;
                 placed.TerrainSetByGm = false;
+                placed.File = MapImporting.FileSays(region.File, null);
                 if (name.Length > 0)
                     placed.Name = name;
                 if (previous.TryGetValue(MapImporting.ShapeKey(placed), out var matches) && matches.TryDequeue(out var old))
@@ -806,6 +861,7 @@ public sealed class FoundryScene
                     placed.NoticeTV = old.NoticeTV;
                     placed.Triggers = old.Triggers;
                     placed.Power = old.Power;
+                    placed.File = MapImporting.FileSays(region.File, old);
                 }
                 special |= placed.Terrain != MapTerrain.Normal;
                 added++;

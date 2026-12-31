@@ -40,6 +40,12 @@
     <div class="alert alert-@(messageIsError ? "danger" : "success")" data-testid="map-message">@message</div>
 }
 
+@if (!loadFailed && RenderModeProvider.GetRenderMode(this).IsInteractive())
+{
+    <RegionSetupPanel @ref="regionSetup" MapId="Id" Disabled="@(wallsBusy || uploading || (vm.Model?.IsDirty ?? false))"
+                      OnChanged="RegionsSetUpAsync" OnBusyChanged="busy => regionsBusy = busy" OnShow="ShowRegionAsync" />
+}
+
 @if (vm.Model == null)
 {
     <div class="card">
@@ -54,7 +60,7 @@ else
     <div class="row g-3">
         <div class="col-lg-4">
             @* Held while a wall command saves the map (the page fetches it again afterwards) *@
-            <fieldset disabled="@wallsBusy" class="border-0 p-0 m-0">
+            <fieldset disabled="@(wallsBusy || regionsBusy)" class="border-0 p-0 m-0">
             <div class="card mb-3">
                 <div class="card-body">
                     <div class="mb-3">
@@ -262,7 +268,7 @@ else
         <div class="card-header"><strong><i class="bi bi-bricks"></i> Walls, doors, lights and layers</strong></div>
         <div class="card-body">
             <Threa.Client.Components.Pages.GamePlay.MapParts.LibraryMapCanvas @ref="wallCanvas" MapId="Id"
-                Disabled="@(vm.Model?.IsDirty ?? false)" OnChanged="WallsChangedAsync" OnBusyChanged="busy => wallsBusy = busy" />
+                Disabled="@(vm.Model?.IsDirty ?? false)" Held="regionsBusy" OnChanged="WallsChangedAsync" OnBusyChanged="busy => wallsBusy = busy" />
             <div class="form-text mt-2">
                 Walls drawn here go with the map into scenes made from it later; a scene already at a table keeps its own
                 (edit those on the GM table's map). Walls from a map file are replaced when it is imported again; walls drawn here are kept.
@@ -379,6 +385,7 @@ else
         if (result.Summary is { } summary)
         {
             await ReloadAsync();
+            await ReloadRegionSetupAsync();
             message = summary.Describe();
             messageIsError = false;
         }
@@ -510,6 +517,9 @@ else
     // A wall command is saving the map: the settings are held until it's done
     private bool wallsBusy;
 
+    // So is the screen that sets up regions: the settings and the canvas are held
+    private bool regionsBusy;
+
     // The wall editor saved the map: this page's copy is behind it (its version). The editor is off
     // while the copy has unsaved changes and the settings are held while it runs, so the copy is
     // normally clean and is fetched again; if it isn't, what was typed is kept and saving it will
@@ -522,7 +532,23 @@ else
             return;
         }
         await FetchMapAsync();
+        await ReloadRegionSetupAsync();
     }
+
+    // The screen that sets up the regions a file brought (above the settings)
+    private RegionSetupPanel? regionSetup;
+
+    private Task ReloadRegionSetupAsync() => regionSetup?.ReloadAsync() ?? Task.CompletedTask;
+
+    // The regions were set up: the map was saved, so it and the canvas are read again
+    private async Task RegionsSetUpAsync()
+    {
+        await FetchMapAsync();
+        if (wallCanvas != null)
+            await wallCanvas.ReloadAsync();
+    }
+
+    private Task ShowRegionAsync(Guid regionId) => wallCanvas?.ShowRegionAsync(regionId) ?? Task.CompletedTask;
 
     private async Task UploadAsync(InputFileChangeEventArgs e)
     {

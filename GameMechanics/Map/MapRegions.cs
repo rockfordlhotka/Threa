@@ -29,6 +29,14 @@ public static class RegionMessages
     /// <summary>What a player whose move a trigger stopped is told (nothing about the region).</summary>
     public const string Stopped = "Something stops the move here.";
 
+    /// <summary>An effect template that is gone when a region is set up with it.</summary>
+    public static string EffectGone(string? name) =>
+        $"The effect {(string.IsNullOrWhiteSpace(name) ? "chosen" : $"\"{name}\"")} was deleted: pick another one. Nothing was saved.";
+
+    /// <summary>A region whose triggers came to do more than the setup screen shows since it was read.</summary>
+    public static string TriggersChanged(string name) =>
+        $"The triggers of \"{name}\" were changed in the region editor meanwhile. Nothing was saved.";
+
     public static string TooManyRegions => $"A map can have at most {MapRegionChanges.MaxRegions} regions.";
     public static string TooManyTriggers => $"A region can have at most {MapRegionChanges.MaxTriggers} triggers.";
 }
@@ -163,6 +171,8 @@ public static class MapRegionChanges
             kept.Add(trigger);
         }
         region.Triggers = kept;
+        if (region.File != null)
+            region.File.SetUp = true;
         return region;
     }
 

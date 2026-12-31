@@ -192,6 +192,30 @@ Decisions:
   malformed), tokens, tiles, drawings, notes and sounds; a scene's global light being off is
   reported while the map's ambient light is above 0.5.
 
+**Built (region setup, issue #448):** after an import that brought regions the map's setup page offers "Set up
+regions" (`RegionSetupPanel`, under the import message, and reachable later): a row for each region with what the
+file says about it, its terrain, what it does to a character (nothing, an effect template, damage, or both), when,
+and whether the GM is asked first (the default). Rows can be selected and given the same settings together.
+
+- What the file says is kept on the region (`MapRegionDto.File`): its terrain, the names of Foundry's behaviors the
+  import didn't read, and `flags.threa`'s `effect`, `damage` and `notes` (MAP_AUTHORING.md). It does nothing by itself.
+- A region waiting to be set up that does nothing yet opens filled in with the file's suggestion, marked as such;
+  Save is the confirmation, so one press takes every suggestion shown. An effect is found by its **name**, whatever its case
+  (`RegionSetupEffects`): with none or several of that name the row says so and the GM picks. A row that still needs
+  a choice isn't saved and keeps waiting.
+- `MapRegionSetup` (the map's owner or an administrator) saves the rows as ordinary triggers in one unit of work: when an
+  effect template or a region is gone by then, nothing is saved and the message says which. A region has at most one trigger
+  the screen shows; one with several, or with a message, a move, a door and so on, is left to the region editor (only
+  its terrain is changed here).
+- Saving a region here, or in the region editor, marks it set up (`File.SetUp`). A re-import keeps that and the
+  region's triggers while the shape is the same and the file says the same about it, so the screen lists only new and changed regions
+  the second time ("Show regions already set up" lists all). Closing the screen changes nothing.
+- The GM's word is the last one (Rocky 2026-12-28): what a file suggests, damage included, can be changed or taken off
+  on the screen before saving and in the region editor afterwards, and a re-import keeps either. When the file suggests
+  something else by then, the row shows the file's new values beside what the GM set; a suggestion the GM took off
+  isn't filled in again (`MapRegionFileDto.Declined`).
+- A scene already at a table isn't changed: it has its own regions.
+
 **Built (Foundry zip):** `FoundryZip` copies the picked zip to a temporary file (at most 100 MB,
 counting the bytes) and reads it entry by entry as streams, never extracting to a path; a corrupt
 zip or entry, an encrypted entry, a nested archive, more than 1000 entries, a scene `.json` over

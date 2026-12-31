@@ -343,6 +343,38 @@ public class MapRegionDto
     /// otherwise takes the file's. Null for a region drawn in Threa, or imported before the import read
     /// terrain (a file gave no terrain then, so a difficult one was set by the GM).</summary>
     public bool? TerrainSetByGm { get; set; }
+
+    /// <summary>What the map file said about an imported region, for the GM who sets it up. Null for a region drawn
+    /// in Threa, or imported before this was kept.</summary>
+    public MapRegionFileDto? File { get; set; }
+}
+
+/// <summary>
+/// What a map file says about a region (design/MAP_AUTHORING.md "Marking Meaning in the File"): suggestions for the
+/// GM, who confirms them on the setup page. None of it does anything by itself.
+/// </summary>
+public class MapRegionFileDto
+{
+    /// <summary>The terrain the file gives it (the region's own may have been changed since).</summary>
+    public MapTerrain Terrain { get; set; }
+
+    /// <summary>Foundry's behaviors the import didn't read, by name.</summary>
+    public List<string> Behaviors { get; set; } = [];
+
+    /// <summary>The name of the effect template the file suggests.</summary>
+    public string? Effect { get; set; }
+
+    /// <summary>The damage the file suggests: its SV, and the type and hit location as the file names them.</summary>
+    public int? DamageSV { get; set; }
+    public string? DamageType { get; set; }
+    public string? DamageLocation { get; set; }
+    public string? Notes { get; set; }
+
+    /// <summary>The GM has set the region up (or edited it) since the file said this.</summary>
+    public bool SetUp { get; set; }
+
+    /// <summary>The GM took off what an earlier import of the file suggested: what it suggests now isn't filled in.</summary>
+    public bool Declined { get; set; }
 }
 
 /// <summary>What a region drawn by a power on a place came from (design/POWERS.md "Built (stage 7)").</summary>
